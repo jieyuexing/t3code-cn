@@ -83,13 +83,19 @@ describe("plugin errors seen from a view", () => {
     expect([coded.code, coded.pluginCode, coded.message]).toEqual([
       "call-failed",
       "missingClient",
-      "no client",
+      "Plugin host: call-failed. failed: no client",
     ]);
     const structured = await failing({ code: "rate.limited", message: "slow down" });
-    expect([structured.pluginCode, structured.message]).toEqual(["rate.limited", "slow down"]);
+    expect([structured.pluginCode, structured.message]).toEqual([
+      "rate.limited",
+      "Plugin host: call-failed. failed: slow down",
+    ]);
     for (const code of ["", "x".repeat(65), "not a code", 404]) {
       const refused = await failing(Object.assign(new Error("boom"), { code }));
-      expect([refused.code, refused.message]).toEqual(["call-failed", "boom"]);
+      expect([refused.code, refused.message]).toEqual([
+        "call-failed",
+        "Plugin host: call-failed. failed: boom",
+      ]);
       expect(refused).not.toHaveProperty("pluginCode");
     }
   });

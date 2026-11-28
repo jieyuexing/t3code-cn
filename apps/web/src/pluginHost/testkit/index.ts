@@ -14,7 +14,8 @@ export type { PluginContextOptions, ServiceProvider } from "./pluginContext.ts";
 
 /**
  * A call the host refused or the plugin failed; `code` is what the page's call would have been rejected with
- * and `pluginCode` the `code` the plugin's own error carried, when it had a usable one.
+ * and `pluginCode` the `code` the plugin's own error carried, when it had a usable one. A handler's failure
+ * reads as the real host words it: `PluginHostError.message` around the `failed: ` the host puts in front.
  */
 // @effect-diagnostics-next-line extendsNativeError:off - Plugin repos run this outside Effect and catch it as a plain Error with a `code`.
 export class ViewCallError extends Error {
@@ -110,7 +111,12 @@ export function createViewHost(options: ViewHostOptions) {
     } catch (error) {
       gate.drop(id);
       if (error instanceof ViewCallError) throw error;
-      throw new ViewCallError(pluginErrorText(error), "call-failed", pluginErrorCode(error));
+      const text = pluginErrorText(error);
+      throw new ViewCallError(
+        call.kind === "call" ? `Plugin host: call-failed. failed: ${text}` : text,
+        "call-failed",
+        pluginErrorCode(error),
+      );
     }
   };
 

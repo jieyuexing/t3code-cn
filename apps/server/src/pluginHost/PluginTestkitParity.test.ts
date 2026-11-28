@@ -7,7 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
-import { createPluginContext } from "../../../web/src/pluginHost/testkit/index.ts";
+import { createPluginContext, createViewHost } from "../../../web/src/pluginHost/testkit/index.ts";
 import * as PluginHost from "./PluginHost.ts";
 import { spawnPluginProcess } from "./PluginProcess.ts";
 import { CHILD } from "./testChild.ts";
@@ -122,13 +122,14 @@ const testkit = () => {
   )() as (context: object) => void;
   activate({
     ...pluginContext.context,
-    handle: (name: string, fn: () => unknown) => handlers.set(name, fn),
+    handle: (name: string, fn: () => unknown) => handlers.set(`view:panel:${name}`, fn),
   });
+  const view = createViewHost({ viewId: "panel", handlers, capabilities: [] });
   return {
     pluginContext,
     failure: async (handler: string, input: unknown) => {
       try {
-        await handlers.get(handler)!(input);
+        await view.call(handler, input);
         return undefined;
       } catch (error) {
         return (error as Error).message;
@@ -174,10 +175,10 @@ describe("the plugin testkit against the real host", () => {
           input: input as never,
         }).pipe(
           Effect.as(undefined),
-          Effect.catchTags({ PluginHostError: (error) => Effect.succeed(error.detail) }),
+          Effect.catchTags({ PluginHostError: (error) => Effect.succeed(error.message) }),
         );
         const local = yield* Effect.promise(() => kit.failure(handler, input));
-        outcomes.push([label, host, local === undefined ? undefined : `failed: ${local}`]);
+        outcomes.push([label, host, local]);
       }
       expect(outcomes.map(([label, host, local]) => [label, host === local])).toEqual(
         CASES.map(([, label]) => [label, true]),
@@ -186,13 +187,13 @@ describe("the plugin testkit against the real host", () => {
       const sentences = outcomes.map(([, host]) => host);
       expect(sentences).toEqual([
         undefined,
-        "failed: The value is too large to store.",
+        "Plugin host: call-failed. failed: The value is too large to store.",
         undefined,
-        "failed: The value is too large to cache.",
-        "failed: Unknown setting other.",
-        "failed: The request needs a key.",
-        "failed: The service parity.svc has no method nothing.",
-        "failed: parity.svc (parity.provider): failed: boom",
+        "Plugin host: call-failed. failed: The value is too large to cache.",
+        "Plugin host: call-failed. failed: Unknown setting other.",
+        "Plugin host: call-failed. failed: The request needs a key.",
+        "Plugin host: call-failed. failed: The service parity.svc has no method nothing.",
+        "Plugin host: call-failed. failed: parity.svc (parity.provider): failed: boom",
         undefined,
       ]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
