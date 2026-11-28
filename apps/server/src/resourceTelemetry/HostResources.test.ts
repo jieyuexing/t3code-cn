@@ -115,16 +115,7 @@ const linuxHost = (files: Record<string, ReadonlyArray<string>>) => {
         Layer.succeed(HostProcess.Platform, "linux"),
         NativeTelemetryClient.layerTest(),
         layerConfig,
-        Layer.succeed(
-          HostStorage.HostStorage,
-          HostStorage.HostStorage.of({
-            read: Effect.succeed({
-              storage: { sampledAt: 1, volumes: [] },
-              swap: { totalBytes: 8 * GiB, usedBytes: GiB },
-              gpu: { gpus: [], unavailableReason: "No GPU found" },
-            }),
-          }),
-        ),
+        layerHostStorage,
         Layer.succeed(
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make(() => Effect.die("HostResources spawned on linux")),
@@ -133,6 +124,17 @@ const linuxHost = (files: Record<string, ReadonlyArray<string>>) => {
     ),
   );
 };
+
+const layerHostStorage = Layer.succeed(
+  HostStorage.HostStorage,
+  HostStorage.HostStorage.of({
+    read: Effect.succeed({
+      storage: { sampledAt: 1, volumes: [] },
+      swap: { totalBytes: 8 * GiB, usedBytes: GiB },
+      gpu: { gpus: [], unavailableReason: "No GPU found" },
+    }),
+  }),
+);
 
 const read = Effect.gen(function* () {
   const host = yield* HostResources.HostResources;
@@ -686,6 +688,7 @@ describe("HostResources memory pressure on macOS", () => {
               Layer.succeed(HostProcess.Platform, "darwin"),
               FileSystem.layerNoop({}),
               layerConfig,
+              layerHostStorage,
               // Under pressure a new process may never start, so sampling must not spawn one.
               Layer.succeed(
                 ChildProcessSpawner.ChildProcessSpawner,
