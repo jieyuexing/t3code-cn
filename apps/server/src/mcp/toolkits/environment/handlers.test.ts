@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import {
+  CALM_HOST_PRESSURE,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   type HostVolumeRole,
@@ -16,9 +17,9 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as Environment from "../../../environment/ServerEnvironment.ts";
+import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
-import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -50,6 +51,7 @@ const dependencies = (options: {
   readonly updateSettings?: Settings.ServerSettingsService["Service"]["updateSettings"];
   readonly read?: HostResources.HostResources["Service"]["read"];
   readonly readMachine?: HostResources.HostResources["Service"]["readMachine"];
+  readonly readPressure?: HostResources.HostResources["Service"]["readPressure"];
 }) =>
   Layer.mergeAll(
     ThreadCommandExecutor.layer,
@@ -82,6 +84,7 @@ const dependencies = (options: {
       ...((options.readMachine ?? options.read)
         ? { readMachine: options.readMachine ?? options.read }
         : {}),
+      readPressure: options.readPressure ?? Effect.succeed(CALM_HOST_PRESSURE),
     }),
     Layer.mock(Settings.ServerSettingsService)({
       getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
@@ -146,19 +149,21 @@ it.effect("reads the machine's resources rounded, with T3's volumes first", () =
       .pipe(Stream.unwrap, Stream.runCollect);
     const read = result.at(-1)?.result;
     // toEqual: absent swap, disk reason and free iGPU memory must stay out of the result.
-    expect(read !== undefined && "machine" in read ? read.machine : read).toEqual({
-      cpu: { usedPercent: 37, cores: 16, model: "Acme M9", load1m: 6.1 },
-      memory: { availableGiB: 12.5, totalGiB: 64 },
-      disks: [
-        { mount: "/home", freeGiB: 40, totalGiB: 500, holds: ["t3Home", "worktrees"] },
-        { mount: "/", freeGiB: 2.3, totalGiB: 100 },
-        ...[2, 3, 4, 5].map((n) => ({ mount: `/v${n}`, freeGiB: 1, totalGiB: 1 })),
-      ],
-      gpus: [
-        { name: "Acme RTX", usedPercent: 90, memoryFreeGiB: 4, memoryTotalGiB: 24 },
-        { name: "Acme iGPU", memoryTotalGiB: 8 },
-      ],
-    });
+    expect(read !== undefined && "machineResources" in read ? read.machineResources : read).toEqual(
+      {
+        cpu: { usedPercent: 37, cores: 16, model: "Acme M9", load1m: 6.1 },
+        memory: { availableGiB: 12.5, totalGiB: 64 },
+        disks: [
+          { mount: "/home", freeGiB: 40, totalGiB: 500, holds: ["t3Home", "worktrees"] },
+          { mount: "/", freeGiB: 2.3, totalGiB: 100 },
+          ...[2, 3, 4, 5].map((n) => ({ mount: `/v${n}`, freeGiB: 1, totalGiB: 1 })),
+        ],
+        gpus: [
+          { name: "Acme RTX", usedPercent: 90, memoryFreeGiB: 4, memoryTotalGiB: 24 },
+          { name: "Acme iGPU", memoryTotalGiB: 8 },
+        ],
+      },
+    );
   }).pipe((effect) =>
     withHandlers(
       effect,
@@ -200,6 +205,42 @@ it.effect("reads the machine's resources rounded, with T3's volumes first", () =
             ],
           },
         }),
+      }),
+    ),
+  ),
+);
+
+it.effect("t3_environment_read tells agents how loaded the machine is", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const result = yield* toolkit
+      .handle("t3_environment_read", {})
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(result.at(-1)?.result).toMatchObject({
+      machine: {
+        pressure: { memory: "severe", cpu: "elevated", io: "none", disk: "none" },
+        cpuCount: 16,
+        cpuUsedPercent: 93,
+        memoryAvailableGb: 3.3,
+        memoryTotalGb: 64,
+        diskFreeGb: 812,
+      },
+    });
+  }).pipe((effect) =>
+    withHandlers(
+      effect,
+      dependencies({
+        getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+        read: Effect.succeed({
+          sampledAt: 0,
+          cpuUtilization: 0.934,
+          cpuCount: 16,
+          availableMemoryBytes: 3.26e9,
+          totalMemoryBytes: 64e9,
+          diskFreeBytes: 812e9,
+          diskTotalBytes: 2e12,
+        }),
+        readPressure: Effect.succeed({ ...CALM_HOST_PRESSURE, memory: "severe", cpu: "elevated" }),
       }),
     ),
   ),

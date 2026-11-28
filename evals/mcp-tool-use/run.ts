@@ -368,10 +368,9 @@ export const McpToolUseCase = Schema.Struct({
     ),
     world: Schema.optional(McpToolUseWorld),
     /**
-     * Canned tool results by bare name, T3 or native. `"default"` uses the runner's result. For a
-     * device tool, a T3 `DeviceError` (`{"_tag": ..., "cause": null}`) fails it inside T3; for a
-     * preview tool, a `PreviewAutomationError` fails it with that error's message. A
-     * `$sequence` or `$byArg` mock varies its result per call (see `nextMock`).
+     * Canned tool results by bare name, T3 or native; `"default"` uses the runner's result. A T3
+     * `DeviceError` or `PreviewAutomationError` fails the call. `$sequence`, `$byArg` and
+     * `$byArgs`: see `nextMock`.
      */
     mocks: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
     /** Regexes on one part of a shell command. A match wins over the shell simulator. */
@@ -1092,19 +1091,19 @@ export const makeSample = (testCase: McpToolUseCase, base: Base): Sample => {
 };
 
 /**
- * A `{"$sequence": [...]}` mock answers its nth call with the nth result, then repeats the last.
- * A `{"$byArg": "<key>", "results": {...}}` mock answers by that argument's value; `""` is the
- * result when the argument is missing.
+ * `{"$sequence": [...]}` answers its nth call with the nth result, then repeats the last.
+ * `{"$byArg": "<key>", "results": {...}}` answers by that argument's value (`""` when missing).
+ * `{"$byArgs": [{"args": {...}, "result": ...}]}` answers with the first entry whose `args` match
+ * the call partially, as `expect` matches them; with none, the runner's default.
  */
-const nextMock = (
-  sample: Sample,
-  name: string,
-  mock: unknown,
-  input: Readonly<Record<string, unknown>>,
-) => {
+const nextMock = (sample: Sample, name: string, mock: unknown, input: unknown) => {
   if (isRecord(mock) && typeof mock.$byArg === "string" && isRecord(mock.results)) {
-    const value = input[mock.$byArg];
+    const value = isRecord(input) ? input[mock.$byArg] : undefined;
     return mock.results[typeof value === "string" ? value : ""];
+  }
+  if (isRecord(mock) && Array.isArray(mock.$byArgs)) {
+    const hit = mock.$byArgs.find((entry) => isRecord(entry) && matches(entry.args ?? {}, input));
+    return isRecord(hit) ? hit.result : undefined;
   }
   if (!isRecord(mock) || !Array.isArray(mock.$sequence) || mock.$sequence.length === 0) return mock;
   const n = sample.mockCalls.get(name) ?? 0;
