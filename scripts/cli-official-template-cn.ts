@@ -6,6 +6,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { fromYaml } from "@t3tools/shared/schemaYaml";
 
 import { cliArchiveFileName, cliArchiveStem } from "./build-cli-archive.ts";
 import { windowsSystemTar } from "./lib/windows-tar.ts";
@@ -13,13 +14,336 @@ import { windowsSystemTar } from "./lib/windows-tar.ts";
 type CliPlatform = Parameters<typeof cliArchiveStem>[1];
 type CliArch = Parameters<typeof cliArchiveStem>[2];
 
-// 仅在依赖、补丁和外部包清单完全相同的 nightly 上复用官方闭包。
+// 仅在服务端运行包依赖闭包、构建配置和外部包清单与官方 nightly 一致时复用官方闭包。
 const officialBaselinePaths = [
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
   "patches",
   "scripts/lib/cli-external-packages.ts",
 ];
+const verbatimBaselinePaths = ["patches", "scripts/lib/cli-external-packages.ts"];
+const WORKSPACE_INSTALL_KEYS = [
+  "packages",
+  "allowBuilds",
+  "onlyBuiltDependencies",
+  "ignoredBuiltDependencies",
+  "neverBuiltDependencies",
+  "overrides",
+  "packageExtensions",
+  "patchedDependencies",
+  "strictPeerDependencies",
+  "peerDependencyRules",
+  "publicHoistPattern",
+  "hoistPattern",
+  "shamefullyHoist",
+  "nodeLinker",
+  "hoist",
+  "symlink",
+  "supportedArchitectures",
+] as const;
+const MAX_CLOSURE_DIFF_ITEMS = 20;
+const decodeUnknownYaml = Schema.decodeUnknownSync(fromYaml(Schema.Unknown));
+
+function parseYamlDocuments(yamlText: string): unknown[] {
+  const chunks = yamlText
+    .split(/^(?:---|\.\.\.)[ \t]*(?:#.*)?\r?$/m)
+    .map((chunk) => chunk.trim())
+    .filter(Boolean);
+  return chunks.map((chunk) => decodeUnknownYaml(chunk));
+}
+
+type UnknownRecord = Record<string, unknown>;
+
+function isRecord(value: unknown): value is UnknownRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function toPackageVersionKey(snapshotKey: string): string {
+  const atIndex = snapshotKey.indexOf("@", 1);
+  if (atIndex === -1) return snapshotKey;
+  const peerStart = snapshotKey.indexOf("(", atIndex);
+  return peerStart === -1 ? snapshotKey : snapshotKey.slice(0, peerStart);
+}
+
+function toPackageName(pkgVersionKey: string): string {
+  const atIndex = pkgVersionKey.indexOf("@", 1);
+  return atIndex === -1 ? pkgVersionKey : pkgVersionKey.slice(0, atIndex);
+}
+
+function resolveSnapshotKey(
+  depName: string,
+  version: string,
+  snapshots: UnknownRecord,
+): string | undefined {
+  const cleanVersion = version.startsWith("npm:") ? version.slice("npm:".length) : version;
+  const candidate = `${depName}@${cleanVersion}`;
+  if (candidate in snapshots) return candidate;
+  if (cleanVersion in snapshots) return cleanVersion;
+  if (version in snapshots) return version;
+  return undefined;
+}
+
+function extractServerRuntimeClosure(lockfileText: string) {
+  const docs = parseYamlDocuments(lockfileText);
+  const doc = docs.find(
+    (entry): entry is UnknownRecord =>
+      isRecord(entry) && isRecord(entry.importers) && isRecord(entry.importers["apps/server"]),
+  );
+  if (!doc || !isRecord(doc.importers)) {
+    throw new Error("Official dependency baseline mismatch: missing apps/server in pnpm-lock.yaml");
+  }
+  const importers = doc.importers;
+  const snapshots = isRecord(doc.snapshots) ? doc.snapshots : {};
+  const packages = isRecord(doc.packages) ? doc.packages : {};
+
+  const visitedImporters = new Set<string>();
+  const importerQueue = ["apps/server"];
+  const visitedSnapshots = new Set<string>();
+  const snapshotQueue: string[] = [];
+  const directPackageKeys = new Set<string>();
+  const directPackageNames = new Set<string>();
+  const catalogRefs = new Set<string>();
+
+  while (importerQueue.length > 0) {
+    const importerPath = importerQueue.shift()!;
+    if (visitedImporters.has(importerPath)) continue;
+    visitedImporters.add(importerPath);
+    const importer = importers[importerPath];
+    if (!isRecord(importer)) {
+      throw new Error(
+        `Official dependency baseline mismatch: missing lockfile importer ${importerPath}`,
+      );
+    }
+    for (const section of ["dependencies", "optionalDependencies"] as const) {
+      const deps = importer[section];
+      if (!isRecord(deps)) continue;
+      for (const [depName, rawEntry] of Object.entries(deps)) {
+        const specifier =
+          isRecord(rawEntry) && typeof rawEntry.specifier === "string"
+            ? rawEntry.specifier
+            : undefined;
+        const version =
+          typeof rawEntry === "string"
+            ? rawEntry
+            : isRecord(rawEntry) && typeof rawEntry.version === "string"
+              ? rawEntry.version
+              : undefined;
+        if (!version) continue;
+        if (specifier?.startsWith("catalog:")) {
+          const catalogName = specifier.slice("catalog:".length) || "default";
+          catalogRefs.add(`${catalogName}\0${depName}`);
+        }
+        if (version.startsWith("link:")) {
+          const target = NodePath.posix.normalize(
+            NodePath.posix.join(importerPath, version.slice("link:".length)),
+          );
+          if (!visitedImporters.has(target)) importerQueue.push(target);
+          continue;
+        }
+        directPackageNames.add(depName);
+        const snapshotKey = resolveSnapshotKey(depName, version, snapshots);
+        if (snapshotKey) {
+          snapshotQueue.push(snapshotKey);
+        } else {
+          const fallbackKey = toPackageVersionKey(`${depName}@${version}`);
+          if (fallbackKey in packages) {
+            directPackageKeys.add(fallbackKey);
+          } else {
+            throw new Error(
+              `Official dependency baseline mismatch: missing snapshot for ${depName}@${version}`,
+            );
+          }
+        }
+      }
+    }
+  }
+
+  while (snapshotQueue.length > 0) {
+    const snapshotKey = snapshotQueue.shift()!;
+    if (visitedSnapshots.has(snapshotKey)) continue;
+    visitedSnapshots.add(snapshotKey);
+    const snapshot = snapshots[snapshotKey];
+    if (!isRecord(snapshot)) continue;
+    for (const section of ["dependencies", "optionalDependencies"] as const) {
+      const deps = snapshot[section];
+      if (!isRecord(deps)) continue;
+      for (const [depName, depVersion] of Object.entries(deps)) {
+        if (typeof depVersion !== "string" || depVersion.startsWith("link:")) continue;
+        const nextKey = resolveSnapshotKey(depName, depVersion, snapshots);
+        if (nextKey) {
+          if (!visitedSnapshots.has(nextKey)) snapshotQueue.push(nextKey);
+        } else {
+          const fallbackKey = toPackageVersionKey(`${depName}@${depVersion}`);
+          if (fallbackKey in packages) {
+            directPackageKeys.add(fallbackKey);
+          } else {
+            throw new Error(
+              `Official dependency baseline mismatch: missing snapshot for ${depName}@${depVersion}`,
+            );
+          }
+        }
+      }
+    }
+  }
+
+  const packageVersions = new Set<string>(directPackageKeys);
+  const packageNames = new Set<string>(directPackageNames);
+  for (const snapshotKey of visitedSnapshots) {
+    const pkgVersionKey = toPackageVersionKey(snapshotKey);
+    packageVersions.add(pkgVersionKey);
+    packageNames.add(toPackageName(pkgVersionKey));
+  }
+  return { packageVersions, packageNames, catalogRefs };
+}
+
+function parseWorkspaceYaml(yamlText: string): UnknownRecord {
+  const parsed = decodeUnknownYaml(yamlText);
+  if (!isRecord(parsed)) {
+    throw new Error("Official dependency baseline mismatch: invalid pnpm-workspace.yaml");
+  }
+  return parsed;
+}
+
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (isRecord(value)) {
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([, entry]) => entry !== undefined)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, entry]) => [key, canonicalize(entry)]),
+    );
+  }
+  return value;
+}
+
+function collectOverrideCatalogRefs(
+  overrides: unknown,
+  packageNames: ReadonlySet<string>,
+  targetRefs: Set<string>,
+) {
+  if (!isRecord(overrides)) return;
+  for (const [selector, spec] of Object.entries(overrides)) {
+    if (typeof spec !== "string" || !spec.startsWith("catalog:")) continue;
+    const leaf = selector.split(">").pop()?.trim() ?? selector;
+    const targetName = toPackageName(leaf);
+    if (!packageNames.has(targetName)) continue;
+    const catalogName = spec.slice("catalog:".length) || "default";
+    targetRefs.add(`${catalogName}\0${targetName}`);
+  }
+}
+
+function selectReferencedCatalog(
+  catalog: unknown,
+  catalogName: string,
+  packageNames: ReadonlySet<string>,
+  catalogRefs: ReadonlySet<string>,
+): UnknownRecord | undefined {
+  if (!isRecord(catalog)) return undefined;
+  const selected: UnknownRecord = {};
+  for (const [pkgName, value] of Object.entries(catalog)) {
+    if (
+      catalogRefs.has(`${catalogName}\0${pkgName}`) ||
+      (catalogName === "default" && packageNames.has(pkgName))
+    ) {
+      selected[pkgName] = value;
+    }
+  }
+  return Object.keys(selected).length > 0 ? selected : undefined;
+}
+
+function selectReferencedCatalogs(
+  catalogs: unknown,
+  packageNames: ReadonlySet<string>,
+  catalogRefs: ReadonlySet<string>,
+): UnknownRecord | undefined {
+  if (!isRecord(catalogs)) return undefined;
+  const selected: UnknownRecord = {};
+  for (const [catalogName, entries] of Object.entries(catalogs)) {
+    const filtered = selectReferencedCatalog(entries, catalogName, packageNames, catalogRefs);
+    if (filtered) selected[catalogName] = filtered;
+  }
+  return Object.keys(selected).length > 0 ? selected : undefined;
+}
+
+export function verifyDependencyBaseline(input: {
+  tagLockfile: string;
+  currentLockfile: string;
+  tagWorkspace: string;
+  currentWorkspace: string;
+}) {
+  const tagClosure = extractServerRuntimeClosure(input.tagLockfile);
+  const currentClosure = extractServerRuntimeClosure(input.currentLockfile);
+
+  const added = [...currentClosure.packageVersions]
+    .filter((item) => !tagClosure.packageVersions.has(item))
+    .sort();
+  const removed = [...tagClosure.packageVersions]
+    .filter((item) => !currentClosure.packageVersions.has(item))
+    .sort();
+  if (added.length > 0 || removed.length > 0) {
+    const lines = [...added.map((item) => `+ ${item}`), ...removed.map((item) => `- ${item}`)];
+    const shown = lines.slice(0, MAX_CLOSURE_DIFF_ITEMS);
+    const extra = lines.length > shown.length ? ` (+${lines.length - shown.length} more)` : "";
+    throw new Error(
+      `Official dependency baseline mismatch: server production closure differs (${shown.join(", ")}${extra})`,
+    );
+  }
+
+  const tagWs = parseWorkspaceYaml(input.tagWorkspace);
+  const currentWs = parseWorkspaceYaml(input.currentWorkspace);
+  const unionPackageNames = new Set([...tagClosure.packageNames, ...currentClosure.packageNames]);
+  const unionCatalogRefs = new Set([...tagClosure.catalogRefs, ...currentClosure.catalogRefs]);
+  collectOverrideCatalogRefs(tagWs.overrides, unionPackageNames, unionCatalogRefs);
+  collectOverrideCatalogRefs(currentWs.overrides, unionPackageNames, unionCatalogRefs);
+
+  const changedKeys: string[] = [];
+  for (const key of WORKSPACE_INSTALL_KEYS) {
+    if (!(key in tagWs) && !(key in currentWs)) continue;
+    if (JSON.stringify(canonicalize(tagWs[key])) !== JSON.stringify(canonicalize(currentWs[key]))) {
+      changedKeys.push(key);
+    }
+  }
+  if ("catalog" in tagWs || "catalog" in currentWs) {
+    const tagCatalog = selectReferencedCatalog(
+      tagWs.catalog,
+      "default",
+      unionPackageNames,
+      unionCatalogRefs,
+    );
+    const currentCatalog = selectReferencedCatalog(
+      currentWs.catalog,
+      "default",
+      unionPackageNames,
+      unionCatalogRefs,
+    );
+    if (JSON.stringify(canonicalize(tagCatalog)) !== JSON.stringify(canonicalize(currentCatalog))) {
+      changedKeys.push("catalog");
+    }
+  }
+  if ("catalogs" in tagWs || "catalogs" in currentWs) {
+    const tagCatalogs = selectReferencedCatalogs(
+      tagWs.catalogs,
+      unionPackageNames,
+      unionCatalogRefs,
+    );
+    const currentCatalogs = selectReferencedCatalogs(
+      currentWs.catalogs,
+      unionPackageNames,
+      unionCatalogRefs,
+    );
+    if (
+      JSON.stringify(canonicalize(tagCatalogs)) !== JSON.stringify(canonicalize(currentCatalogs))
+    ) {
+      changedKeys.push("catalogs");
+    }
+  }
+  if (changedKeys.length > 0) {
+    throw new Error(
+      `Official dependency baseline mismatch: pnpm-workspace.yaml differs in ${changedKeys.join(", ")}`,
+    );
+  }
+}
 // 资源监控沿用官方二进制，不比源码：fork 加的整机读数（hostSystem／hostNetwork）在服务端按握手能力位降级。
 const officialResourceMonitorPath = "native/resource-monitor";
 const OfficialRelease = Schema.Struct({
@@ -116,9 +440,19 @@ export function verifyOfficialTemplate(input: {
   const tag = `v${input.version}`;
   if (!/^v\d+\.\d+\.\d+-nightly\.\d{8}\.\d+$/.test(tag)) throw new Error("Expected nightly tag");
   const git = (...args: string[]) => toolOutput("git", args, input.repoRoot).trim();
+  const gitRaw = (...args: string[]) => toolOutput("git", args, input.repoRoot);
   git("merge-base", "--is-ancestor", tag, "HEAD");
-  if (git("diff", tag, "--", ...officialBaselinePaths))
+  if (git("diff", tag, "--", ...verbatimBaselinePaths))
     throw new Error("Official dependency baseline mismatch");
+  verifyDependencyBaseline({
+    tagLockfile: gitRaw("show", `${tag}:pnpm-lock.yaml`),
+    currentLockfile: NodeFS.readFileSync(NodePath.join(input.repoRoot, "pnpm-lock.yaml"), "utf8"),
+    tagWorkspace: gitRaw("show", `${tag}:pnpm-workspace.yaml`),
+    currentWorkspace: NodeFS.readFileSync(
+      NodePath.join(input.repoRoot, "pnpm-workspace.yaml"),
+      "utf8",
+    ),
+  });
   const original = JSON.parse(git("show", `${tag}:apps/server/package.json`));
   const current = JSON.parse(
     NodeFS.readFileSync(NodePath.join(input.repoRoot, "apps/server/package.json"), "utf8"),
