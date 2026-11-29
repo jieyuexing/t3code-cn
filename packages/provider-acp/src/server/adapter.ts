@@ -1923,6 +1923,8 @@ interface ActiveTextSegment {
   text: string;
   hasNonWhitespace: boolean;
   finalAnswer?: boolean | undefined;
+  // fork：工具开始时仍开着（具名段跨工具调用），它是工具前的说明，不算收尾回复。
+  precedesTool?: boolean | undefined;
   // The running node and first text have been emitted.
   emitted: boolean;
   // Text changed since the last emission; a delayed flush is scheduled.
@@ -4226,7 +4228,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (segment.sourceMessageId !== null) {
             stream.closedNamedSegments.set(segment.sourceMessageId, segment);
           }
-          if (kind === "assistant") {
+          if (kind === "assistant" && segment.precedesTool !== true) {
             const closing = context.closingAssistantSegments;
             const reopened = closing.findIndex(
               (closed) => closed.nativeItemId === segment.nativeItemId,
@@ -4241,7 +4243,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         // still an answer; only the run's last reply would survive the fold otherwise.
         const markClosingAssistantSegments = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
           for (const segment of context.closingAssistantSegments.slice(0, -1)) {
-            if (segment.finalAnswer === true) continue;
+            if (segment.finalAnswer === true || !segment.hasNonWhitespace) continue;
             segment.finalAnswer = true;
             yield* textEmissionPermit.withPermit(
               writeTextSegment(context, "assistant", segment, true, true),
@@ -4288,6 +4290,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           yield* closeTextStream(context, "user");
           context.closingAssistantSegments.length = 0;
+          const open = context.assistant.current;
+          if (open !== null) open.precedesTool = true;
         });
 
         const openTextSegment = Effect.fnUntraced(function* (
@@ -4317,6 +4321,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   ...closed,
                   completedAt: undefined,
                   finalAnswer: undefined,
+                  precedesTool: undefined,
                   emitted: false,
                   dirty: false,
                 };
