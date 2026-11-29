@@ -102,7 +102,6 @@ import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "./thread-sw
 import { useFabScroll } from "./FabScrollContext";
 import { holdLaunchSplashForHomeRows, settleLaunchSplashHomeRows } from "./home-launch-splash";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
-import { DiskSpaceBanner } from "./DiskSpaceBanner";
 import { HostPressureBanner } from "./HostPressureBanner";
 import { ThreadListFilters } from "./ThreadListFilters";
 import { deriveHomeEmptyState } from "./home-empty-state";
@@ -650,7 +649,6 @@ export function HomeScreen(props: HomeScreenProps) {
             }}
           >
             <View className="w-full max-w-[430px]">
-              <DiskSpaceBanner />
               {/* A strained machine with no threads still needs its warning. */}
               <HostPressureBanner />
               <EmptyState
@@ -688,7 +686,6 @@ export function HomeScreen(props: HomeScreenProps) {
   const v2ListHeader = (
     <>
       {listHeader}
-      <DiskSpaceBanner />
       <HostPressureBanner />
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
@@ -758,8 +755,6 @@ export function HomeScreen(props: HomeScreenProps) {
   if (Platform.OS === "android" && threadListV2Items.length === 0) {
     return (
       <ScreenContent surface="screen">
-        <HomeTopContentSpacer />
-        <DiskSpaceBanner />
         <View
           className="flex-1 items-center justify-center px-4"
           style={{ paddingBottom: insets.bottom }}

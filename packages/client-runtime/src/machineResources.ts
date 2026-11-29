@@ -6,7 +6,6 @@ import {
   type HostGpu,
   type HostResourcesSnapshot,
   type HostVolume,
-  type ServerDiskSpace,
 } from "@t3tools/contracts";
 
 export type MachineVolumeTone = "default" | "warning" | "danger";
@@ -46,32 +45,6 @@ const GB = 1024 ** 3;
 function formatMachineGigabytes(bytes: number): string {
   const gigabytes = bytes / GB;
   return `${gigabytes >= 10 ? Math.round(gigabytes) : gigabytes.toFixed(1)} GB`;
-}
-
-export interface MachineDiskSpaceWarning {
-  readonly tone: "warning" | "danger";
-  readonly text: string;
-}
-
-/** One line per low volume, worst first. */
-export function machineDiskSpaceWarnings(
-  environmentLabel: string,
-  diskSpace: ServerDiskSpace | undefined,
-  resolve: MFunctionType = mFallback,
-): ReadonlyArray<MachineDiskSpaceWarning> {
-  if (diskSpace === undefined || diskSpace.level === "ok") return [];
-  return [...diskSpace.volumes]
-    .sort((left, right) => (left.level === right.level ? 0 : left.level === "critical" ? -1 : 1))
-    .map((volume) => ({
-      tone: volume.level === "critical" ? ("danger" as const) : ("warning" as const),
-      text: resolve(msg("{environment}: {free} free on {volume}"), {
-        environment: environmentLabel,
-        free: formatMachineGigabytes(volume.availableBytes),
-        volume: resolve(
-          volume.roles.includes("t3Home") ? msg("the T3 data volume") : msg("the worktrees volume"),
-        ),
-      }),
-    }));
 }
 
 export interface MachineSummaryPart {

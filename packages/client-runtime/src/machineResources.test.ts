@@ -2,7 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   machineCpuDetail,
-  machineDiskSpaceWarnings,
   machineGpuMemory,
   machineGpuState,
   machineStorageState,
@@ -34,37 +33,6 @@ describe("machineVolumeUsedShare", () => {
     // ext4 reports 5% reserved: 100 total, 0 available to the user.
     expect(machineVolumeUsedShare({ totalBytes: 100, availableBytes: 0 })).toBe(1);
     expect(machineVolumeUsedShare({ totalBytes: 100, availableBytes: 120 })).toBe(0);
-  });
-});
-
-describe("machineDiskSpaceWarnings", () => {
-  it("lists critical volumes first and nothing when the server reports ok or nothing", () => {
-    expect(machineDiskSpaceWarnings("nuc", undefined)).toEqual([]);
-    expect(machineDiskSpaceWarnings("nuc", { level: "ok", volumes: [] })).toEqual([]);
-    expect(
-      machineDiskSpaceWarnings("nuc", {
-        level: "critical",
-        volumes: [
-          {
-            path: "/w",
-            roles: ["worktrees"],
-            level: "low",
-            availableBytes: 12.4 * GiB,
-            totalBytes: 500 * GiB,
-          },
-          {
-            path: "/h",
-            roles: ["t3Home"],
-            level: "critical",
-            availableBytes: 3.21 * GiB,
-            totalBytes: 500 * GiB,
-          },
-        ],
-      }),
-    ).toEqual([
-      { tone: "danger", text: "nuc: 3.2 GB free on the T3 data volume" },
-      { tone: "warning", text: "nuc: 12 GB free on the worktrees volume" },
-    ]);
   });
 });
 
