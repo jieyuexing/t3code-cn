@@ -1,5 +1,5 @@
 {
-  "claudeSystemAppendBytes": -3,
-  "codexAdditionalContextBytes": -3,
+  "claudeSystemAppendBytes": 10,
+  "codexAdditionalContextBytes": 10,
   "mcpToolListJsonBytes": 574
 }
