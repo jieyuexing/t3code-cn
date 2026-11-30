@@ -5,7 +5,8 @@ import * as NodeNet from "node:net";
 
 export const MAIL_USER = "you@example.com";
 export const MAIL_PASSWORD = "testpass";
-const KEYCHAIN_SERVICE = "t3-mail";
+// 与邮箱插件在 macOS 上的钥匙串服务名一致（插件经 /usr/bin/security 读这个名字）。
+const KEYCHAIN_SERVICE = "t3-mail-cli";
 
 export interface DemoMail {
   /** 把收件箱里的 uid 集合（如 `7:10`）移到另一个文件夹，演示 Agent 批准后邮箱真的变了。 */
