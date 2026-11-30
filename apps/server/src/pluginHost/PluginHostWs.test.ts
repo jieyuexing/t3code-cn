@@ -57,6 +57,7 @@ import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
 import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerThreadRelay from "../peer/PeerThreadRelay.ts";
+import * as ThreadHandoff from "../peer/handoff/ThreadHandoff.ts";
 import * as PeerClientPairing from "../peer/PeerClientPairing.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as PreviewManager from "../preview/Manager.ts";
@@ -225,6 +226,7 @@ const layerRpcServices = Layer.mergeAll(
   Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
   Layer.mock(FeedbackStore.FeedbackStore)({}),
   Layer.mock(PeerThreadRelay.PeerThreadRelay)({}),
+  Layer.mock(ThreadHandoff.ThreadHandoff)({}),
   Layer.mock(PeerClientPairing.PeerClientPairing)({}),
   Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
   Layer.mock(TaskFolders.TaskFolders)({}),
