@@ -407,24 +407,6 @@ const plugins: Story = {
           .waitFor({ state: "detached" });
       },
     },
-    {
-      label: "git",
-      target: '[aria-label="Git"]',
-      settle: 2000,
-      hold: 1.2,
-    },
-    {
-      label: "commit",
-      target: '[role="listbox"][aria-label="提交"] [role="option"]:has-text("payment form")',
-      settle: 1500,
-      hold: 1.2,
-    },
-    {
-      label: "diff",
-      target: '[role="listbox"][aria-label="提交的文件"] [role="option"]',
-      settle: 1500,
-      hold: 1.6,
-    },
   ],
 };
 

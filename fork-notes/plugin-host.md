@@ -114,8 +114,6 @@ t3code-cn 自建的通用插件系统，语义参照 Cordis：插件按清单声
 
 ## 上游挂载点
 
-（PR 页「Git 日志」页签的上游挂载单独记在 `fork-notes/git-log.md`。）
-
 规则：上游文件只做插入、逻辑放 fork 自有目录；行数不设硬上限，只作冲突面参考（用户 11-15：“可以很大程度的放宽改上游文件的上限 我并没有严格要求过”）。
 
 基线是最近一次同步的上游 nightly `v0.1.10-nightly.20261114.4709`（`dfd2187ccb`）。下表只计插件宿主与应用栏的行，同一文件里的其他 fork 定制另列在表后。重算方法：
@@ -192,7 +190,7 @@ git diff -U0 v0.1.10-nightly.20261114.4709 HEAD -- <文件>            # 逐行�
 
 ## 同步上游时
 
-1. 冲突落在上表的文件里时，先取上游版本，再按上表把插件那几行插回去，不手工合并上游的改动。`rightPanelStore.ts` 与 `ChatView.tsx` 最容易冲突。插回去时不贴着上游常追加的位置（列表末尾、上游正在改的相邻分支）：`switch` 的 `case "plugin"` 放第一个，联合类型的插件项放第一项，权限表与测试表放在同权限项旁边，`ws.ts`／`ws.test.ts` 的引入与取服务跟 Git 日志那几行放在一起。
+1. 冲突落在上表的文件里时，先取上游版本，再按上表把插件那几行插回去，不手工合并上游的改动。`rightPanelStore.ts` 与 `ChatView.tsx` 最容易冲突。插回去时不贴着上游常追加的位置（列表末尾、上游正在改的相邻分支）：`switch` 的 `case "plugin"` 放第一个，联合类型的插件项放第一项，权限表与测试表放在同权限项旁边，`ws.ts`／`ws.test.ts` 的引入与取服务不要贴着列表末尾。
 2. `routeTree.gen.ts` 不要手合，重新生成。
 3. `agentContextBudget.json` 与上游一致、不再冲突；fork 相对上游的字节增减在 `agentContextBudget.cn.json`，三项都可记（11-23：Claude −3、Codex −3、工具清单 521 = 插件工具与机器资源读数 526 加 #36693 挑拣 −5；11-25 裁掉多机选机后少 100；11-29 上游合入 #44713 后 t3_environment_read 的 `machine` 归上游，fork 的整机明细改名 `machineResources`，说明多一句 +53，工具清单增量 574）。合并后跑 `apps/server` 的 `vp test run src/provider/AgentContextBudget.test.ts`，失败时只改 `.cn.json` 的增量，不改上游快照。
 4. 合并后用 `rg -l pluginHost apps packages` 对照上表，缺一处就补一处。然后在 `apps/server` 跑 `vp test run src/pluginHost src/ws.test.ts src/auth/RpcAuthorization.test.ts src/mcp`，在 `apps/web` 跑 `vp test run src/pluginHost`。

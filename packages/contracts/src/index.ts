@@ -59,7 +59,6 @@ export * from "./filesystem.ts";
 export * from "./agentSessions.ts";
 export * from "./assets.ts";
 export * from "./review.ts";
-export * from "./gitLog.ts";
 export * from "./mcpApps.ts";
 export * from "./pluginHost/index.ts";
 export * from "./browserImport.ts";

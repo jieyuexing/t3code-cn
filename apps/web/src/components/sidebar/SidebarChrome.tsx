@@ -1,5 +1,4 @@
 import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
-import { GitCommitHorizontalIcon, LayoutGridIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -41,6 +40,7 @@ import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
+import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -244,16 +244,12 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     closeMobileSidebar();
     void navigate({
       to: "/pull-requests",
-      search: { ...readPullRequestListPreferences(), source: "git" },
+      search: readPullRequestListPreferences(),
     });
   };
   const handleIssuesClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/issues", search: readIssueListPreferences() });
-  };
-  const handleBerthsClick = () => {
-    closeMobileSidebar();
-    void navigate({ to: "/berths" });
   };
   const handleSettingsClick = () => {
     closeMobileSidebar();
@@ -292,8 +288,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           />
           {pullRequestsSupported ? (
             <SidebarUtilityItem
-              icon={<GitCommitHorizontalIcon />}
-              label={gt("Git")}
+              icon={<PullRequestGlyph.pullRequest />}
+              label={gt("Pull requests")}
               onClick={handlePullRequestsClick}
             />
           ) : null}
@@ -304,8 +300,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleIssuesClick}
             />
           ) : null}
-          {/* oxlint-disable-next-line t3code/no-untranslated-copy -- fork-only UI copy */}
-          <SidebarUtilityItem icon={<LayoutGridIcon />} label="泊位" onClick={handleBerthsClick} />
           <SidebarUtilityItem
             icon={<ChartNoAxesColumnIcon />}
             label={gt("Usage")}

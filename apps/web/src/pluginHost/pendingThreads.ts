@@ -50,7 +50,7 @@ export interface PendingThread {
 
 // The sidebar's own classification; a usage limit needs the user as much as a failure does.
 // Connection states replace a running thread's status, so plugins keep seeing it as working.
-export const PENDING_STATUS: Readonly<
+const PENDING_STATUS: Readonly<
   Record<ReturnType<typeof resolveSidebarThreadStatus>, PendingThreadStatus>
 > = {
   connecting: "working",
@@ -68,7 +68,7 @@ export const PENDING_STATUS: Readonly<
 };
 
 /** Whether the sidebar still lists the thread: top-level, not archived, deleted, settled or snoozed. */
-export function isThreadInPlay(
+function isThreadInPlay(
   thread: PendingThreadShell,
   environmentId: EnvironmentId,
   now: string,
