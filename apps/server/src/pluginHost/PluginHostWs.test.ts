@@ -58,6 +58,7 @@ import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerThreadRelay from "../peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "../peer/handoff/ThreadHandoff.ts";
+import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import * as PeerClientPairing from "../peer/PeerClientPairing.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as PreviewManager from "../preview/Manager.ts";
@@ -129,6 +130,7 @@ import { CHILD } from "./testChild.ts";
 
 // Fixture copied from ws.test.ts (layerUnusedConfigRpcServices, layerConfigSources); diff against it when ws.ts gains a service.
 const layerRpcServices = Layer.mergeAll(
+  Layer.succeed(BuiltInDrivers.SourceControlDrivers, []),
   Layer.mock(DocumentText.DocumentText)({}),
   Layer.mock(ServerSecretStore.ServerSecretStore)({}),
   Layer.mock(WorkspacePaths.WorkspacePaths)({}),
