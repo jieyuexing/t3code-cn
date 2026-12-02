@@ -448,13 +448,11 @@ export const withAntigravityUsageLimits = Effect.fn("withAntigravityUsageLimits"
           geminiHome: options.profileDirectory,
           acpDirectory: path.join(options.profileDirectory, "antigravity-acp"),
           tokenPath: sourceTokenPath,
-          tempDirectory: options.runtimeTempDirectory,
           browserCommand: "",
         } satisfies AntigravityProfile,
         cwd: runTempDir,
         baseEnv: options.processEnvironment,
         auth: options.auth,
-        runtimeTempDirectory: runTempDir,
       });
       const child = yield* Effect.acquireRelease(
         spawner.spawn(
