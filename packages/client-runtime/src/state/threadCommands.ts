@@ -353,7 +353,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     }),
     setTag: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-tag",
-      execute: setThreadTag,
+      execute: withShellReceipt(setThreadTag),
       scheduler,
       concurrency,
     }),
