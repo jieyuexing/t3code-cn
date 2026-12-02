@@ -295,6 +295,20 @@
   "961568ec31c542e9": [["first"], " och ", ["second"]],
   "ece098da718ddc46": [["first"], " och ", ["last"]],
   "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],
+  "4a597557f4e2eb2c": ["CPU ", ["percent"], " %"],
+  "1344c4b954e923db": ["RAM ", ["used"], " / ", ["total"]],
+  "5d1d6eec0a7208a2": [["bytes"], " ledigt"],
+  "3bcac46e6636e88c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " kärna"],
+        "other": [["count"], " kärnor"]
+      }
+    ]
+  ],
+  "74968f5774543dfa": ["belastning ", ["values"]],
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " på"],
   "c3ebf54d06929c29": [["label"], " av"],
@@ -7409,16 +7423,6 @@
   ],
   "79c1175191d93fb9": "Arbetet väntar på en ledig processor större delen av tiden, så agenter och byggen går långsamt.",
   "a6932d527b6e3772": "Arbetet väntar på läsningar och skrivningar till disken större delen av tiden, så agenterna går långsamt.",
-  "3bcac46e6636e88c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " kärna"],
-        "other": [["count"], " kärnor"]
-      }
-    ]
-  ],
   "c4664e872a13bbbb": "Filtrera trådar efter miljö",
   "b80b9f86f2172c46": "Alla projekt",
   "52df2c66071357de": "Filtrera trådar efter projekt",
@@ -7678,6 +7682,7 @@
   "e5303c69b96c06dc": "Granska ändringar",
   "d06b4f34bb41ab30": "Kopiera PR-länk eller tråd",
   "ee6c5844f9bfa854": "Dela med en gäst",
+  "37217296b2d03faf": "Flytta till projekt…",
   "338147cdb95ab166": "Fortsätt på en annan dator",
   "4e5476e3ca5fb3ab": ["Ny tråd · ", ["environment"]],
   "f101ed3586e8039c": "Stäng kommandopaletten",
@@ -7720,6 +7725,7 @@
   "b7dc7d87177ab427": "Projektet skapades men har inte nått den här enheten än. Det visas i projektlistan när anslutningen har kommit ikapp.",
   "f547f83be0bbe900": "Skapat utan en första commit",
   "9311d191093f2b50": ["Kunde inte skapa ", ["provider"], "-repot"],
+  "3b89afbe41e33667": "Sökväg till mappen",
   "ea5758af01cd62b9": "Starta eller återanslut en miljö innan du lägger till ett projekt.",
   "e0d8f72e5eb2c0a9": [["provider"], "-repo"],
   "50202720d8a9c7b6": "Klona från en fjärr-URL",
@@ -7743,6 +7749,9 @@
   "47d6ff1f1ce9259b": "Skapa projekt",
   "773b27e0db18f18e": "Lägg till befintligt projekt",
   "ba013365eeb16a3c": "Öppna en mapp eller klona ett repo",
+  "a2b6a9bf7a33afb7": "Byt projektmapp",
+  "e7bd97e7e42f893c": "Välj en arbetsmapp",
+  "39db243430e8a76e": "Använd mapp",
   "a0f6a0dbc5d114e1": "Ett meddelande väntar fortfarande på att skickas från den här enheten. Skicka eller kasta det först.",
   "36ece9a6a959f73c": "Det gick inte att starta kloningen.",
   "314c0ce228e82d6e": "Mål för kloning",
@@ -9309,6 +9318,37 @@
   "3d4be11b053efa4a": ["Rutt ", ["position"], " av ", ["count"]],
   "ebecc712208e02ad": [["address"], " · hittad automatiskt"],
   "369d06ab8037283f": "Gäller rutten som är markerad Används. Andra rutter kan ha andra behörigheter och har inte kontrollerats.",
+  "54b42dc0ede2bb21": [["bytes"], " tillgängligt"],
+  "44a7bd48e5681691": ["växlingsminne ", ["used"], " / ", ["total"]],
+  "20421678b59f3cc0": ["Enhetligt minne · ", ["bytes"], " används"],
+  "7ca1a328497284cf": [["bytes"], " minne"],
+  "63ed268eb2e91a63": [["used"], " / ", ["total"], " minne"],
+  "d2fba979628c6859": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " kärna"],
+        "other": [["count"], " kärnor"]
+      }
+    ],
+    ", högst belastning ",
+    ["percent"]
+  ],
+  "4defac9f70d54e0e": "T3-data",
+  "986a9ae43b775a6f": ["Använt diskutrymme på ", ["label"]],
+  "5eb0bcecbd9fcd48": [["bytes"], " använt"],
+  "150c72ebcaed4f9a": [["bytes"], " totalt"],
+  "15166c1be00d83be": "Ej tillgängligt",
+  "cf66d1766f41ca6d": "CPU-användning",
+  "77fce3295a43a823": ["Användning per kärna: ", ["cores"]],
+  "9a7160012020a576": "Minne",
+  "b94b74f998ef5b7a": "Använt minne",
+  "21cb25af7e3bfb49": ["Användning av ", ["label"]],
+  "b74069f97784c6b8": "Den här serverversionen är för gammal för att rapportera diskanvändning. Uppdatera den för att se dess volymer.",
+  "2b87b7d41d102bea": "Inga volymer rapporteras.",
+  "4a60f0faf05b4ef1": "Dator",
+  "2c56541939e9541d": "Läser datorns resurser…",
   "27466aeeff56956a": ["Uppdatera ", ["environment"], "?"],
   "c3e3275eb18a9258": [
     "Installera ",
@@ -10467,7 +10507,6 @@
   "95aa1ee493ef0d9d": "Frågar länkade datorer…",
   "eb1ec0903b8ed338": "Den här maskinen har inga länkade maskiner.",
   "e2037b82572fb3c6": "Den flyttas med sin konversation och sin kod, även ändringar som inte har committats. Den här kopian blir skrivskyddad.",
-  "4a60f0faf05b4ef1": "Dator",
   "172369da3b8a662e": "Inte länkad än",
   "4fe8a3bf8d87dc66": [
     "Den här enheten får inte skapa en länk på ",
@@ -10994,6 +11033,7 @@
   "2d70e3b344c65591": "Konversationen kunde inte visas",
   "84f4cf2931251360": "Skicka feedback för att avböja den här begäran",
   "071b8c1c6ac06f60": "Skicka ett meddelande för att avböja och styra om agenten",
+  "4cf9f622f256004d": "Arbetsmappen saknas",
   "3931dd33281646aa": "Startar uppgiften…",
   "1e4799a24780496c": "Kopiera promptlänk",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " token"],
@@ -11354,6 +11394,16 @@
   ],
   "ad759f5617a56aad": "Dess tråd är inte tillgänglig än",
   "2a61b633ec5035a5": "Inga agenter än",
+  "16b4c53c12aac779": "Välj mapp",
+  "73ec94623d406aa9": "Fortsätt utan projekt",
+  "82bae19370780d87": "Kontrollera igen",
+  "498701a5b08b60f0": "Flytta tråden till ett projekt",
+  "fcd156036dc2d6e9": "Det gick inte att byta arbetsyta.",
+  "6984eaf8ef935d1e": "Flytta tråd",
+  "0ee67c40e79362f8": "Arbetsmappen saknas",
+  "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
+  "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
+  "6837963e9a802a65": "Nuvarande mapp",
   "d78f456d2f703d4b": ["Återupptas ", ["date"], "."],
   "d9bd02973d2041d5": ["Återställdes ", ["date"], "."],
   "08dda9f2f412fd4b": ["Återställs ", ["date"], "."],
@@ -12666,21 +12716,5 @@
   "729aee320c60dae6": "Dölj alla",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Verktygsanrop i chatten",
-  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
-  "37217296b2d03faf": "Flytta till projekt…",
-  "3b89afbe41e33667": "Sökväg till mappen",
-  "a2b6a9bf7a33afb7": "Byt projektmapp",
-  "e7bd97e7e42f893c": "Välj en arbetsmapp",
-  "39db243430e8a76e": "Använd mapp",
-  "4cf9f622f256004d": "Arbetsmappen saknas",
-  "16b4c53c12aac779": "Välj mapp",
-  "73ec94623d406aa9": "Fortsätt utan projekt",
-  "82bae19370780d87": "Kontrollera igen",
-  "498701a5b08b60f0": "Flytta tråden till ett projekt",
-  "fcd156036dc2d6e9": "Det gick inte att byta arbetsyta.",
-  "6984eaf8ef935d1e": "Flytta tråd",
-  "0ee67c40e79362f8": "Arbetsmappen saknas",
-  "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
-  "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
-  "6837963e9a802a65": "Nuvarande mapp"
+  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid."
 }
