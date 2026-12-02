@@ -2964,7 +2964,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 stackedThreadToast({
                   type: "error",
                   title: favoriteThreadErrorTitle(favorited),
-                  description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+                  description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
                 }),
               );
             }

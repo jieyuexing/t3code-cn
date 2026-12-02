@@ -177,7 +177,7 @@ function ResultBlock(props: { readonly kind: "ok" | "error"; readonly text: stri
       <Button
         size="icon-xs"
         variant="ghost"
-        aria-label={gt("Copy result")}
+        aria-label={gt`Copy result`}
         onClick={() => copyToClipboard(props.text, undefined)}
       >
         {isCopied ? <CheckIcon /> : <CopyIcon />}
@@ -289,7 +289,7 @@ export function ServiceMethodForm(props: {
             {shape.kind === "json" ? (
               <FieldRow
                 id={`${key}|`}
-                label={gt("Input (JSON)")}
+                label={gt`Input (JSON)`}
                 required={shape.required}
                 description={undefined}
                 error={draft.errors[""]}

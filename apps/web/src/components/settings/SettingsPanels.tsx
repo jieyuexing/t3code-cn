@@ -520,7 +520,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt`Render math`]
       : []),
     ...(settings.copyPlainText !== DEFAULT_UNIFIED_SETTINGS.copyPlainText
-      ? [gt("Copy as plain text")]
+      ? [gt`Copy as plain text`]
       : []),
     ...(settings.panelAnimationDurationMs !== DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs
       ? [gt`Panel animations`]

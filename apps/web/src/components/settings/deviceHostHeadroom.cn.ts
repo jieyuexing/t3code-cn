@@ -149,12 +149,10 @@ export function formatHostHeadroomMetrics(
 ): string {
   const parts: string[] = [];
   if (entry.memoryAvailableBytes !== null) {
-    parts.push(
-      resolve(msg("Free RAM {bytes}"), { bytes: formatBytes(entry.memoryAvailableBytes) }),
-    );
+    parts.push(resolve(msg`Free RAM ${{ bytes: formatBytes(entry.memoryAvailableBytes) }}`));
   }
   if (entry.diskAvailableBytes !== null) {
-    parts.push(resolve(msg("Free disk {bytes}"), { bytes: formatBytes(entry.diskAvailableBytes) }));
+    parts.push(resolve(msg`Free disk ${{ bytes: formatBytes(entry.diskAvailableBytes) }}`));
   }
   return parts.join(" · ");
 }
@@ -186,30 +184,21 @@ export function formatHostHeadroomWarning(
   if (memory !== null && disk !== null) {
     return multi
       ? resolve(
-          msg(
-            "{host}: only {memory} RAM and {disk} disk free. Booting a simulator may fail with disk_space.",
-          ),
-          { host: entry.label, memory, disk },
+          msg`${{ host: entry.label }}: only ${{ memory }} RAM and ${{ disk }} disk free. Booting a simulator may fail with disk_space.`,
         )
       : resolve(
-          msg(
-            "Only {memory} RAM and {disk} disk free. Booting a simulator may fail with disk_space.",
-          ),
-          { memory, disk },
+          msg`Only ${{ memory }} RAM and ${{ disk }} disk free. Booting a simulator may fail with disk_space.`,
         );
   }
   if (disk !== null) {
     return multi
       ? resolve(
-          msg("{host}: only {disk} disk free. Booting a simulator may fail with disk_space."),
-          { host: entry.label, disk },
+          msg`${{ host: entry.label }}: only ${{ disk }} disk free. Booting a simulator may fail with disk_space.`,
         )
-      : resolve(msg("Only {disk} disk free. Booting a simulator may fail with disk_space."), {
-          disk,
-        });
+      : resolve(msg`Only ${{ disk }} disk free. Booting a simulator may fail with disk_space.`);
   }
   return multi
-    ? resolve(msg("{host}: low headroom"), { host: entry.label })
+    ? resolve(msg`${{ host: entry.label }}: low headroom`)
     : resolve(msg("Low host headroom"));
 }
 
@@ -274,10 +263,9 @@ export function summarizeHostHeadroom(
       alerts,
       multi: true,
       pill: {
-        text: resolve(msg("{count} hosts · {host} low headroom"), {
-          count: entries.length,
-          host: worst.label,
-        }),
+        text: resolve(
+          msg`${{ count: entries.length }} hosts · ${{ host: worst.label }} low headroom`,
+        ),
         tone: worst.tone,
         interactive: true,
       },
@@ -290,10 +278,9 @@ export function summarizeHostHeadroom(
       alerts,
       multi: true,
       pill: {
-        text: resolve(msg("{count} hosts · {alerts} low headroom"), {
-          count: entries.length,
-          alerts: alerts.length,
-        }),
+        text: resolve(
+          msg`${{ count: entries.length }} hosts · ${{ alerts: alerts.length }} low headroom`,
+        ),
         tone: worst.tone,
         interactive: true,
       },
@@ -332,7 +319,7 @@ export function summarizeHostHeadroom(
     alerts,
     multi: true,
     pill: {
-      text: resolve(msg("{count} hosts · Headroom unknown"), { count: entries.length }),
+      text: resolve(msg`${{ count: entries.length }} hosts · Headroom unknown`),
       tone: "muted",
       interactive: true,
     },

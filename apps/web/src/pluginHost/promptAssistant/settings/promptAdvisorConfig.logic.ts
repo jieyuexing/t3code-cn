@@ -289,7 +289,7 @@ export function configFailureMessage(status: number, resolve: MessageResolver = 
     case 400:
       return resolve(PROMPT_ADVISOR_COPY.invalid);
     default:
-      return resolve(msg("Request failed ({status}).", { status }));
+      return resolve(msg`Request failed (${{ status }}).`);
   }
 }
 
@@ -389,26 +389,26 @@ const formatSeconds = (ms: number): string => `${(ms / 1000).toFixed(1)}s`;
 export function describeRoleStatus(status: RoleStatus, resolve: MessageResolver = m): string {
   const state =
     status.state === "warm"
-      ? resolve(msg("Warm", { $context: "helper process state, already running" }))
+      ? resolve(msg({ context: "helper process state, already running" })`Warm`)
       : status.state === "idle"
         ? resolve(msg("Idle, starts on demand"))
         : resolve(msg("Unavailable"));
   if (status.state === "unavailable") return state;
-  const model = status.activeModel ?? resolve(msg("auto", { $context: "automatic model choice" }));
+  const model = status.activeModel ?? resolve(msg({ context: "automatic model choice" })`auto`);
   const thinking =
-    status.activeThinking ?? resolve(msg("auto", { $context: "automatic model choice" }));
+    status.activeThinking ?? resolve(msg({ context: "automatic model choice" })`auto`);
   const source =
     status.modelSource === "live"
-      ? resolve(msg("measured", { $context: "model list source, reported by a running helper" }))
-      : resolve(msg("preset", { $context: "model list source, built-in list" }));
+      ? resolve(msg({ context: "model list source, reported by a running helper" })`measured`)
+      : resolve(msg({ context: "model list source, built-in list" })`preset`);
   const parts = [
     state,
     status.resolvedInstanceId ?? "",
     `${model} / ${thinking} (${source})`,
-    resolve(msg("reused {uses}/{max}", { uses: status.uses, max: status.maxUses })),
+    resolve(msg`reused ${{ uses: status.uses }}/${{ max: status.maxUses }}`),
   ].filter((part) => part !== "");
   if (status.lastDurationMs !== null) {
-    parts.push(resolve(msg("last {time}", { time: formatSeconds(status.lastDurationMs) })));
+    parts.push(resolve(msg`last ${{ time: formatSeconds(status.lastDurationMs) }}`));
   }
   return parts.join(" · ");
 }
@@ -425,7 +425,7 @@ export function describeRan(
   ran: PromptAdvisorTestRun["ran"],
   resolve: MessageResolver = m,
 ): string {
-  const auto = resolve(msg("auto", { $context: "automatic model choice" }));
+  const auto = resolve(msg({ context: "automatic model choice" })`auto`);
   return [
     ran.resolvedInstanceId ?? "",
     `${ran.activeModel ?? auto} / ${ran.activeThinking ?? auto}`,

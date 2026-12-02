@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -11,22 +11,22 @@ export const DEFAULT_REFINE_MODE: PromptRefineMode = "structured";
 
 export const PROMPT_REFINE_MODE_META: ReadonlyArray<{
   readonly mode: PromptRefineMode;
-  readonly label: string;
+  readonly label: string | Msg;
   readonly hint: string;
 }> = [
   {
     mode: "structured",
-    label: msg("Structured", { $context: "prompt refine mode" }),
+    label: msg({ context: "prompt refine mode" })`Structured`,
     hint: msg("Clarify goals, dimensions, boundaries, and expected output"),
   },
   {
     mode: "bold",
-    label: msg("Divergent", { $context: "prompt refine mode" }),
+    label: msg({ context: "prompt refine mode" })`Divergent`,
     hint: msg("Sharpen your stance and surface bold, conflicting angles"),
   },
   {
     mode: "scoped",
-    label: msg("Scoped", { $context: "prompt refine mode" }),
+    label: msg({ context: "prompt refine mode" })`Scoped`,
     hint: msg("Specify scope, non-goals, and acceptance criteria"),
   },
 ];
@@ -160,17 +160,17 @@ export function parseRefineResponse(value: unknown): PromptRefineResult | null {
 export const PROMPT_REFINER_COPY = {
   region: msg("Prompt Refiner"),
   loading: msg("Refining prompt…"),
-  apply: msg("Apply", { $context: "prompt refiner button" }),
+  apply: msg({ context: "prompt refiner button" })`Apply`,
   cancel: msg("Cancel"),
   retry: msg("Retry"),
-  undo: msg("Undo", { $context: "prompt refiner button" }),
+  undo: msg({ context: "prompt refiner button" })`Undo`,
   withContext: msg("Workspace context attached"),
   draftChanged: msg("Draft changed"),
   selectionChanged: msg("Selection changed; select again and retry."),
   replaceRefused: msg("Draft changed and could not be replaced; refine again."),
   failed: msg("Refinement failed. Try again."),
   tooltip: (shortcut: string, resolve: MessageResolver = m) =>
-    resolve(msg("Refine prompt ({shortcut})", { shortcut })),
+    resolve(msg`Refine prompt (${{ shortcut }})`),
 } as const;
 
 export function refineFailureMessage(status: number, resolve: MessageResolver = m): string {
@@ -188,7 +188,7 @@ export function refineFailureMessage(status: number, resolve: MessageResolver = 
     case 400:
       return resolve(msg("Draft or selection is invalid. Adjust and try again."));
     default:
-      return resolve(msg("Refinement failed ({status}).", { status }));
+      return resolve(msg`Refinement failed (${{ status }}).`);
   }
 }
 

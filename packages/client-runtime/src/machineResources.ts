@@ -1,5 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, part, plural, type M } from "gt-i18n";
 import {
   diskSpaceLevel,
   type DiskSpaceLevel,
@@ -61,31 +60,28 @@ export function machineSummaryParts(
     HostResourcesSnapshot,
     "cpuUtilization" | "availableMemoryBytes" | "totalMemoryBytes" | "storage"
   >,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<MachineSummaryPart> | null {
   const parts: Array<MachineSummaryPart> = [];
   if (snapshot.cpuUtilization !== null) {
     parts.push({
-      text: resolve(msg("CPU {percent}%"), { percent: Math.round(snapshot.cpuUtilization * 100) }),
+      text: resolve(msg`CPU ${{ percent: Math.round(snapshot.cpuUtilization * 100) }}%`),
       tone: "default",
     });
   }
   if (snapshot.totalMemoryBytes > 0) {
     const used = snapshot.totalMemoryBytes - snapshot.availableMemoryBytes;
     parts.push({
-      text: resolve(msg("RAM {used} / {total}"), {
-        used: formatMachineGigabytes(Math.max(0, used)),
-        total: formatMachineGigabytes(snapshot.totalMemoryBytes),
-      }),
+      text: resolve(
+        msg`RAM ${{ used: formatMachineGigabytes(Math.max(0, used)) }} / ${{ total: formatMachineGigabytes(snapshot.totalMemoryBytes) }}`,
+      ),
       tone: "default",
     });
   }
   const t3Volume = snapshot.storage?.volumes.find((volume) => volume.roles.includes("t3Home"));
   if (t3Volume !== undefined && t3Volume.totalBytes > 0) {
     parts.push({
-      text: resolve(msg("{bytes} free"), {
-        bytes: formatMachineGigabytes(t3Volume.availableBytes),
-      }),
+      text: resolve(msg`${{ bytes: formatMachineGigabytes(t3Volume.availableBytes) }} free`),
       tone: machineVolumeTone(t3Volume),
     });
   }
@@ -94,18 +90,18 @@ export function machineSummaryParts(
 
 export function machineCpuDetail(
   snapshot: Pick<HostResourcesSnapshot, "cpuCount" | "cpuModel" | "loadAverage">,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   const load = snapshot.loadAverage;
   return [
     snapshot.cpuModel,
-    resolve(msg("{count, plural, one {{count} core} other {{count} cores}}"), {
-      count: snapshot.cpuCount,
-    }),
+    resolve(
+      msg`${plural({ count: snapshot.cpuCount }, { one: part`${{ count: snapshot.cpuCount }} core`, other: part`${{ count: snapshot.cpuCount }} cores` })}`,
+    ),
     load
-      ? resolve(msg("load {values}"), {
-          values: [load.one, load.five, load.fifteen].map((value) => value.toFixed(2)).join(" "),
-        })
+      ? resolve(
+          msg`load ${{ values: [load.one, load.five, load.fifteen].map((value) => value.toFixed(2)).join(" ") }}`,
+        )
       : undefined,
   ]
     .filter(Boolean)

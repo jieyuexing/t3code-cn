@@ -29,17 +29,17 @@ function unavailableLoadLabel(
 ): string {
   switch (reason) {
     case "off":
-      return gt("Switched off · load unavailable");
+      return gt`Switched off · load unavailable`;
     case "connecting":
-      return gt("Connecting · load unavailable");
+      return gt`Connecting · load unavailable`;
     case "disconnected":
-      return gt("Not connected · load unavailable");
+      return gt`Not connected · load unavailable`;
     case "forbidden":
-      return gt("No permission to read load");
+      return gt`No permission to read load`;
     case "error":
-      return errorMessage ?? gt("Could not read load");
+      return errorMessage ?? gt`Could not read load`;
     case "unsupported":
-      return gt("Server did not report load");
+      return gt`Server did not report load`;
   }
 }
 
@@ -56,18 +56,18 @@ export function EnvironmentsMapLoadToggle({
       <TooltipTrigger
         render={
           <label className="inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-lg border border-border/70 bg-card px-2 text-xs font-medium text-foreground select-none">
-            <span>{gt("Show load")}</span>
+            <span>{gt`Show load`}</span>
             <Switch
               size="sm"
               checked={checked}
-              aria-label={gt("Show load")}
+              aria-label={gt`Show load`}
               onCheckedChange={(next) => onCheckedChange(Boolean(next))}
             />
           </label>
         }
       />
       <TooltipPopup>
-        {gt("Poll CPU, available memory, and warnings for connected environments")}
+        {gt`Poll CPU, available memory, and warnings for connected environments`}
       </TooltipPopup>
     </Tooltip>
   );
@@ -142,7 +142,7 @@ function ConnectedEnvironmentNodeLoadRow({
   if (state.kind === "loading") {
     return (
       <LoadRowFrame>
-        <span className="truncate text-muted-foreground/75">{gt("Reading load…")}</span>
+        <span className="truncate text-muted-foreground/75">{gt`Reading load…`}</span>
       </LoadRowFrame>
     );
   }
@@ -159,12 +159,10 @@ function ConnectedEnvironmentNodeLoadRow({
 
   const metricParts: string[] = [];
   if (state.cpuPercent !== null) {
-    metricParts.push(gt("CPU {percent}%", { percent: state.cpuPercent }));
+    metricParts.push(gt`CPU ${{ percent: state.cpuPercent }}%`);
   }
   if (state.availableMemoryBytes !== null) {
-    metricParts.push(
-      gt("{bytes} avail", { bytes: formatCompactLoadMemory(state.availableMemoryBytes) }),
-    );
+    metricParts.push(gt`${{ bytes: formatCompactLoadMemory(state.availableMemoryBytes) }} avail`);
   }
   const metricsText = metricParts.join(" · ");
 
@@ -182,7 +180,7 @@ function ConnectedEnvironmentNodeLoadRow({
         <span className="flex shrink-0 items-center gap-0.5">
           {state.memoryPressureHigh ? (
             <span className="inline-flex items-center rounded-sm bg-warning-surface px-1 py-px text-3xs leading-tight font-semibold text-warning-foreground">
-              {gt("Mem high")}
+              {gt`Mem high`}
             </span>
           ) : null}
           {state.diskWarning !== null ? (
@@ -194,9 +192,7 @@ function ConnectedEnvironmentNodeLoadRow({
                   : "bg-warning-surface text-warning-foreground",
               )}
             >
-              {gt("Disk {free}", {
-                free: formatCompactDiskBadgeValue(state.diskWarning.availableBytes),
-              })}
+              {gt`Disk ${{ free: formatCompactDiskBadgeValue(state.diskWarning.availableBytes) }}`}
             </span>
           ) : null}
         </span>
@@ -240,7 +236,7 @@ export function EnvironmentNodeDiagnosticsBar({
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="min-w-0 flex-1 text-xs text-muted-foreground">
         {!connected ? (
-          <span>{gt("Not connected, so machine load cannot be read.")}</span>
+          <span>{gt`Not connected, so machine load cannot be read.`}</span>
         ) : (
           <ScopedNodeDiagnosticsSummary
             environmentId={environmentId}
@@ -254,7 +250,7 @@ export function EnvironmentNodeDiagnosticsBar({
         render={<Link to="/settings/diagnostics" search={{ machine: environmentId }} />}
       >
         <ActivityIcon aria-hidden className="size-3.5" />
-        {gt("Open diagnostics")}
+        {gt`Open diagnostics`}
       </Button>
     </div>
   );
@@ -270,7 +266,7 @@ function ScopedNodeDiagnosticsSummary({
   const gt = useGT();
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   if (!canRead) {
-    return <span>{gt("This session may not read machine resources.")}</span>;
+    return <span>{gt`This session may not read machine resources.`}</span>;
   }
   return (
     <ConnectedNodeDiagnosticsSummary
@@ -301,7 +297,7 @@ function ConnectedNodeDiagnosticsSummary({
   });
 
   if (state.kind === "loading") {
-    return <span>{gt("Reading machine resources…")}</span>;
+    return <span>{gt`Reading machine resources…`}</span>;
   }
   if (state.kind === "unavailable") {
     return <span>{unavailableLoadLabel(state.reason, state.errorMessage, gt)}</span>;
@@ -314,9 +310,7 @@ function ConnectedNodeDiagnosticsSummary({
   if (!showSummary && !hasAlerts) {
     return (
       <span>
-        {gt("Memory pressure: normal ({percent}% used)", {
-          percent: Math.round(state.memoryUsedShare * 100),
-        })}
+        {gt`Memory pressure: normal (${{ percent: Math.round(state.memoryUsedShare * 100) }}% used)`}
       </span>
     );
   }
@@ -342,9 +336,7 @@ function ConnectedNodeDiagnosticsSummary({
       ) : null}
       {state.memoryPressureHigh ? (
         <span className="font-sans font-medium text-warning-foreground">
-          {gt("Memory pressure: high ({percent}% used)", {
-            percent: Math.round(state.memoryUsedShare * 100),
-          })}
+          {gt`Memory pressure: high (${{ percent: Math.round(state.memoryUsedShare * 100) }}% used)`}
         </span>
       ) : null}
       {state.diskWarning !== null ? (
@@ -354,9 +346,7 @@ function ConnectedNodeDiagnosticsSummary({
             state.diskWarning.tone === "danger" ? "text-destructive" : "text-warning-foreground",
           )}
         >
-          {gt("Low disk space ({free} free)", {
-            free: formatCompactLoadMemory(state.diskWarning.availableBytes),
-          })}
+          {gt`Low disk space (${{ free: formatCompactLoadMemory(state.diskWarning.availableBytes) }} free)`}
         </span>
       ) : null}
     </span>

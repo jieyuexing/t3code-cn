@@ -26,7 +26,7 @@ export function SidebarFavoritesHeader(props: {
         data-testid="sidebar-favorites-shelf-toggle"
         accessory={<span className="font-normal tabular-nums">{props.count}</span>}
       >
-        {gt("Favorites", { $context: "sidebar section" })}
+        {gt({ context: "sidebar section" })`Favorites`}
       </CollapsibleSectionHeader>
     </li>
   );

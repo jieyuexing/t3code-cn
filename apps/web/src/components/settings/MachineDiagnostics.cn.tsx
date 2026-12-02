@@ -22,7 +22,7 @@ import type {
   HostResourcesSnapshot,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { useGT } from "gt-react";
+import { part, plural, useGT } from "gt-react";
 import {
   AlertTriangleIcon,
   ArrowDownUpIcon,
@@ -83,19 +83,19 @@ function formatByteRate(bytesPerSecond: number): string {
 function memorySegmentLabel(id: MemorySegmentDescriptor["id"], gt: GT): string {
   switch (id) {
     case "app":
-      return gt("App memory");
+      return gt`App memory`;
     case "wired":
-      return gt("Wired");
+      return gt`Wired`;
     case "compressed":
-      return gt("Compressed");
+      return gt`Compressed`;
     case "available":
-      return gt("Available");
+      return gt`Available`;
     case "kernel":
-      return gt("Kernel");
+      return gt`Kernel`;
     case "cached":
-      return gt("Cached & reclaimable");
+      return gt`Cached & reclaimable`;
     case "free":
-      return gt("Free");
+      return gt`Free`;
   }
 }
 
@@ -105,11 +105,11 @@ function pressureLevelLabel(
 ): { readonly text: string; readonly className: string } | null {
   switch (level) {
     case "normal":
-      return { text: gt("Normal"), className: "text-success-foreground" };
+      return { text: gt`Normal`, className: "text-success-foreground" };
     case "warning":
-      return { text: gt("Elevated"), className: "text-warning-foreground" };
+      return { text: gt`Elevated`, className: "text-warning-foreground" };
     case "critical":
-      return { text: gt("Critical"), className: "text-destructive" };
+      return { text: gt`Critical`, className: "text-destructive" };
     case undefined:
       return null;
   }
@@ -151,7 +151,7 @@ function MachineLiveStatusBadge({
           tone === "warning" && "bg-destructive",
         )}
       />
-      {isPaused ? gt("Paused") : gt("Live")}
+      {isPaused ? gt`Paused` : gt`Live`}
     </span>
   );
 }
@@ -196,19 +196,14 @@ function CpuHistoryChartCard({
   return (
     <div>
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-foreground">{gt("CPU history")}</span>
+        <span className="text-xs font-semibold text-foreground">{gt`CPU history`}</span>
         <span className="font-mono text-3xs tabular-nums text-muted-foreground">
           {currentCpuUtilization === null
-            ? gt("Unavailable")
+            ? gt`Unavailable`
             : [
-                gt("Current {percent}%", {
-                  percent: (currentCpuUtilization * 100).toFixed(1),
-                }),
+                gt`Current ${{ percent: (currentCpuUtilization * 100).toFixed(1) }}%`,
                 peakCpu !== null
-                  ? gt("{window} peak {percent}%", {
-                      window: windowLabel,
-                      percent: peakCpu.toFixed(1),
-                    })
+                  ? gt`${{ window: windowLabel }} peak ${{ percent: peakCpu.toFixed(1) }}%`
                   : null,
                 formatClockTimestamp(sampledAt),
               ]
@@ -221,12 +216,12 @@ function CpuHistoryChartCard({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="inline-flex items-center gap-1.5">
             <span className="h-1.5 w-3 rounded-full bg-primary/75" />
-            <span>{gt("Total CPU")}</span>
+            <span>{gt`Total CPU`}</span>
           </span>
           {hasSystemSeries ? (
             <span className="inline-flex items-center gap-1.5">
               <span className="h-1.5 w-3 rounded-full bg-warning/80" />
-              <span>{gt("System (kernel)")}</span>
+              <span>{gt`System (kernel)`}</span>
             </span>
           ) : null}
         </div>
@@ -282,20 +277,12 @@ function CpuHistoryChartCard({
               <TooltipPopup side="top" className="text-left">
                 <div className="space-y-0.5 font-mono text-3xs tabular-nums">
                   <div>{formatClockTimestamp(bucket.endedAt)}</div>
-                  <div>
-                    {gt("CPU avg {percent}%", { percent: bucket.avgCpuPercent.toFixed(1) })}
-                  </div>
+                  <div>{gt`CPU avg ${{ percent: bucket.avgCpuPercent.toFixed(1) }}%`}</div>
                   {bucket.maxCpuPercent !== null ? (
-                    <div>
-                      {gt("CPU peak {percent}%", { percent: bucket.maxCpuPercent.toFixed(1) })}
-                    </div>
+                    <div>{gt`CPU peak ${{ percent: bucket.maxCpuPercent.toFixed(1) }}%`}</div>
                   ) : null}
                   {bucket.avgCpuSystemPercent !== null ? (
-                    <div>
-                      {gt("System {percent}%", {
-                        percent: bucket.avgCpuSystemPercent.toFixed(1),
-                      })}
-                    </div>
+                    <div>{gt`System ${{ percent: bucket.avgCpuSystemPercent.toFixed(1) }}%`}</div>
                   ) : null}
                 </div>
               </TooltipPopup>
@@ -322,11 +309,11 @@ function MemoryHistoryChartCard({
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-3xs text-muted-foreground/70">
         <span className="inline-flex items-center gap-1.5">
           <span className="h-1.5 w-3 rounded-full bg-primary/70" />
-          <span>{gt("Memory used history")}</span>
+          <span>{gt`Memory used history`}</span>
         </span>
         {peakMem !== null ? (
           <span className="font-mono tabular-nums">
-            {gt("{window} peak {percent}%", { window: windowLabel, percent: peakMem.toFixed(1) })}
+            {gt`${{ window: windowLabel }} peak ${{ percent: peakMem.toFixed(1) }}%`}
           </span>
         ) : null}
       </div>
@@ -362,15 +349,9 @@ function MemoryHistoryChartCard({
               <TooltipPopup side="top" className="text-left">
                 <div className="space-y-0.5 font-mono text-3xs tabular-nums">
                   <div>{formatClockTimestamp(bucket.endedAt)}</div>
-                  <div>
-                    {gt("Memory {percent}%", {
-                      percent: bucket.avgMemoryUsedPercent.toFixed(1),
-                    })}
-                  </div>
+                  <div>{gt`Memory ${{ percent: bucket.avgMemoryUsedPercent.toFixed(1) }}%`}</div>
                   {bucket.latestMemoryUsedBytes !== null ? (
-                    <div>
-                      {gt("{bytes} used", { bytes: formatBytes(bucket.latestMemoryUsedBytes) })}
-                    </div>
+                    <div>{gt`${{ bytes: formatBytes(bucket.latestMemoryUsedBytes) }} used`}</div>
                   ) : null}
                 </div>
               </TooltipPopup>
@@ -402,11 +383,11 @@ function NetworkHistoryChartCard({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="inline-flex items-center gap-1.5">
             <span className="h-1.5 w-3 rounded-full bg-info/75" />
-            <span>{gt("Download")}</span>
+            <span>{gt`Download`}</span>
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="h-1.5 w-3 rounded-full bg-warning/80" />
-            <span>{gt("Upload")}</span>
+            <span>{gt`Upload`}</span>
           </span>
           <span className="font-mono tabular-nums">{formatClockTimestamp(sampledAt)}</span>
         </div>
@@ -457,15 +438,11 @@ function NetworkHistoryChartCard({
                   <div>{formatClockTimestamp(bucket.endedAt)}</div>
                   {bucket.avgDownloadBytesPerSecond !== null ? (
                     <div>
-                      {gt("Down {rate}", {
-                        rate: formatByteRate(bucket.avgDownloadBytesPerSecond),
-                      })}
+                      {gt`Down ${{ rate: formatByteRate(bucket.avgDownloadBytesPerSecond) }}`}
                     </div>
                   ) : null}
                   {bucket.avgUploadBytesPerSecond !== null ? (
-                    <div>
-                      {gt("Up {rate}", { rate: formatByteRate(bucket.avgUploadBytesPerSecond) })}
-                    </div>
+                    <div>{gt`Up ${{ rate: formatByteRate(bucket.avgUploadBytesPerSecond) }}`}</div>
                   ) : null}
                 </div>
               </TooltipPopup>
@@ -490,14 +467,12 @@ function OverviewSubtab({
   const gt = useGT();
   const cpuValue =
     snapshot.cpuUtilization === null
-      ? gt("Unavailable")
+      ? gt`Unavailable`
       : formatOneDecimalPercent(snapshot.cpuUtilization);
   const cpuDetail = [
-    gt("{count, plural, one {{count} logical core} other {{count} logical cores}}", {
-      count: snapshot.cpuCount,
-    }),
+    gt`${plural({ count: snapshot.cpuCount }, { one: part`${{ count: snapshot.cpuCount }} logical core`, other: part`${{ count: snapshot.cpuCount }} logical cores` })}`,
     snapshot.loadAverage
-      ? gt("load {values}", {
+      ? gt`load ${{
           values: [
             snapshot.loadAverage.one,
             snapshot.loadAverage.five,
@@ -505,7 +480,7 @@ function OverviewSubtab({
           ]
             .map((item) => item.toFixed(2))
             .join(" "),
-        })
+        }}`
       : null,
   ]
     .filter(Boolean)
@@ -514,55 +489,51 @@ function OverviewSubtab({
   const hasMemory = snapshot.totalMemoryBytes > 0;
   const usedMemory = Math.max(0, snapshot.totalMemoryBytes - snapshot.availableMemoryBytes);
   const memoryShare = machineMemoryUsedShare(snapshot);
-  const memoryValue = hasMemory ? formatBytes(usedMemory) : gt("Unavailable");
+  const memoryValue = hasMemory ? formatBytes(usedMemory) : gt`Unavailable`;
   const memoryDetail = hasMemory
     ? [
-        gt("{bytes} total", { bytes: formatBytes(snapshot.totalMemoryBytes) }),
-        gt("{percent} used", { percent: formatOneDecimalPercent(memoryShare) }),
-        gt("{bytes} available", { bytes: formatBytes(snapshot.availableMemoryBytes) }),
+        gt`${{ bytes: formatBytes(snapshot.totalMemoryBytes) }} total`,
+        gt`${{ percent: formatOneDecimalPercent(memoryShare) }} used`,
+        gt`${{ bytes: formatBytes(snapshot.availableMemoryBytes) }} available`,
       ].join(" · ")
-    : gt("Memory totals not reported by this server.");
+    : gt`Memory totals not reported by this server.`;
 
   const { volume: primaryVolume, isT3Home } = pickPrimaryT3Volume(snapshot);
   const storageValue =
     primaryVolume !== null
       ? formatOneDecimalPercent(machineVolumeUsedShare(primaryVolume))
-      : gt("Unavailable");
+      : gt`Unavailable`;
   const storageDetail =
     primaryVolume !== null
-      ? gt("{free} free ({role} / {total} total)", {
-          free: formatBytes(primaryVolume.availableBytes),
-          role: isT3Home ? gt("T3 data") : machineVolumeLabel(primaryVolume),
-          total: formatBytes(primaryVolume.totalBytes),
-        })
+      ? gt`${{ free: formatBytes(primaryVolume.availableBytes) }} free (${{ role: isT3Home ? gt`T3 data` : machineVolumeLabel(primaryVolume) }} / ${{ total: formatBytes(primaryVolume.totalBytes) }} total)`
       : (snapshot.storage?.unavailableReason ??
         (snapshot.storage === undefined
-          ? gt("This server is too old to report disk usage. Update it to see its volumes.")
-          : gt("No volumes reported.")));
+          ? gt`This server is too old to report disk usage. Update it to see its volumes.`
+          : gt`No volumes reported.`));
 
   const network = snapshot.network;
   const peakDown = peakBucketMetric(buckets, (bucket) => bucket.maxDownloadBytesPerSecond);
   let networkValue: string;
   let networkDetail: string;
   if (network === undefined) {
-    networkValue = gt("Unavailable");
-    networkDetail = gt("Network throughput is not reported by this server.");
+    networkValue = gt`Unavailable`;
+    networkDetail = gt`Network throughput is not reported by this server.`;
   } else if (network.unavailableReason !== undefined) {
-    networkValue = gt("Unavailable");
+    networkValue = gt`Unavailable`;
     networkDetail = network.unavailableReason;
   } else if (
     network.warmingUp === true ||
     network.downloadBytesPerSecond === undefined ||
     network.uploadBytesPerSecond === undefined
   ) {
-    networkValue = gt("Measuring…");
-    networkDetail = gt("Waiting for the next sample to compute throughput");
+    networkValue = gt`Measuring…`;
+    networkDetail = gt`Waiting for the next sample to compute throughput`;
   } else {
     networkValue = formatByteRate(network.downloadBytesPerSecond);
     networkDetail = [
-      gt("Up {rate}", { rate: formatByteRate(network.uploadBytesPerSecond) }),
+      gt`Up ${{ rate: formatByteRate(network.uploadBytesPerSecond) }}`,
       peakDown !== null
-        ? gt("{window} peak {rate}", { window: windowLabel, rate: formatByteRate(peakDown) })
+        ? gt`${{ window: windowLabel }} peak ${{ rate: formatByteRate(peakDown) }}`
         : null,
     ]
       .filter(Boolean)
@@ -592,7 +563,7 @@ function OverviewSubtab({
         >
           <MachineStat
             icon={<MemoryStickIcon className="size-3.5" />}
-            label={gt("Memory")}
+            label={gt`Memory`}
             value={memoryValue}
             detail={memoryDetail}
           />
@@ -603,7 +574,7 @@ function OverviewSubtab({
         >
           <MachineStat
             icon={<HardDriveIcon className="size-3.5" />}
-            label={gt("Storage")}
+            label={gt`Storage`}
             value={storageValue}
             detail={storageDetail}
           />
@@ -614,7 +585,7 @@ function OverviewSubtab({
         >
           <MachineStat
             icon={<ArrowDownUpIcon className="size-3.5" />}
-            label={gt("Network (down)")}
+            label={gt`Network (down)`}
             value={networkValue}
             detail={networkDetail}
           />
@@ -668,11 +639,11 @@ function CpuAndMemorySubtab({
         <div className="mt-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-2xs font-semibold text-foreground">
-              {gt("Logical cores · {count}", { count: snapshot.cpuCount })}
+              {gt`Logical cores · ${{ count: snapshot.cpuCount }}`}
             </span>
             {cores && cores.length > 0 ? (
               <span className="text-3xs text-muted-foreground/70">
-                {gt("Click a core to inspect user, system, and idle shares")}
+                {gt`Click a core to inspect user, system, and idle shares`}
               </span>
             ) : null}
           </div>
@@ -734,35 +705,29 @@ function CpuAndMemorySubtab({
                 >
                   <div>
                     <strong className="font-semibold text-foreground">
-                      {gt("Core {number}", {
-                        number: String(clampedCoreIndex + 1).padStart(2, "0"),
-                      })}
+                      {gt`Core ${{ number: String(clampedCoreIndex + 1).padStart(2, "0") }}`}
                     </strong>
                     <span className="ml-2 font-mono tabular-nums text-muted-foreground">
-                      {gt("Total {percent}%", {
-                        percent: (activeCore.utilization * 100).toFixed(1),
-                      })}
+                      {gt`Total ${{ percent: (activeCore.utilization * 100).toFixed(1) }}%`}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums">
                     <span className="inline-flex items-center gap-1.5">
                       <span className="size-2 rounded-xs bg-primary" />
-                      <span>{gt("User")}</span>
+                      <span>{gt`User`}</span>
                       <strong className="text-foreground">
                         {(activeCore.user * 100).toFixed(1)}%
                       </strong>
                     </span>
                     <span className="inline-flex items-center gap-1.5">
                       <span className="size-2 rounded-xs bg-warning" />
-                      <span>{gt("System", { $context: "CPU kernel share" })}</span>
+                      <span>{gt({ context: "CPU kernel share" })`System`}</span>
                       <strong className="text-foreground">
                         {(activeCore.system * 100).toFixed(1)}%
                       </strong>
                     </span>
                     <span className="text-muted-foreground">
-                      {gt("Idle {percent}%", {
-                        percent: (Math.max(0, 1 - activeCore.utilization) * 100).toFixed(1),
-                      })}
+                      {gt`Idle ${{ percent: (Math.max(0, 1 - activeCore.utilization) * 100).toFixed(1) }}%`}
                     </span>
                   </div>
                 </div>
@@ -772,14 +737,12 @@ function CpuAndMemorySubtab({
             <div className="mt-2 space-y-2.5">
               <CoreStrip cores={snapshot.cpuCoreUtilization} />
               <div className="rounded-lg border border-dashed border-border/70 bg-muted/25 px-3 py-2 text-2xs text-muted-foreground">
-                {gt(
-                  "This server only reports total per-core utilization; user and system shares are unavailable.",
-                )}
+                {gt`This server only reports total per-core utilization; user and system shares are unavailable.`}
               </div>
             </div>
           ) : (
             <div className="mt-2 rounded-lg border border-dashed border-border/70 bg-muted/25 px-3 py-2.5 text-2xs text-muted-foreground">
-              {gt("Per-core load not reported by this server")}
+              {gt`Per-core load not reported by this server`}
             </div>
           )}
         </div>
@@ -787,11 +750,11 @@ function CpuAndMemorySubtab({
 
       <div className="min-w-0 px-4 py-4 sm:px-5">
         <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-foreground">{gt("Memory")}</span>
+          <span className="text-xs font-semibold text-foreground">{gt`Memory`}</span>
           <span className="font-mono text-3xs tabular-nums text-muted-foreground">
             {snapshot.totalMemoryBytes > 0
               ? `${formatOneDecimalPercent(memoryShare)} (${formatBytes(Math.max(0, snapshot.totalMemoryBytes - snapshot.availableMemoryBytes))} / ${formatBytes(snapshot.totalMemoryBytes)})`
-              : gt("Unavailable")}
+              : gt`Unavailable`}
           </span>
         </div>
 
@@ -799,10 +762,10 @@ function CpuAndMemorySubtab({
 
         <div className="mt-4">
           <div className="flex items-center justify-between text-3xs font-semibold uppercase tracking-widest text-muted-foreground/75">
-            <span>{gt("Memory composition")}</span>
+            <span>{gt`Memory composition`}</span>
             {snapshot.totalMemoryBytes > 0 ? (
               <span className="font-mono tabular-nums">
-                {gt("{bytes} total", { bytes: formatBytes(snapshot.totalMemoryBytes) })}
+                {gt`${{ bytes: formatBytes(snapshot.totalMemoryBytes) }} total`}
               </span>
             ) : null}
           </div>
@@ -813,7 +776,7 @@ function CpuAndMemorySubtab({
                 data-testid="memory-composition-bar"
                 className="mt-2 flex h-2 w-full gap-0.5 overflow-hidden rounded-full bg-muted"
                 role="img"
-                aria-label={gt("Memory composition")}
+                aria-label={gt`Memory composition`}
               >
                 {memorySegments.segments.map((segment) => (
                   <div
@@ -845,14 +808,14 @@ function CpuAndMemorySubtab({
           ) : (
             <div className="mt-2 rounded-lg border border-dashed border-border/70 bg-muted/25 px-3 py-2.5 text-2xs text-muted-foreground">
               {memorySegments.reason ??
-                gt("Memory composition breakdown is not reported by this server.")}
+                gt`Memory composition breakdown is not reported by this server.`}
             </div>
           )}
         </div>
 
         <div className="mt-3 border-t border-border/55 pt-2">
           <DetailRow
-            label={gt("Memory pressure")}
+            label={gt`Memory pressure`}
             value={
               pressurePresentation
                 ? [
@@ -864,16 +827,16 @@ function CpuAndMemorySubtab({
                     .filter(Boolean)
                     .join(" · ")
                 : (snapshot.memoryPressure?.unavailableReason ??
-                  gt("Memory pressure is not reported by this server."))
+                  gt`Memory pressure is not reported by this server.`)
             }
             valueClassName={pressurePresentation?.className}
           />
           <DetailRow
-            label={gt("Swap used")}
+            label={gt`Swap used`}
             value={
               snapshot.swap
                 ? `${formatBytes(snapshot.swap.usedBytes)} / ${formatBytes(snapshot.swap.totalBytes)}`
-                : gt("Swap is not reported by this server.")
+                : gt`Swap is not reported by this server.`
             }
           />
         </div>
@@ -906,9 +869,7 @@ function StorageSubtab({ snapshot }: { readonly snapshot: HostResourcesSnapshot 
                 />
                 <span className={cn(tone === "danger" && "text-destructive")}>
                   {machineVolumeLabel(volume)} ·{" "}
-                  {gt("Low disk space ({free} free)", {
-                    free: formatBytes(volume.availableBytes),
-                  })}
+                  {gt`Low disk space (${{ free: formatBytes(volume.availableBytes) }} free)`}
                 </span>
               </div>
             );
@@ -919,13 +880,13 @@ function StorageSubtab({ snapshot }: { readonly snapshot: HostResourcesSnapshot 
       <div className="flex items-center justify-between gap-2 px-4 pt-3 text-3xs font-semibold uppercase tracking-widest text-muted-foreground/70 sm:px-5">
         <span className="inline-flex items-center gap-2">
           <HardDriveIcon className="size-3.5 text-muted-foreground/55" />
-          <span>{gt("Disks")}</span>
+          <span>{gt`Disks`}</span>
         </span>
       </div>
 
       {storageState.kind === "unsupported" ? (
         <p className="px-4 py-4 text-xs text-muted-foreground sm:px-5">
-          {gt("This server is too old to report disk usage. Update it to see its volumes.")}
+          {gt`This server is too old to report disk usage. Update it to see its volumes.`}
         </p>
       ) : (
         <>
@@ -937,7 +898,7 @@ function StorageSubtab({ snapshot }: { readonly snapshot: HostResourcesSnapshot 
           ) : null}
           {storageState.kind === "empty" ? (
             <p className="px-4 py-4 text-xs text-muted-foreground sm:px-5">
-              {gt("No volumes reported.")}
+              {gt`No volumes reported.`}
             </p>
           ) : (
             <ul className="divide-y divide-border/45">
@@ -970,7 +931,7 @@ function NetworkSubtab({
     return (
       <div className="px-4 py-5 sm:px-5">
         <div className="rounded-lg border border-dashed border-border/70 bg-muted/25 px-4 py-4 text-xs text-muted-foreground">
-          {gt("Network throughput is not reported by this server.")}
+          {gt`Network throughput is not reported by this server.`}
         </div>
       </div>
     );
@@ -996,28 +957,25 @@ function NetworkSubtab({
       <div className="grid grid-cols-1 divide-y divide-border/55 border-b border-border/60 sm:grid-cols-2 sm:divide-x sm:divide-y-0">
         <MachineStat
           icon={<ArrowDownUpIcon className="size-3.5" />}
-          label={gt("Download rate")}
-          value={warmingUp ? gt("Measuring…") : formatByteRate(network.downloadBytesPerSecond ?? 0)}
+          label={gt`Download rate`}
+          value={warmingUp ? gt`Measuring…` : formatByteRate(network.downloadBytesPerSecond ?? 0)}
           detail={
             warmingUp
-              ? gt("Waiting for the next sample to compute throughput")
+              ? gt`Waiting for the next sample to compute throughput`
               : peakDown !== null
-                ? gt("{window} peak {rate}", {
-                    window: windowLabel,
-                    rate: formatByteRate(peakDown),
-                  })
+                ? gt`${{ window: windowLabel }} peak ${{ rate: formatByteRate(peakDown) }}`
                 : undefined
           }
         />
         <MachineStat
           icon={<ArrowDownUpIcon className="size-3.5" />}
-          label={gt("Upload rate")}
-          value={warmingUp ? gt("Measuring…") : formatByteRate(network.uploadBytesPerSecond ?? 0)}
+          label={gt`Upload rate`}
+          value={warmingUp ? gt`Measuring…` : formatByteRate(network.uploadBytesPerSecond ?? 0)}
           detail={
             warmingUp
-              ? gt("Throughput requires two consecutive interface counter samples")
+              ? gt`Throughput requires two consecutive interface counter samples`
               : peakUp !== null
-                ? gt("{window} peak {rate}", { window: windowLabel, rate: formatByteRate(peakUp) })
+                ? gt`${{ window: windowLabel }} peak ${{ rate: formatByteRate(peakUp) }}`
                 : undefined
           }
         />
@@ -1036,14 +994,10 @@ function ProcessesSubtab() {
     <div className="px-4 py-5 sm:px-5">
       <div className="rounded-lg border border-dashed border-primary/35 bg-primary/5 px-4 py-4 text-xs leading-relaxed text-foreground">
         <span className="font-medium">
-          {gt(
-            "Whole-machine processes are separate from the T3 process tree below; a whole-machine process table is not included yet.",
-          )}
+          {gt`Whole-machine processes are separate from the T3 process tree below; a whole-machine process table is not included yet.`}
         </span>{" "}
         <span className="text-muted-foreground">
-          {gt(
-            "Inspect the Live process tree section below for T3 server, provider, terminal, and desktop child processes.",
-          )}
+          {gt`Inspect the Live process tree section below for T3 server, provider, terminal, and desktop child processes.`}
         </span>
       </div>
     </div>
@@ -1067,7 +1021,7 @@ function HardwareAndPowerSubtab({
       power.idle !== "unknown" ||
       power.locked !== "unknown" ||
       power.thermalState !== "unknown");
-  const unknownLabel = gt("Unknown");
+  const unknownLabel = gt`Unknown`;
 
   return (
     <div className="grid grid-cols-1 divide-y divide-border/60 md:grid-cols-2 md:divide-x md:divide-y-0">
@@ -1075,19 +1029,19 @@ function HardwareAndPowerSubtab({
         <div className="px-4 py-4 sm:px-5">
           <div className="mb-2 flex items-center gap-2 text-3xs font-semibold uppercase tracking-widest text-muted-foreground/70">
             <CpuIcon className="size-3.5 text-muted-foreground/55" />
-            <span>{gt("Processor & load")}</span>
+            <span>{gt`Processor & load`}</span>
           </div>
           <DetailRow
-            label={gt("CPU model")}
-            value={snapshot.cpuModel ?? gt("Not reported by this server")}
+            label={gt`CPU model`}
+            value={snapshot.cpuModel ?? gt`Not reported by this server`}
           />
-          <DetailRow label={gt("Logical cores")} value={String(snapshot.cpuCount)} />
+          <DetailRow label={gt`Logical cores`} value={String(snapshot.cpuCount)} />
           <DetailRow
-            label={gt("Load average (1m / 5m / 15m)")}
+            label={gt`Load average (1m / 5m / 15m)`}
             value={
               snapshot.loadAverage
                 ? `${snapshot.loadAverage.one.toFixed(2)} / ${snapshot.loadAverage.five.toFixed(2)} / ${snapshot.loadAverage.fifteen.toFixed(2)}`
-                : gt("Unavailable on this platform")
+                : gt`Unavailable on this platform`
             }
           />
           {snapshot.cpuUtilization !== null ? (
@@ -1102,48 +1056,48 @@ function HardwareAndPowerSubtab({
       <div className="min-w-0 px-4 py-4 sm:px-5">
         <div className="mb-2 flex items-center gap-2 text-3xs font-semibold uppercase tracking-widest text-muted-foreground/70">
           <BatteryIcon className="size-3.5 text-muted-foreground/55" />
-          <span>{gt("Power & thermal state")}</span>
+          <span>{gt`Power & thermal state`}</span>
         </div>
         {hasPowerSignals && power ? (
           <>
             <DetailRow
-              label={gt("Power source")}
+              label={gt`Power source`}
               value={hostPowerValue(power.onBattery, {
-                yes: gt("Battery"),
-                no: gt("External power"),
+                yes: gt`Battery`,
+                no: gt`External power`,
                 unknown: unknownLabel,
               })}
             />
             <DetailRow
-              label={gt("Low power mode")}
+              label={gt`Low power mode`}
               value={hostPowerValue(power.lowPowerMode, {
-                yes: gt("Enabled"),
-                no: gt("Disabled"),
+                yes: gt`Enabled`,
+                no: gt`Disabled`,
                 unknown: unknownLabel,
               })}
             />
             <DetailRow
-              label={gt("Idle")}
+              label={gt`Idle`}
               value={`${hostPowerValue(power.idle, {
-                yes: gt("Idle", { $context: "host power state" }),
-                no: gt("Active", { $context: "host power state" }),
+                yes: gt({ context: "host power state" })`Idle`,
+                no: gt({ context: "host power state" })`Active`,
                 unknown: unknownLabel,
               })}${power.idleSeconds === null ? "" : ` · ${Math.round(power.idleSeconds)}s`}`}
             />
             <DetailRow
-              label={gt("Session")}
+              label={gt`Session`}
               value={
                 power.suspended
-                  ? gt("Suspended")
+                  ? gt`Suspended`
                   : hostPowerValue(power.locked, {
-                      yes: gt("Locked"),
-                      no: gt("Unlocked"),
+                      yes: gt`Locked`,
+                      no: gt`Unlocked`,
                       unknown: unknownLabel,
                     })
               }
             />
             <DetailRow
-              label={gt("Thermal")}
+              label={gt`Thermal`}
               value={power.thermalState}
               valueClassName={
                 power.thermalState === "serious" || power.thermalState === "critical"
@@ -1155,12 +1109,10 @@ function HardwareAndPowerSubtab({
         ) : (
           <div className="mt-2 rounded-xl border border-dashed border-border/70 bg-muted/20 px-4 py-4">
             <div className="text-xs font-medium text-foreground">
-              {gt("Desktop host signals not connected")}
+              {gt`Desktop host signals not connected`}
             </div>
             <p className="mt-1 text-2xs leading-relaxed text-muted-foreground/75">
-              {gt(
-                "Power, idle, lock, and thermal state are supplied by the desktop host. Machine telemetry remains active in this browser session.",
-              )}
+              {gt`Power, idle, lock, and thermal state are supplied by the desktop host. Machine telemetry remains active in this browser session.`}
             </p>
           </div>
         )}
@@ -1278,9 +1230,7 @@ export function useMachineDiagnostics({
       ) : null}
       {isPaused && currentView.paused ? (
         <span className="font-mono text-2xs tabular-nums text-muted-foreground/70">
-          {gt("Paused at {time}", {
-            time: formatClockTimestamp(currentView.paused.pausedAt),
-          })}
+          {gt`Paused at ${{ time: formatClockTimestamp(currentView.paused.pausedAt) }}`}
         </span>
       ) : (
         <LastSampleLabel sampledAt={sampledAtUtc} />
@@ -1294,7 +1244,7 @@ export function useMachineDiagnostics({
         data-testid="machine-pause-toggle"
       >
         {isPaused ? <PlayIcon className="size-3" /> : <PauseIcon className="size-3" />}
-        <span>{isPaused ? gt("Resume") : gt("Pause")}</span>
+        <span>{isPaused ? gt`Resume` : gt`Pause`}</span>
       </Button>
       <Tooltip>
         <TooltipTrigger
@@ -1304,29 +1254,29 @@ export function useMachineDiagnostics({
               variant="ghost"
               disabled={query.isPending}
               onClick={query.refresh}
-              aria-label={gt("Refresh machine resources")}
+              aria-label={gt`Refresh machine resources`}
             >
               <RefreshIcon size="xs" refreshing={query.isPending} />
             </Button>
           }
         />
-        <TooltipPopup side="top">{gt("Refresh machine resources")}</TooltipPopup>
+        <TooltipPopup side="top">{gt`Refresh machine resources`}</TooltipPopup>
       </Tooltip>
     </div>
   );
 
   const subtabs: ReadonlyArray<{ readonly id: MachineSubtab; readonly label: string }> = [
-    { id: "overview", label: gt("Overview") },
-    { id: "cpu-memory", label: gt("CPU & memory") },
-    { id: "storage", label: gt("Storage") },
-    { id: "network", label: gt("Network") },
-    { id: "processes", label: gt("Processes") },
-    { id: "hardware", label: gt("Hardware & power") },
+    { id: "overview", label: gt`Overview` },
+    { id: "cpu-memory", label: gt`CPU & memory` },
+    { id: "storage", label: gt`Storage` },
+    { id: "network", label: gt`Network` },
+    { id: "processes", label: gt`Processes` },
+    { id: "hardware", label: gt`Hardware & power` },
   ];
 
   const content = !activeSnapshot ? (
     <div className="px-4 py-4 text-xs text-muted-foreground sm:px-5">
-      {query.error ?? gt("Reading machine resources…")}
+      {query.error ?? gt`Reading machine resources…`}
     </div>
   ) : (
     <div className="overflow-hidden rounded-[inherit]">
@@ -1342,7 +1292,7 @@ export function useMachineDiagnostics({
       >
         <Tabs.List
           data-testid="machine-subtab-bar"
-          aria-label={gt("Machine resource views")}
+          aria-label={gt`Machine resource views`}
           className="flex h-9 items-center gap-1 overflow-x-auto border-b border-border/60 bg-muted/45 px-4 sm:px-5"
         >
           {subtabs.map((tab) => (
@@ -1362,13 +1312,10 @@ export function useMachineDiagnostics({
             className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 bg-warning-surface px-4 py-2 text-xs text-warning-foreground sm:px-5"
           >
             <span>
-              {gt(
-                "Live view paused at {time}. Background sampling continues within the bounded window.",
-                { time: formatClockTimestamp(currentView.paused.pausedAt) },
-              )}
+              {gt`Live view paused at ${{ time: formatClockTimestamp(currentView.paused.pausedAt) }}. Background sampling continues within the bounded window.`}
             </span>
             <Button size="xs" variant="outline" onClick={togglePause}>
-              {gt("Resume")}
+              {gt`Resume`}
             </Button>
           </div>
         ) : null}

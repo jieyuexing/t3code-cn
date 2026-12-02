@@ -9,13 +9,13 @@ export function FloatBrowserOnCloseSetting() {
   return (
     <SettingsRow
       devicePreference
-      title={gt("Float browser on close")}
-      description={gt("Keep a floating preview in the corner after closing the browser panel.")}
+      title={gt`Float browser on close`}
+      description={gt`Keep a floating preview in the corner after closing the browser panel.`}
       control={
         <Switch
           checked={enabled}
           onCheckedChange={(checked) => setFloatBrowserOnClose(Boolean(checked))}
-          aria-label={gt("Float browser on close")}
+          aria-label={gt`Float browser on close`}
         />
       }
     />

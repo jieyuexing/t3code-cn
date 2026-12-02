@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { ChevronRightIcon } from "lucide-react";
-import { useGT, useMessages } from "gt-react";
+import { part, plural, useGT, useMessages } from "gt-react";
 import { type ReactNode, useState } from "react";
 
 import { Badge } from "../../../components/ui/badge";
@@ -146,7 +146,7 @@ function RuntimeRow(props: {
   const { config, status } = props.payload;
   const runtime = props.role === "advisor" ? config.advisor.runtime : config.refiner.runtime;
   const roleStatus = status[props.role];
-  const auto = gt("Auto");
+  const auto = gt`Auto`;
   const apply = (patch: Partial<typeof runtime>) =>
     props.onChange(withRuntime(config, props.role, patch));
   const named = (values: ReadonlyArray<string>) => values.map((value) => ({ value, label: value }));
@@ -157,7 +157,7 @@ function RuntimeRow(props: {
       control={
         <div className="flex flex-wrap items-center justify-end gap-2">
           <RolePicker
-            label={gt("Instance", { $context: "provider instance picker" })}
+            label={gt({ context: "provider instance picker" })`Instance`}
             value={runtime.instanceId}
             autoLabel={auto}
             disabled={props.disabled}
@@ -169,13 +169,13 @@ function RuntimeRow(props: {
               label: status.instances.some(
                 (entry) => entry.instanceId === instanceId && !entry.available,
               )
-                ? gt("{instance} (unavailable)", { instance: instanceId })
+                ? gt`${{ instance: instanceId }} (unavailable)`
                 : instanceId,
             }))}
             onChange={(instanceId) => apply({ instanceId })}
           />
           <RolePicker
-            label={gt("Model")}
+            label={gt`Model`}
             value={runtime.model}
             autoLabel={auto}
             disabled={props.disabled}
@@ -183,7 +183,7 @@ function RuntimeRow(props: {
             onChange={(model) => apply({ model })}
           />
           <RolePicker
-            label={gt("Thinking level")}
+            label={gt`Thinking level`}
             value={runtime.thinking}
             autoLabel={auto}
             disabled={props.disabled}
@@ -220,7 +220,7 @@ function StatusRow(props: {
         <Button
           size="xs"
           variant="outline"
-          aria-label={gt("Refresh status")}
+          aria-label={gt`Refresh status`}
           onClick={props.onRefresh}
         >
           <RefreshIcon />
@@ -236,14 +236,14 @@ function TestOutcome(props: { readonly state: TestState; readonly role: RuntimeR
   const { state } = props;
   if (state.phase === "idle") return null;
   if (state.phase === "running") {
-    return <p className="text-xs text-muted-foreground">{gt("Running the sample…")}</p>;
+    return <p className="text-xs text-muted-foreground">{gt`Running the sample…`}</p>;
   }
   if (state.phase === "failed") return <p className="text-xs text-destructive">{state.message}</p>;
   const { result } = state;
   const kindLabel = {
-    challenge: gt("Challenge", { $context: "prompt advisor suggestion type" }),
-    next: gt("Next", { $context: "prompt advisor suggestion type" }),
-    angle: gt("Angle", { $context: "prompt advisor suggestion type" }),
+    challenge: gt({ context: "prompt advisor suggestion type" })`Challenge`,
+    next: gt({ context: "prompt advisor suggestion type" })`Next`,
+    angle: gt({ context: "prompt advisor suggestion type" })`Angle`,
   } as const;
   return (
     <div className="space-y-2 text-xs" data-testid={`prompt-advisor-test-${props.role}`}>
@@ -255,11 +255,8 @@ function TestOutcome(props: { readonly state: TestState; readonly role: RuntimeR
       {result.items === undefined ? null : result.items.length === 0 ? (
         <p className="text-muted-foreground">
           {(result.dropped ?? 0) > 0
-            ? gt(
-                "{count, plural, one {The advisor returned {count} suggestion, but it was removed by the app's safety rules (too long, empty agreement or duplicate).} other {The advisor returned {count} suggestions, but all were removed by the app's safety rules (too long, empty agreement or duplicates).}}",
-                { count: result.dropped },
-              )
-            : gt("The advisor found nothing worth saying for this sample.")}
+            ? gt`${plural({ count: result.dropped ?? 0 }, { one: part`The advisor returned ${{ count: result.dropped ?? 0 }} suggestion, but it was removed by the app's safety rules (too long, empty agreement or duplicate).`, other: part`The advisor returned ${{ count: result.dropped ?? 0 }} suggestions, but all were removed by the app's safety rules (too long, empty agreement or duplicates).` })}`
+            : gt`The advisor found nothing worth saying for this sample.`}
         </p>
       ) : (
         <ul className="space-y-1.5">
@@ -278,19 +275,14 @@ function TestOutcome(props: { readonly state: TestState; readonly role: RuntimeR
       )}
       {result.items !== undefined && result.items.length > 0 && (result.dropped ?? 0) > 0 ? (
         <p className="text-muted-foreground">
-          {gt(
-            "{count, plural, one {{count} more suggestion was removed by the app's safety rules.} other {{count} more suggestions were removed by the app's safety rules.}}",
-            {
-              count: result.dropped,
-            },
-          )}
+          {gt`${plural({ count: result.dropped ?? 0 }, { one: part`${{ count: result.dropped ?? 0 }} more suggestion was removed by the app's safety rules.`, other: part`${{ count: result.dropped ?? 0 }} more suggestions were removed by the app's safety rules.` })}`}
         </p>
       ) : null}
       <p className="text-muted-foreground">
-        {result.draft ? `${gt("Ran on your unsaved draft.")} · ` : ""}
+        {result.draft ? `${gt`Ran on your unsaved draft.`} · ` : ""}
         {describeRan(result.ran, resolve)}
         {" · "}
-        {gt("took {time}s", { time: (result.durationMs / 1000).toFixed(1) })}
+        {gt`took ${{ time: (result.durationMs / 1000).toFixed(1) }}s`}
       </p>
     </div>
   );
@@ -315,41 +307,37 @@ function AdvisorBlock(props: {
   }> = [
     {
       key: "grilling",
-      title: gt("Decision frontier and subtraction (grilling + keel)"),
-      description: gt(
-        "While a plan is being settled: ask the one question that changes the outcome, and what can be cut.",
-      ),
+      title: gt`Decision frontier and subtraction (grilling + keel)`,
+      description: gt`While a plan is being settled: ask the one question that changes the outcome, and what can be cut.`,
     },
     {
       key: "debugging",
-      title: gt("Systematic debugging (systematic-debugging)"),
-      description: gt(
-        "While a bug is being fixed: reproduce and find the root cause before patching.",
-      ),
+      title: gt`Systematic debugging (systematic-debugging)`,
+      description: gt`While a bug is being fixed: reproduce and find the root cause before patching.`,
     },
     {
       key: "blastRadius",
-      title: gt("Downstream impact proof (blast-radius)"),
-      description: gt("After a change: what breaks outside the diff, proven with real code."),
+      title: gt`Downstream impact proof (blast-radius)`,
+      description: gt`After a change: what breaks outside the diff, proven with real code.`,
     },
   ];
   const scenarioLabel: Record<AdvisorTestScenario, string> = {
-    vague: gt("Vague request"),
-    debugging: gt("Debugging", { $context: "advisor sample scenario" }),
-    explicit_choices: gt("Options offered"),
+    vague: gt`Vague request`,
+    debugging: gt({ context: "advisor sample scenario" })`Debugging`,
+    explicit_choices: gt`Options offered`,
   };
   const customized =
     config.advisor.customAppendix !== "" ||
     config.advisor.promptOverride !== "" ||
     ADVISOR_LENS_KEYS.some((key) => config.advisor.lenses[key] !== defaults.advisor.lenses[key]);
   return (
-    <SettingsSection title={gt("Context advisor (every turn)")}>
-      <StatusRow title={gt("Live status")} status={status.advisor} onRefresh={props.onRefresh} />
+    <SettingsSection title={gt`Context advisor (every turn)`}>
+      <StatusRow title={gt`Live status`} status={status.advisor} onRefresh={props.onRefresh} />
       <RuntimeRow
         role="advisor"
         payload={props.payload}
-        title={gt("Instance, model and thinking level")}
-        description={gt("Runs after every turn, so a fast, light model is usually enough.")}
+        title={gt`Instance, model and thinking level`}
+        description={gt`Runs after every turn, so a fast, light model is usually enough.`}
         disabled={props.disabled}
         onChange={props.onEdit}
       />
@@ -369,10 +357,8 @@ function AdvisorBlock(props: {
         />
       ))}
       <SettingsRow
-        title={gt("Prompt")}
-        description={gt(
-          "Extra instructions are added after the built-in ones. Edits are kept as a draft until you save.",
-        )}
+        title={gt`Prompt`}
+        description={gt`Extra instructions are added after the built-in ones. Edits are kept as a draft until you save.`}
         control={
           <Button
             size="xs"
@@ -390,27 +376,25 @@ function AdvisorBlock(props: {
               })
             }
           >
-            {gt("Restore default")}
+            {gt`Restore default`}
           </Button>
         }
       >
         <div className="space-y-3 pb-2">
           <DraftTextarea
-            label={gt("Extra instructions")}
-            placeholder={gt("Extra instructions (appended)")}
+            label={gt`Extra instructions`}
+            placeholder={gt`Extra instructions (appended)`}
             value={config.advisor.customAppendix}
             maxLength={MAX_APPENDIX_CHARS}
             disabled={props.disabled}
             onCommit={(text) => props.onEdit(withAdvisorText(config, "customAppendix", text))}
           />
-          <Disclosure title={gt("Replace the whole prompt")}>
+          <Disclosure title={gt`Replace the whole prompt`}>
             <p className="text-xs text-muted-foreground">
-              {gt(
-                "Replaces the built-in thinking instructions, so the three lenses no longer apply. You do not write any JSON: the output format, length limits and conversation delimiters are fixed by the app.",
-              )}
+              {gt`Replaces the built-in thinking instructions, so the three lenses no longer apply. You do not write any JSON: the output format, length limits and conversation delimiters are fixed by the app.`}
             </p>
             <DraftTextarea
-              label={gt("Replacement prompt")}
+              label={gt`Replacement prompt`}
               placeholder={previews.advisorBuiltInInstructions}
               value={config.advisor.promptOverride}
               maxLength={MAX_PROMPT_CHARS}
@@ -418,21 +402,21 @@ function AdvisorBlock(props: {
               onCommit={(text) => props.onEdit(withAdvisorText(config, "promptOverride", text))}
             />
           </Disclosure>
-          <Disclosure title={gt("Show the full prompt in effect")}>
+          <Disclosure title={gt`Show the full prompt in effect`}>
             <PromptPreview text={previews.advisorPromptPreview} />
             <p className="text-xs text-muted-foreground">
-              {gt("When the latest reply already lists options:")}
+              {gt`When the latest reply already lists options:`}
             </p>
             <PromptPreview text={previews.advisorExplicitPromptPreview} />
           </Disclosure>
         </div>
       </SettingsRow>
       <SettingsRow
-        title={gt("Try it with a sample conversation")}
+        title={gt`Try it with a sample conversation`}
         description={
           props.dirty
-            ? gt("Runs once on your unsaved edits, so you can judge them before saving.")
-            : gt("Runs once with the saved settings; no need to wait for a chat turn.")
+            ? gt`Runs once on your unsaved edits, so you can judge them before saving.`
+            : gt`Runs once with the saved settings; no need to wait for a chat turn.`
         }
         control={
           <div className="flex items-center gap-2">
@@ -447,7 +431,7 @@ function AdvisorBlock(props: {
               <SelectTrigger
                 size="sm"
                 className="w-32 shrink-0"
-                aria-label={gt("Sample", { $context: "example conversation picker" })}
+                aria-label={gt({ context: "example conversation picker" })`Sample`}
               >
                 <SelectValue>{scenarioLabel[scenario]}</SelectValue>
               </SelectTrigger>
@@ -465,7 +449,7 @@ function AdvisorBlock(props: {
               disabled={props.disabled || props.test.phase === "running"}
               onClick={() => props.onTest(scenario)}
             >
-              {gt("Try sample")}
+              {gt`Try sample`}
             </Button>
           </div>
         }
@@ -494,26 +478,26 @@ function RefinerBlock(props: {
   const { config, status, previews } = props.payload;
   const [mode, setMode] = useState<RefineModeKey>("structured");
   const modeLabel: Record<RefineModeKey, string> = {
-    structured: gt("Structured", { $context: "prompt refine mode" }),
-    bold: gt("Divergent", { $context: "prompt refine mode" }),
-    scoped: gt("Scoped", { $context: "prompt refine mode" }),
+    structured: gt({ context: "prompt refine mode" })`Structured`,
+    bold: gt({ context: "prompt refine mode" })`Divergent`,
+    scoped: gt({ context: "prompt refine mode" })`Scoped`,
   };
   return (
-    <SettingsSection title={gt("Prompt refiner (on demand)")}>
+    <SettingsSection title={gt`Prompt refiner (on demand)`}>
       <StatusRow
-        title={gt("Live status")}
+        title={gt`Live status`}
         status={status.refiner}
         extra={describeSlotSharing(status.refiner, resolve)}
         onRefresh={props.onRefresh}
       />
       <SettingsRow
-        title={gt("Follow the context advisor's model settings")}
-        description={gt("Shares the advisor's warm process, so nothing extra is started.")}
+        title={gt`Follow the context advisor's model settings`}
+        description={gt`Shares the advisor's warm process, so nothing extra is started.`}
         control={
           <Switch
             checked={config.refiner.followAdvisorRuntime}
             disabled={props.disabled}
-            aria-label={gt("Follow the context advisor's model settings")}
+            aria-label={gt`Follow the context advisor's model settings`}
             onCheckedChange={(follow) => props.onEdit(withFollow(config, follow))}
           />
         }
@@ -522,10 +506,8 @@ function RefinerBlock(props: {
         <RuntimeRow
           role="refiner"
           payload={props.payload}
-          title={gt("Instance, model and thinking level")}
-          description={gt(
-            "Starts its own warm process on demand. Changing this does not affect the context advisor.",
-          )}
+          title={gt`Instance, model and thinking level`}
+          description={gt`Starts its own warm process on demand. Changing this does not affect the context advisor.`}
           disabled={props.disabled}
           onChange={props.onEdit}
         />
@@ -542,17 +524,17 @@ function RefinerBlock(props: {
                 size="xs"
                 variant="outline"
                 disabled={props.disabled || override === ""}
-                aria-label={gt("Restore default for {mode}", { mode: modeLabel[entry] })}
+                aria-label={gt`Restore default for ${{ mode: modeLabel[entry] }}`}
                 onClick={() => props.onEdit(withModeOverride(config, entry, ""))}
               >
-                {gt("Restore default")}
+                {gt`Restore default`}
               </Button>
             }
           >
             <div className="pb-2">
-              <Disclosure title={gt("View and edit this mode's prompt")}>
+              <Disclosure title={gt`View and edit this mode's prompt`}>
                 <DraftTextarea
-                  label={gt("Prompt for {mode}", { mode: modeLabel[entry] })}
+                  label={gt`Prompt for ${{ mode: modeLabel[entry] }}`}
                   value={override === "" ? builtIn : override}
                   maxLength={MAX_PROMPT_CHARS}
                   disabled={props.disabled}
@@ -562,7 +544,7 @@ function RefinerBlock(props: {
                     )
                   }
                 />
-                <Disclosure title={gt("Show the full prompt in effect")}>
+                <Disclosure title={gt`Show the full prompt in effect`}>
                   <PromptPreview text={previews.refinerModePreviews[entry]} />
                 </Disclosure>
               </Disclosure>
@@ -571,11 +553,11 @@ function RefinerBlock(props: {
         );
       })}
       <SettingsRow
-        title={gt("Try it with a sample draft")}
+        title={gt`Try it with a sample draft`}
         description={
           props.dirty
-            ? gt("Rewrites a built-in sample draft on your unsaved edits.")
-            : gt("Rewrites a built-in sample draft with the saved settings.")
+            ? gt`Rewrites a built-in sample draft on your unsaved edits.`
+            : gt`Rewrites a built-in sample draft with the saved settings.`
         }
         control={
           <div className="flex items-center gap-2">
@@ -588,7 +570,7 @@ function RefinerBlock(props: {
               <SelectTrigger
                 size="sm"
                 className="w-32 shrink-0"
-                aria-label={gt("Mode", { $context: "prompt refine mode picker" })}
+                aria-label={gt({ context: "prompt refine mode picker" })`Mode`}
               >
                 <SelectValue>{modeLabel[mode]}</SelectValue>
               </SelectTrigger>
@@ -604,10 +586,10 @@ function RefinerBlock(props: {
               size="xs"
               variant="outline"
               disabled={props.disabled || props.test.phase === "running"}
-              aria-label={gt("Try sample draft")}
+              aria-label={gt`Try sample draft`}
               onClick={() => props.onTest(mode)}
             >
-              {gt("Try sample")}
+              {gt`Try sample`}
             </Button>
           </div>
         }
@@ -630,18 +612,18 @@ export function PromptAdvisorSettingsSection(props: { readonly environmentId: En
   const { payload, config } = settings;
   if (payload === null || config === null) {
     return (
-      <SettingsSection title={gt("Prompt advisor")}>
+      <SettingsSection title={gt`Prompt advisor`}>
         <SettingsRow
           title={
             settings.loadError === null
-              ? gt("Loading…")
-              : gt("Could not load the prompt advisor settings.")
+              ? gt`Loading…`
+              : gt`Could not load the prompt advisor settings.`
           }
           description={settings.loadError ?? undefined}
           control={
             settings.loadError === null ? undefined : (
               <Button size="xs" variant="outline" onClick={() => settings.refresh()}>
-                {gt("Retry")}
+                {gt`Retry`}
               </Button>
             )
           }
@@ -681,12 +663,12 @@ export function PromptAdvisorSettingsSection(props: { readonly environmentId: En
       {settings.dirty || settings.saveError !== null ? (
         <div
           role="group"
-          aria-label={gt("Unsaved changes")}
+          aria-label={gt`Unsaved changes`}
           className="sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2 shadow-sm sm:px-4"
         >
           <p className="min-w-0 text-xs text-muted-foreground">
             {settings.saveError === null ? (
-              gt("Unsaved changes. Previews and live status still show the saved settings.")
+              gt`Unsaved changes. Previews and live status still show the saved settings.`
             ) : (
               <span role="alert" className="text-destructive">
                 {settings.saveError}
@@ -700,14 +682,14 @@ export function PromptAdvisorSettingsSection(props: { readonly environmentId: En
               disabled={settings.saving}
               onClick={() => settings.discard()}
             >
-              {gt("Discard")}
+              {gt`Discard`}
             </Button>
             <Button
               size="xs"
               disabled={settings.saving || !settings.dirty}
               onClick={() => void settings.save()}
             >
-              {gt("Save")}
+              {gt`Save`}
             </Button>
           </div>
         </div>

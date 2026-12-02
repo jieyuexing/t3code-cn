@@ -71,7 +71,7 @@ export function ComposerChoiceStrip(props: {
       ref={stripRef}
       data-chat-composer-choices="true"
       role="group"
-      aria-label={gt("Reply options")}
+      aria-label={gt`Reply options`}
       className="flex flex-wrap items-center gap-1.5 px-4 pt-2.5"
     >
       {choices.map((choice) => {

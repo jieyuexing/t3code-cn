@@ -99,10 +99,7 @@ export function DeviceHostHeadroomWarnings({ summary }: { readonly summary: Host
               </p>
               {alert.diskAvailableBytes !== null && alert.diskTotalBytes !== null ? (
                 <p className="mt-1 text-xs text-muted-foreground">
-                  {gt("T3 data volume: {free} free of {total}", {
-                    free: formatBytes(alert.diskAvailableBytes),
-                    total: formatBytes(alert.diskTotalBytes),
-                  })}
+                  {gt`T3 data volume: ${{ free: formatBytes(alert.diskAvailableBytes) }} free of ${{ total: formatBytes(alert.diskTotalBytes) }}`}
                 </p>
               ) : null}
               <div className="mt-2">
@@ -187,7 +184,7 @@ export function DeviceHostHeadroomPill({ summary }: { readonly summary: HostHead
         ) : (
           <>
             <p className="text-sm font-medium">
-              {gt("Host headroom ({count})", { count: summary.sorted.length })}
+              {gt`Host headroom (${{ count: summary.sorted.length }})`}
             </p>
             <dl className="mt-2 space-y-2 text-xs">
               {summary.sorted.map((entry) => (
@@ -213,7 +210,7 @@ export function DeviceHostHeadroomPill({ summary }: { readonly summary: HostHead
                         ) : null}
                       </>
                     ) : entry.status === "loading" ? (
-                      gt("Loading…")
+                      gt`Loading…`
                     ) : (
                       <>
                         <span className="block">{formatHostHeadroomUnavailable(entry, m)}</span>

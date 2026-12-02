@@ -114,7 +114,7 @@ function VolumeRow({ volume }: { readonly volume: HostVolume }) {
                 : "text-foreground",
           )}
         >
-          {gt("{bytes} free", { bytes: formatBytes(volume.availableBytes) })}
+          {gt`${{ bytes: formatBytes(volume.availableBytes) }} free`}
         </Text>
       </View>
       <View className="flex-row flex-wrap items-center gap-1.5">
@@ -133,14 +133,14 @@ function VolumeRow({ volume }: { readonly volume: HostVolume }) {
       <UsageBar
         share={machineVolumeUsedShare(volume)}
         tone={tone}
-        label={gt("{label} disk used", { label })}
+        label={gt`${{ label }} disk used`}
       />
       <View className="flex-row justify-between">
         <Text textRole="caption" className="tabular-nums text-foreground-muted">
-          {gt("{bytes} used", { bytes: formatBytes(usedBytes) })}
+          {gt`${{ bytes: formatBytes(usedBytes) }} used`}
         </Text>
         <Text textRole="caption" className="tabular-nums text-foreground-muted">
-          {gt("{bytes} total", { bytes: formatBytes(volume.totalBytes) })}
+          {gt`${{ bytes: formatBytes(volume.totalBytes) }} total`}
         </Text>
       </View>
     </View>
@@ -177,21 +177,17 @@ function MachineResourcesView({ snapshot }: { readonly snapshot: HostResourcesSn
       <Stat
         label="CPU"
         value={
-          snapshot.cpuUtilization === null
-            ? gt("Unavailable")
-            : formatShare(snapshot.cpuUtilization)
+          snapshot.cpuUtilization === null ? gt`Unavailable` : formatShare(snapshot.cpuUtilization)
         }
         detail={machineCpuDetail(snapshot, m)}
       >
         {snapshot.cpuUtilization === null ? null : (
-          <UsageBar share={snapshot.cpuUtilization} label={gt("CPU used")} />
+          <UsageBar share={snapshot.cpuUtilization} label={gt`CPU used`} />
         )}
         {cores.length > 0 ? (
           <View
             accessible
-            accessibilityLabel={gt("Per-core use: {cores}", {
-              cores: machineCoresSummary(cores, m),
-            })}
+            accessibilityLabel={gt`Per-core use: ${{ cores: machineCoresSummary(cores, m) }}`}
             className="h-4 flex-row items-end gap-px"
           >
             {cores.map((share, index) => (
@@ -207,11 +203,11 @@ function MachineResourcesView({ snapshot }: { readonly snapshot: HostResourcesSn
         ) : null}
       </Stat>
       <Stat
-        label={gt("Memory")}
+        label={gt`Memory`}
         value={`${formatBytes(Math.max(0, snapshot.totalMemoryBytes - snapshot.availableMemoryBytes))} / ${formatBytes(snapshot.totalMemoryBytes)}`}
         detail={machineMemoryDetail(snapshot, m)}
       >
-        <UsageBar share={machineMemoryUsedShare(snapshot)} label={gt("Memory used")} />
+        <UsageBar share={machineMemoryUsedShare(snapshot)} label={gt`Memory used`} />
       </Stat>
       {gpuState.kind === "unsupported" ? null : (
         <>
@@ -228,7 +224,7 @@ function MachineResourcesView({ snapshot }: { readonly snapshot: HostResourcesSn
                   {gpu.utilization === undefined ? null : (
                     <UsageBar
                       share={gpu.utilization}
-                      label={gt("{label} used", { label: gpu.name || "GPU" })}
+                      label={gt`${{ label: gpu.name || "GPU" }} used`}
                     />
                   )}
                 </Stat>
@@ -238,13 +234,13 @@ function MachineResourcesView({ snapshot }: { readonly snapshot: HostResourcesSn
       )}
       {storage.kind === "unsupported" ? (
         <Message>
-          {gt("This server is too old to report disk usage. Update it to see its volumes.")}
+          {gt`This server is too old to report disk usage. Update it to see its volumes.`}
         </Message>
       ) : (
         <>
           {storage.notice ? <Message tone="warning">{storage.notice}</Message> : null}
           {storage.kind === "empty" ? (
-            <Message>{gt("No volumes reported.")}</Message>
+            <Message>{gt`No volumes reported.`}</Message>
           ) : (
             storage.volumes.map((volume) => <VolumeRow key={volume.mountPoint} volume={volume} />)
           )}
@@ -261,7 +257,7 @@ export function MachineResourcesSection(props: { readonly environmentId: Environ
     serverEnvironment.machineResources({ environmentId: props.environmentId, input: {} }),
   );
   return (
-    <SettingsSection title={gt("Machine")}>
+    <SettingsSection title={gt`Machine`}>
       {data && error ? (
         <Message tone="warning">{`${error} ${new Date(data.sampledAt).toLocaleTimeString()}`}</Message>
       ) : null}
@@ -270,7 +266,7 @@ export function MachineResourcesSection(props: { readonly environmentId: Environ
       ) : error ? (
         <Message tone="danger">{error}</Message>
       ) : (
-        <Message>{gt("Reading machine resources…")}</Message>
+        <Message>{gt`Reading machine resources…`}</Message>
       )}
     </SettingsSection>
   );

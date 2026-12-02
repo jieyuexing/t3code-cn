@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { ChevronRightIcon } from "lucide-react";
-import { useGT } from "gt-react";
+import { part, plural, useGT } from "gt-react";
 import { type ReactNode, useState } from "react";
 
 import { SettingsRow, SettingsSection } from "../../../components/settings/settingsLayout";
@@ -132,21 +132,17 @@ function LedgerEntryRow(props: { readonly entry: SessionSpriteLedgerEntry }) {
   const gt = useGT();
   const { entry } = props;
   const decisionLabel: Record<SessionSpriteLedgerEntry["decision"], string> = {
-    would_advance: gt("Would advance"),
-    blocked_thread: gt("Blocked (thread)"),
-    blocked_items: gt("Blocked (items)"),
-    error: gt("Error", { $context: "session sprite ledger decision" }),
+    would_advance: gt`Would advance`,
+    blocked_thread: gt`Blocked (thread)`,
+    blocked_items: gt`Blocked (items)`,
+    error: gt({ context: "session sprite ledger decision" })`Error`,
   };
   const formattedTime = formatDateTimeTimestamp(entry.ts, "locale") || entry.ts;
   const summaryNote =
     entry.decision === "would_advance"
-      ? gt("{count, plural, one {{count} item kept} other {{count} items kept}}", {
-          count: entry.keptItems.length,
-        })
+      ? gt`${plural({ count: entry.keptItems.length }, { one: part`${{ count: entry.keptItems.length }} item kept`, other: part`${{ count: entry.keptItems.length }} items kept` })}`
       : (entry.blockReason ??
-        gt("{count, plural, one {{count} item filtered} other {{count} items filtered}}", {
-          count: entry.droppedItems.length,
-        }));
+        gt`${plural({ count: entry.droppedItems.length }, { one: part`${{ count: entry.droppedItems.length }} item filtered`, other: part`${{ count: entry.droppedItems.length }} items filtered` })}`);
   const hasDetails =
     entry.draftMessage !== null || entry.keptItems.length > 0 || entry.droppedItems.length > 0;
 
@@ -164,10 +160,10 @@ function LedgerEntryRow(props: { readonly entry: SessionSpriteLedgerEntry }) {
       </div>
       {hasDetails ? (
         <div className="mt-1.5">
-          <Disclosure title={gt("Details", { $context: "session sprite ledger entry" })}>
+          <Disclosure title={gt({ context: "session sprite ledger entry" })`Details`}>
             {entry.draftMessage === null ? null : (
               <div className="space-y-1">
-                <p className="font-medium text-muted-foreground">{gt("Draft message")}</p>
+                <p className="font-medium text-muted-foreground">{gt`Draft message`}</p>
                 <pre className="max-h-48 overflow-auto rounded-md border border-border bg-muted/40 p-2 font-mono text-xs whitespace-pre-wrap text-foreground">
                   {entry.draftMessage}
                 </pre>
@@ -191,7 +187,7 @@ function LedgerEntryRow(props: { readonly entry: SessionSpriteLedgerEntry }) {
                     className="text-muted-foreground"
                   >
                     <span className="font-medium text-foreground">
-                      {gt("[{grade}] {label}", { grade: item.grade, label: item.label })}
+                      {gt`[${{ grade: item.grade }}] ${{ label: item.label }}`}
                     </span>
                     {": "}
                     <span>{item.reason}</span>
@@ -238,32 +234,24 @@ export function SessionSpriteSettingsBlock(props: {
   );
 
   return (
-    <SettingsSection title={gt("Session sprite (shadow observation)")}>
+    <SettingsSection title={gt`Session sprite (shadow observation)`}>
       <SettingsRow
-        title={gt("Live status")}
+        title={gt`Live status`}
         status={
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-1.5">
-              <Badge variant="outline">{gt("Shadow · read-only")}</Badge>
+              <Badge variant="outline">{gt`Shadow · read-only`}</Badge>
               {ledger === null ? (
                 ledgerState.loading ? (
-                  <span>{gt("Loading ledger…")}</span>
+                  <span>{gt`Loading ledger…`}</span>
                 ) : null
               ) : (
                 <span>
-                  {gt(
-                    "Evaluated {total} · Would advance {would} · Blocked {blocked} · Errors {errors}",
-                    {
-                      total: ledger.summary.totalEvaluated,
-                      would: ledger.summary.wouldAdvance,
-                      blocked: blockedTotal,
-                      errors: ledger.summary.errors,
-                    },
-                  )}
+                  {gt`Evaluated ${{ total: ledger.summary.totalEvaluated }} · Would advance ${{ would: ledger.summary.wouldAdvance }} · Blocked ${{ blocked: blockedTotal }} · Errors ${{ errors: ledger.summary.errors }}`}
                 </span>
               )}
               {lastScanText === null ? null : (
-                <span>{gt("Last scan {time}", { time: lastScanText })}</span>
+                <span>{gt`Last scan ${{ time: lastScanText }}`}</span>
               )}
             </div>
           </div>
@@ -276,12 +264,12 @@ export function SessionSpriteSettingsBlock(props: {
               disabled={props.disabled || ledgerState.scanning}
               onClick={() => void ledgerState.scanNow()}
             >
-              {ledgerState.scanning ? gt("Scanning…") : gt("Scan now")}
+              {ledgerState.scanning ? gt`Scanning…` : gt`Scan now`}
             </Button>
             <Button
               size="xs"
               variant="outline"
-              aria-label={gt("Refresh ledger")}
+              aria-label={gt`Refresh ledger`}
               disabled={ledgerState.loading || ledgerState.scanning}
               onClick={() => ledgerState.refresh()}
             >
@@ -294,15 +282,7 @@ export function SessionSpriteSettingsBlock(props: {
           <div className="space-y-1 pb-2 text-xs">
             {lastScanResult === null ? null : (
               <p className="text-muted-foreground" data-testid="session-sprite-scan-result">
-                {gt(
-                  "Last scan: evaluated {scanned}, would advance {would}, blocked {blocked}, errors {errors}.",
-                  {
-                    scanned: lastScanResult.scanned,
-                    would: lastScanResult.wouldAdvance,
-                    blocked: lastScanResult.blocked,
-                    errors: lastScanResult.errors,
-                  },
-                )}
+                {gt`Last scan: evaluated ${{ scanned: lastScanResult.scanned }}, would advance ${{ would: lastScanResult.wouldAdvance }}, blocked ${{ blocked: lastScanResult.blocked }}, errors ${{ errors: lastScanResult.errors }}.`}
               </p>
             )}
             {ledgerState.error === null ? null : (
@@ -314,39 +294,35 @@ export function SessionSpriteSettingsBlock(props: {
         ) : null}
       </SettingsRow>
       <SettingsRow
-        title={gt("Enable shadow observation")}
-        description={gt(
-          "Periodically evaluates idle threads and records candidate drafts to the ledger without sending any messages.",
-        )}
+        title={gt`Enable shadow observation`}
+        description={gt`Periodically evaluates idle threads and records candidate drafts to the ledger without sending any messages.`}
         control={
           <Switch
             checked={sprite.enabled}
             disabled={props.disabled}
-            aria-label={gt("Enable shadow observation")}
+            aria-label={gt`Enable shadow observation`}
             onCheckedChange={(enabled) => editSprite({ enabled })}
           />
         }
       />
       <SettingsRow
-        title={gt("Scan cadence and idle wait")}
-        description={gt(
-          "How often background scans check snapshots and how long a thread must stay idle first.",
-        )}
+        title={gt`Scan cadence and idle wait`}
+        description={gt`How often background scans check snapshots and how long a thread must stay idle first.`}
         control={
           <div className="flex flex-wrap items-center justify-end gap-2">
             <NumberSelect
-              label={gt("Scan interval")}
+              label={gt`Scan interval`}
               value={sprite.scanIntervalMinutes}
               options={SCAN_INTERVAL_OPTIONS}
-              formatLabel={(minutes) => gt("Every {minutes}m", { minutes })}
+              formatLabel={(minutes) => gt`Every ${{ minutes }}m`}
               disabled={props.disabled}
               onChange={(scanIntervalMinutes) => editSprite({ scanIntervalMinutes })}
             />
             <NumberSelect
-              label={gt("Idle wait")}
+              label={gt`Idle wait`}
               value={sprite.idleMinutes}
               options={IDLE_MINUTES_OPTIONS}
-              formatLabel={(minutes) => gt("Idle {minutes}m", { minutes })}
+              formatLabel={(minutes) => gt`Idle ${{ minutes }}m`}
               disabled={props.disabled}
               onChange={(idleMinutes) => editSprite({ idleMinutes })}
             />
@@ -354,23 +330,23 @@ export function SessionSpriteSettingsBlock(props: {
         }
       />
       <SettingsRow
-        title={gt("Rate limits")}
-        description={gt("Caps evaluations per thread turn and across all threads each hour.")}
+        title={gt`Rate limits`}
+        description={gt`Caps evaluations per thread turn and across all threads each hour.`}
         control={
           <div className="flex flex-wrap items-center justify-end gap-2">
             <NumberSelect
-              label={gt("Per-turn limit")}
+              label={gt`Per-turn limit`}
               value={sprite.maxPerThreadPerHumanTurn}
               options={PER_TURN_OPTIONS}
-              formatLabel={(count) => gt("{count} / turn", { count })}
+              formatLabel={(count) => gt`${{ count }} / turn`}
               disabled={props.disabled}
               onChange={(maxPerThreadPerHumanTurn) => editSprite({ maxPerThreadPerHumanTurn })}
             />
             <NumberSelect
-              label={gt("Hourly limit")}
+              label={gt`Hourly limit`}
               value={sprite.maxGlobalPerHour}
               options={HOURLY_LIMIT_OPTIONS}
-              formatLabel={(count) => gt("{count} / hour", { count })}
+              formatLabel={(count) => gt`${{ count }} / hour`}
               disabled={props.disabled}
               onChange={(maxGlobalPerHour) => editSprite({ maxGlobalPerHour })}
             />
@@ -378,25 +354,25 @@ export function SessionSpriteSettingsBlock(props: {
         }
       />
       <SettingsRow
-        title={gt("Quiet hours")}
-        description={gt("Skips automatic scans during the selected local hours.")}
+        title={gt`Quiet hours`}
+        description={gt`Skips automatic scans during the selected local hours.`}
         control={
           <Switch
             checked={sprite.quietHoursEnabled}
             disabled={props.disabled}
-            aria-label={gt("Quiet hours")}
+            aria-label={gt`Quiet hours`}
             onCheckedChange={(quietHoursEnabled) => editSprite({ quietHoursEnabled })}
           />
         }
       />
       {sprite.quietHoursEnabled ? (
         <SettingsRow
-          title={gt("Quiet window")}
-          description={gt("Local clock start and end hours for automatic scan suppression.")}
+          title={gt`Quiet window`}
+          description={gt`Local clock start and end hours for automatic scan suppression.`}
           control={
             <div className="flex flex-wrap items-center justify-end gap-2">
               <NumberSelect
-                label={gt("Quiet start")}
+                label={gt`Quiet start`}
                 value={sprite.quietStartHour}
                 options={HOUR_OPTIONS}
                 formatLabel={formatHour}
@@ -405,7 +381,7 @@ export function SessionSpriteSettingsBlock(props: {
                 onChange={(quietStartHour) => editSprite({ quietStartHour })}
               />
               <NumberSelect
-                label={gt("Quiet end")}
+                label={gt`Quiet end`}
                 value={sprite.quietEndHour}
                 options={HOUR_OPTIONS}
                 formatLabel={formatHour}
@@ -418,33 +394,29 @@ export function SessionSpriteSettingsBlock(props: {
         />
       ) : null}
       <SettingsRow
-        title={gt("Blocked thread title keywords")}
-        description={gt(
-          "One keyword per line or comma-separated. Threads whose title matches are skipped without calling the model.",
-        )}
+        title={gt`Blocked thread title keywords`}
+        description={gt`One keyword per line or comma-separated. Threads whose title matches are skipped without calling the model.`}
         control={
           <Button
             size="xs"
             variant="outline"
             disabled={props.disabled || keywordsAreDefault}
-            aria-label={gt("Restore default blocked keywords")}
+            aria-label={gt`Restore default blocked keywords`}
             onClick={() =>
               editSprite({ blockedTitleKeywords: [...defaults.sprite.blockedTitleKeywords] })
             }
           >
-            {gt("Restore default")}
+            {gt`Restore default`}
           </Button>
         }
       >
         <div className="pb-2">
           <Disclosure
-            title={gt("Edit blocked keywords ({count})", {
-              count: sprite.blockedTitleKeywords.length,
-            })}
+            title={gt`Edit blocked keywords (${{ count: sprite.blockedTitleKeywords.length }})`}
           >
             <KeywordDraftTextarea
-              label={gt("Blocked title keywords")}
-              placeholder={gt("One keyword per line")}
+              label={gt`Blocked title keywords`}
+              placeholder={gt`One keyword per line`}
               value={formatKeywordsInput(sprite.blockedTitleKeywords)}
               disabled={props.disabled}
               onCommit={(text) =>
@@ -455,7 +427,7 @@ export function SessionSpriteSettingsBlock(props: {
         </div>
       </SettingsRow>
       <SettingsRow
-        title={gt("Recent observations")}
+        title={gt`Recent observations`}
         description={
           ledger !== null && ledger.ledgerPath !== "" ? (
             <code className="font-mono text-xs">{ledger.ledgerPath}</code>
@@ -465,14 +437,10 @@ export function SessionSpriteSettingsBlock(props: {
         <div className="pb-2" data-testid="session-sprite-ledger">
           {visibleEntries.length === 0 ? (
             <p className="text-xs text-muted-foreground">
-              {ledgerState.loading
-                ? gt("Loading observations…")
-                : gt("No observations recorded yet.")}
+              {ledgerState.loading ? gt`Loading observations…` : gt`No observations recorded yet.`}
             </p>
           ) : (
-            <Disclosure
-              title={gt("View recent observations ({count})", { count: visibleEntries.length })}
-            >
+            <Disclosure title={gt`View recent observations (${{ count: visibleEntries.length }})`}>
               <ul className="space-y-2">
                 {visibleEntries.map((entry) => (
                   <LedgerEntryRow key={`${entry.runId}:${entry.ts}`} entry={entry} />

@@ -42,7 +42,7 @@ function EnvironmentMachineSummaryLine({
   const parts = machineSummaryParts(resources.data, m);
   const line =
     parts === null
-      ? gt("Not reported")
+      ? gt`Not reported`
       : parts.map((part, index) => (
           <span key={part.text}>
             {index > 0 ? " · " : null}
@@ -58,10 +58,7 @@ function EnvironmentMachineSummaryLine({
         ));
   if (layout === "row") {
     return (
-      <SettingsRow
-        title={gt("Machine")}
-        description={<span className="tabular-nums">{line}</span>}
-      />
+      <SettingsRow title={gt`Machine`} description={<span className="tabular-nums">{line}</span>} />
     );
   }
   return <span className="block truncate text-xs text-muted-foreground tabular-nums">{line}</span>;

@@ -94,7 +94,7 @@ export function CoreStrip({ cores }: { cores: HostResourcesSnapshot["cpuCoreUtil
   if (cores === undefined) {
     return (
       <div className="mt-1.5 text-3xs text-muted-foreground/60">
-        {gt("Per-core load not reported by this server")}
+        {gt`Per-core load not reported by this server`}
       </div>
     );
   }
@@ -102,7 +102,7 @@ export function CoreStrip({ cores }: { cores: HostResourcesSnapshot["cpuCoreUtil
     <div
       className="mt-2 flex h-5 items-end gap-px"
       role="img"
-      aria-label={gt("Per-core load: {cores}", { cores: cores.map(formatPercent).join(", ") })}
+      aria-label={gt`Per-core load: ${{ cores: cores.map(formatPercent).join(", ") }}`}
     >
       {cores.map((share, index) => (
         <div
@@ -129,8 +129,8 @@ function GpuRow({ gpu }: { gpu: HostGpu }) {
         <span className="truncate text-xs font-medium text-foreground">{gpu.name}</span>
         <span className="shrink-0 font-mono text-xs tabular-nums text-foreground">
           {gpu.utilization === undefined
-            ? gt("Load unavailable")
-            : gt("{percent} busy", { percent: formatPercent(gpu.utilization) })}
+            ? gt`Load unavailable`
+            : gt`${{ percent: formatPercent(gpu.utilization) }} busy`}
         </span>
       </div>
       {gpu.utilization === undefined ? null : <UsageBar share={gpu.utilization} />}
@@ -140,15 +140,15 @@ function GpuRow({ gpu }: { gpu: HostGpu }) {
             <>
               <span>
                 {memory.usedBytes === undefined
-                  ? gt("VRAM in use not reported")
-                  : gt("{used} VRAM used", { used: formatBytes(memory.usedBytes) })}
+                  ? gt`VRAM in use not reported`
+                  : gt`${{ used: formatBytes(memory.usedBytes) }} VRAM used`}
               </span>
-              <span>{gt("{bytes} total", { bytes: formatBytes(memory.totalBytes) })}</span>
+              <span>{gt`${{ bytes: formatBytes(memory.totalBytes) }} total`}</span>
             </>
           ) : (
             <>
-              <span>{gt("{bytes} in use", { bytes: formatBytes(memory.usedBytes) })}</span>
-              <span>{gt("Unified memory")}</span>
+              <span>{gt`${{ bytes: formatBytes(memory.usedBytes) }} in use`}</span>
+              <span>{gt`Unified memory`}</span>
             </>
           )}
         </div>
@@ -168,11 +168,11 @@ export function GpuSection({ snapshot }: { snapshot: HostResourcesSnapshot }) {
       </div>
       {state.kind === "unsupported" ? (
         <p className="px-4 py-3 text-xs text-muted-foreground sm:px-5">
-          {gt("GPUs are not reported by this server. Update it to see them.")}
+          {gt`GPUs are not reported by this server. Update it to see them.`}
         </p>
       ) : state.kind === "empty" ? (
         <p className="px-4 py-3 text-xs text-muted-foreground sm:px-5">
-          {state.notice ?? gt("No GPU found.")}
+          {state.notice ?? gt`No GPU found.`}
         </p>
       ) : (
         <>
@@ -226,13 +226,13 @@ export function VolumeRow({ volume }: { volume: HostVolume }) {
             tone === "danger" && "text-destructive",
           )}
         >
-          {gt("{bytes} free", { bytes: formatBytes(volume.availableBytes) })}
+          {gt`${{ bytes: formatBytes(volume.availableBytes) }} free`}
         </span>
       </div>
       <UsageBar share={machineVolumeUsedShare(volume)} tone={tone} />
       <div className="flex justify-between text-3xs text-muted-foreground/60">
-        <span>{gt("{bytes} used", { bytes: formatBytes(usedBytes) })}</span>
-        <span>{gt("{bytes} total", { bytes: formatBytes(volume.totalBytes) })}</span>
+        <span>{gt`${{ bytes: formatBytes(usedBytes) }} used`}</span>
+        <span>{gt`${{ bytes: formatBytes(volume.totalBytes) }} total`}</span>
       </div>
     </li>
   );
@@ -252,7 +252,7 @@ export function MachineResourcesView({
   if (!snapshot) {
     return (
       <div className="px-4 py-4 text-xs text-muted-foreground sm:px-5">
-        {error ?? gt("Reading machine resources…")}
+        {error ?? gt`Reading machine resources…`}
       </div>
     );
   }
@@ -274,7 +274,7 @@ export function MachineResourcesView({
           label="CPU"
           value={
             snapshot.cpuUtilization === null
-              ? gt("Unavailable")
+              ? gt`Unavailable`
               : formatPercent(snapshot.cpuUtilization)
           }
           detail={machineCpuDetail(snapshot, m)}
@@ -284,15 +284,12 @@ export function MachineResourcesView({
         </MachineStat>
         <MachineStat
           icon={<MemoryStickIcon className="size-3.5" />}
-          label={gt("Memory")}
+          label={gt`Memory`}
           value={`${formatBytes(snapshot.totalMemoryBytes - snapshot.availableMemoryBytes)} / ${formatBytes(snapshot.totalMemoryBytes)}`}
           detail={[
-            gt("{bytes} available", { bytes: formatBytes(snapshot.availableMemoryBytes) }),
+            gt`${{ bytes: formatBytes(snapshot.availableMemoryBytes) }} available`,
             snapshot.swap && snapshot.swap.totalBytes > 0
-              ? gt("swap {used} / {total}", {
-                  used: formatBytes(snapshot.swap.usedBytes),
-                  total: formatBytes(snapshot.swap.totalBytes),
-                })
+              ? gt`swap ${{ used: formatBytes(snapshot.swap.usedBytes) }} / ${{ total: formatBytes(snapshot.swap.totalBytes) }}`
               : undefined,
           ]
             .filter(Boolean)
@@ -305,11 +302,11 @@ export function MachineResourcesView({
       <div className="border-t border-border/60">
         <div className="flex items-center gap-2 px-4 pt-3 text-3xs font-semibold uppercase tracking-widest text-muted-foreground/70 sm:px-5">
           <HardDriveIcon className="size-3.5 text-muted-foreground/55" />
-          {gt("Disks")}
+          {gt`Disks`}
         </div>
         {storageState.kind === "unsupported" ? (
           <p className="px-4 py-3 text-xs text-muted-foreground sm:px-5">
-            {gt("This server is too old to report disk usage. Update it to see its volumes.")}
+            {gt`This server is too old to report disk usage. Update it to see its volumes.`}
           </p>
         ) : (
           <>
@@ -321,7 +318,7 @@ export function MachineResourcesView({
             ) : null}
             {storageState.kind === "empty" ? (
               <p className="px-4 py-3 text-xs text-muted-foreground sm:px-5">
-                {gt("No volumes reported.")}
+                {gt`No volumes reported.`}
               </p>
             ) : (
               <ul className="divide-y divide-border/45">
@@ -348,7 +345,7 @@ export function MachineResourcesSection({ environmentId }: { environmentId: Envi
   if (!canRead) return null;
   return (
     <SettingsSection
-      title={gt("Machine")}
+      title={gt`Machine`}
       icon={<MonitorIcon className="size-4 text-muted-foreground" />}
       headerAction={diagnostics.headerAction}
     >
