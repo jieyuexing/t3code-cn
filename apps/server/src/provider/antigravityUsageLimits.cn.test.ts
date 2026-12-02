@@ -359,6 +359,7 @@ const makeHarness = Effect.fn("AntigravityUsageLimitsTest.makeHarness")(function
       changes: Stream.empty,
       checkForUpdate: Effect.void,
       remove: () => Effect.void,
+      invalidateUpdateCheck: Effect.void,
     }),
   );
 

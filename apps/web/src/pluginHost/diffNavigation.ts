@@ -49,7 +49,7 @@ export function openThreadDiff(ref: ScopedThreadRef, target: DiffTarget): void {
   const threadKey = scopedThreadKey(ref);
   const diffStore = useDiffPanelStore.getState();
   if (target.kind === "commit" && target.sha !== undefined) {
-    diffStore.selectCommit(ref, target.sha);
+    diffStore.selectCommit(ref, target.sha, null);
   } else {
     diffStore.selectGitScope(ref, "unstaged");
   }

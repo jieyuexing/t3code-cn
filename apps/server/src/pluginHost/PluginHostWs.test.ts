@@ -41,7 +41,7 @@ import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 // oxlint-disable-next-line t3code/no-layout-command-approval-writes -- 和 ws.test.ts 一样搭整个 ws 层，只放一个空替身，不写审批。
 import * as LayoutCommandApprovalWrites from "../workspace/LayoutCommandApprovalWrites.ts";
-import * as ScratchThreadPromotion from "../project/ScratchThreadPromotion.ts";
+import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";
 import * as IssueService from "../issue/IssueService.ts";
 import * as IssueTrackerConnections from "../issue/IssueTrackerConnections.ts";
 import * as McpAppRequests from "../mcpApps/McpAppRequests.ts";
@@ -220,7 +220,7 @@ const layerRpcServices = Layer.mergeAll(
   Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
   Layer.mock(DirectEndpoints.DirectEndpoints)({}),
   Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
-  Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
+  Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
   Layer.mock(ServerEnvironment.ServerEnvironment)({}),
   Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
   Layer.mock(McpSignIn.McpSignIn)({}),
