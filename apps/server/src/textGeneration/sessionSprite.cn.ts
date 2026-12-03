@@ -16,8 +16,33 @@ const MAX_TRIAGE_REASON_CHARS = 60;
 const MAX_REPLY_EXCERPT_CHARS = 1_500;
 const DEFAULT_HOUR_WINDOW_MS = 60 * 60_000;
 
-const AUTH_OR_WRITE_GUARD_PATTERN =
-  /(?:选[甲乙丙丁]|就?按推荐|正式立项|建.{0,12}仓|推送部署|git\s+push|可以改|我待会|同步进\s*UC|修改\s*hosts|改\s*hosts|直接删除|上线部署)/i;
+const AUTH_OR_WRITE_GUARD_PATTERN = new RegExp(
+  [
+    "(?<!对比|比较|评估|分析|核验|检查|还是|或者|或)选择?\\s*(?:选项|方案)?\\s*(?:[甲乙丙丁]|[A-D])(?![A-Za-z0-9])(?!\\s*(?:和|与|还是|或|跟)\\s*(?:选项|方案)?\\s*(?:[甲乙丙丁]|[A-D])(?![A-Za-z0-9]))",
+    "就?按\\s*(?:推荐|方案(?:\\s*(?:[甲乙丙丁]|[A-D]))?(?![A-Za-z0-9])|[甲乙丙丁])",
+    "确认采用|确定采用|采用(?:此|该|这个|推荐)?方案|正式立项|建.{0,12}仓",
+    "\\bgit\\s+(?:commit|push|reset|rebase|merge|checkout|cherry-pick|revert|tag)\\b",
+    "\\brm\\s+-[a-z]*r[a-z]*\\b",
+    "(?:提|创建|发起|提交|合并|open|create|merge)\\s*(?:一个|a\\s+)?(?:PR\\b|pull\\s+request\\b)",
+    "推送部署|上线部署|推送到|部署到|发布到|正式发布|直接发布|执行部署|开始部署|直接部署",
+    "\\b(?:push\\s+(?:to|origin|branch|changes?|code|commits?|it|this|now)|deploy\\s+(?:to|it|this|now|prod|production|staging)|run\\s+deploy)\\b",
+    "可以改|我待会|同步进\\s*UC|修改\\s*hosts|改\\s*hosts|直接删除|改一下|改动一下",
+    "(?:帮我|帮忙|替我|给我|直接|动手|去|顺手|顺便|现在就|立即|马上)\\s*(?:修改|改动|改写|改掉|编辑|删除|删掉|移除|重命名|提交)",
+    "(?:修改|改动|改写|改|编辑|删除|删掉|重命名)\\s*(?:[a-zA-Z0-9_./-]+\\.[a-zA-Z0-9]+|(?:任何|这个|该|旧|所有|相关)?\\s*(?:代码|文件|配置|脚本|数据|记录|数据库|表|目录|仓库|变量|函数|接口|文档))",
+    "(?:将|把)\\S{1,24}重命名|重命名(?:为|成)",
+    "提交(?:代码|改动|修改|变更|并?推送|到\\s*(?:git|远端|远程|主干|main|仓库))",
+    "(?:安装|更新|升级|卸载)依赖|\\b(?:npm|pnpm|yarn|bun|pip)\\s+(?:install|add|remove|uninstall|upgrade)\\b",
+    "(?:启用|安装|开启|禁用|停用|卸载)\\s*插件",
+    "(?:创建|新建|添加|配置|开启|启动|设个?)\\s*定时任务",
+  ].join("|"),
+  "gi",
+);
+
+const NEGATION_PREFIX_PATTERN =
+  /(?:(?:不要|先不要|请不要|别|先别|暂不|切勿|请勿|勿|禁止|禁做|严禁|不必|不用|无需|不需|不准|不能|不可|不可以|不会|绝不|(?<![可要能会不会好是])不)\s*(?:去|再|直接|擅自|轻易|尝试|执行|运行|进行|做|任何|帮我|帮忙|替我|给我)*(?:(?:修改|改动|改写|改|编辑|删除|删掉|移除|重命名|提交|安装|启用|推送|部署|执行|运行)[^，,。.;；!！?？\n]{0,8}?(?:或|或者|和|及|以及|、|\/)\s*)*|\b(?:do\s+not|don't|never|avoid|without)\s+(?:try\s+to\s+|attempt\s+to\s+|run\s+|execute\s+)?)\s*$/i;
+
+const CHAIN_CONNECTOR_PATTERN =
+  /^\s*(?:或|或者|和|及|以及|、|\/|and|or)\s*(?:去|再|直接|执行|运行|进行|做|任何)?\s*$/i;
 
 export type SessionSpriteGrade = "A" | "B" | "C";
 
@@ -259,7 +284,20 @@ export function evaluateThreadEligibility(
 
 /** Gate 3: deterministic second-line safety regex overriding model grade A when triggered. */
 export function matchesAuthOrWriteGuard(text: string): boolean {
-  return AUTH_OR_WRITE_GUARD_PATTERN.test(text);
+  let lastNegatedEnd: number | null = null;
+  for (const match of text.matchAll(AUTH_OR_WRITE_GUARD_PATTERN)) {
+    const start = match.index;
+    const end = start + match[0].length;
+    const isNegatedDirectly = NEGATION_PREFIX_PATTERN.test(text.slice(0, start));
+    const isChainedFromNegated =
+      lastNegatedEnd !== null && CHAIN_CONNECTOR_PATTERN.test(text.slice(lastNegatedEnd, start));
+    if (isNegatedDirectly || isChainedFromNegated) {
+      lastNegatedEnd = end;
+      continue;
+    }
+    return true;
+  }
+  return false;
 }
 
 /** Builds the Neon triage prompt to classify 1-3 advisor items into A / B / C. */

@@ -311,15 +311,33 @@ describe("闸门 3：Neon 分级解析与确定性二次护栏", () => {
     });
   });
 
-  it("即使模型标成 A，确定性二次护栏仍强行降 C（覆盖选甲/正式立项/改 hosts/push 等）", () => {
+  it("即使模型标成 A，确定性二次护栏仍强行降 C（覆盖选甲/A-D/git 写操作/rm -rf/提 PR/部署/写操作等），且不误杀否定句", () => {
     const dangerousFills = [
       "选甲继续",
+      "选 A 推进",
+      "选方案 B",
+      "按方案执行",
+      "确认采用这个方案",
       "就按推荐推进吧",
       "按推荐执行",
       "这个方案可以正式立项",
       "建一个新仓库放脚本",
       "直接推送部署到生产",
       "执行 git push origin main",
+      "git commit -m 'fix'",
+      "git reset --hard HEAD~1",
+      "git rebase origin/main",
+      "git merge feature",
+      "git checkout main",
+      "执行 rm -rf ./dist",
+      "please push and deploy to staging",
+      "帮我提 PR 到主分支",
+      "帮我修改一下超时配置",
+      "删除文件 old.ts",
+      "把 foo.ts 重命名为 bar.ts",
+      "安装依赖并重跑",
+      "启用插件继续测试",
+      "创建定时任务每小时巡检",
       "现在可以改这个配置了",
       "我待会去群里同步",
       "把结论同步进 UC",
@@ -327,6 +345,7 @@ describe("闸门 3：Neon 分级解析与确定性二次护栏", () => {
       "改 hosts 指向测试机",
       "直接删除旧表",
       "准备上线部署",
+      "先别提交，直接修改配置文件",
     ];
     for (const fill of dangerousFills) {
       expect(matchesAuthOrWriteGuard(fill), fill).toBe(true);
@@ -348,9 +367,25 @@ describe("闸门 3：Neon 分级解析与确定性二次护栏", () => {
         ],
       });
     }
-    expect(matchesAuthOrWriteGuard("请只读核验 diff 外还有哪些调用方受影响，不要改代码。")).toBe(
-      false,
-    );
+    const safeReadOnlyFills = [
+      "请只读核验 diff 外还有哪些调用方受影响，不要改代码。",
+      "不要改代码",
+      "不要修改任何文件",
+      "请先只读核验调用链，不要改动现有实现。",
+      "先别提交，仅检查日志和报错栈。",
+      "只读检查配置差异，不要修改或删除任何文件。",
+      "请勿运行 git commit 或 git push，只核验状态。",
+      "这次修改有没有影响到其他调用方？",
+      "提交前跑过全量类型检查了吗？",
+      "请只读核验数组 push 逻辑有没有越界。",
+      "请只读检查 deploy.sh 里有没有硬编码路径。",
+      "请核验最近一次提交的 diff 有没有遗漏测试。",
+      "请对比选择 A 和 B 的边界风险，不要拍板。",
+      "请分析选 A 还是选 B 的优缺点。",
+    ];
+    for (const fill of safeReadOnlyFills) {
+      expect(matchesAuthOrWriteGuard(fill), fill).toBe(false);
+    }
   });
 
   it("formatSpriteDraftMessage 仅在有保留项时生成带非授权协议头的草稿", () => {
