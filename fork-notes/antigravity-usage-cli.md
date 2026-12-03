@@ -4,7 +4,7 @@
 
 ## 口径
 
-- **进程与隔离**：复用 `buildAntigravityAcpSpawnInput`（`antigravityAuthSupport.ts`）生成受控环境变量（保留代理配置、剥离冲突凭据变量、设置 `SSH_CONNECTION`、`AGY_ACP_FORCE_FILE_STORAGE=1`、`AGY_CLI_DISABLE_AUTO_UPDATE=true`、`BROWSER=""`），并覆盖 `HOME=<profileDirectory>/t3-usage-home`（Windows 同时覆盖 `USERPROFILE`）。参数为 `-p /usage --output-format json --print-timeout 25s --log-file <usage-home>/usage.log`（每次运行前截断该日志），工作目录与临时目录使用 `<runtimeTemp>` 下一次一删的子目录，经 `installation.acquire` 持有二进制租约，硬超时 30 秒并在实例 scope 关闭时强制清理子进程。
+- **进程与隔离**：复用 `buildAntigravityAcpSpawnInput`（`antigravityAuthSupport.ts`）生成受控环境变量（保留代理配置、剥离冲突凭据变量、设置 `SSH_CONNECTION`、`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`、`AGY_ACP_FORCE_FILE_STORAGE=1`、`AGY_CLI_DISABLE_AUTO_UPDATE=true`、`BROWSER=""`），并覆盖 `HOME=<profileDirectory>/t3-usage-home`（Windows 同时覆盖 `USERPROFILE`）。参数为 `-p /usage --output-format json --print-timeout 25s --log-file <usage-home>/usage.log`（每次运行前截断该日志），工作目录与临时目录使用 `<runtimeTemp>` 下一次一删的子目录，经 `installation.acquire` 持有二进制租约，硬超时 30 秒并在实例 scope 关闭时强制清理子进程。
 - **Token 软链**：`antigravity -p /usage` 顶层命令忽略 `--gemini-dir`，固定读取 `$HOME/.gemini/antigravity-cli/antigravity-oauth-token`。每次运行前确认 `<profileDirectory>/antigravity-acp/antigravity-oauth-token` 存在，并确保 `<HOME>/.gemini/antigravity-cli/antigravity-oauth-token` 是指向它的软链（不存在或不是软链时重建）。Windows 若不支持创建软链，直接跳过并记日志，不复制 token。
 - **跳过条件**：非 Google 登录（`oauth-personal` / `oauth-business` 以外）、实例禁用、安装缺失、快照 `auth.status === "unauthenticated"` 或 token 文件不存在时跳过；`auth.status === "unknown"`（重启后到首次开会话前）**不跳过**。
 - **映射**：仅读取 `command.data.groups[].buckets[]`；原样保留 bucket `id`（`gemini-5h`、`gemini-weekly`、`3p-5h`、`3p-weekly` 等，未见 id 同样保留不丢）；`usedPercent = clamp((1 - remaining_fraction) * 100, 0, 100)` 保留浮点精度；`window` `"5h"` → `session` / 300 分钟、`"weekly"` → `weekly` / 10080 分钟、其余 → `other`；1970 或已过去的 `reset_time` 不填 `resetsAt`；`label` 固定使用 `"Gemini · 5-hour"` / `"Gemini · Weekly"` / `"Claude & GPT (shared) · 5-hour"` / `"Claude & GPT (shared) · Weekly"`（不含 `argon` / `carbon`）；只写 `modelScope`（`gemini` 组 `includePrefixes: ["gemini-"]`，`3p` 组 `["claude-", "gpt-"]`），不写 `modelIds` 和 `credentialFingerprint`；窗口顺序 Gemini 在前。
@@ -21,7 +21,8 @@
 
 ## 上游文件改动
 
-- 上游文件**仅改动** `apps/server/src/provider/Drivers/AntigravityDriver.ts`（1 行 import + 返回处包装调用，净增 4 行，触发 `check:changed` 上游侵入行阈值告警）；`AntigravityProvider.ts`、`packages/shared/src/usageLimits.ts`、`managedProvider.ts` 均未改动。
+- 上游文件改动两处：`apps/server/src/provider/Drivers/AntigravityDriver.ts`（1 行 import + 返回处包装调用，净增 4 行，触发 `check:changed` 上游侵入行阈值告警）；`apps/server/src/provider/antigravityAuthSupport.ts` 及其测试（Google 账号登录时设 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` 并从继承环境里剥掉同名变量，照上游未合并的 [#41982](https://github.com/pingdotgg/t3code/pull/41982) 改）。`AntigravityProvider.ts`、`packages/shared/src/usageLimits.ts`、`managedProvider.ts` 均未改动。
+- 为什么要改 `antigravityAuthSupport.ts`：CLI 1.5.16 起不再因 `SSH_CONNECTION` 改用文件存登录态，只认 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`（上游 [#41973](https://github.com/pingdotgg/t3code/issues/41973)）。不设时各实例共用系统钥匙串里的同一份登录，多账号会串成同一个号，额度探测也因实例目录下没有 token 文件被跳过。上游合入等价修复后，同步时直接取上游版本。
 - 同步上游冲突时：取上游 `AntigravityDriver.ts`，在文件头重新 import `withAntigravityUsageLimits` 并在 `create` 返回值处包一层即可；若未来 Google 在官方 ACP 协议公开额度字段，可直接删除两个 `.cn.ts` 文件并撤回 `AntigravityDriver.ts` 包装。
 
 ## 已知局限
