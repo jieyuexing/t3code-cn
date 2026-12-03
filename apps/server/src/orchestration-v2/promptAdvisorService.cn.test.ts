@@ -263,12 +263,19 @@ describe("上下文顾问服务", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("续跑、委派任务、唤醒、/compact 触发的 run 不采样", () =>
+  it.effect("续跑、委派任务、定时任务、唤醒、/compact 触发的 run 不采样", () =>
     Effect.gen(function* () {
       const skipped = [
         { runExtra: { restartContinuationOfRunId: "run-0" }, rows: undefined },
         { runExtra: { manualContinuationOfRunId: "run-0" }, rows: undefined },
         { runExtra: { delegatedTaskId: "task" }, rows: undefined },
+        {
+          runExtra: {},
+          rows: [
+            userItem("run-1", "每日巡检", { scheduledTaskId: "sched-1" }),
+            assistantItem("巡检完毕"),
+          ],
+        },
         {
           runExtra: {},
           rows: [userItem("run-1", "/compact 保留要点"), assistantItem("已压缩")],

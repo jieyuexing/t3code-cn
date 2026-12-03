@@ -138,6 +138,7 @@ export const makePromptAdvisorService = Effect.fn("PromptAdvisorService.make")(f
     ])).get(run.userMessageId);
     if (
       trigger === undefined ||
+      trigger.scheduledTaskId !== undefined ||
       (trigger.createdBy === "agent" && trigger.creationSource === "provider") ||
       COMPACT_COMMAND.test(trigger.text.trim())
     ) {
@@ -164,9 +165,6 @@ export const makePromptAdvisorService = Effect.fn("PromptAdvisorService.make")(f
       hasExplicitChoices,
       lastReplyExcerpt: reply.text.slice(-1_500),
       sampledAt: yield* Clock.currentTimeMillis,
-      ...(trigger.scheduledTaskId === undefined
-        ? {}
-        : { scheduledTaskId: trigger.scheduledTaskId }),
     });
   });
 
