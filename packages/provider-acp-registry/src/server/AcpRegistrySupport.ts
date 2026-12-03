@@ -49,6 +49,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import { cnOverlay } from "./supplementalRegistry.cn.ts";
 
 const ACP_REGISTRY_URL = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
 
@@ -708,9 +709,11 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   const httpClient = yield* HttpClient.HttpClient;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const { settings: hostSettings } = yield* ProviderHost.ProviderHost;
+  const { paths: hostPaths } = yield* ProviderHost.ProviderHost;
   const platform = yield* HostProcess.Platform;
   const architecture = yield* HostProcess.Architecture;
   const hostEnvironment = yield* HostProcess.Environment;
+  const cn = yield* cnOverlay(hostPaths, hostEnvironment, decodeRegistryAgent, input.registryUrl);
   const executableResolver = yield* SpawnExecutableResolution;
   const resolveExecutable = Effect.fn("AcpRegistryCatalog.resolveExecutable")(function* (
     command: string,
@@ -1189,7 +1192,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     }));
   });
 
-  const loadRegistry = Effect.fn("AcpRegistryCatalog.loadRegistry")(function* () {
+  const loadRawRegistry = Effect.fn("AcpRegistryCatalog.loadRegistry")(function* () {
     const current = (yield* Ref.get(registryState)).index;
     if (current !== undefined) return current;
 
@@ -1202,6 +1205,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         : ([cached.value, { ...state, index: cached.value }] as const),
     );
   });
+  const loadRegistry = () => loadRawRegistry().pipe(Effect.flatMap(cn));
 
   const runCommand = Effect.fn("AcpRegistryCatalog.runCommand")(function* (
     command: string,
@@ -1967,7 +1971,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
 
   const search: AcpRegistryCatalog["Service"]["search"] = Effect.fn("AcpRegistryCatalog.search")(
     function* (input) {
-      const { index: registry } = yield* recentRegistry();
+      const registry = yield* cn.from(recentRegistry());
       const ranked = [];
       const managerAvailability = new Map<string, boolean>();
       for (const agent of registry.agents) {
@@ -2019,7 +2023,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
 
   const prepare: AcpRegistryCatalog["Service"]["prepare"] = Effect.fn("AcpRegistryCatalog.prepare")(
     function* (input) {
-      const { index: registry } = yield* refreshRegistry();
+      const registry = yield* cn.from(refreshRegistry());
       const agent = yield* findAgent(registry, input.agentId);
       const distribution = yield* compatibleDistribution(agent, "auto");
       if (distribution.kind === "binary") {
@@ -2303,7 +2307,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           (error) => error.reason === "download_failed",
           (error) =>
             Effect.gen(function* () {
-              const { index: latest } = yield* refreshRegistry().pipe(Effect.mapError(() => error));
+              const latest = yield* cn.from(refreshRegistry().pipe(Effect.mapError(() => error)));
               const agentId = settings.agentId.trim();
               const identityIn = (index: AcpRegistryIndex) => {
                 const agent = index.agents.find((candidate) => candidate.id === agentId);
