@@ -254,7 +254,7 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
       lastReplyExcerpt: snapshot.lastReplyExcerpt,
       items,
     });
-    const outcome = yield* runtime.value.runPrompt(prompt).pipe(Effect.result);
+    const outcome = yield* runtime.value.runAdvisorPrompt(prompt).pipe(Effect.result);
     const finishedAt = yield* readNow;
     const durationMs = Math.max(0, finishedAt - startedAt);
     if (outcome._tag === "Failure") {

@@ -15,6 +15,7 @@ export const stubPromptAdvisorRuntime = (
   overrides: Partial<PromptAdvisorRuntime> = {},
 ): PromptAdvisorRuntime => {
   const sample = overrides.sample ?? (() => Effect.succeed(null));
+  const runPrompt = overrides.runPrompt ?? (() => Effect.succeed("{}"));
   return {
     available: Effect.succeed(true),
     sample,
@@ -25,7 +26,8 @@ export const stubPromptAdvisorRuntime = (
         received: encoded === null ? 0 : 1,
         dropped: 0,
       })),
-    runPrompt: () => Effect.succeed("{}"),
+    runPrompt,
+    runAdvisorPrompt: overrides.runAdvisorPrompt ?? runPrompt,
     runIsolated: () =>
       Effect.succeed({
         output: "{}",

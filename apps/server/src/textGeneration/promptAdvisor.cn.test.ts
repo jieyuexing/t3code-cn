@@ -744,6 +744,35 @@ describe("上下文顾问：按需共享与隔离的温槽", () => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect("runAdvisorPrompt 使用 advisor 槽位且不污染 advisor 与 refiner 的活动记录", () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeFixture({
+          outputs: [advisorJson("甲"), '{"decisions":[]}', REFINED],
+          config: configFor({
+            advisor: { model: "gemini-4-neon", thinking: "low" },
+            refiner: { model: "gemini-4-carbon", thinking: "high" },
+          }),
+        });
+        yield* fixture.ask();
+        const before = (yield* fixture.advisor.inspect).activity;
+        expect(yield* fixture.advisor.runAdvisorPrompt("triage this")).toBe('{"decisions":[]}');
+        const mid = yield* fixture.advisor.inspect;
+        expect(mid.activity).toEqual(before);
+        expect(fixture.state.workspaces).toHaveLength(1);
+        expect(
+          mid.slots.find(
+            (slot) => slot.signature === signature({ model: "gemini-4-neon", thinking: "low" }),
+          )?.uses,
+        ).toBe(2);
+
+        yield* fixture.advisor.runPrompt("rewrite");
+        const after = yield* fixture.advisor.inspect;
+        expect(after.activity.refiner.lastSampleAt).not.toBeNull();
+        expect(after.activity.advisor).toEqual(before.advisor);
+        expect(fixture.state.workspaces).toHaveLength(2);
+      }).pipe(Effect.scoped),
+    );
+
     it.effect("相同配置共用同一个温槽：只起一个进程，复用计数合并", () =>
       Effect.gen(function* () {
         const fixture = yield* makeFixture({

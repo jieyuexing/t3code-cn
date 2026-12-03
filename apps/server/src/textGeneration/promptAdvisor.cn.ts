@@ -350,6 +350,8 @@ export interface PromptAdvisorInspection {
  */
 export interface PromptAdvisorRuntime extends PromptAdvisorSampler {
   readonly runPrompt: (prompt: string) => Effect.Effect<string, TextGenerationError>;
+  /** Runs an auxiliary prompt on the advisor slot without overwriting role activity. */
+  readonly runAdvisorPrompt: (prompt: string) => Effect.Effect<string, TextGenerationError>;
   /** Memory only: reading it never starts a helper. */
   readonly inspect: Effect.Effect<PromptAdvisorInspection>;
   /** Releases every slot whose signature is not in `keep`; a slot mid-prompt goes when it ends. */
@@ -766,21 +768,27 @@ export const makeAntigravityPromptAdvisorSampler = Effect.fn("makeAntigravityPro
       (effect, slot) => slot.lock.withPermits(1)(effect),
     );
 
-    const run = Effect.fn("PromptAdvisor.run")(function* (role: PromptAdvisorRole, prompt: string) {
+    const run = Effect.fn("PromptAdvisor.run")(function* (
+      role: PromptAdvisorRole,
+      prompt: string,
+      recordActivity = true,
+    ) {
       const target = resolveRoleTarget(readConfig(), role);
       const signature = targetSignature(target);
       const slot = yield* claim(signature);
       const started = yield* Clock.currentTimeMillis;
       const record = (lastError: string | null) =>
-        Clock.currentTimeMillis.pipe(
-          Effect.map((finished) => {
-            activity[role] = {
-              lastSampleAt: finished,
-              lastDurationMs: finished - started,
-              lastError,
-            };
-          }),
-        );
+        recordActivity
+          ? Clock.currentTimeMillis.pipe(
+              Effect.map((finished) => {
+                activity[role] = {
+                  lastSampleAt: finished,
+                  lastDurationMs: finished - started,
+                  lastError,
+                };
+              }),
+            )
+          : Effect.void;
       return yield* attempt(slot, target, signature, prompt).pipe(
         Effect.tap(() => record(null)),
         Effect.tapError((error) => record(error.detail)),
@@ -852,6 +860,7 @@ export const makeAntigravityPromptAdvisorSampler = Effect.fn("makeAntigravityPro
       retain,
       release,
       runPrompt: (prompt) => run("refiner", prompt),
+      runAdvisorPrompt: (prompt) => run("advisor", prompt, false),
       runIsolated,
       sampleDetailed,
       sample: Effect.fn("PromptAdvisorSampler.sample")(function* (input: PromptAdvisorSampleInput) {
