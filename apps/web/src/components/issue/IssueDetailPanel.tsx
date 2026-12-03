@@ -69,6 +69,11 @@ import {
   PullRequestMarkdownPanelContext,
 } from "../pullRequest/PullRequestMarkdown";
 import { PullRequestMarkdownEditor } from "../pullRequest/PullRequestMarkdownEditor";
+import {
+  PanelTranslateButton,
+  PanelTranslateStatus,
+  usePanelTranslation,
+} from "../pullRequest/PanelTranslateAction.cn";
 import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
 import { pullRequestLabelColor } from "../pullRequest/pullRequestList.logic";
 import {
@@ -430,6 +435,44 @@ function IssueEventText({
 
 const issueScrollPositions = new LRUCache<number>(128, 64 * 1024);
 
+function IssueCommentBody({
+  comment,
+  expandedKey,
+  cwd,
+  environmentId,
+  projectId,
+  threadRef,
+}: {
+  comment: IssueComment;
+  expandedKey: string;
+  cwd: string;
+  environmentId: EnvironmentId;
+  projectId: string;
+  threadRef: ScopedThreadRef | null;
+}) {
+  const translation = usePanelTranslation({
+    environmentId,
+    projectId,
+    body: comment.body,
+  });
+  return (
+    <div className="space-y-2">
+      <PanelTranslateStatus translation={translation} className="mb-0" />
+      <div className="flex items-start gap-1">
+        <PullRequestCommentBody
+          expandedKey={expandedKey}
+          className="min-w-0 flex-1"
+          text={translation.translatedBody ?? comment.body}
+          cwd={cwd}
+          environmentId={environmentId}
+          threadRef={threadRef}
+        />
+        <PanelTranslateButton translation={translation} />
+      </div>
+    </div>
+  );
+}
+
 export function IssueDetailPanel({
   environmentId,
   reference,
@@ -486,6 +529,12 @@ export function IssueDetailPanel({
   const restoringScroll = useRef(false);
   const editTitleButtonRef = useRef<HTMLButtonElement>(null);
   const editDescriptionButtonRef = useRef<HTMLButtonElement>(null);
+  const issueTranslation = usePanelTranslation({
+    environmentId,
+    projectId: reference.projectId,
+    title: detail?.title ?? "",
+    body: detail?.body ?? "",
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores the issue scroller before paint, including when detail loads after a remount
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
@@ -768,13 +817,14 @@ export function IssueDetailPanel({
           ) : (
             <PullRequestDetailTitleRow className="group mt-1 gap-1">
               <h2 className="min-w-0 flex-1 text-base font-semibold leading-snug">
-                {detail.title}
+                {issueTranslation.translatedTitle ?? detail.title}
               </h2>
               {canEdit ? (
                 <PullRequestEditButton
                   ref={editTitleButtonRef}
                   aria-label={gt`Edit title`}
                   onClick={() => {
+                    issueTranslation.reset();
                     setTitleDraft(detail.title);
                     setEditing("title");
                   }}
@@ -874,12 +924,20 @@ export function IssueDetailPanel({
           title={gt`Description`}
           keepMounted
           actions={
-            canEdit && editing !== "body" ? (
-              <PullRequestEditButton
-                ref={editDescriptionButtonRef}
-                aria-label={gt`Edit description`}
-                onClick={() => setEditing("body")}
-              />
+            editing !== "body" ? (
+              <div className="flex shrink-0 items-center gap-1">
+                <PanelTranslateButton translation={issueTranslation} />
+                {canEdit ? (
+                  <PullRequestEditButton
+                    ref={editDescriptionButtonRef}
+                    aria-label={gt`Edit description`}
+                    onClick={() => {
+                      issueTranslation.reset();
+                      setEditing("body");
+                    }}
+                  />
+                ) : null}
+              </div>
             ) : null
           }
         >
@@ -898,12 +956,19 @@ export function IssueDetailPanel({
                 onCancel={() => cancelEditing("body")}
               />
             ) : (
-              <PullRequestMarkdown
-                text={detail.body.trim().length > 0 ? detail.body : gt`_No description provided._`}
-                cwd={cwd}
-                environmentId={environmentId}
-                threadRef={threadRef}
-              />
+              <>
+                <PanelTranslateStatus translation={issueTranslation} className="mb-0" />
+                <PullRequestMarkdown
+                  text={
+                    (issueTranslation.translatedBody ?? detail.body).trim().length > 0
+                      ? (issueTranslation.translatedBody ?? detail.body)
+                      : gt`_No description provided._`
+                  }
+                  cwd={cwd}
+                  environmentId={environmentId}
+                  threadRef={threadRef}
+                />
+              </>
             )}
             {detail.reactions !== undefined ? (
               <IssueReactionBar
@@ -1007,11 +1072,12 @@ export function IssueDetailPanel({
                       )}
                     </PullRequestMetaLine>
                   </h3>
-                  <PullRequestCommentBody
+                  <IssueCommentBody
+                    comment={item.comment}
                     expandedKey={`${scrollKey}:${item.comment.id}`}
-                    text={item.comment.body}
                     cwd={cwd}
                     environmentId={environmentId}
+                    projectId={reference.projectId}
                     threadRef={threadRef}
                   />
                   {item.comment.reactions !== undefined ? (
