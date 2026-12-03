@@ -294,6 +294,12 @@ const makeHarness = Effect.fn("AntigravityUsageLimitsTest.makeHarness")(function
         exitCode: outcome.hang
           ? Effect.never
           : Effect.succeed(ChildProcessSpawner.ExitCode(outcome.code ?? 0)),
+        exitStatus: outcome.hang
+          ? Effect.never
+          : Effect.succeed({
+              _tag: "Exited",
+              code: ChildProcessSpawner.ExitCode(outcome.code ?? 0),
+            }),
         isRunning: Effect.succeed(outcome.hang ?? false),
         kill: () => outcome.onKill?.() ?? Effect.void,
         unref: Effect.succeed(Effect.void),

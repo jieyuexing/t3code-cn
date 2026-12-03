@@ -66,7 +66,7 @@ async function openThread(
   };
   const environment = installFakeEnvironment([thread], {
     acceptCommands: true,
-    serverSettings: { promptSuggestionsEnabled: true },
+    settings: { promptSuggestionsEnabled: true },
     ...(suggestion === undefined ? {} : { promptSuggestion: { runId, text: suggestion } }),
   });
   __setClientSettingsForTests({
