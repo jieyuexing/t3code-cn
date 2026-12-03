@@ -22,6 +22,7 @@ import {
   type ThreadSearchShell,
 } from "@t3tools/client-runtime/state/thread-search";
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
+import { sortByTitleDateDesc } from "./sidebarSearchByDate.cn";
 import {
   type ContextMenuItem,
   type EnvironmentId,
@@ -1195,7 +1196,10 @@ export function searchSidebarThreads<
     const thread = threadByKey.get(key);
     return thread && !listed.has(thread) ? [thread] : [];
   });
-  return { titleMatches, contentMatches };
+  return {
+    titleMatches: sortByTitleDateDesc(titleMatches, now),
+    contentMatches: sortByTitleDateDesc(contentMatches, now),
+  };
 }
 
 export function pullRequestMatchesSearchQuery(
