@@ -40,8 +40,8 @@
 - **解析失败不再静默**：`readPromptAdvisorOutput` 把模型原始输出读成「`Unparseable`（不是约定的 `{ items: [...] }`，带最多 240 字符摘录）」或「`Parsed`（收到几条、规则丢了几条）」，`sanitizePromptAdvisorOutput` 仍是它的薄封装。正常回合遇到 `Unparseable` 仍安全返回 `null`、不出按钮，但把 `Advisor output was not valid JSON.` 写进顾问的 `lastError`，状态条可见，下一次成功采样清掉；合法空数组与全被过滤都不算错误。试跑遇到 `Unparseable` 直接回 502 与摘录；JSON 合法但条目全被规则过滤时回 200、`items: []` 与 `dropped`，界面写明“被安全规则过滤”，不显示成“没有建议”。
 - **提示词结构**：可替换的只有开头的“思考指令”（内置文本加镜片，或设置里的全文覆盖，再接补充指令）；JSON 输出格式、`label ≤ 24` 与 `fill ≤ 240`、`hasExplicitChoices` 两行、禁迎合句与 `Delegated task`、跟随末条用户消息语言、`Each request is independent` 和对话定界符永远由代码包裹，清洗函数照旧兜底。设置页展示的“当前生效提示词”与真实请求用同一个构造函数，只是把对话换成占位。
 - **服务端结构**：`textGeneration/promptAdvisor.cn.ts`（提示词、清洗、温进程采样器：隔离边界同 `AntigravityTextGeneration`，单次 30 秒超时，出错、超时或被中断立刻重建）、`promptAdvisorConfig.cn.ts`（配置类型、校验、默认值、落盘与进程内当前值）、`promptAdvisorRegistry.cn.ts`（进程内注册表，`AntigravityDriver` 启用时注册、Scope 关闭时注销；按角色解析实例，显式指定的实例不可用时回退自动优选，状态里同时给出请求与实际实例）、`orchestration-v2/promptAdvisorService.cn.ts`（订阅已提交的 `run.updated`，同线程新 run 开始即取消旧采样，写回 `promptSuggestionStore`）。
-- **跳过条件**：开关关、无可用顾问、已删除线程、子会话（`relationshipToParent === "subagent"`）与委派线程（`delegatedFrom` 非空）、续跑与委派任务的 run、唤醒与 `/compact` 触发的 run、采样结束时最新 run 已变；分叉线程（`relationshipToParent === "fork"`）照常采样。
-- **末条回复已有显式选项**（两个以上标号或「待你定」段，`hasExplicitReplyChoices`）：顾问只允许给 0–1 条 `challenge`/`angle`，没有真盲点就不出。
+- **跳过条件**：开关关、无可用顾问、已删除线程、子会话（`relationshipToParent === "subagent"`）与委派线程（`delegatedFrom` 非空）、续跑与委派任务的 run、定时任务触发的 run（`scheduledTaskId !== undefined`）、唤醒与 `/compact` 触发的 run、采样结束时最新 run 已变；分叉线程（`relationshipToParent === "fork"`）照常采样。
+- **末条回复已有显式选项**（`hasExplicitReplyChoices`）：与前端 `replyOptions.ts`（`BOLD_OPTION`、`LISTED_OPTION`）及 `needsYou/replyPending.ts`（`PENDING_HEADING`、`PENDING_INLINE_HEADING`、`PENDING_LEAD_IN`）对齐，只在出现两个以上标号选项或真正「待你定」标题/引导行时判定为已有显式选项（避免正文顺口提到“待你定”误判）；此时顾问只允许给 0–1 条 `challenge`/`angle`，没有真盲点就不出。
 
 ## 输入框提示词优化（Prompt Refiner）
 
@@ -94,15 +94,15 @@
 ## 会话推进小精灵（影子观察模式）
 
 - **现行形态**：Phase 1 为纯影子观察模式（`mode: "shadow"`），默认关闭（`sprite.enabled = false`）。在上下文顾问完成采样并登记内存快照（128 条 LRU `sessionSpriteRegistry.cn.ts`）后，后台 60s 轮询按 `scanIntervalMinutes` / `idleMinutes` 评估闲置线程，仅产出结构化判定与非授权草稿写入 `<stateDir>/cn-session-sprite.jsonl`，物理只读、绝不发送消息或修改任何线程状态。
-- **四道闸门与确定性二次护栏**：
+- **四道闸门、去重跳过与确定性二次护栏**：
   1. **闸门 1（全局静默与小时限流）**：`quietHoursEnabled` 启用时按本地时钟检查 `quietStartHour`..`quietEndHour`（支持跨午夜）；近 1 小时 `would_advance` 达 `maxGlobalPerHour` 时跳过。
-  2. **闸门 2（13 项线程硬门）**：`evaluateThreadEligibility` 检查线程有效性、静止时长、标题屏蔽关键词（`blockedTitleKeywords`，含 `GWH-`、`NSNET-`、`ETECH`、`SIR`、`work`、`141`、`CostMan`、`台式机`、`定时任务`、`巡检`、`每周维护`、`每日同步`）、工作区路径是否命中 `work/`、`scheduledTaskId`、子会话/委派、已有活跃 run、待确认输入、`needsYou`、已由本次人类回合推进达 `maxPerThreadPerHumanTurn` 等条件，拦截即记 `blocked_thread`，零模型调用。
-  3. **闸门 3（Neon 分级与二次护栏）**：仅对通过闸门 2 的线程调 `PromptAdvisorRuntime.runPrompt` 按 A/B/C 分级，并过确定性正则 `matchesAuthOrWriteGuard` 二次降级（即使模型误标 A，命中决策/立项/建仓/推送/改 hosts/删除等模式仍强行降为 C 拦截）。
+  2. **闸门 2（13 项线程硬门、去重与暂态跳过）**：`evaluateThreadEligibility` 将 `already_evaluated_run` 提至第一位检查（同一 `(threadId, runId)` 已有非 `error` 账本记录即拦截），随后检查线程有效性、静止时长、标题屏蔽关键词（`blockedTitleKeywords`，含 `GWH-`、`NSNET-`、`ETECH`、`SIR`、`work`、`141`、`CostMan`、`台式机`、`定时任务`、`巡检`、`每周维护`、`每日同步`）、工作区路径是否命中 `work/`、`scheduledTaskId`、子会话/委派、已有活跃 run、待确认输入、`needsYou`、已由本次人类回合推进达 `maxPerThreadPerHumanTurn` 等条件，拦截即记 `blocked_thread`，零模型调用。扫描服务（`sessionSpriteService.cn.ts`）会在扫描前做 `shell.latestRunId` 过期守卫（`shell.latestRunId != null && shell.latestRunId !== snapshot.runId` 即跳过），并对暂态阻断（`already_evaluated_run`、`not_idle_enough`、`running`、`pending_request`、`snoozed`）直接跳过不写账本，避免阻塞后续线程与重复刷盘。
+  3. **闸门 3（独立调用入口、Neon 分级与二次护栏）**：仅对通过闸门 2 的线程调 `PromptAdvisorRuntime.runAdvisorPrompt(prompt)`（复用 `advisor` 目标与温槽但不记录 `activity.advisor` / `activity.refiner`，不污染上下文顾问与提示词优化的实时状态）按 A/B/C 分级，并过确定性正则 `matchesAuthOrWriteGuard` 二次降级（覆盖选项拍板、`git` 写操作、PR/部署/推送、安装依赖、启用插件、创建定时任务等写指令，同时用前导/并列否定句识别避免误杀“不要改代码”等只读核验提示；即使模型误标 A 仍强行降为 C 拦截）。
   4. **非授权协议头**：放行条目（`keptItems`）拼装 `draftMessage` 时强制带前缀 `SESSION_SPRITE_NON_AUTH_HEADER`（`[自动推进·只读核验｜非用户授权，禁做方向拍板/写操作/推送/公司侧改动]`），提示仅记录观察结果。
 - **账本与 HTTP 端点**：
   - `GET /api/cn/prompt-advisor/sprite/ledger`：返回 `{ summary, entries, ledgerPath }`（最新 30 条倒序）。
-  - `POST /api/cn/prompt-advisor/sprite/scan`：接收可选 `{ bypassQuietHours?, bypassIdle? }`，手动触发扫描（与后台扫描共用 `scanLock` 互斥）并返回 `{ scanned, wouldAdvance, blocked, errors, summary, entries }`。
-  - 前端在 `promptAssistant/settings/` 拆出独立 `SessionSpriteSettingsBlock.tsx` 与 `useSessionSpriteLedger.ts`，在 `PromptAdvisorSettingsSection.tsx` 底部极薄挂载，沿用统一草稿保存与 `cn-prompt-advisor.json`（缺失 `sprite` 字段向后兼容回退默认值）。
+  - `POST /api/cn/prompt-advisor/sprite/scan`：接收可选 `{ bypassQuietHours?, bypassIdle? }`，手动触发扫描（与后台扫描共用 `scanLock` 互斥）并返回 `{ scanned, wouldAdvance, blocked, errors, snapshotCount, skipReason, summary, entries }`，其中 `skipReason` 为 `"quiet_hours" | "hourly_cap" | "no_snapshots" | null`。
+  - 前端在 `promptAssistant/settings/` 拆出独立 `SessionSpriteSettingsBlock.tsx` 与 `useSessionSpriteLedger.ts`，在 `PromptAdvisorSettingsSection.tsx` 底部极薄挂载，沿用统一草稿保存与 `cn-prompt-advisor.json`（缺失 `sprite` 字段向后兼容回退默认值）；状态栏在 `Shadow · read-only` 旁按已保存的 `enabled` 展示 `Background active` / `Background off` 启停徽标，手动扫描区展示 `skipReason` 或全量已评估/冷却说明、草稿未保存时提示按已保存配置扫描，并将已知 `blockReason` 码映射为可读文案。
 - **零上游逻辑改动与未覆盖项**：服务端逻辑全在 `.cn.ts` / `.cn.test.ts` 中，前端设置全在 `pluginHost/promptAssistant/settings/` 下（仅同步多语言词表 `apps/web/src/i18n/translations/*.json`）；未在自动测试中连接真实 Antigravity/Neon 进程或启动真实桌面端走查。
 
 ## 上游薄接线与同步清单

@@ -7,6 +7,7 @@ import {
   describeRan,
   describeRoleStatus,
   describeSlotSharing,
+  describeSpriteBlockReason,
   formatKeywordsInput,
   fromSelectValue,
   MAX_SPRITE_BLOCKED_KEYWORDS,
@@ -296,6 +297,41 @@ describe("session sprite config, ledger and keywords", () => {
     };
     expect(parseSessionSpriteScan(scan)).toEqual(scan);
     expect(parseSessionSpriteScan({ ...scan, scanned: "two" })).toBeNull();
+    expect(
+      parseSessionSpriteScan({ ...scan, snapshotCount: 3, skipReason: "no_snapshots" }),
+    ).toEqual({ ...scan, snapshotCount: 3, skipReason: "no_snapshots" });
+    expect(parseSessionSpriteScan({ ...scan, snapshotCount: 0, skipReason: null })).toEqual({
+      ...scan,
+      snapshotCount: 0,
+      skipReason: null,
+    });
+    expect(parseSessionSpriteScan({ ...scan, skipReason: "unknown_reason" })).toBeNull();
+  });
+
+  it("maps known sprite blockReason codes to readable messages and keeps custom strings", () => {
+    expect(describeSpriteBlockReason("company_or_blocked_scope")).toBe(
+      "Company scope or blocked title keyword",
+    );
+    expect(describeSpriteBlockReason("explicit_choices")).toBe(
+      "Reply already offers explicit choices",
+    );
+    expect(describeSpriteBlockReason("scheduled_task")).toBe("Scheduled task thread");
+    expect(describeSpriteBlockReason("settled")).toBe("Thread is settled");
+    expect(describeSpriteBlockReason("archived")).toBe("Thread is archived");
+    expect(describeSpriteBlockReason("deleted")).toBe("Thread is deleted");
+    expect(describeSpriteBlockReason("subagent_or_delegated")).toBe("Subagent or delegated thread");
+    expect(describeSpriteBlockReason("thread_turn_cap_reached")).toBe(
+      "Per-turn evaluation cap reached",
+    );
+    expect(describeSpriteBlockReason("no_items")).toBe("No advisor suggestions");
+    expect(describeSpriteBlockReason("no_a_grade_items")).toBe("No safe A-grade suggestions");
+    expect(describeSpriteBlockReason("advisor_unavailable")).toBe("Advisor runtime unavailable");
+    expect(describeSpriteBlockReason("unparseable_triage_output")).toBe(
+      "Unparseable triage output",
+    );
+    expect(describeSpriteBlockReason("All items dropped by triage.")).toBe(
+      "All items dropped by triage.",
+    );
   });
 
   it("updates only sprite fields via withSprite", () => {

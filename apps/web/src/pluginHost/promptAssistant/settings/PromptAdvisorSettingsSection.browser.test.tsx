@@ -642,3 +642,96 @@ it("surfaces ledger load errors and refreshes on request", async () => {
     .toBeVisible();
   expect(client.loadSessionSpriteLedger).toHaveBeenCalledTimes(2);
 });
+
+it("shows saved background status badge and unsaved manual-scan hint without confusing draft state", async () => {
+  const server = serve();
+  await using screen = await open();
+  await expect.element(screen.getByText("Background off")).toBeVisible();
+  expect(screen.getByText("Background active").query()).toBeNull();
+
+  await screen.getByRole("switch", { name: "Enable shadow observation" }).click();
+  await expect.element(screen.getByText("Background off")).toBeVisible();
+  await expect
+    .element(screen.getByText("Manual scan uses the currently saved settings."))
+    .toBeVisible();
+
+  await save(screen).click();
+  await vi.waitFor(() => expect(server.saved()).toHaveLength(1));
+  await expect.element(screen.getByText("Background active")).toBeVisible();
+  expect(screen.getByText("Manual scan uses the currently saved settings.").query()).toBeNull();
+});
+
+it("explains empty or already-evaluated manual scan results", async () => {
+  serve();
+  client.triggerSessionSpriteScan
+    .mockResolvedValueOnce(
+      ok({
+        scanned: 0,
+        wouldAdvance: 0,
+        blocked: 0,
+        errors: 0,
+        snapshotCount: 0,
+        skipReason: "no_snapshots",
+        summary: spriteLedgerSummary({ totalEvaluated: 0, wouldAdvance: 0, lastScanAt: null }),
+        entries: [],
+      }),
+    )
+    .mockResolvedValueOnce(
+      ok({
+        scanned: 0,
+        wouldAdvance: 0,
+        blocked: 0,
+        errors: 0,
+        snapshotCount: 3,
+        skipReason: null,
+        summary: spriteLedgerSummary({ totalEvaluated: 0, wouldAdvance: 0, lastScanAt: null }),
+        entries: [],
+      }),
+    );
+
+  await using screen = await open();
+  await screen.getByRole("button", { name: "Scan now" }).click();
+  await expect
+    .element(
+      screen.getByText(
+        "No snapshots available yet (wait for a new turn to complete after server restart).",
+      ),
+    )
+    .toBeVisible();
+
+  await screen.getByRole("button", { name: "Scan now" }).click();
+  await expect
+    .element(
+      screen.getByText(
+        "All available snapshots have already been evaluated or are still in cooldown.",
+      ),
+    )
+    .toBeVisible();
+});
+
+it("renders readable blockReason text instead of raw internal codes", async () => {
+  serve();
+  client.loadSessionSpriteLedger.mockReset().mockResolvedValueOnce(
+    ok(
+      spriteLedgerPayload({
+        entries: [
+          spriteLedgerEntry({
+            runId: "run-blocked",
+            threadId: "thread-blocked",
+            threadTitle: "公司项目巡检",
+            decision: "blocked_thread",
+            blockReason: "company_or_blocked_scope",
+            keptItems: [],
+            droppedItems: [],
+            draftMessage: null,
+          }),
+        ],
+      }),
+    ),
+  );
+
+  await using screen = await open();
+  await screen.getByRole("button", { name: "View recent observations (1)" }).click();
+  await expect.element(screen.getByText("Company scope or blocked title keyword")).toBeVisible();
+  expect(screen.getByText("company_or_blocked_scope").query()).toBeNull();
+});

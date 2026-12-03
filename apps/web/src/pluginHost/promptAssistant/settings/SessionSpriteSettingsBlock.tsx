@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { ChevronRightIcon } from "lucide-react";
-import { part, plural, useGT } from "gt-react";
+import { part, plural, useGT, useMessages } from "gt-react";
 import { type ReactNode, useState } from "react";
 
 import { SettingsRow, SettingsSection } from "../../../components/settings/settingsLayout";
@@ -23,6 +23,7 @@ import { Switch } from "../../../components/ui/switch";
 import { Textarea } from "../../../components/ui/textarea";
 import { formatDateTimeTimestamp } from "../../../timestampFormat";
 import {
+  describeSpriteBlockReason,
   formatKeywordsInput,
   MAX_SPRITE_BLOCKED_KEYWORDS,
   MAX_SPRITE_KEYWORD_CHARS,
@@ -130,6 +131,7 @@ function KeywordDraftTextarea(props: {
 
 function LedgerEntryRow(props: { readonly entry: SessionSpriteLedgerEntry }) {
   const gt = useGT();
+  const resolve = useMessages();
   const { entry } = props;
   const decisionLabel: Record<SessionSpriteLedgerEntry["decision"], string> = {
     would_advance: gt`Would advance`,
@@ -141,8 +143,9 @@ function LedgerEntryRow(props: { readonly entry: SessionSpriteLedgerEntry }) {
   const summaryNote =
     entry.decision === "would_advance"
       ? gt`${plural({ count: entry.keptItems.length }, { one: part`${{ count: entry.keptItems.length }} item kept`, other: part`${{ count: entry.keptItems.length }} items kept` })}`
-      : (entry.blockReason ??
-        gt`${plural({ count: entry.droppedItems.length }, { one: part`${{ count: entry.droppedItems.length }} item filtered`, other: part`${{ count: entry.droppedItems.length }} items filtered` })}`);
+      : entry.blockReason !== null
+        ? describeSpriteBlockReason(entry.blockReason, resolve)
+        : gt`${plural({ count: entry.droppedItems.length }, { one: part`${{ count: entry.droppedItems.length }} item filtered`, other: part`${{ count: entry.droppedItems.length }} items filtered` })}`;
   const hasDetails =
     entry.draftMessage !== null || entry.keptItems.length > 0 || entry.droppedItems.length > 0;
 
@@ -211,6 +214,8 @@ export function SessionSpriteSettingsBlock(props: {
   readonly environmentId: EnvironmentId;
   readonly payload: PromptAdvisorPayload;
   readonly disabled: boolean;
+  readonly dirty: boolean;
+  readonly savedEnabled: boolean;
   readonly onEdit: (config: PromptAdvisorConfig) => void;
 }) {
   const gt = useGT();
@@ -228,6 +233,18 @@ export function SessionSpriteSettingsBlock(props: {
     ledger?.summary.lastScanAt !== undefined && ledger.summary.lastScanAt !== null
       ? formatDateTimeTimestamp(ledger.summary.lastScanAt, "locale") || ledger.summary.lastScanAt
       : null;
+  const skipReasonNote =
+    lastScanResult === null
+      ? null
+      : lastScanResult.skipReason === "no_snapshots"
+        ? gt`No snapshots available yet (wait for a new turn to complete after server restart).`
+        : lastScanResult.skipReason === "quiet_hours"
+          ? gt`Skipped because quiet hours are currently active.`
+          : lastScanResult.skipReason === "hourly_cap"
+            ? gt`Skipped because the hourly evaluation limit has been reached.`
+            : lastScanResult.scanned === 0 && (lastScanResult.snapshotCount ?? 0) > 0
+              ? gt`All available snapshots have already been evaluated or are still in cooldown.`
+              : null;
   const keywordsAreDefault = sameKeywords(
     sprite.blockedTitleKeywords,
     defaults.sprite.blockedTitleKeywords,
@@ -241,6 +258,9 @@ export function SessionSpriteSettingsBlock(props: {
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-1.5">
               <Badge variant="outline">{gt`Shadow · read-only`}</Badge>
+              <Badge variant={props.savedEnabled ? "success" : "secondary"}>
+                {props.savedEnabled ? gt`Background active` : gt`Background off`}
+              </Badge>
               {ledger === null ? (
                 ledgerState.loading ? (
                   <span>{gt`Loading ledger…`}</span>
@@ -278,11 +298,21 @@ export function SessionSpriteSettingsBlock(props: {
           </div>
         }
       >
-        {lastScanResult !== null || ledgerState.error !== null ? (
+        {props.dirty || lastScanResult !== null || ledgerState.error !== null ? (
           <div className="space-y-1 pb-2 text-xs">
+            {props.dirty ? (
+              <p className="text-muted-foreground">
+                {gt`Manual scan uses the currently saved settings.`}
+              </p>
+            ) : null}
             {lastScanResult === null ? null : (
               <p className="text-muted-foreground" data-testid="session-sprite-scan-result">
                 {gt`Last scan: evaluated ${{ scanned: lastScanResult.scanned }}, would advance ${{ would: lastScanResult.wouldAdvance }}, blocked ${{ blocked: lastScanResult.blocked }}, errors ${{ errors: lastScanResult.errors }}.`}
+              </p>
+            )}
+            {skipReasonNote === null ? null : (
+              <p className="text-muted-foreground" data-testid="session-sprite-scan-note">
+                {skipReasonNote}
               </p>
             )}
             {ledgerState.error === null ? null : (

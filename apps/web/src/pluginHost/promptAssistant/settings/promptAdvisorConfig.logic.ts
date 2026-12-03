@@ -187,6 +187,10 @@ const SessionSpriteScanResultSchema = Schema.Struct({
   wouldAdvance: Schema.Number,
   blocked: Schema.Number,
   errors: Schema.Number,
+  snapshotCount: Schema.optional(Schema.Number),
+  skipReason: Schema.optional(
+    Schema.NullOr(Schema.Literals(["quiet_hours", "hourly_cap", "no_snapshots"])),
+  ),
   summary: SessionSpriteLedgerSummarySchema,
   entries: Schema.Array(SessionSpriteLedgerEntrySchema),
 });
@@ -445,3 +449,30 @@ const canonical = (value: unknown): string =>
 
 export const sameConfig = (left: PromptAdvisorConfig, right: PromptAdvisorConfig): boolean =>
   canonical(left) === canonical(right);
+
+const SPRITE_BLOCK_REASON_MESSAGES = {
+  company_or_blocked_scope: msg("Company scope or blocked title keyword"),
+  explicit_choices: msg("Reply already offers explicit choices"),
+  scheduled_task: msg("Scheduled task thread"),
+  settled: msg("Thread is settled"),
+  archived: msg("Thread is archived"),
+  deleted: msg("Thread is deleted"),
+  subagent_or_delegated: msg("Subagent or delegated thread"),
+  thread_turn_cap_reached: msg("Per-turn evaluation cap reached"),
+  no_items: msg("No advisor suggestions"),
+  no_a_grade_items: msg("No safe A-grade suggestions"),
+  advisor_unavailable: msg("Advisor runtime unavailable"),
+  unparseable_triage_output: msg("Unparseable triage output"),
+  snoozed: msg("Thread is snoozed"),
+  running: msg("Turn is currently running"),
+  pending_request: msg("Waiting for user confirmation"),
+  not_idle_enough: msg("Waiting for idle threshold"),
+  already_evaluated_run: msg("Already evaluated for this run"),
+} as const satisfies Record<string, string>;
+
+/** Turns known internal sprite block codes into readable copy while keeping custom errors intact. */
+export function describeSpriteBlockReason(reason: string, resolve: MessageResolver = m): string {
+  if (!Object.hasOwn(SPRITE_BLOCK_REASON_MESSAGES, reason)) return reason;
+  const key = reason as keyof typeof SPRITE_BLOCK_REASON_MESSAGES;
+  return resolve(SPRITE_BLOCK_REASON_MESSAGES[key]);
+}

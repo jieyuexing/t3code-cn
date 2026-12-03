@@ -658,6 +658,8 @@ export function PromptAdvisorSettingsSection(props: { readonly environmentId: En
         environmentId={props.environmentId}
         payload={view}
         disabled={settings.saving}
+        dirty={settings.dirty}
+        savedEnabled={payload.config.sprite.enabled}
         onEdit={settings.edit}
       />
       {settings.dirty || settings.saveError !== null ? (
