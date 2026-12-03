@@ -49,6 +49,7 @@ import { cn } from "../../lib/utils";
 import { SlidersHorizontalIcon } from "lucide-react";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { ThreadPlanSection } from "../../pluginHost/threadPlan/ThreadPlanSection";
+import { ThreadDetailsSpeed } from "./ThreadDetailsSpeed.cn";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
   THREAD_DETAILS_PANEL_LABEL_CLASS,
@@ -333,6 +334,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 </div>
               ) : null}
               <ThreadDetailsBlocks order={order} blocks={blocks} density={density} />
+              {!props.draftId ? <ThreadDetailsSpeed threadRef={activeThreadRef} /> : null}
 
               {/* Shown only when no section above has content, so an emptied card can be refilled. */}
               <div className="p-2 group-has-[[data-thread-details-block]:not(:empty)]/details-items:hidden">

@@ -115,3 +115,24 @@ Limits 分段每个周窗口卡片（`PoolWindowCard`）在满足条件时追加
 - 上游文件最小插入：`packages/contracts/src/providerUsageLimits.ts`（+13）、`packages/provider-core/src/server/usageLimits.ts`（+31/-10）、`apps/server/src/provider/claudeUsageLimits.ts`（+15/-2）及其单测、`apps/web/src/state/usage.ts`（+1/-1 导出 `usageByWindowAtom`）、`apps/web/src/components/usage/{UsageLimits,UsageLimitsPooled,UsagePage}.tsx`（+7/-1、+19/-2、+12/-1）。
 - 文案沿用 `usage-speed` 先例，放在 `weeklyApiEstimateModel.cn.ts` 按 `useLocale()` 切中英文，不改动 `apps/web/src/i18n/translations/*.json`，在文案分支局部加 `oxlint-disable t3code/no-untranslated-copy` 保持 `check:changed` 零报错。
 - 未做：移动端（`apps/mobile` Limits 界面）未做；订阅月费与回本倍数未做。
+
+---
+
+# 会话内回合输出速率（回复底栏 + 会话详情卡）
+
+在 Web / Desktop 会话界面两处展示回合实测输出速率，零后端改动、不做流式字符估算（用户 12-03 定「A + B，零估算噪声」）：
+
+- **A. 助手回复底栏（`AssistantTurnSpeed.cn.tsx`）**：挂在 `TimelineAssistantRows.tsx` 的 `AssistantMessageMeta` 时间戳后，显示 `· <rate> tok/s`（沿用原生规则：末条常驻、历史条悬停显）；Tooltip 列出输出 tokens、含思考 tokens（`>0` 时）、整轮耗时、模型名及口径说明。
+- **B. 右上角会话详情卡（`ThreadDetailsSpeed.cn.tsx`）**：挂在 `ThreadDetailsPanel.tsx` 的 `ThreadDetailsBlocks` 下方，复用 `ThreadDetailsSection` + `UsageRow`（`opensUsage` 跳 `/usage`）；草稿或无有效已完成回合时隐藏。展示最近一轮速率，多于 1 轮时 Tooltip 额外给出本会话加权均速。
+
+## 口径与性能
+
+- 数据全部来自客户端投影 `providerTurns`（无新 RPC、不改 `packages/contracts/` 与 `settings.ts`）：仅统计 `status === "completed"`、`promptDropped !== true`、`turnTokenUsage?.localCommand !== true`、输出 token（`turnTokenUsage?.outputTokens ?? tokenUsage?.outputTokens`）`> 0` 且耗时在 `[500ms, 1h]` 内的回合；中断、缺 token（如 Grok）、耗时为 `0` 或超界回合一律直接隐藏。
+- 单轮速率按整轮墙钟耗时计算（含思考与工具等待），Tooltip 明确注明口径；会话均速仅汇总有效已完成回合，按 `sum(outputTokens) ÷ sum(elapsedSec)` 加权，无效回合分子分母同步剔除。
+- 细粒度订阅：`turnSpeed.cn.ts` 基于 `environmentThreadDetails.quietThreadAtom` 构建 `assistantTurnSpeedAtom` / `threadSpeedSummaryAtom` 并做结构相等比较，避免流式文本与其他回合更新触发已完成回复行重渲染。
+- 文案与 `weeklyApiEstimateModel.cn.ts` 同例，按 `useLocale()` 切中英文，不改动上游 `translations/*.json`。
+
+## 上游改动与未做
+
+- 上游文件仅 2 处 4 行薄接线：`apps/web/src/components/chat/TimelineAssistantRows.tsx`（+2）、`apps/web/src/components/chat/ThreadDetailsPanel.tsx`（+2）；全部逻辑、组件与测试在 `apps/web/src/components/chat/{turnSpeed.cn.ts,turnSpeed.cn.test.ts,AssistantTurnSpeed.cn.tsx,AssistantTurnSpeed.cn.browser.test.tsx,ThreadDetailsSpeed.cn.tsx,ThreadDetailsSpeed.cn.browser.test.tsx}`。
+- 未做：移动端（`apps/mobile`）会话界面未做；只读访客页（无 `threadRef`）不显示；未做生成中字符估算与模型选择器历史中位徽章。
