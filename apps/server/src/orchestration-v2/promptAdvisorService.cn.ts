@@ -23,16 +23,40 @@ import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 // Commentary lines count against the page, so it must outlast a chatty run.
 const TIMELINE_ITEMS = 48;
 const MAX_REMEMBERED_RUNS = 256;
-// A letter or 甲乙丙丁 label opens the line, bold or listed, with a separator behind it.
-const OPTION_LABEL =
-  /^\s*(?:[-*+•]|\d+[.)、])?\s*(?:\*\*|__)?\s*(?:选项|方案)?\s*(甲|乙|丙|丁|[A-D])(?:\*\*|__)?\s*(?:[.．、:：]|(?=[（(]))/gm;
+// Mirrors apps/web/src/pluginHost/promptAssistant/choices/replyOptions.ts and needsYou/replyPending.ts.
+const CHOICE_LABEL = "(甲|乙|丙|丁|[A-D])";
+const BOLD_OPTION = new RegExp(
+  `^\\s*(?:[-*+•]|\\d+[.)、])?\\s*(?:\\*\\*|__)\\s*(?:选项|方案)?\\s*${CHOICE_LABEL}(?![A-Za-z0-9])`,
+);
+const LISTED_OPTION = new RegExp(
+  `^\\s*(?:[-*+•]|\\d+[.)、])\\s*(?:选项|方案)?\\s*${CHOICE_LABEL}\\s*(?:[.．、:：]|(?=[（(]))`,
+);
+const PENDING_HEADING =
+  /^\s*(#{1,6})?\s*(?:\*\*|__)?\s*待你定\s*[:：]?\s*(?:\*\*|__)?\s*[:：]?\s*$/;
+const PENDING_INLINE_HEADING =
+  /^\s*(#{1,6})?\s*(?:\*\*|__)?\s*待你定\s*(?:\*\*|__)?\s*[:：]\s*(?:\*\*|__)?\s*(\S.*)$/;
+const PENDING_LEAD_IN =
+  /^\s*(?!(?:\d+[.)、]|[-*+•>#])\s)[^\n]*(?:待|要|等|需要)你来?定[^。！？!?]*[:：]\s*$/;
 const COMPACT_COMMAND = /^\/compact(?:\s|$)/;
 
 /** Whether a reply already puts labelled options or a 待你定 section in front of the user. */
 export function hasExplicitReplyChoices(reply: string): boolean {
-  if (reply.includes("待你定")) return true;
-  const labels = new Set([...reply.matchAll(OPTION_LABEL)].map((match) => match[1]));
-  return labels.size >= 2;
+  const labels = new Set<string>();
+  for (const line of reply.split(/\r?\n/)) {
+    if (
+      PENDING_HEADING.test(line) ||
+      PENDING_INLINE_HEADING.test(line) ||
+      PENDING_LEAD_IN.test(line)
+    ) {
+      return true;
+    }
+    const match = BOLD_OPTION.exec(line) ?? LISTED_OPTION.exec(line);
+    if (match !== null) {
+      labels.add(match[1]!);
+      if (labels.size >= 2) return true;
+    }
+  }
+  return false;
 }
 
 type Message = { readonly role: "user" | "assistant"; readonly text: string };

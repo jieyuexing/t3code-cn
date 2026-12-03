@@ -156,14 +156,18 @@ const settle = (harness: Effect.Success<ReturnType<typeof makeHarness>>) =>
 describe("hasExplicitReplyChoices", () => {
   it("两个以上带标号的选项，或「待你定」段，算显式选项", () => {
     expect(hasExplicitReplyChoices("**甲（推荐）**：快\n**乙**：稳")).toBe(true);
+    expect(hasExplicitReplyChoices("**甲** 快\n**乙** 稳")).toBe(true);
     expect(hasExplicitReplyChoices("- A. 保守\n- B. 激进")).toBe(true);
     expect(hasExplicitReplyChoices("做完了。\n\n## 待你定\n1. 合并吗？")).toBe(true);
+    expect(hasExplicitReplyChoices("待你定：选哪个？")).toBe(true);
+    expect(hasExplicitReplyChoices("剩下的要你来定，我先不动：\n- 合并")).toBe(true);
   });
 
-  it("单个标号或普通说明不算", () => {
+  it("单个标号、普通说明或正文顺口提到「待你定」不算", () => {
     expect(hasExplicitReplyChoices("**甲**：只有一项")).toBe(false);
     expect(hasExplicitReplyChoices("Another approach works.\nA short note.")).toBe(false);
     expect(hasExplicitReplyChoices("改完了，测试通过。")).toBe(false);
+    expect(hasExplicitReplyChoices("正文顺口提到待你定这三个字，其实已完成。")).toBe(false);
   });
 });
 
