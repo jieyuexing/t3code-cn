@@ -61,7 +61,6 @@ import { PullRequestMetaRow, PullRequestSection } from "../pullRequest/PullReque
 import { holdScrollTop } from "../pullRequest/holdLinkedNodeInView";
 import { toastManager } from "../ui/toast";
 import { PullRequestCandidatePicker } from "../pullRequest/PullRequestCandidatePicker";
-import { PullRequestCommentBody } from "../pullRequest/PullRequestCommentBody";
 import { PullRequestDetailTitleRow } from "../pullRequest/PullRequestDetailLayout";
 import { PullRequestEditButton } from "../pullRequest/PullRequestEditButton";
 import {
@@ -70,8 +69,10 @@ import {
 } from "../pullRequest/PullRequestMarkdown";
 import { PullRequestMarkdownEditor } from "../pullRequest/PullRequestMarkdownEditor";
 import {
-  PanelTranslateButton,
+  PanelTranslateActions,
   PanelTranslateStatus,
+  TranslatableCommentBody,
+  translatedTextOrFallback,
   usePanelTranslation,
 } from "../pullRequest/PanelTranslateAction.cn";
 import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
@@ -434,44 +435,6 @@ function IssueEventText({
 }
 
 const issueScrollPositions = new LRUCache<number>(128, 64 * 1024);
-
-function IssueCommentBody({
-  comment,
-  expandedKey,
-  cwd,
-  environmentId,
-  projectId,
-  threadRef,
-}: {
-  comment: IssueComment;
-  expandedKey: string;
-  cwd: string;
-  environmentId: EnvironmentId;
-  projectId: string;
-  threadRef: ScopedThreadRef | null;
-}) {
-  const translation = usePanelTranslation({
-    environmentId,
-    projectId,
-    body: comment.body,
-  });
-  return (
-    <div className="space-y-2">
-      <PanelTranslateStatus translation={translation} className="mb-0" />
-      <div className="flex items-start gap-1">
-        <PullRequestCommentBody
-          expandedKey={expandedKey}
-          className="min-w-0 flex-1"
-          text={translation.translatedBody ?? comment.body}
-          cwd={cwd}
-          environmentId={environmentId}
-          threadRef={threadRef}
-        />
-        <PanelTranslateButton translation={translation} />
-      </div>
-    </div>
-  );
-}
 
 export function IssueDetailPanel({
   environmentId,
@@ -924,9 +887,8 @@ export function IssueDetailPanel({
           title={gt`Description`}
           keepMounted
           actions={
-            editing !== "body" ? (
-              <div className="flex shrink-0 items-center gap-1">
-                <PanelTranslateButton translation={issueTranslation} />
+            editing === "body" ? null : (
+              <PanelTranslateActions translation={issueTranslation}>
                 {canEdit ? (
                   <PullRequestEditButton
                     ref={editDescriptionButtonRef}
@@ -937,11 +899,14 @@ export function IssueDetailPanel({
                     }}
                   />
                 ) : null}
-              </div>
-            ) : null
+              </PanelTranslateActions>
+            )
           }
         >
           <div className="flex flex-col gap-2">
+            {editing !== "body" ? (
+              <PanelTranslateStatus translation={issueTranslation} className="mb-0" />
+            ) : null}
             {editing === "body" ? (
               <PullRequestMarkdownEditor
                 value={detail.body}
@@ -956,19 +921,16 @@ export function IssueDetailPanel({
                 onCancel={() => cancelEditing("body")}
               />
             ) : (
-              <>
-                <PanelTranslateStatus translation={issueTranslation} className="mb-0" />
-                <PullRequestMarkdown
-                  text={
-                    (issueTranslation.translatedBody ?? detail.body).trim().length > 0
-                      ? (issueTranslation.translatedBody ?? detail.body)
-                      : gt`_No description provided._`
-                  }
-                  cwd={cwd}
-                  environmentId={environmentId}
-                  threadRef={threadRef}
-                />
-              </>
+              <PullRequestMarkdown
+                text={translatedTextOrFallback(
+                  issueTranslation,
+                  detail.body,
+                  gt`_No description provided._`,
+                )}
+                cwd={cwd}
+                environmentId={environmentId}
+                threadRef={threadRef}
+              />
             )}
             {detail.reactions !== undefined ? (
               <IssueReactionBar
@@ -1072,9 +1034,9 @@ export function IssueDetailPanel({
                       )}
                     </PullRequestMetaLine>
                   </h3>
-                  <IssueCommentBody
-                    comment={item.comment}
+                  <TranslatableCommentBody
                     expandedKey={`${scrollKey}:${item.comment.id}`}
+                    text={item.comment.body}
                     cwd={cwd}
                     environmentId={environmentId}
                     projectId={reference.projectId}

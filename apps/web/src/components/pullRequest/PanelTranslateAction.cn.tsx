@@ -9,13 +9,15 @@ import {
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useGT } from "gt-react";
 import { LanguagesIcon, XIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { serverEnvironment } from "~/state/server";
 
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
+import { PullRequestCommentBody } from "./PullRequestCommentBody";
+import { PullRequestEditButton } from "./PullRequestEditButton";
 import {
   computeTranslateCacheKey,
   DEFAULT_PANEL_TARGET_LANG,
@@ -314,4 +316,72 @@ export function PanelTranslateStatus({
   }
 
   return null;
+}
+
+export function translatedTextOrFallback(
+  translation: PanelTranslationController | undefined,
+  original: string,
+  emptyFallback: string,
+): string {
+  const text = translation?.translatedBody ?? original;
+  return text.trim().length > 0 ? text : emptyFallback;
+}
+
+export function PanelTranslateActions({
+  translation,
+  children,
+}: {
+  readonly translation: PanelTranslationController;
+  readonly children?: ReactNode;
+}) {
+  return (
+    <div className="flex shrink-0 items-center gap-1">
+      <PanelTranslateButton translation={translation} />
+      {children}
+    </div>
+  );
+}
+
+export function TranslatableCommentBody({
+  projectId,
+  text,
+  className,
+  onEdit,
+  editLabel,
+  ...props
+}: Omit<ComponentProps<typeof PullRequestCommentBody>, "className"> & {
+  readonly className?: string | undefined;
+  readonly projectId: string;
+  readonly onEdit?: (() => void) | undefined;
+  readonly editLabel?: string | undefined;
+}) {
+  const translation = usePanelTranslation({
+    environmentId: props.environmentId,
+    projectId,
+    body: text,
+  });
+  return (
+    <div className={cn("space-y-2", className)}>
+      <PanelTranslateStatus translation={translation} className="mb-0" />
+      <div className="flex items-start gap-1">
+        <PullRequestCommentBody
+          {...props}
+          className="min-w-0 flex-1"
+          text={translation.translatedBody ?? text}
+        />
+        <div className="flex shrink-0 items-center gap-0.5">
+          <PanelTranslateButton translation={translation} />
+          {onEdit ? (
+            <PullRequestEditButton
+              aria-label={editLabel ?? ""}
+              onClick={() => {
+                translation.reset();
+                onEdit();
+              }}
+            />
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
 }

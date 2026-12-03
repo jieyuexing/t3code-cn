@@ -865,17 +865,15 @@ function ReviewVerdictEvent({
         ) : null}
         <OpenOnHostButton url={event.url} onOpen={onOpen} />
       </div>
+      {event.body ? <PanelTranslateStatus translation={translation} className="mt-2" /> : null}
       {event.body ? (
-        <>
-          <PanelTranslateStatus translation={translation} className="mt-2" />
-          <TimelineBody
-            body={translation.translatedBody ?? event.body}
-            markdown={event.markdown}
-            cwd={cwd}
-            environmentId={reactions.environmentId}
-            threadRef={reactions.threadRef}
-          />
-        </>
+        <TimelineBody
+          body={translation.translatedBody ?? event.body}
+          markdown={event.markdown}
+          cwd={cwd}
+          environmentId={reactions.environmentId}
+          threadRef={reactions.threadRef}
+        />
       ) : null}
     </div>
   );
