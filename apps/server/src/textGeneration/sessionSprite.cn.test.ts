@@ -209,6 +209,27 @@ describe("闸门 2：线程资格硬门", () => {
     expect(
       evaluateThreadEligibility(baseCandidate(), DEFAULT_SESSION_SPRITE_CONFIG, blockedBefore, NOW),
     ).toEqual({ ok: false, reason: "already_evaluated_run" });
+
+    const blockedCompanyBefore = [
+      ledgerEntry({
+        threadId: "thread-1",
+        runId: "run-1",
+        decision: "blocked_thread",
+        blockReason: "company_or_blocked_scope",
+      }),
+    ];
+    expect(
+      evaluateThreadEligibility(
+        baseCandidate({
+          worktreePath: "/Users/me/jieyuexing-universe/work/gwh",
+          settledOverride: "settled",
+          hasExplicitChoices: true,
+        }),
+        DEFAULT_SESSION_SPRITE_CONFIG,
+        blockedCompanyBefore,
+        NOW,
+      ),
+    ).toEqual({ ok: false, reason: "already_evaluated_run" });
   });
 
   it("同一人类消息轮次内达到上限拦截，新人类消息后重置计数", () => {

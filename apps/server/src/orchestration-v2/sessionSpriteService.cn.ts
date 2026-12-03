@@ -27,6 +27,7 @@ import {
   readSessionSpriteLedger,
   type SessionSpriteLedgerEntry,
   type SessionSpriteLedgerSummary,
+  type SessionSpriteThreadBlockReason,
   type SessionSpriteThreadCandidate,
 } from "../textGeneration/sessionSprite.cn.ts";
 import {
@@ -38,6 +39,13 @@ import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 const DEFAULT_LEDGER_LIMIT = 30;
 const MANUAL_SCAN_LIMIT = 5;
 const BACKGROUND_POLL_INTERVAL = Duration.seconds(60);
+const TRANSIENT_BLOCK_REASONS = new Set<SessionSpriteThreadBlockReason>([
+  "already_evaluated_run",
+  "not_idle_enough",
+  "running",
+  "pending_request",
+  "snoozed",
+]);
 
 export interface SessionSpriteServiceDeps {
   readonly projectionStore: Pick<ProjectionStoreV2Shape, "findThread" | "getThreadShell">;
@@ -55,11 +63,15 @@ export interface SessionSpriteScanOptions {
   readonly bypassIdle?: boolean | undefined;
 }
 
+export type SessionSpriteScanSkipReason = "quiet_hours" | "hourly_cap" | "no_snapshots";
+
 export interface SessionSpriteScanResult {
   readonly scanned: number;
   readonly wouldAdvance: number;
   readonly blocked: number;
   readonly errors: number;
+  readonly snapshotCount: number;
+  readonly skipReason: SessionSpriteScanSkipReason | null;
   readonly summary: SessionSpriteLedgerSummary;
   readonly entries: ReadonlyArray<SessionSpriteLedgerEntry>;
 }
@@ -81,18 +93,36 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
   const nowMs = yield* readNow;
 
   const existing = yield* readSessionSpriteLedger(deps.ledgerPath, Number.POSITIVE_INFINITY);
-  const idleResult = (
-    scanned = 0,
-    wouldAdvance = 0,
-    blocked = 0,
-    errors = 0,
+  const snapshots = (deps.readSnapshots ?? listAdvisorSnapshots)();
+  const snapshotCount = snapshots.length;
+  const ledgerEntries = [...existing.entries];
+  let scanned = 0;
+  let wouldAdvance = 0;
+  let blockedThread = 0;
+  let blockedItems = 0;
+  let errors = 0;
+
+  const buildResult = (
+    skipReason: SessionSpriteScanSkipReason | null,
   ): SessionSpriteScanResult => ({
     scanned,
     wouldAdvance,
-    blocked,
+    blocked: blockedThread + blockedItems,
     errors,
-    summary: existing.summary,
-    entries: existing.entries.slice(0, DEFAULT_LEDGER_LIMIT),
+    snapshotCount,
+    skipReason,
+    summary:
+      scanned === 0
+        ? existing.summary
+        : {
+            totalEvaluated: existing.summary.totalEvaluated + scanned,
+            wouldAdvance: existing.summary.wouldAdvance + wouldAdvance,
+            blockedThread: existing.summary.blockedThread + blockedThread,
+            blockedItems: existing.summary.blockedItems + blockedItems,
+            errors: existing.summary.errors + errors,
+            lastScanAt: ledgerEntries[0]?.ts ?? existing.summary.lastScanAt,
+          },
+    entries: ledgerEntries.slice(0, DEFAULT_LEDGER_LIMIT),
   });
 
   if (
@@ -104,20 +134,17 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
       spriteConfig.quietEndHour,
     )
   ) {
-    return idleResult();
+    return buildResult("quiet_hours");
   }
 
   let recentWouldAdvance = countRecentWouldAdvance(existing.entries, nowMs);
   if (recentWouldAdvance >= spriteConfig.maxGlobalPerHour) {
-    return idleResult();
+    return buildResult("hourly_cap");
   }
 
-  const snapshots = (deps.readSnapshots ?? listAdvisorSnapshots)();
-  const ledgerEntries = [...existing.entries];
-  let scanned = 0;
-  let wouldAdvance = 0;
-  let blocked = 0;
-  let errors = 0;
+  if (snapshotCount === 0) {
+    return buildResult("no_snapshots");
+  }
 
   const record = Effect.fn("SessionSprite.recordEntry")(function* (
     entry: SessionSpriteLedgerEntry,
@@ -138,6 +165,9 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
       .getThreadShell(snapshot.threadId)
       .pipe(Effect.orElseSucceed(() => null));
     if (thread === null || shell === null) continue;
+    if (shell.latestRunId != null && shell.latestRunId !== snapshot.runId) {
+      continue;
+    }
 
     const workspaceRoot =
       deps.getProjectRoot === undefined
@@ -180,11 +210,7 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
       bypassIdle: options.bypassIdle,
     });
     if (!eligibility.ok) {
-      // Avoid writing duplicate already_evaluated_run entries or locking out threads still cooling down.
-      if (
-        eligibility.reason === "already_evaluated_run" ||
-        eligibility.reason === "not_idle_enough"
-      ) {
+      if (TRANSIENT_BLOCK_REASONS.has(eligibility.reason)) {
         continue;
       }
       const entryTs = toIso(yield* readNow);
@@ -202,7 +228,7 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
         draftMessage: null,
         durationMs: 0,
       });
-      blocked += 1;
+      blockedThread += 1;
       continue;
     }
 
@@ -223,7 +249,7 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
         draftMessage: null,
         durationMs: 0,
       });
-      blocked += 1;
+      blockedItems += 1;
       continue;
     }
 
@@ -311,7 +337,7 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
         draftMessage: null,
         durationMs,
       });
-      blocked += 1;
+      blockedItems += 1;
       continue;
     }
 
@@ -335,18 +361,7 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
     if (trigger === "periodic") break;
   }
 
-  if (scanned === 0) {
-    return idleResult();
-  }
-  const latest = yield* readSessionSpriteLedger(deps.ledgerPath, DEFAULT_LEDGER_LIMIT);
-  return {
-    scanned,
-    wouldAdvance,
-    blocked,
-    errors,
-    summary: latest.summary,
-    entries: latest.entries,
-  } satisfies SessionSpriteScanResult;
+  return buildResult(null);
 });
 
 /**

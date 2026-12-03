@@ -285,5 +285,212 @@ describe("sessionSpriteService", () => {
         );
       }).pipe(Effect.scoped),
     );
+
+    it.effect("被拦截的公司线程连续扫描两次，第二次零新增且不阻塞后面个人线程的手动扫描", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sprite-dup-" });
+        const ledgerPath = path.join(dir, "cn-session-sprite.jsonl");
+        let advisorCalls = 0;
+        let refinerCalls = 0;
+
+        const snaps = [
+          ...Array.from({ length: 5 }, (_, index) => snapshot(`t-work-${index}`, `r-${index}`)),
+          snapshot("t-personal", "r-personal"),
+        ];
+        const projectionStore = {
+          findThread: (id: string) =>
+            Effect.succeed(
+              id.startsWith("t-work-")
+                ? threadDoc(id, { title: `GWH-${id}`, worktreePath: `/Users/me/work/${id}` })
+                : threadDoc(id),
+            ),
+          getThreadShell: () => Effect.succeed(shellDoc()),
+        };
+        const deps = {
+          projectionStore,
+          ledgerPath,
+          readConfig: () => enabledConfig,
+          readSnapshots: () => snaps,
+          now: Effect.succeed(NOW),
+          resolveAdvisor: Effect.succeedSome(
+            stubPromptAdvisorRuntime({
+              runPrompt: () => {
+                refinerCalls += 1;
+                return Effect.fail(
+                  new TextGenerationError({
+                    operation: "samplePromptAdvisor",
+                    detail: "wrong-slot",
+                  }),
+                );
+              },
+              runAdvisorPrompt: () => {
+                advisorCalls += 1;
+                return Effect.succeed(
+                  JSON.stringify({ decisions: [{ index: 0, grade: "A", reason: "只读" }] }),
+                );
+              },
+            }),
+          ),
+        };
+
+        const first = yield* runSessionSpriteScan(deps, { trigger: "manual" });
+        expect(first.scanned).toBe(5);
+        expect(first.blocked).toBe(5);
+        expect(first.wouldAdvance).toBe(0);
+        expect(first.snapshotCount).toBe(6);
+        expect(first.skipReason).toBeNull();
+        expect(advisorCalls).toBe(0);
+
+        const second = yield* runSessionSpriteScan(deps, { trigger: "manual" });
+        expect(second.scanned).toBe(1);
+        expect(second.wouldAdvance).toBe(1);
+        expect(second.blocked).toBe(0);
+        expect(second.entries[0]?.threadId).toBe("t-personal");
+        expect(second.summary).toMatchObject({
+          totalEvaluated: 6,
+          blockedThread: 5,
+          wouldAdvance: 1,
+        });
+        expect(advisorCalls).toBe(1);
+        expect(refinerCalls).toBe(0);
+
+        const third = yield* runSessionSpriteScan(deps, { trigger: "manual" });
+        expect(third.scanned).toBe(0);
+        expect(third.summary.totalEvaluated).toBe(6);
+        expect((yield* readSessionSpriteLedger(ledgerPath)).summary.totalEvaluated).toBe(6);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("暂态 running/snoozed 与过期 latestRunId 快照跳过，不写账本也不调模型", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sprite-transient-" });
+        const ledgerPath = path.join(dir, "cn-session-sprite.jsonl");
+        let calls = 0;
+
+        const snaps = [
+          snapshot("t-running", "r-1"),
+          snapshot("t-snoozed", "r-2"),
+          snapshot("t-stale", "r-old"),
+        ];
+        const result = yield* runSessionSpriteScan(
+          {
+            projectionStore: {
+              findThread: (id) =>
+                Effect.succeed(
+                  id === "t-snoozed"
+                    ? threadDoc(id, { snoozedUntil: DateTime.makeUnsafe(NOW + 60_000) })
+                    : threadDoc(id),
+                ),
+              getThreadShell: (id) =>
+                Effect.succeed(
+                  id === "t-running"
+                    ? shellDoc({ activeRunId: "r-active", latestRunId: "r-1" })
+                    : id === "t-stale"
+                      ? shellDoc({ latestRunId: "r-new" })
+                      : shellDoc({ latestRunId: "r-2" }),
+                ),
+            },
+            ledgerPath,
+            readConfig: () => enabledConfig,
+            readSnapshots: () => snaps,
+            now: Effect.succeed(NOW),
+            resolveAdvisor: Effect.succeedSome(
+              stubPromptAdvisorRuntime({
+                runAdvisorPrompt: () => {
+                  calls += 1;
+                  return Effect.succeed("{}");
+                },
+              }),
+            ),
+          },
+          { trigger: "manual" },
+        );
+
+        expect(calls).toBe(0);
+        expect(result.scanned).toBe(0);
+        expect(result.snapshotCount).toBe(3);
+        expect(result.skipReason).toBeNull();
+        expect(yield* fs.exists(ledgerPath)).toBe(false);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "正确返回 snapshotCount 与 skipReason（quiet_hours / hourly_cap / no_snapshots）",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sprite-skip-" });
+          const ledgerPath = path.join(dir, "cn-session-sprite.jsonl");
+          const projectionStore = {
+            findThread: () => Effect.succeed(threadDoc("t-1")),
+            getThreadShell: () => Effect.succeed(shellDoc()),
+          };
+
+          const noSnaps = yield* runSessionSpriteScan(
+            {
+              projectionStore,
+              ledgerPath,
+              readConfig: () => enabledConfig,
+              readSnapshots: () => [],
+              now: Effect.succeed(NOW),
+            },
+            { trigger: "manual" },
+          );
+          expect(noSnaps).toMatchObject({
+            scanned: 0,
+            snapshotCount: 0,
+            skipReason: "no_snapshots",
+          });
+
+          const localHour = DateTime.toDate(DateTime.makeUnsafe(NOW)).getHours();
+          const quiet = yield* runSessionSpriteScan(
+            {
+              projectionStore,
+              ledgerPath,
+              readConfig: () => ({
+                ...enabledConfig,
+                sprite: {
+                  ...enabledConfig.sprite,
+                  quietHoursEnabled: true,
+                  quietStartHour: localHour,
+                  quietEndHour: (localHour + 2) % 24,
+                },
+              }),
+              readSnapshots: () => [snapshot("t-1", "r-1")],
+              now: Effect.succeed(NOW),
+            },
+            { trigger: "periodic" },
+          );
+          expect(quiet).toMatchObject({
+            scanned: 0,
+            snapshotCount: 1,
+            skipReason: "quiet_hours",
+          });
+
+          const capped = yield* runSessionSpriteScan(
+            {
+              projectionStore,
+              ledgerPath,
+              readConfig: () => ({
+                ...enabledConfig,
+                sprite: { ...enabledConfig.sprite, maxGlobalPerHour: 0 },
+              }),
+              readSnapshots: () => [snapshot("t-1", "r-1"), snapshot("t-2", "r-2")],
+              now: Effect.succeed(NOW),
+            },
+            { trigger: "manual" },
+          );
+          expect(capped).toMatchObject({
+            scanned: 0,
+            snapshotCount: 2,
+            skipReason: "hourly_cap",
+          });
+        }).pipe(Effect.scoped),
+    );
   });
 });

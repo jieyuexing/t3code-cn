@@ -206,6 +206,16 @@ export function evaluateThreadEligibility(
   nowMs: number,
   options?: { readonly bypassIdle?: boolean | undefined },
 ): { readonly ok: true } | { readonly ok: false; readonly reason: SessionSpriteThreadBlockReason } {
+  if (
+    ledgerEntries.some(
+      (entry) =>
+        entry.threadId === candidate.threadId &&
+        entry.runId === candidate.runId &&
+        entry.decision !== "error",
+    )
+  ) {
+    return { ok: false, reason: "already_evaluated_run" };
+  }
   if (candidate.deletedAt !== null) return { ok: false, reason: "deleted" };
   if (candidate.archivedAt !== null) return { ok: false, reason: "archived" };
   if (
@@ -238,16 +248,6 @@ export function evaluateThreadEligibility(
   }
   if (!options?.bypassIdle && nowMs - candidate.sampledAt < config.idleMinutes * 60_000) {
     return { ok: false, reason: "not_idle_enough" };
-  }
-  if (
-    ledgerEntries.some(
-      (entry) =>
-        entry.threadId === candidate.threadId &&
-        entry.runId === candidate.runId &&
-        entry.decision !== "error",
-    )
-  ) {
-    return { ok: false, reason: "already_evaluated_run" };
   }
   if (
     countThreadAdvancesSinceHumanTurn(candidate, ledgerEntries) >= config.maxPerThreadPerHumanTurn
