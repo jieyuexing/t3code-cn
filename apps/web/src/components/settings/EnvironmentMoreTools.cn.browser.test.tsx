@@ -23,6 +23,8 @@ const testState = vi.hoisted(() => ({
   forwards: [] as DesktopPortForward[],
   forwardCalls: [] as Array<{ environmentId: string; remotePort: number }>,
   stopCalls: [] as Array<{ environmentId: string; remotePort: number }>,
+  terminalViewportMounts: [] as Array<{ threadId: string; terminalId: string; cwd: string }>,
+  closeCalls: [] as Array<{ threadId: string; terminalId: string; deleteHistory?: boolean }>,
 }));
 
 function setup() {
@@ -35,10 +37,65 @@ function setup() {
   ];
   testState.forwardCalls = [];
   testState.stopCalls = [];
+  testState.terminalViewportMounts = [];
+  testState.closeCalls = [];
 }
 
 vi.mock("~/state/session", () => ({
   useEnvironmentScope: () => testState.canOperateTerminal,
+}));
+
+vi.mock("~/state/filesystem", () => ({
+  filesystemEnvironment: {
+    browse: (arg: unknown) => arg,
+  },
+}));
+
+vi.mock("~/state/query", () => ({
+  useEnvironmentQuery: (atom: unknown) => ({
+    data: atom === null ? null : { parentPath: "/home/remote-user", entries: [] },
+    error: null,
+    isPending: false,
+    refresh: () => {},
+  }),
+}));
+
+vi.mock("~/state/server", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    serverEnvironment: {
+      configValueAtom: () => Atom.make(null),
+    },
+  };
+});
+
+vi.mock("~/state/terminal", () => ({
+  terminalEnvironment: {
+    open: "terminal.open",
+    close: "terminal.close",
+  },
+}));
+
+vi.mock("~/state/use-atom-command", () => ({
+  useAtomCommand: (cmd: unknown) => async (payload: { input: unknown }) => {
+    if (cmd === "terminal.close") {
+      testState.closeCalls.push(
+        payload.input as { threadId: string; terminalId: string; deleteHistory?: boolean },
+      );
+    }
+    return { _tag: "Success" as const, value: undefined };
+  },
+}));
+
+vi.mock("../ThreadTerminalDrawer", () => ({
+  TerminalViewport: (props: { threadId: string; terminalId: string; cwd: string }) => {
+    testState.terminalViewportMounts.push({
+      threadId: props.threadId,
+      terminalId: props.terminalId,
+      cwd: props.cwd,
+    });
+    return <div data-testid="mock-terminal-viewport">{props.cwd}</div>;
+  },
 }));
 
 vi.mock("~/state/portForwards", () => ({
@@ -120,19 +177,61 @@ describe("EnvironmentMoreTools", () => {
     expect(testState.stopCalls).toEqual([{ environmentId: ENV_REMOTE, remotePort: 3000 }]);
   });
 
-  it("hides port forwarding on non-desktop environments", async () => {
+  it("opens an environment-level terminal rooted at the machine home directory and ends session", async () => {
+    setup();
+    testState.canForward = false;
+    await using screen = await render(<Harness environment={makeEnvironment()} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Row menu" }));
+    await userEvent.hover(screen.getByText("More tools"));
+    expect(screen.getByText("Port forwarding…").query()).toBeNull();
+    await userEvent.click(screen.getByText("Terminal…"));
+
+    await expect.element(screen.getByTestId("mock-terminal-viewport")).toBeVisible();
+    expect(testState.terminalViewportMounts).toEqual([
+      {
+        threadId: `cn-env:${ENV_REMOTE}`,
+        terminalId: "env-default",
+        cwd: "/home/remote-user",
+      },
+    ]);
+
+    await userEvent.click(screen.getByRole("button", { name: "End session" }));
+    expect(testState.closeCalls).toEqual([
+      {
+        threadId: `cn-env:${ENV_REMOTE}`,
+        terminalId: "env-default",
+        deleteHistory: true,
+      },
+    ]);
+  });
+
+  it("hides port forwarding on non-desktop environments while keeping Terminal", async () => {
     setup();
     testState.canForward = false;
     await using webScreen = await render(<Harness environment={makeEnvironment()} />);
     await userEvent.click(webScreen.getByRole("button", { name: "Row menu" }));
-    expect(webScreen.getByText("More tools").query()).toBeNull();
+    await userEvent.hover(webScreen.getByText("More tools"));
+    await expect.element(webScreen.getByText("Terminal…")).toBeVisible();
+    expect(webScreen.getByText("Port forwarding…").query()).toBeNull();
   });
 
-  it("hides port forwarding on local environments", async () => {
+  it("hides port forwarding on local environments while keeping Terminal", async () => {
     setup();
     testState.locality = "local";
     await using localScreen = await render(<Harness environment={makeEnvironment()} />);
     await userEvent.click(localScreen.getByRole("button", { name: "Row menu" }));
-    expect(localScreen.getByText("More tools").query()).toBeNull();
+    await userEvent.hover(localScreen.getByText("More tools"));
+    await expect.element(localScreen.getByText("Terminal…")).toBeVisible();
+    expect(localScreen.getByText("Port forwarding…").query()).toBeNull();
+  });
+
+  it("hides More tools when disconnected or lacking terminal permission", async () => {
+    setup();
+    await using offlineScreen = await render(
+      <Harness environment={makeEnvironment(ENV_REMOTE, "offline")} />,
+    );
+    await userEvent.click(offlineScreen.getByRole("button", { name: "Row menu" }));
+    expect(offlineScreen.getByText("More tools").query()).toBeNull();
   });
 });

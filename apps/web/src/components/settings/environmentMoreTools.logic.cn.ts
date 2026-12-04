@@ -1,6 +1,26 @@
-import type { DesktopPortForward, EnvironmentId } from "@t3tools/contracts";
+import { ThreadId, type DesktopPortForward, type EnvironmentId } from "@t3tools/contracts";
 
 import type { ForwardLocality } from "~/state/portForwards";
+
+export const ENVIRONMENT_TERMINAL_ID = "env-default";
+
+export function environmentTerminalThreadId(environmentId: EnvironmentId): ThreadId {
+  return ThreadId.make(`cn-env:${environmentId}`);
+}
+
+export function canShowEnvironmentTerminalTool(input: {
+  readonly connected: boolean;
+  readonly hasTerminalOperateScope: boolean;
+}): boolean {
+  return input.connected && input.hasTerminalOperateScope;
+}
+
+export function hasAnyEnvironmentTool(input: {
+  readonly showPortForward: boolean;
+  readonly showTerminal: boolean;
+}): boolean {
+  return input.showPortForward || input.showTerminal;
+}
 
 export function parsePortInput(raw: string): number | null {
   const trimmed = raw.trim();

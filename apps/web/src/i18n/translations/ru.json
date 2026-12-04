@@ -24216,5 +24216,23 @@
     }
   ],
   "646932a71b7ef7b4": "Forward ports from this environment to localhost on this machine.",
-  "23e950e8e6adfc3d": "No ports forwarded on this environment."
+  "23e950e8e6adfc3d": "No ports forwarded on this environment.",
+  "988a6116b6548d46": "Terminal…",
+  "8447adcc4332ee9c": "Could not restart terminal",
+  "f017a36ecbbd427c": "Could not close terminal session",
+  "4af069e0d337e903": ["Terminal · ", ["label"]],
+  "f333015aedc8e993": [
+    "Terminal · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "41c1c808e2fc79ca": "Resolving home directory on this machine…",
+  "193a590b9752f870": "This connection does not have permission to operate terminals.",
+  "a094806e0001e207": "This connection cannot resolve the home directory without filesystem read access.",
+  "f312f2d6b7258a2a": "Opening terminal…",
+  "1038ead5730a8f1f": "The shell process exited.",
+  "bd90fd96c98e9c6f": "Restart",
+  "b5a8f9715ec73658": "End session"
 }

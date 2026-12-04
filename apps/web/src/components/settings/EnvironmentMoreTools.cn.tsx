@@ -10,6 +10,7 @@ import {
   ClipboardCopyIcon,
   ExternalLinkIcon,
   SquareIcon,
+  TerminalIcon,
   WrenchIcon,
 } from "lucide-react";
 import { useState } from "react";
@@ -44,41 +45,58 @@ import { MenuItem, MenuSub, MenuSubPopup, MenuSubTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+import { EnvironmentTerminalDialog } from "./EnvironmentTerminalDialog.cn";
 import {
+  canShowEnvironmentTerminalTool,
   canShowPortForwardTool,
+  hasAnyEnvironmentTool,
   parsePortInput,
   selectPortForwardsForEnvironment,
 } from "./environmentMoreTools.logic.cn";
 
 export interface EnvironmentMoreToolsController {
   readonly showPortForward: boolean;
+  readonly showTerminal: boolean;
   readonly portForwardsOpen: boolean;
+  readonly terminalOpen: boolean;
   readonly openPortForwards: () => void;
   readonly setPortForwardsOpen: (open: boolean) => void;
+  readonly openTerminal: () => void;
+  readonly setTerminalOpen: (open: boolean) => void;
 }
 
 export function useEnvironmentMoreTools(
   environment: EnvironmentPresentation,
 ): EnvironmentMoreToolsController {
   const [portForwardsOpen, setPortForwardsOpen] = useState(false);
+  const [terminalOpen, setTerminalOpen] = useState(false);
   const canForward = canForwardPorts(environment);
   const canOperateTerminal = useEnvironmentScope(
     environment.environmentId,
     AuthTerminalOperateScope,
   );
   const locality = useForwardLocality(canForward ? environment.environmentId : null);
+  const connected = environment.connection.phase === "connected";
   const showPortForward = canShowPortForwardTool({
-    connected: environment.connection.phase === "connected",
+    connected,
     canForward,
     hasTerminalOperateScope: canOperateTerminal,
     locality,
   });
+  const showTerminal = canShowEnvironmentTerminalTool({
+    connected,
+    hasTerminalOperateScope: canOperateTerminal,
+  });
 
   return {
     showPortForward,
+    showTerminal,
     portForwardsOpen,
+    terminalOpen,
     openPortForwards: () => setPortForwardsOpen(true),
     setPortForwardsOpen,
+    openTerminal: () => setTerminalOpen(true),
+    setTerminalOpen,
   };
 }
 
@@ -87,7 +105,14 @@ export function EnvironmentMoreToolsMenu({
 }: {
   readonly controller: EnvironmentMoreToolsController;
 }) {
-  if (!controller.showPortForward) return null;
+  if (
+    !hasAnyEnvironmentTool({
+      showPortForward: controller.showPortForward,
+      showTerminal: controller.showTerminal,
+    })
+  ) {
+    return null;
+  }
 
   return (
     <MenuSub>
@@ -96,6 +121,12 @@ export function EnvironmentMoreToolsMenu({
         <T>More tools</T>
       </MenuSubTrigger>
       <MenuSubPopup>
+        {controller.showTerminal ? (
+          <MenuItem onClick={controller.openTerminal}>
+            <TerminalIcon />
+            <T>Terminal…</T>
+          </MenuItem>
+        ) : null}
         {controller.showPortForward ? (
           <MenuItem onClick={controller.openPortForwards}>
             <CableIcon />
@@ -115,12 +146,20 @@ export function EnvironmentMoreToolsDialogs({
   readonly environment: EnvironmentPresentation;
 }) {
   return (
-    <EnvironmentPortForwardsDialog
-      open={controller.portForwardsOpen}
-      onOpenChange={controller.setPortForwardsOpen}
-      environmentId={environment.environmentId}
-      environmentLabel={environment.label}
-    />
+    <>
+      <EnvironmentTerminalDialog
+        open={controller.terminalOpen}
+        onOpenChange={controller.setTerminalOpen}
+        environmentId={environment.environmentId}
+        environmentLabel={environment.label}
+      />
+      <EnvironmentPortForwardsDialog
+        open={controller.portForwardsOpen}
+        onOpenChange={controller.setPortForwardsOpen}
+        environmentId={environment.environmentId}
+        environmentLabel={environment.label}
+      />
+    </>
   );
 }
 

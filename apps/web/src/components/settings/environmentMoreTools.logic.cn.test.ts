@@ -1,8 +1,11 @@
-import { EnvironmentId, type DesktopPortForward } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, type DesktopPortForward } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  canShowEnvironmentTerminalTool,
   canShowPortForwardTool,
+  environmentTerminalThreadId,
+  hasAnyEnvironmentTool,
   parsePortInput,
   selectPortForwardsForEnvironment,
 } from "./environmentMoreTools.logic.cn";
@@ -78,5 +81,35 @@ describe("canShowPortForwardTool", () => {
         locality: "remote",
       }),
     ).toBe(false);
+  });
+});
+
+describe("environmentTerminalThreadId", () => {
+  it("builds a deterministic cn-env pseudo threadId", () => {
+    expect(environmentTerminalThreadId(EnvironmentId.make("desktop-1"))).toBe(
+      ThreadId.make("cn-env:desktop-1"),
+    );
+  });
+});
+
+describe("canShowEnvironmentTerminalTool", () => {
+  it("requires a connected environment with terminal operate permission", () => {
+    expect(canShowEnvironmentTerminalTool({ connected: true, hasTerminalOperateScope: true })).toBe(
+      true,
+    );
+    expect(
+      canShowEnvironmentTerminalTool({ connected: false, hasTerminalOperateScope: true }),
+    ).toBe(false);
+    expect(
+      canShowEnvironmentTerminalTool({ connected: true, hasTerminalOperateScope: false }),
+    ).toBe(false);
+  });
+});
+
+describe("hasAnyEnvironmentTool", () => {
+  it("returns true only when at least one tool is visible", () => {
+    expect(hasAnyEnvironmentTool({ showPortForward: false, showTerminal: false })).toBe(false);
+    expect(hasAnyEnvironmentTool({ showPortForward: false, showTerminal: true })).toBe(true);
+    expect(hasAnyEnvironmentTool({ showPortForward: true, showTerminal: false })).toBe(true);
   });
 });
