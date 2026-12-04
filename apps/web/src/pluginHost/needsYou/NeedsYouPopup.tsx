@@ -5,7 +5,12 @@ import { useState, type ComponentProps } from "react";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
-import { Popover, PopoverPopup, type PopoverCreateHandle } from "~/components/ui/popover";
+import {
+  Popover,
+  PopoverClose,
+  PopoverPopup,
+  type PopoverCreateHandle,
+} from "~/components/ui/popover";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 
 import {
@@ -152,11 +157,18 @@ function PendingList(props: {
   );
 }
 
-function Title(props: { readonly count: number; readonly children?: React.ReactNode }) {
+function Title(props: {
+  readonly count: number;
+  readonly onOpenInbox: () => void;
+  readonly children?: React.ReactNode;
+}) {
   return (
     <div className="flex items-center gap-2 border-b px-3 py-2">
       <h2 className="min-w-0 flex-1 font-medium text-sm">待你定 · {props.count}</h2>
       {props.children}
+      <PopoverClose render={<Button size="xs" variant="ghost-muted" />} onClick={props.onOpenInbox}>
+        分诊台
+      </PopoverClose>
     </div>
   );
 }
@@ -187,7 +199,7 @@ function PendingWithGtd(props: {
   // The pending list keeps its place in the tree whether or not the digest has arrived, so a reply being typed survives it.
   return (
     <>
-      <Title count={entries.length}>
+      <Title count={entries.length} onOpenInbox={actions.openInbox}>
         {gtd === null ? null : (
           <Button
             size="icon-xs"
@@ -275,7 +287,7 @@ export function NeedsYouPopup(props: {
         >
           {props.cwd === undefined || props.cwd === null ? (
             <>
-              <Title count={props.entries.length} />
+              <Title count={props.entries.length} onOpenInbox={actions.openInbox} />
               <PendingList entries={props.entries} actions={actions} />
             </>
           ) : (

@@ -1,4 +1,4 @@
-import type { EnvironmentId, RuntimeRequestId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, RuntimeRequestId } from "@t3tools/contracts";
 
 import {
   pendingThreads,
@@ -10,6 +10,7 @@ import {
 export type NeedsYouKind = "reply" | "approval" | "question" | "request" | "failed";
 
 export interface NeedsYouThread extends Omit<PendingThread, "project" | "status"> {
+  readonly project?: string | null;
   readonly status: Exclude<PendingThreadStatus, "working">;
   readonly requestId: RuntimeRequestId | null;
 }
@@ -36,6 +37,7 @@ export const KIND_LABELS: Readonly<Record<NeedsYouKind, string>> = {
 export function needsYouThreads(input: {
   readonly shells: ReadonlyArray<PendingThreadShell>;
   readonly environmentId: EnvironmentId;
+  readonly projectNames?: ReadonlyMap<ProjectId, string>;
   readonly now: string;
 }): ReadonlyArray<NeedsYouThread> {
   const requestIds = new Map<string, RuntimeRequestId>(
@@ -44,8 +46,8 @@ export function needsYouThreads(input: {
       return request === null ? [] : [[shell.id, request.id] as const];
     }),
   );
-  return pendingThreads({ ...input, projectNames: new Map() }).flatMap(
-    ({ project: _project, status, ...thread }) =>
+  return pendingThreads({ ...input, projectNames: input.projectNames ?? new Map() }).flatMap(
+    ({ status, ...thread }) =>
       status === "working"
         ? []
         : [{ ...thread, status, requestId: requestIds.get(thread.threadId) ?? null }],

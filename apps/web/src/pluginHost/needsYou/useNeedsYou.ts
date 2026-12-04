@@ -6,6 +6,7 @@ import { useEffect } from "react";
 import { create } from "zustand";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { environmentProjects } from "~/state/projects";
 import { environmentThreadShells } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 
@@ -26,9 +27,15 @@ const READ_CONCURRENCY = 4;
 const needsYouThreadsAtom = Atom.family((environmentId: EnvironmentId) => {
   let previous: ReadonlyArray<NeedsYouThread> = [];
   return Atom.make((get) => {
+    const projectNames = new Map(
+      get(environmentProjects.projectsAtom)
+        .filter((project) => project.environmentId === environmentId)
+        .map((project) => [project.id, project.title] as const),
+    );
     const next = needsYouThreads({
       shells: get(environmentThreadShells.navigationThreadShellsAtom),
       environmentId,
+      projectNames,
       now: new Date().toISOString(),
     });
     if (sameNeedsYouThreads(previous, next)) return previous;

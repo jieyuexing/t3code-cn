@@ -28,6 +28,7 @@ export function useNeedsYouActions(environmentId: EnvironmentId) {
   const navigate = useNavigate();
   const quietly = { reportFailure: false };
   const snooze = useOrchestrationCommand(threadEnvironment.snooze, quietly);
+  const settle = useOrchestrationCommand(threadEnvironment.settle, quietly);
   const respondToApproval = useOrchestrationCommand(threadEnvironment.respondToApproval, quietly);
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, quietly);
   return {
@@ -36,6 +37,14 @@ export function useNeedsYouActions(environmentId: EnvironmentId) {
         to: "/$environmentId/$threadId",
         params: buildThreadRouteParams({ environmentId, threadId: ThreadId.make(threadId) }),
       }),
+    openInbox: () => void navigate({ to: "/inbox" }),
+    settle: async (entry: NeedsYouEntry) =>
+      failureOf(
+        await settle({
+          environmentId,
+          input: { threadId: ThreadId.make(entry.thread.threadId) },
+        }),
+      ),
     snooze: async (entry: NeedsYouEntry) =>
       failureOf(
         await snooze({

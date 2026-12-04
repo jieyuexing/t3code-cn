@@ -34,6 +34,7 @@ vi.mock("~/hooks/useCopyToClipboard", async (importOriginal) => ({
 vi.mock("~/state/threads", () => ({
   threadEnvironment: {
     snooze: { id: "snooze" },
+    settle: { id: "settle" },
     respondToApproval: { id: "respondToApproval" },
     startTurn: { id: "startTurn" },
   },
@@ -106,6 +107,7 @@ function setup() {
   const success = async () => ({ _tag: "Success", value: null });
   mocks.commands = {
     snooze: vi.fn(success),
+    settle: vi.fn(success),
     respondToApproval: vi.fn(success),
     startTurn: vi.fn(success),
   };
@@ -384,4 +386,12 @@ it("keeps a reply being typed when the digest arrives", async () => {
   await userEvent.click(tab("唤醒 (2)"));
   await userEvent.click(tab("待定 (1)"));
   await expect.element(page.getByRole("textbox", { name: "自定义回复" })).toHaveValue("先并入周报");
+});
+
+it("navigates to /inbox when clicking 分诊台 in the title bar", async () => {
+  setup();
+  await using screen = await render(<Harness entries={[entry("a", "reply")]} />);
+  await userEvent.click(trigger());
+  await userEvent.click(page.getByRole("button", { name: "分诊台" }));
+  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/inbox"));
 });

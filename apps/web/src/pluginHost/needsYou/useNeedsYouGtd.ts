@@ -14,23 +14,34 @@ const decode = Schema.decodeUnknownOption(NeedsYouGtd);
 const cache = new Map<string, { readonly at: number; readonly gtd: NeedsYouGtd }>();
 
 /**
- * The GTD digest of the project at `cwd`, read when the popup that uses this hook opens and again only on
+ * The GTD digest of the project at `cwd`, read when active and again only on
  * `refresh` or after a minute. There is no polling; a failed read leaves the digest out, so the popup
  * looks the way it did without it.
  */
-export function useNeedsYouGtd(environmentId: EnvironmentId, cwd: string) {
+export function useNeedsYouGtd(environmentId: EnvironmentId, cwd: string | null, active = true) {
   const call = usePluginHostCall(environmentId);
-  const key = `${environmentId}\n${cwd}`;
-  const [gtd, setGtd] = useState<NeedsYouGtd | null>(() => cache.get(key)?.gtd ?? null);
+  const targetCwd = cwd ?? "";
+  const key = `${environmentId}\n${targetCwd}`;
+  const [stored, setStored] = useState<{
+    readonly key: string;
+    readonly gtd: NeedsYouGtd | null;
+  }>(() => ({ key, gtd: targetCwd === "" ? null : (cache.get(key)?.gtd ?? null) }));
   const [loading, setLoading] = useState(false);
 
+  const gtd =
+    targetCwd === "" ? null : stored.key === key ? stored.gtd : (cache.get(key)?.gtd ?? null);
+
   const load = useStableCallback(async (force: boolean) => {
+    if (targetCwd === "") return;
     const cached = cache.get(key);
-    if (!force && cached !== undefined && Date.now() - cached.at < CACHE_MS) return;
+    if (!force && cached !== undefined && Date.now() - cached.at < CACHE_MS) {
+      setStored({ key, gtd: cached.gtd });
+      return;
+    }
     setLoading(true);
     const result = await call({
       _tag: "needsYouGtd",
-      cwd,
+      cwd: targetCwd,
       dueDays: GTD_DUE_DAYS,
       recentDays: GTD_RECENT_DAYS,
     });
@@ -39,11 +50,12 @@ export function useNeedsYouGtd(environmentId: EnvironmentId, cwd: string) {
     const next = decode(result.value.value);
     if (Option.isNone(next)) return;
     cache.set(key, { at: Date.now(), gtd: next.value });
-    setGtd(next.value);
+    setStored({ key, gtd: next.value });
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the digest from the server when the popup opens
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the digest from the server when active
   useEffect(() => {
+    if (!active || targetCwd === "") return;
     void load(false);
-  }, [load]);
+  }, [active, load, targetCwd]);
   return { gtd, loading, refresh: () => void load(true) };
 }
