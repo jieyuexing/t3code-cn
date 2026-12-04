@@ -20,10 +20,18 @@ export interface PluginFocus {
   readonly kind: "folder" | "file";
 }
 
+/** The browser tab a view is shown beside, when it is shown as a browser companion. */
+export interface PluginBrowserContext {
+  readonly url: string;
+  readonly title?: string | null;
+  readonly tabId?: string | null;
+}
+
 /** What the host tells a page about where it is shown: the thread's directory, its file panel's focus and T3's theme. */
 export interface PluginViewContext {
   readonly cwd: string | null;
   readonly focus: PluginFocus | null;
+  readonly browser?: PluginBrowserContext | null;
   readonly theme: {
     readonly scheme: "light" | "dark";
     readonly vars: Readonly<Record<string, string>>;

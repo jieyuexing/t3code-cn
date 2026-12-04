@@ -17,6 +17,7 @@ import {
   attachPluginViewBridge,
   BridgeCallError,
   type BridgeErrorCode,
+  type PluginBrowserContext,
   type PluginFocus,
 } from "./bridge";
 import { viewHandlerName } from "./bridgeRules.ts";
@@ -65,6 +66,8 @@ export function PluginViewFrame(props: {
   readonly cwd: string | null;
   /** The file or folder the thread's file panel last stood on, shown to the page as its `context`. */
   readonly focus: PluginFocus | null;
+  /** The browser tab the view is shown beside; a change reaches the open page as a new `context`. */
+  readonly browser?: PluginBrowserContext | null | undefined;
   readonly threadRef: ScopedThreadRef | null;
   /** The plugin's data revision from the snapshot; the page is told when it moves after mount. */
   readonly dataRevision?: number | undefined;
@@ -79,6 +82,7 @@ export function PluginViewFrame(props: {
     capabilities,
     cwd,
     focus,
+    browser,
     threadRef,
     dataRevision,
     onReload,
@@ -87,7 +91,7 @@ export function PluginViewFrame(props: {
   const callHost = useStableCallback(
     useHostApi({ environmentId, pluginId, capabilities, threadRef, cwd }),
   );
-  const context = usePluginViewContext(cwd, focus);
+  const context = usePluginViewContext(cwd, focus, browser);
   const contextRef = useRef(context);
   const bridgeRef = useRef<{
     readonly pushContext: () => void;

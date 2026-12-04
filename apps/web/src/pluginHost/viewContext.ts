@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-import type { PluginFocus, PluginViewContext } from "./bridge";
+import type { PluginBrowserContext, PluginFocus, PluginViewContext } from "./bridge";
 
 const THEME_VARIABLES = [
   ...[
@@ -49,13 +49,14 @@ const subscribeToTheme = (notify: () => void) => {
 };
 const readEncodedTheme = () => JSON.stringify(readPluginTheme());
 
-/** Where a view is shown: the thread's directory and file focus, and the theme, read again whenever the app restyles. */
+/** Where a view is shown: the thread's directory and file focus, the browser tab beside it if any, and the theme, read again whenever the app restyles. */
 export function usePluginViewContext(
   cwd: string | null,
   focus: PluginFocus | null,
+  browser?: PluginBrowserContext | null,
 ): PluginViewContext {
   const theme = JSON.parse(
     useSyncExternalStore(subscribeToTheme, readEncodedTheme),
   ) as PluginViewContext["theme"];
-  return { cwd, focus, theme };
+  return browser ? { cwd, focus, theme, browser } : { cwd, focus, theme };
 }

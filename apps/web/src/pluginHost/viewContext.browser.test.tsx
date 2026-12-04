@@ -50,3 +50,26 @@ it("reads the computed theme variables and follows the app to the other scheme",
     root.style.removeProperty("--background");
   }
 });
+
+function BrowserProbe(props: { readonly url: string | null }) {
+  const context = usePluginViewContext(
+    null,
+    null,
+    props.url === null ? null : { url: props.url, title: "Page", tabId: "tab-1" },
+  );
+  return <output data-testid="context">{JSON.stringify(context.browser ?? null)}</output>;
+}
+
+it("carries the browser tab only while one is given", async () => {
+  await using screen = await render(<BrowserProbe url={null} />, { router: false });
+  const text = () => screen.container.querySelector("[data-testid=context]")!.textContent;
+  expect(text()).toBe("null");
+  await screen.rerender(<BrowserProbe url="https://example.com/a" />);
+  expect(JSON.parse(text()!)).toEqual({
+    url: "https://example.com/a",
+    title: "Page",
+    tabId: "tab-1",
+  });
+  await screen.rerender(<BrowserProbe url={null} />);
+  expect(text()).toBe("null");
+});

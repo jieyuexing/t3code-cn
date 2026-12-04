@@ -1,0 +1,55 @@
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import { PanelRightClose, PanelRightOpen } from "lucide-react";
+import { use } from "react";
+
+import { Button } from "~/components/ui/button";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+
+import { CompanionPageContext } from "./companionPageContext.cn";
+import { resolveCompanionView, useCompanionStore } from "./companionStore.cn";
+import { useCompanionPage } from "./useCompanionPage.cn";
+
+export function BrowserCompanionToggle(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly tabId: string | null | undefined;
+}) {
+  const shellContext = use(CompanionPageContext);
+  const page = useCompanionPage(props.threadRef, props.tabId);
+  const tab = useCompanionStore((state) => (page.tabKey ? state.tabs[page.tabKey] : undefined));
+  const rules = useCompanionStore((state) => state.rules);
+  const toggleTab = useCompanionStore((state) => state.toggleTab);
+  if (page.tabKey === null) return null;
+  const tabKey = page.tabKey;
+  const view = resolveCompanionView(tab, rules, page.url);
+  const actualOpen = shellContext?.open ?? view.open;
+  const label = actualOpen
+    ? "收起伴随侧栏"
+    : view.rule
+      ? "展开伴随侧栏（此页有匹配的侧栏）"
+      : "展开伴随侧栏";
+  return (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          variant={actualOpen ? "secondary" : "ghost"}
+          size="icon-xs"
+          type="button"
+          aria-label={label}
+          aria-pressed={actualOpen}
+          data-companion-toggle
+          onClick={() => toggleTab(tabKey, { ...view, open: actualOpen })}
+        />
+      }
+      label={label}
+    >
+      {actualOpen ? <PanelRightClose /> : <PanelRightOpen />}
+      {!actualOpen && view.rule ? (
+        <span
+          aria-hidden
+          data-companion-match-dot
+          className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-primary"
+        />
+      ) : null}
+    </SharedTooltipTrigger>
+  );
+}
