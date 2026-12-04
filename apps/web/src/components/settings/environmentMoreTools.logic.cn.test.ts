@@ -3,9 +3,12 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  buildHostPowerUrl,
   canShowEnvironmentTerminalTool,
   canShowFileTransferTool,
+  canShowHostPowerTools,
   canShowPortForwardTool,
+  doesEnvironmentNameMatch,
   environmentTerminalThreadId,
   hasAnyEnvironmentTool,
   parsePortInput,
@@ -117,6 +120,46 @@ describe("canShowFileTransferTool", () => {
   });
 });
 
+describe("canShowHostPowerTools", () => {
+  it("requires a connected environment with relay configure admin permission", () => {
+    expect(canShowHostPowerTools({ connected: true, hasRelayConfigureScope: true })).toBe(true);
+    expect(canShowHostPowerTools({ connected: false, hasRelayConfigureScope: true })).toBe(false);
+    expect(canShowHostPowerTools({ connected: true, hasRelayConfigureScope: false })).toBe(false);
+  });
+});
+
+describe("doesEnvironmentNameMatch", () => {
+  it("requires exact trimmed match against a non-empty environment display name", () => {
+    expect(doesEnvironmentNameMatch("Mac Studio", "Mac Studio")).toBe(true);
+    expect(doesEnvironmentNameMatch("  Mac Studio  ", "Mac Studio")).toBe(true);
+    expect(doesEnvironmentNameMatch("mac studio", "Mac Studio")).toBe(false);
+    expect(doesEnvironmentNameMatch("Mac", "Mac Studio")).toBe(false);
+    expect(doesEnvironmentNameMatch("", "")).toBe(false);
+    expect(doesEnvironmentNameMatch("   ", "   ")).toBe(false);
+  });
+});
+
+describe("buildHostPowerUrl", () => {
+  it("builds cookie or wsTicket authenticated host power URLs", () => {
+    expect(
+      buildHostPowerUrl({
+        httpBase: "http://127.0.0.1:3773/api/cn",
+        wsBase: "ws://127.0.0.1:3773/api/cn",
+        query: {},
+        credentials: true,
+      }),
+    ).toBe("http://127.0.0.1:3773/api/cn/host/power");
+    expect(
+      buildHostPowerUrl({
+        httpBase: "https://remote.example.com/api/cn",
+        wsBase: "wss://remote.example.com/api/cn",
+        query: { wsTicket: "tkt-1" },
+        credentials: false,
+      }),
+    ).toBe("https://remote.example.com/api/cn/host/power?wsTicket=tkt-1");
+  });
+});
+
 describe("hasAnyEnvironmentTool", () => {
   it("returns true only when at least one tool is visible", () => {
     expect(
@@ -124,6 +167,7 @@ describe("hasAnyEnvironmentTool", () => {
         showPortForward: false,
         showTerminal: false,
         showFileTransfer: false,
+        showHostPower: false,
       }),
     ).toBe(false);
     expect(
@@ -145,6 +189,14 @@ describe("hasAnyEnvironmentTool", () => {
         showPortForward: false,
         showTerminal: false,
         showFileTransfer: true,
+      }),
+    ).toBe(true);
+    expect(
+      hasAnyEnvironmentTool({
+        showPortForward: false,
+        showTerminal: false,
+        showFileTransfer: false,
+        showHostPower: true,
       }),
     ).toBe(true);
   });

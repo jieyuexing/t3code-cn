@@ -22784,5 +22784,58 @@
   "71249314cdaef735": "No project available on this environment",
   "062b29049c41f2b8": ["Add a project to ", ["_gt_1"], " first to browse or upload files."],
   "bc31f00f9cae28ec": "File transfer",
-  "2f6661d9345afc4f": "This environment's T3 version does not support uploads yet. Update it first."
+  "2f6661d9345afc4f": "This environment's T3 version does not support uploads yet. Update it first.",
+  "3ac8463e03c97ce9": ["Restart requested for ", ["_gt_1"]],
+  "0c5c1d029920e5e9": ["Shutdown requested for ", ["_gt_1"]],
+  "a307f16e1b82b5e5": "Sent. Executes in about 5 seconds.",
+  "726956b1dcf4ab6b": "Confirm environment name",
+  "c214bc272dbf49c7": "Restart",
+  "b70d9255711a84d9": "Shut down",
+  "25fe6b1ca5edd089": "Restart…",
+  "d58befc535da25bd": "Shut down…",
+  "64581ce7d496a769": [
+    "Restart · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c642166c1a3ff5b9": [
+    "Shut down · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "607bcf180a08a4b7": [
+    "Restart the machine running ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "6d912f2a9304d0af": [
+    "Shut down the machine running ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "b5ba73280dac084a": "Running threads and terminals on this machine will be interrupted.",
+  "93dbd2f0e2ef79f8": "After restarting, this environment will reconnect only after the system signs in and T3 starts.",
+  "07ecba8a6191b53c": "Remote wake-on-LAN is not supported yet; after shutting down, you must turn the machine back on physically.",
+  "625af718c430f9b2": "If this machine acts as a company network gateway, other machines will lose company network access.",
+  "2db4e60d5b5f4e18": [
+    "Type ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " to confirm"
+  ],
+  "d91f708db2445555": "This session does not have permission to restart or shut down this machine.",
+  "8e24d65ff1e40e9e": "This environment's T3 version does not support host power controls yet. Update it first.",
+  "78ca345864e447f0": "Power command failed. Please try again."
 }

@@ -22,6 +22,7 @@ const testState = vi.hoisted(() => ({
   canForward: true,
   canOperateTerminal: true,
   canReadFilesystem: true,
+  canConfigureRelay: true,
   locality: "remote" as ForwardLocality,
   forwards: [] as DesktopPortForward[],
   forwardCalls: [] as Array<{ environmentId: string; remotePort: number }>,
@@ -30,6 +31,10 @@ const testState = vi.hoisted(() => ({
   closeCalls: [] as Array<{ threadId: string; terminalId: string; deleteHistory?: boolean }>,
   navigateCalls: [] as Array<unknown>,
   openRightPanelCalls: [] as Array<{ threadRef: unknown; surface: string }>,
+  powerCalls: [] as Array<{ environmentId: string; action: "restart" | "shutdown" }>,
+  powerResult: { ok: true as const, action: "restart" as const, delayMs: 5_000 } as
+    | { readonly ok: true; readonly action: "restart" | "shutdown"; readonly delayMs: number }
+    | { readonly ok: false; readonly message: string },
   threads: [] as Array<unknown>,
   projects: [] as Array<unknown>,
 }));
@@ -38,6 +43,7 @@ function setup() {
   testState.canForward = true;
   testState.canOperateTerminal = true;
   testState.canReadFilesystem = true;
+  testState.canConfigureRelay = true;
   testState.locality = "remote";
   testState.forwards = [
     { environmentId: ENV_REMOTE, remotePort: 3000, localPort: 13000 },
@@ -49,6 +55,8 @@ function setup() {
   testState.closeCalls = [];
   testState.navigateCalls = [];
   testState.openRightPanelCalls = [];
+  testState.powerCalls = [];
+  testState.powerResult = { ok: true, action: "restart", delayMs: 5_000 };
   testState.threads = [
     {
       environmentId: ENV_REMOTE,
@@ -106,12 +114,22 @@ vi.mock("~/composerDraftStore", () => ({
 vi.mock("~/state/session", async () => {
   const contracts = await import("@t3tools/contracts");
   return {
-    useEnvironmentScope: (_envId: unknown, scope: unknown) =>
-      scope === contracts.AuthFilesystemReadScope
-        ? testState.canReadFilesystem
-        : testState.canOperateTerminal,
+    useEnvironmentScope: (_envId: unknown, scope: unknown) => {
+      if (scope === contracts.AuthFilesystemReadScope) return testState.canReadFilesystem;
+      if (scope === contracts.AuthRelayConfigureScope) return testState.canConfigureRelay;
+      return testState.canOperateTerminal;
+    },
   };
 });
+
+vi.mock("./hostPowerClient.cn", () => ({
+  sendHostPowerAction: async (input: { environmentId: string; action: "restart" | "shutdown" }) => {
+    testState.powerCalls.push({ environmentId: input.environmentId, action: input.action });
+    return testState.powerResult.ok
+      ? { ok: true as const, action: input.action, delayMs: 5_000 }
+      : testState.powerResult;
+  },
+}));
 
 vi.mock("~/state/filesystem", () => ({
   filesystemEnvironment: {
@@ -334,12 +352,105 @@ describe("EnvironmentMoreTools", () => {
     toastSpy.mockRestore();
   });
 
-  it("hides More tools when disconnected or lacking all tool scopes", async () => {
+  it("hides More tools when disconnected", async () => {
     setup();
     await using offlineScreen = await render(
       <Harness environment={makeEnvironment(ENV_REMOTE, "offline")} />,
     );
     await userEvent.click(offlineScreen.getByRole("button", { name: "Row menu" }));
     expect(offlineScreen.getByText("More tools").query()).toBeNull();
+  });
+
+  it("hides More tools when lacking all tool scopes", async () => {
+    setup();
+    testState.canOperateTerminal = false;
+    testState.canReadFilesystem = false;
+    testState.canConfigureRelay = false;
+    await using noScopeScreen = await render(<Harness environment={makeEnvironment()} />);
+    await userEvent.click(noScopeScreen.getByRole("button", { name: "Row menu" }));
+    expect(noScopeScreen.getByText("More tools").query()).toBeNull();
+  });
+
+  it("hides Restart and Shut down when lacking relay:configure permission", async () => {
+    setup();
+    testState.canConfigureRelay = false;
+    await using screen = await render(<Harness environment={makeEnvironment()} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Row menu" }));
+    await userEvent.hover(screen.getByText("More tools"));
+    await expect.element(screen.getByText("Terminal…")).toBeVisible();
+    expect(screen.getByText("Restart…").query()).toBeNull();
+    expect(screen.getByText("Shut down…").query()).toBeNull();
+  });
+
+  it("requires matching environment display name before confirming Restart or Shut down", async () => {
+    setup();
+    testState.locality = "local";
+    const toastSpy = vi.spyOn(toastManager, "add");
+    await using screen = await render(<Harness environment={makeEnvironment()} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Row menu" }));
+    await userEvent.hover(screen.getByText("More tools"));
+    await userEvent.click(screen.getByText("Restart…"));
+
+    const confirmRestart = screen.getByRole("button", { name: "Restart" });
+    await expect.element(confirmRestart).toBeDisabled();
+    await expect
+      .element(
+        screen.getByText("Running threads and terminals on this machine will be interrupted."),
+      )
+      .toBeVisible();
+    await expect
+      .element(
+        screen.getByText(
+          "If this machine acts as a company network gateway, other machines will lose company network access.",
+        ),
+      )
+      .toBeVisible();
+
+    const nameInput = screen.getByRole("textbox", { name: "Confirm environment name" });
+    await userEvent.type(nameInput, "Wrong Box");
+    await expect.element(confirmRestart).toBeDisabled();
+    expect(testState.powerCalls).toEqual([]);
+
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, "Desktop Box");
+    await expect.element(confirmRestart).toBeEnabled();
+    await userEvent.click(confirmRestart);
+
+    expect(testState.powerCalls).toEqual([{ environmentId: ENV_REMOTE, action: "restart" }]);
+    expect(toastSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Restart requested for Desktop Box",
+        description: "Sent. Executes in about 5 seconds.",
+      }),
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Row menu" }));
+    await userEvent.hover(screen.getByText("More tools"));
+    await userEvent.click(screen.getByText("Shut down…"));
+
+    const confirmShutdown = screen.getByRole("button", { name: "Shut down" });
+    await expect.element(confirmShutdown).toBeDisabled();
+    await expect
+      .element(
+        screen.getByText(
+          "Remote wake-on-LAN is not supported yet; after shutting down, you must turn the machine back on physically.",
+        ),
+      )
+      .toBeVisible();
+
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "Confirm environment name" }),
+      "Desktop Box",
+    );
+    await expect.element(confirmShutdown).toBeEnabled();
+    await userEvent.click(confirmShutdown);
+
+    expect(testState.powerCalls).toEqual([
+      { environmentId: ENV_REMOTE, action: "restart" },
+      { environmentId: ENV_REMOTE, action: "shutdown" },
+    ]);
+    toastSpy.mockRestore();
   });
 });

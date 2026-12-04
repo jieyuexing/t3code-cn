@@ -1,4 +1,5 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { DeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import {
   ThreadId,
   type DesktopPortForward,
@@ -13,6 +14,9 @@ import type { DraftId } from "~/composerDraftStore";
 import type { ForwardLocality } from "~/state/portForwards";
 
 export const ENVIRONMENT_TERMINAL_ID = "env-default";
+const HOST_POWER_ROUTE_PATH = "/host/power";
+
+export type HostPowerAction = "restart" | "shutdown";
 
 export function environmentTerminalThreadId(environmentId: EnvironmentId): ThreadId {
   return ThreadId.make(`cn-env:${environmentId}`);
@@ -32,12 +36,38 @@ export function canShowFileTransferTool(input: {
   return input.connected && input.hasFilesystemReadScope;
 }
 
+export function canShowHostPowerTools(input: {
+  readonly connected: boolean;
+  readonly hasRelayConfigureScope: boolean;
+}): boolean {
+  return input.connected && input.hasRelayConfigureScope;
+}
+
+export function doesEnvironmentNameMatch(input: string, environmentLabel: string): boolean {
+  const expected = environmentLabel.trim();
+  return expected.length > 0 && input.trim() === expected;
+}
+
+export function buildHostPowerUrl(access: DeviceHubAccess): string {
+  const search = new URLSearchParams(Object.entries(access.query));
+  const queryString = search.toString();
+  return queryString.length > 0
+    ? `${access.httpBase}${HOST_POWER_ROUTE_PATH}?${queryString}`
+    : `${access.httpBase}${HOST_POWER_ROUTE_PATH}`;
+}
+
 export function hasAnyEnvironmentTool(input: {
   readonly showPortForward: boolean;
   readonly showTerminal: boolean;
   readonly showFileTransfer?: boolean | undefined;
+  readonly showHostPower?: boolean | undefined;
 }): boolean {
-  return input.showPortForward || input.showTerminal || Boolean(input.showFileTransfer);
+  return (
+    input.showPortForward ||
+    input.showTerminal ||
+    Boolean(input.showFileTransfer) ||
+    Boolean(input.showHostPower)
+  );
 }
 
 export type EnvironmentFileTransferTarget =

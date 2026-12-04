@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   AuthFilesystemReadScope,
+  AuthRelayConfigureScope,
   AuthTerminalOperateScope,
   type DesktopPortForward,
   type EnvironmentId,
@@ -13,6 +14,8 @@ import {
   ClipboardCopyIcon,
   ExternalLinkIcon,
   FolderOpenIcon,
+  PowerIcon,
+  RotateCcwIcon,
   SquareIcon,
   TerminalIcon,
   WrenchIcon,
@@ -50,7 +53,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
-import { MenuItem, MenuSub, MenuSubPopup, MenuSubTrigger } from "../ui/menu";
+import { MenuItem, MenuSeparator, MenuSub, MenuSubPopup, MenuSubTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
@@ -58,24 +61,33 @@ import { EnvironmentTerminalDialog } from "./EnvironmentTerminalDialog.cn";
 import {
   canShowEnvironmentTerminalTool,
   canShowFileTransferTool,
+  canShowHostPowerTools,
   canShowPortForwardTool,
+  doesEnvironmentNameMatch,
   hasAnyEnvironmentTool,
+  type HostPowerAction,
   parsePortInput,
   resolveEnvironmentFileTransferTarget,
   selectPortForwardsForEnvironment,
 } from "./environmentMoreTools.logic.cn";
+import { sendHostPowerAction } from "./hostPowerClient.cn";
 
 export interface EnvironmentMoreToolsController {
   readonly showPortForward: boolean;
   readonly showTerminal: boolean;
   readonly showFileTransfer: boolean;
+  readonly showHostPower: boolean;
   readonly portForwardsOpen: boolean;
   readonly terminalOpen: boolean;
+  readonly powerAction: HostPowerAction | null;
   readonly openPortForwards: () => void;
   readonly setPortForwardsOpen: (open: boolean) => void;
   readonly openTerminal: () => void;
   readonly setTerminalOpen: (open: boolean) => void;
   readonly openFileTransfer: () => void;
+  readonly openRestart: () => void;
+  readonly openShutdown: () => void;
+  readonly closePowerDialog: () => void;
 }
 
 export function useEnvironmentMoreTools(
@@ -86,12 +98,14 @@ export function useEnvironmentMoreTools(
   const handleNewThread = useNewThreadHandler();
   const [portForwardsOpen, setPortForwardsOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
+  const [powerAction, setPowerAction] = useState<HostPowerAction | null>(null);
   const canForward = canForwardPorts(environment);
   const canOperateTerminal = useEnvironmentScope(
     environment.environmentId,
     AuthTerminalOperateScope,
   );
   const canReadFilesystem = useEnvironmentScope(environment.environmentId, AuthFilesystemReadScope);
+  const canConfigureRelay = useEnvironmentScope(environment.environmentId, AuthRelayConfigureScope);
   const locality = useForwardLocality(canForward ? environment.environmentId : null);
   const connected = environment.connection.phase === "connected";
   const showPortForward = canShowPortForwardTool({
@@ -107,6 +121,10 @@ export function useEnvironmentMoreTools(
   const showFileTransfer = canShowFileTransferTool({
     connected,
     hasFilesystemReadScope: canReadFilesystem,
+  });
+  const showHostPower = canShowHostPowerTools({
+    connected,
+    hasRelayConfigureScope: canConfigureRelay,
   });
 
   const openFileTransfer = () => {
@@ -156,13 +174,18 @@ export function useEnvironmentMoreTools(
     showPortForward,
     showTerminal,
     showFileTransfer,
+    showHostPower,
     portForwardsOpen,
     terminalOpen,
+    powerAction,
     openPortForwards: () => setPortForwardsOpen(true),
     setPortForwardsOpen,
     openTerminal: () => setTerminalOpen(true),
     setTerminalOpen,
     openFileTransfer,
+    openRestart: () => setPowerAction("restart"),
+    openShutdown: () => setPowerAction("shutdown"),
+    closePowerDialog: () => setPowerAction(null),
   };
 }
 
@@ -176,10 +199,14 @@ export function EnvironmentMoreToolsMenu({
       showPortForward: controller.showPortForward,
       showTerminal: controller.showTerminal,
       showFileTransfer: controller.showFileTransfer,
+      showHostPower: controller.showHostPower,
     })
   ) {
     return null;
   }
+
+  const hasNonPowerTools =
+    controller.showTerminal || controller.showFileTransfer || controller.showPortForward;
 
   return (
     <MenuSub>
@@ -205,6 +232,19 @@ export function EnvironmentMoreToolsMenu({
             <CableIcon />
             <T>Port forwarding…</T>
           </MenuItem>
+        ) : null}
+        {controller.showHostPower && hasNonPowerTools ? <MenuSeparator /> : null}
+        {controller.showHostPower ? (
+          <>
+            <MenuItem onClick={controller.openRestart}>
+              <RotateCcwIcon />
+              <T>Restart…</T>
+            </MenuItem>
+            <MenuItem variant="destructive" onClick={controller.openShutdown}>
+              <PowerIcon />
+              <T>Shut down…</T>
+            </MenuItem>
+          </>
         ) : null}
       </MenuSubPopup>
     </MenuSub>
@@ -232,7 +272,186 @@ export function EnvironmentMoreToolsDialogs({
         environmentId={environment.environmentId}
         environmentLabel={environment.label}
       />
+      <EnvironmentHostPowerDialog
+        action={controller.powerAction}
+        onClose={controller.closePowerDialog}
+        environmentId={environment.environmentId}
+        environmentLabel={environment.label}
+      />
     </>
+  );
+}
+
+function EnvironmentHostPowerBody({
+  action,
+  environmentId,
+  environmentLabel,
+  onClose,
+}: {
+  readonly action: HostPowerAction;
+  readonly environmentId: EnvironmentId;
+  readonly environmentLabel: string;
+  readonly onClose: () => void;
+}) {
+  const gt = useGT();
+  const [confirmationInput, setConfirmationInput] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const nameMatches = doesEnvironmentNameMatch(confirmationInput, environmentLabel);
+
+  const handleConfirm = async () => {
+    if (submitting || !nameMatches) return;
+    setSubmitting(true);
+    setErrorMessage(null);
+    const outcome = await sendHostPowerAction({ environmentId, action });
+    setSubmitting(false);
+    if (!outcome.ok) {
+      setErrorMessage(outcome.message);
+      return;
+    }
+    onClose();
+    toastManager.add({
+      type: "success",
+      title:
+        action === "restart"
+          ? gt`Restart requested for ${environmentLabel}`
+          : gt`Shutdown requested for ${environmentLabel}`,
+      description: gt`Sent. Executes in about 5 seconds.`,
+    });
+  };
+
+  return (
+    <form
+      className="flex min-h-0 flex-col"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void handleConfirm();
+      }}
+    >
+      <DialogHeader>
+        <DialogTitle>
+          {action === "restart" ? (
+            <T>
+              Restart · <Var>{environmentLabel}</Var>
+            </T>
+          ) : (
+            <T>
+              Shut down · <Var>{environmentLabel}</Var>
+            </T>
+          )}
+        </DialogTitle>
+        <DialogDescription>
+          {action === "restart" ? (
+            <T>
+              Restart the machine running <Var>{environmentLabel}</Var>.
+            </T>
+          ) : (
+            <T>
+              Shut down the machine running <Var>{environmentLabel}</Var>.
+            </T>
+          )}
+        </DialogDescription>
+      </DialogHeader>
+      <DialogPanel>
+        <div className="space-y-4">
+          <ul className="list-disc space-y-1.5 rounded-md border border-destructive/30 bg-destructive/5 py-2.5 pr-3 pl-7 text-xs leading-relaxed text-foreground">
+            <li>
+              <T>Running threads and terminals on this machine will be interrupted.</T>
+            </li>
+            <li>
+              {action === "restart" ? (
+                <T>
+                  After restarting, this environment will reconnect only after the system signs in
+                  and T3 starts.
+                </T>
+              ) : (
+                <T>
+                  Remote wake-on-LAN is not supported yet; after shutting down, you must turn the
+                  machine back on physically.
+                </T>
+              )}
+            </li>
+            <li>
+              <T>
+                If this machine acts as a company network gateway, other machines will lose company
+                network access.
+              </T>
+            </li>
+          </ul>
+          <label className="block space-y-1.5">
+            <span className="block text-xs font-medium text-foreground">
+              <T>
+                Type <Var>{environmentLabel}</Var> to confirm
+              </T>
+            </span>
+            <Input
+              value={confirmationInput}
+              onChange={(event) => {
+                setConfirmationInput(event.target.value);
+                if (errorMessage) setErrorMessage(null);
+              }}
+              placeholder={environmentLabel}
+              aria-label={gt`Confirm environment name`}
+              disabled={submitting}
+              autoFocus
+            />
+          </label>
+          {errorMessage ? (
+            <p role="alert" className="text-xs text-destructive">
+              {errorMessage}
+            </p>
+          ) : null}
+        </div>
+      </DialogPanel>
+      <DialogFooter>
+        <Button type="button" variant="outline" disabled={submitting} onClick={onClose}>
+          <T>Cancel</T>
+        </Button>
+        <Button type="submit" variant="destructive" disabled={!nameMatches || submitting}>
+          {submitting ? <Spinner size="xs" /> : null}
+          {action === "restart"
+            ? submitting
+              ? gt`Sending…`
+              : gt({ context: "host power confirm button" })`Restart`
+            : submitting
+              ? gt`Sending…`
+              : gt({ context: "host power confirm button" })`Shut down`}
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+function EnvironmentHostPowerDialog({
+  action,
+  onClose,
+  environmentId,
+  environmentLabel,
+}: {
+  readonly action: HostPowerAction | null;
+  readonly onClose: () => void;
+  readonly environmentId: EnvironmentId;
+  readonly environmentLabel: string;
+}) {
+  return (
+    <Dialog
+      open={action !== null}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogPopup className="max-w-md">
+        {action !== null ? (
+          <EnvironmentHostPowerBody
+            action={action}
+            environmentId={environmentId}
+            environmentLabel={environmentLabel}
+            onClose={onClose}
+          />
+        ) : null}
+      </DialogPopup>
+    </Dialog>
   );
 }
 
