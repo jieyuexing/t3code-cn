@@ -120,7 +120,7 @@ export function resolveEnvironmentFileTransferTarget(input: {
       ([, draft]) =>
         draft.environmentId === input.environmentId &&
         draft.promotedTo == null &&
-        (activeProjectIds.size === 0 || activeProjectIds.has(draft.projectId)),
+        activeProjectIds.has(draft.projectId),
     )
     .toSorted(([, left], [, right]) => toEpochMs(right.createdAt) - toEpochMs(left.createdAt))[0];
 

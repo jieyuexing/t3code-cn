@@ -8,6 +8,7 @@ import type { EnvironmentPresentation } from "~/state/environments";
 import type { ForwardLocality } from "~/state/portForwards";
 import { render } from "../../../test/render";
 import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
+import { toastManager } from "../ui/toast";
 import {
   EnvironmentMoreToolsDialogs,
   EnvironmentMoreToolsMenu,
@@ -313,6 +314,24 @@ describe("EnvironmentMoreTools", () => {
         params: { environmentId: ENV_REMOTE, threadId: ThreadId.make("thread-latest") },
       },
     ]);
+  });
+
+  it("tells the user to add a project when File transfer finds nothing on the environment", async () => {
+    setup();
+    testState.threads = [];
+    const toastSpy = vi.spyOn(toastManager, "add");
+    await using screen = await render(<Harness environment={makeEnvironment()} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Row menu" }));
+    await userEvent.hover(screen.getByText("More tools"));
+    await userEvent.click(screen.getByText("File transfer"));
+
+    expect(testState.navigateCalls).toEqual([]);
+    expect(testState.openRightPanelCalls).toEqual([]);
+    expect(toastSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "No project available on this environment" }),
+    );
+    toastSpy.mockRestore();
   });
 
   it("hides More tools when disconnected or lacking all tool scopes", async () => {
