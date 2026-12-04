@@ -35,6 +35,11 @@ import { SettingsRow } from "./settingsLayout";
 import { EnvironmentMachineSummary } from "./EnvironmentMachineSummary";
 import { useSearchableSetting } from "./settingsSearch";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
+import {
+  EnvironmentMoreToolsDialogs,
+  EnvironmentMoreToolsMenu,
+  useEnvironmentMoreTools,
+} from "./EnvironmentMoreTools.cn";
 import { EnvironmentRoutesList } from "./EnvironmentRoutesList";
 import { RenameEnvironmentDialog } from "./RenameEnvironmentDialog";
 import {
@@ -172,6 +177,7 @@ export function SavedBackendListRow({
   const [permissionsOpen, setPermissionsOpen] = useState(false);
   const [diagnosisOpen, setDiagnosisOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
+  const moreTools = useEnvironmentMoreTools(environment);
   const environmentId = environment.environmentId;
   const unsupported = environment.connection.phase === "unsupported";
   const blocked = unsupported && !hasSavedBearerRoute(environment.entry);
@@ -463,6 +469,7 @@ export function SavedBackendListRow({
             environmentId={environmentId}
             serverConfig={environment.serverConfig}
           />
+          <EnvironmentMoreToolsMenu controller={moreTools} />
           {environment.relayManaged ? null : (
             <MenuItem onClick={() => setRenameOpen(true)}>
               <PencilIcon />
@@ -495,6 +502,7 @@ export function SavedBackendListRow({
         environmentId={environmentId}
         label={environment.label}
       />
+      <EnvironmentMoreToolsDialogs controller={moreTools} environment={environment} />
     </EnvironmentRow>
   );
 }

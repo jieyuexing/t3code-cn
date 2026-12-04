@@ -22718,5 +22718,31 @@
   "0071a37692f9d953": "Turn is currently running",
   "48e67ef433e6a87e": "Waiting for user confirmation",
   "b014eb02ba90d3ba": "Waiting for idle threshold",
-  "6ffc8107669d1729": "Already evaluated for this run"
+  "6ffc8107669d1729": "Already evaluated for this run",
+  "16fba85e53644315": ["Remote port ", ["port"]],
+  "a5c004cf42e89a33": ["Open ", ["address"], " in browser"],
+  "31374f6dfa521e99": ["Copy ", ["address"]],
+  "5fd8b959797e2d73": ["Stop forwarding port ", ["port"]],
+  "cde4ffb9d6b49084": "Enter a port number between 1 and 65535.",
+  "f47e36c6df986aaf": ["Port ", ["port"], " is already forwarded."],
+  "991ddc58d86713c3": "Could not forward port.",
+  "91e2b8a50656a7ed": "Could not stop forwarding.",
+  "4f386daac6f73dbc": "Address copied",
+  "e38c1026544e96a6": "Could not copy address",
+  "d6bc27733e132d99": "Could not open in browser",
+  "8b557950d231ea6f": "Port (e.g. 3000)",
+  "8361d72403b9a5e9": "Remote port",
+  "cbeefdeef9ae0bc0": "Forwarding…",
+  "7f5346790f858a38": "Forward",
+  "873006688d9fe009": "More tools",
+  "e6fdb598d6a7a9bb": "Port forwarding…",
+  "d4b841f4bdcd5b2e": [
+    "Port forwarding · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "646932a71b7ef7b4": "Forward ports from this environment to localhost on this machine.",
+  "23e950e8e6adfc3d": "No ports forwarded on this environment."
 }
