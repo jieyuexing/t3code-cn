@@ -1703,7 +1703,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       )}
     >
       {renderLine("bottom", tokensFor("bottom"))}
-      <SidebarThreadTagBadges thread={thread} />
+      <SidebarThreadTagBadges thread={thread} projectTitle={props.projectDisplayName} />
     </div>
   );
   const titleLineItems = renderLine("middle", tokensFor("middle"));
@@ -1783,7 +1783,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {draftIndicator}
             {title}
             {multiline ? titleLineItems : null}
-            {multiline && metaLine !== null ? null : <SidebarThreadTagBadges thread={thread} />}
+            {multiline && metaLine !== null ? null : (
+              <SidebarThreadTagBadges thread={thread} projectTitle={props.projectDisplayName} />
+            )}
             {pinIndicator}
             {hostPressureIcon}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
@@ -2029,7 +2031,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               {pinIndicator}
               {hostPressureIcon}
               {renderLine("top", topTokens.slice(leadingTopTokens))}
-              {bottomFolds ? <SidebarThreadTagBadges thread={thread} /> : null}
+              {bottomFolds ? (
+                <SidebarThreadTagBadges thread={thread} projectTitle={props.projectDisplayName} />
+              ) : null}
             </div>
             {sortable?.isDragging ? (
               dragDestination

@@ -5,22 +5,92 @@ import {
 } from "@t3tools/client-runtime/state/thread-settled";
 import { isListedThreadLineage, type OrchestrationV2AppThreadLineage } from "@t3tools/contracts";
 
-export const DEFAULT_SUGGESTED_TAGS = ["ETECH", "开源", "个人", "紧急"] as const;
+export const DEFAULT_SUGGESTED_TAGS = [
+  "ETECH",
+  "T3",
+  "总仓",
+  "定时",
+  "开源",
+  "游戏",
+  "写作",
+  "紧急",
+] as const;
+
+export const AUTO_UNTAG_PREFIX = "cn:untag:";
 
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
 const MAX_THREAD_TAG_LENGTH = 64;
 
+const UNIVERSE_PROJECT_PATTERN = /(?<![a-z0-9])(?:jieyuexing-universe|universe)(?![a-z0-9])/i;
+
+const AUTO_TAG_RULES: ReadonlyArray<{
+  readonly tag: string;
+  readonly pattern: RegExp;
+  readonly scope: "title" | "titleAndProject" | "titleProjectAndPr";
+}> = [
+  {
+    tag: "ETECH",
+    scope: "titleAndProject",
+    pattern:
+      /(?<![a-z0-9])(?:gwh|nsnet|etech|telin|tet|tei|gofcat|glgs|osn|ncu|cjp|work|redmine|sharepoint|costman|weblogic|eclipse|jira)(?![a-z0-9])|(?<![a-z0-9])sir#|工时|研发链路/i,
+  },
+  {
+    tag: "T3",
+    scope: "titleProjectAndPr",
+    pattern:
+      /(?<![a-z0-9])(?:t3code|t3-code|t3-plugins|t3-dispatch|pluginradar)(?![a-z0-9])|t3\s+code/i,
+  },
+  {
+    tag: "总仓",
+    scope: "title",
+    pattern: /(?<![a-z0-9])(?:universe|workspaces)(?![a-z0-9])|总仓|台式机|多机/i,
+  },
+  {
+    tag: "定时",
+    scope: "title",
+    pattern: /定时任务|定时会话|每日同步|巡检|(?<![a-z0-9])cron(?![a-z0-9])/i,
+  },
+  {
+    tag: "开源",
+    scope: "titleAndProject",
+    pattern:
+      /(?<![a-z0-9])(?:haken|modelpace|inline-brief|fork-guard|pluginradar)(?![a-z0-9])|开源/i,
+  },
+  {
+    tag: "游戏",
+    scope: "titleAndProject",
+    pattern: /(?<![a-z0-9])game-planet(?![a-z0-9])|游戏/i,
+  },
+  {
+    tag: "写作",
+    scope: "titleAndProject",
+    pattern: /(?<![a-z0-9])writing(?![a-z0-9])|写作|读书|博客|X\s*运营/i,
+  },
+];
+
+export interface ThreadTagPullRequestLike {
+  readonly repository?: string | null | undefined;
+}
+
 export interface ThreadTagSource {
+  readonly title?: string | null | undefined;
   readonly tags?: ReadonlyArray<string> | undefined;
-  readonly source?: { readonly tags?: ReadonlyArray<string> | undefined } | undefined;
+  readonly pullRequests?: ReadonlyArray<ThreadTagPullRequestLike> | undefined;
+  readonly source?:
+    | {
+        readonly tags?: ReadonlyArray<string> | undefined;
+        readonly pullRequests?: ReadonlyArray<ThreadTagPullRequestLike> | undefined;
+      }
+    | undefined;
 }
 
 export interface SidebarTagThreadLike extends ThreadTagSource, Omit<ThreadSnoozeShell, "source"> {
   readonly source?:
     | (NonNullable<ThreadSnoozeShell["source"]> & {
         readonly tags?: ReadonlyArray<string> | undefined;
+        readonly pullRequests?: ReadonlyArray<ThreadTagPullRequestLike> | undefined;
       })
-    | { readonly tags?: ReadonlyArray<string> | undefined }
+    | ThreadTagSource["source"]
     | undefined;
   readonly archivedAt: string | null;
   readonly deletedAt?: string | null | undefined;
@@ -32,6 +102,11 @@ export interface SidebarTagSuggestionThreadLike extends ThreadTagSource {
   readonly archivedAt?: string | null | undefined;
   readonly deletedAt?: string | null | undefined;
   readonly lineage?: OrchestrationV2AppThreadLineage | undefined;
+}
+
+export interface ResolvedThreadTag {
+  readonly tag: string;
+  readonly source: "auto" | "manual";
 }
 
 export interface SidebarTagCount {
@@ -52,8 +127,85 @@ export function isEtechTag(tag: string): boolean {
   return tag.trim().toLowerCase() === "etech";
 }
 
+export function makeAutoUntagInternalTag(tag: string): string {
+  return `${AUTO_UNTAG_PREFIX}${tag.trim().toLowerCase()}`;
+}
+
 function readRawThreadTags(thread: ThreadTagSource): ReadonlyArray<string> {
   return thread.tags ?? thread.source?.tags ?? [];
+}
+
+function readPullRequestRepositories(thread: ThreadTagSource): ReadonlyArray<string> {
+  const prs = thread.pullRequests ?? thread.source?.pullRequests ?? [];
+  const repos: string[] = [];
+  for (const pr of prs) {
+    if (typeof pr.repository === "string" && pr.repository.trim().length > 0) {
+      repos.push(pr.repository);
+    }
+  }
+  return repos;
+}
+
+export function getSuppressedAutoTagKeys(thread: ThreadTagSource): ReadonlySet<string> {
+  const suppressed = new Set<string>();
+  for (const raw of readRawThreadTags(thread)) {
+    const trimmed = raw.trim();
+    const lower = trimmed.toLowerCase();
+    if (!lower.startsWith(AUTO_UNTAG_PREFIX)) continue;
+    const key = lower.slice(AUTO_UNTAG_PREFIX.length).trim();
+    if (key.length > 0) suppressed.add(key);
+  }
+  return suppressed;
+}
+
+/** Finds the exact stored `cn:untag:*` string for removing suppression on an auto tag. */
+export function findStoredSuppressionTag(thread: ThreadTagSource, tag: string): string | null {
+  const trimmedTarget = tag.trim();
+  if (trimmedTarget.length === 0) return null;
+  const targetInternal = makeAutoUntagInternalTag(trimmedTarget);
+  for (const candidate of readRawThreadTags(thread)) {
+    const trimmedCandidate = candidate.trim();
+    if (trimmedCandidate.toLowerCase() === targetInternal) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+/** Infers ordered, deduplicated auto tags from title, non-universe project title, and linked PR repos. */
+export function inferAutoThreadTags(
+  thread: ThreadTagSource,
+  projectTitle?: string | null,
+): ReadonlyArray<string> {
+  const title = typeof thread.title === "string" ? thread.title.trim() : "";
+  const rawProjectTitle = typeof projectTitle === "string" ? projectTitle.trim() : "";
+  // Most threads live under the jieyuexing-universe root project; ignore it for project-level hints.
+  const nonUniverseProjectTitle =
+    rawProjectTitle.length > 0 && !UNIVERSE_PROJECT_PATTERN.test(rawProjectTitle)
+      ? rawProjectTitle
+      : "";
+  const prRepos = readPullRequestRepositories(thread);
+
+  const titleOnly = title.length > 0 ? [title] : [];
+  const titleAndProject = [
+    ...titleOnly,
+    ...(nonUniverseProjectTitle.length > 0 ? [nonUniverseProjectTitle] : []),
+  ];
+  const titleProjectAndPr = [...titleAndProject, ...prRepos];
+
+  const tags: string[] = [];
+  for (const rule of AUTO_TAG_RULES) {
+    const candidates =
+      rule.scope === "title"
+        ? titleOnly
+        : rule.scope === "titleAndProject"
+          ? titleAndProject
+          : titleProjectAndPr;
+    if (candidates.some((value) => rule.pattern.test(value))) {
+      tags.push(rule.tag);
+    }
+  }
+  return tags;
 }
 
 /** Reads visible user tags from a thread, trimming blanks, excluding `cn:*`, and deduplicating case-insensitively. */
@@ -75,6 +227,64 @@ export function threadHasUserTag(thread: ThreadTagSource, tag: string): boolean 
   const needle = tag.trim().toLowerCase();
   if (needle.length === 0) return false;
   return getUserThreadTags(thread).some((candidate) => candidate.toLowerCase() === needle);
+}
+
+/** Merges auto-inferred tags with manual overrides and `cn:untag:*` suppressions. */
+export function getEffectiveThreadTags(
+  thread: ThreadTagSource,
+  projectTitle?: string | null,
+): ReadonlyArray<ResolvedThreadTag> {
+  const manualTags = getUserThreadTags(thread);
+  const suppressed = getSuppressedAutoTagKeys(thread);
+  const autoTags = inferAutoThreadTags(thread, projectTitle);
+
+  const manualByKey = new Map<string, string>();
+  for (const tag of manualTags) {
+    manualByKey.set(tag.toLowerCase(), tag);
+  }
+
+  const emittedKeys = new Set<string>();
+  const resolved: ResolvedThreadTag[] = [];
+
+  for (const autoTag of autoTags) {
+    const key = autoTag.toLowerCase();
+    const manualSpelling = manualByKey.get(key);
+    if (manualSpelling !== undefined) {
+      resolved.push({ tag: manualSpelling, source: "manual" });
+      emittedKeys.add(key);
+    } else if (!suppressed.has(key)) {
+      resolved.push({ tag: autoTag, source: "auto" });
+      emittedKeys.add(key);
+    }
+  }
+
+  for (const manualTag of manualTags) {
+    const key = manualTag.toLowerCase();
+    if (emittedKeys.has(key)) continue;
+    emittedKeys.add(key);
+    resolved.push({ tag: manualTag, source: "manual" });
+  }
+
+  return resolved;
+}
+
+export function getEffectiveThreadTagNames(
+  thread: ThreadTagSource,
+  projectTitle?: string | null,
+): ReadonlyArray<string> {
+  return getEffectiveThreadTags(thread, projectTitle).map((item) => item.tag);
+}
+
+export function threadHasEffectiveTag(
+  thread: ThreadTagSource,
+  tag: string,
+  projectTitle?: string | null,
+): boolean {
+  const needle = tag.trim().toLowerCase();
+  if (needle.length === 0) return false;
+  return getEffectiveThreadTagNames(thread, projectTitle).some(
+    (candidate) => candidate.toLowerCase() === needle,
+  );
 }
 
 export function normalizeUserTagInput(raw: string): NormalizeUserTagResult {
@@ -127,9 +337,10 @@ function isVisibleListedThread(thread: {
   return true;
 }
 
-/** Aggregates non-ETECH user tag counts across unarchived, non-deleted, top-level threads. */
-export function collectSidebarTagCounts(
-  threads: ReadonlyArray<SidebarTagThreadLike>,
+/** Aggregates non-ETECH effective tag counts across unarchived, non-deleted, top-level threads. */
+export function collectSidebarTagCounts<T extends SidebarTagThreadLike>(
+  threads: ReadonlyArray<T>,
+  projectTitleOf: (thread: T) => string | null | undefined = () => null,
   now: string = new Date().toISOString(),
 ): ReadonlyArray<SidebarTagCount> {
   const byKey = new Map<string, { tag: string; activeCount: number; totalCount: number }>();
@@ -140,7 +351,7 @@ export function collectSidebarTagCounts(
       thread.settledOverride !== "settled" &&
       !effectiveSnoozed(thread as ThreadSnoozeShell, { now });
 
-    for (const tag of getUserThreadTags(thread)) {
+    for (const tag of getEffectiveThreadTagNames(thread, projectTitleOf(thread))) {
       if (isEtechTag(tag)) continue;
       const key = tag.toLowerCase();
       const existing = byKey.get(key);
@@ -166,9 +377,10 @@ export function collectSidebarTagCounts(
 }
 
 /** Collects deduplicated suggestions from visible threads, current tags, and default presets. */
-export function collectTagSuggestions(
-  threads: ReadonlyArray<SidebarTagSuggestionThreadLike>,
+export function collectTagSuggestions<T extends SidebarTagSuggestionThreadLike>(
+  threads: ReadonlyArray<T>,
   currentTags: ReadonlyArray<string> = [],
+  projectTitleOf?: (thread: T) => string | null | undefined,
 ): ReadonlyArray<string> {
   const seen = new Set<string>();
   const suggestions: string[] = [];
@@ -184,7 +396,7 @@ export function collectTagSuggestions(
 
   for (const thread of threads) {
     if (!isVisibleListedThread(thread)) continue;
-    for (const tag of getUserThreadTags(thread)) {
+    for (const tag of getEffectiveThreadTagNames(thread, projectTitleOf?.(thread))) {
       pushTag(tag);
     }
   }

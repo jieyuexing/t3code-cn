@@ -9,7 +9,11 @@ import {
   type ProjectId,
 } from "@t3tools/contracts";
 
-import { getUserThreadTags, isEtechTag } from "./threadTags.logic";
+import {
+  threadHasEffectiveTag,
+  type ThreadTagPullRequestLike,
+  type ThreadTagSource,
+} from "./threadTags.logic";
 
 export type SidebarTab = "all" | "etech" | "gtd";
 
@@ -21,37 +25,33 @@ export const SIDEBAR_TAB_LABELS: Readonly<Record<SidebarTab, string>> = {
   gtd: "GTD",
 };
 
-const ETECH_CLUE_PATTERN =
-  /(?<![a-z0-9])(?:gwh|nsnet|etech|telin|tet|tei|gofcat|glgs|osn|work|redmine|sharepoint|costman|weblogic|eclipse)(?![a-z0-9])|(?<![a-z0-9])sir#/i;
-
-export interface SidebarThreadMatchable {
+export interface SidebarThreadMatchable extends ThreadTagSource {
   readonly title: string;
   readonly projectId?: ProjectId | string | null | undefined;
-  readonly tags?: ReadonlyArray<string> | undefined;
-  readonly source?: { readonly tags?: ReadonlyArray<string> | undefined } | undefined;
 }
 
-/** Whether a sidebar thread belongs to ETECH / company work based on its tags, title or project title. */
+/** Whether a sidebar thread belongs to ETECH / company work based on its effective ETECH tag. */
 export function isEtechSidebarThread(
   thread: SidebarThreadMatchable,
   projectTitle?: string | null,
 ): boolean {
-  if (getUserThreadTags(thread).some(isEtechTag)) return true;
-  const candidates = [thread.title, projectTitle];
-  return candidates.some(
-    (value) => typeof value === "string" && value !== "" && ETECH_CLUE_PATTERN.test(value),
-  );
+  return threadHasEffectiveTag(thread, "ETECH", projectTitle);
 }
 
 export interface EtechCountThreadLike extends Omit<ThreadSnoozeShell, "source"> {
   readonly title: string;
   readonly projectId?: ProjectId | string | null | undefined;
   readonly tags?: ReadonlyArray<string> | undefined;
+  readonly pullRequests?: ReadonlyArray<ThreadTagPullRequestLike> | undefined;
   readonly source?:
     | (NonNullable<ThreadSnoozeShell["source"]> & {
         readonly tags?: ReadonlyArray<string> | undefined;
+        readonly pullRequests?: ReadonlyArray<ThreadTagPullRequestLike> | undefined;
       })
-    | { readonly tags?: ReadonlyArray<string> | undefined }
+    | {
+        readonly tags?: ReadonlyArray<string> | undefined;
+        readonly pullRequests?: ReadonlyArray<ThreadTagPullRequestLike> | undefined;
+      }
     | undefined;
   readonly archivedAt: string | null;
   readonly deletedAt?: string | null | undefined;

@@ -1,30 +1,46 @@
-import { getUserThreadTags } from "./threadTags.logic";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { cn } from "~/lib/utils";
+
+import { getEffectiveThreadTags, isEtechTag, type ThreadTagSource } from "./threadTags.logic";
 
 export function SidebarThreadTagBadges(props: {
-  readonly thread: Parameters<typeof getUserThreadTags>[0];
+  readonly thread: ThreadTagSource;
+  readonly projectTitle?: string | null | undefined;
 }) {
-  const tags = getUserThreadTags(props.thread);
+  const tags = getEffectiveThreadTags(props.thread, props.projectTitle);
   if (tags.length === 0) return null;
   const visible = tags.slice(0, 2);
   const overflow = tags.length - visible.length;
+  const allTagsTitle = tags.map((item) => `#${item.tag}`).join(" ");
   return (
-    <span
-      data-sidebar-thread-tags
-      className="pointer-events-none inline-flex shrink-0 items-center gap-1"
+    <SharedTooltipTrigger
+      label={allTagsTitle}
+      render={
+        <span
+          data-sidebar-thread-tags
+          aria-label={allTagsTitle}
+          className="inline-flex min-w-0 shrink-[10] items-center gap-1 overflow-hidden"
+        />
+      }
     >
-      {visible.map((tag) => (
+      {visible.map(({ tag }) => (
         <span
           key={tag}
-          className="inline-flex h-4 max-w-18 shrink-0 items-center truncate rounded-sm bg-sidebar-row-hover px-1 text-3xs leading-none text-sidebar-muted-foreground"
+          className={cn(
+            "inline-flex h-4 min-w-0 max-w-18 shrink items-center truncate rounded-sm px-1 text-3xs leading-none",
+            isEtechTag(tag)
+              ? "bg-primary/10 text-primary"
+              : "bg-sidebar-row-hover text-sidebar-muted-foreground",
+          )}
         >
           #{tag}
         </span>
       ))}
       {overflow > 0 ? (
-        <span className="inline-flex h-4 shrink-0 items-center rounded-sm bg-sidebar-row-hover px-1 text-3xs leading-none text-sidebar-muted-foreground tabular-nums">
+        <span className="inline-flex h-4 min-w-0 shrink items-center truncate rounded-sm bg-sidebar-row-hover px-1 text-3xs leading-none text-sidebar-muted-foreground tabular-nums">
           +{overflow}
         </span>
       ) : null}
-    </span>
+    </SharedTooltipTrigger>
   );
 }

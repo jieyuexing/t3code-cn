@@ -311,3 +311,118 @@ it("renders user tag filters, hides cn:favorite and ETECH from tag bar, fuses ET
   await userEvent.click(tagActionButton);
   await expect.element(screen.getByText("管理会话标签")).toBeVisible();
 });
+
+it("shows auto-inferred tags, excludes universe false positive, intersects in ETECH, and jumps from GTD on tag click", async () => {
+  using stack = new DisposableStack();
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
+
+  const universeProject = makeProject(
+    "proj-universe",
+    "jieyuexing-universe",
+    "/Users/me/jieyuexing-universe",
+  );
+  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(ENV_A);
+  vi.mocked(useConnectedEnvironmentIds).mockReturnValue([ENV_A]);
+  vi.mocked(useProjects).mockReturnValue([universeProject]);
+
+  const etechOssThread = {
+    ...makeThreadFixture({
+      environmentId: ENV_A,
+      id: ThreadId.make("t-etech-oss"),
+      projectId: universeProject.id,
+      title: "1204_GWH-564 研发链路",
+    }),
+    source: {
+      ...makeThreadFixture({
+        environmentId: ENV_A,
+        id: ThreadId.make("t-etech-oss"),
+        projectId: universeProject.id,
+        title: "1204_GWH-564 研发链路",
+      }).source,
+      tags: ["紧急"],
+    },
+  };
+  const t3Thread = makeThreadFixture({
+    environmentId: ENV_A,
+    id: ThreadId.make("t-auto-t3"),
+    projectId: universeProject.id,
+    title: "t3code-cn 侧栏升级",
+  });
+  const suppressedEtechThread = {
+    ...makeThreadFixture({
+      environmentId: ENV_A,
+      id: ThreadId.make("t-suppressed-etech"),
+      projectId: universeProject.id,
+      title: "1204_GWH-999 误判排除",
+    }),
+    source: {
+      ...makeThreadFixture({
+        environmentId: ENV_A,
+        id: ThreadId.make("t-suppressed-etech"),
+        projectId: universeProject.id,
+        title: "1204_GWH-999 误判排除",
+      }).source,
+      tags: ["cn:untag:etech"],
+    },
+  };
+
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    etechOssThread,
+    t3Thread,
+    suppressedEtechThread,
+  ]);
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+  mocks.hostCall.mockReset();
+  mocks.hostCall.mockResolvedValue({ _tag: "Success", value: { value: gtdDigest } });
+
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+    { router: "/" },
+  );
+
+  // Only etechOssThread is in ETECH (suppressedEtechThread was untagged)
+  const etechTab = screen.getByRole("tab", { name: /^ETECH/ });
+  await expect.element(etechTab).toHaveTextContent("ETECH1");
+
+  // jieyuexing-universe projectTitle does not trigger #总仓
+  const tagFilters = screen.container.querySelector("[data-sidebar-tag-filters]");
+  expect(tagFilters).not.toBeNull();
+  expect(tagFilters!.textContent).toContain("#T3");
+  expect(tagFilters!.textContent).toContain("#紧急");
+  expect(tagFilters!.textContent).not.toContain("#总仓");
+
+  const t3RowTags = screen.container.querySelector(
+    `[data-sidebar-row="${ENV_A}:${t3Thread.id}"] [data-sidebar-thread-tags]`,
+  );
+  expect(t3RowTags?.textContent).toContain("#T3");
+
+  const suppressedRowTags = screen.container.querySelector(
+    `[data-sidebar-row="${ENV_A}:${suppressedEtechThread.id}"] [data-sidebar-thread-tags]`,
+  );
+  expect(suppressedRowTags).toBeNull();
+
+  // Switch to GTD: tag strip remains visible and clicking #T3 switches back to 全部 + filters by #T3
+  const gtdTab = screen.getByRole("tab", { name: "GTD" });
+  await userEvent.click(gtdTab);
+  await expect.element(gtdTab).toHaveAttribute("aria-selected", "true");
+  const t3TagButton = screen.getByRole("button", { name: /#T3/ });
+  await expect.element(t3TagButton).toBeVisible();
+  await userEvent.click(t3TagButton);
+
+  const allTab = screen.getByRole("tab", { name: "全部" });
+  await expect.element(allTab).toHaveAttribute("aria-selected", "true");
+  await expect.element(screen.getByText("t3code-cn 侧栏升级")).toBeVisible();
+  await expect.element(screen.getByText("1204_GWH-564 研发链路")).not.toBeInTheDocument();
+
+  // Clicking ETECH clears selectedTag and enters ETECH bucket; clicking #紧急 filters inside ETECH
+  await userEvent.click(etechTab);
+  await expect.element(screen.getByText("1204_GWH-564 研发链路")).toBeVisible();
+  await expect.element(screen.getByText("1204_GWH-999 误判排除")).not.toBeInTheDocument();
+  const urgentTagButton = screen.getByRole("button", { name: /#紧急/ });
+  await userEvent.click(urgentTagButton);
+  await expect.element(screen.getByText("1204_GWH-564 研发链路")).toBeVisible();
+});

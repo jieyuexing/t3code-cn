@@ -2,14 +2,22 @@ import { ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  AUTO_UNTAG_PREFIX,
   DEFAULT_SUGGESTED_TAGS,
   collectSidebarTagCounts,
   collectTagSuggestions,
   findStoredMatchingTag,
+  findStoredSuppressionTag,
+  getEffectiveThreadTagNames,
+  getEffectiveThreadTags,
+  getSuppressedAutoTagKeys,
   getUserThreadTags,
+  inferAutoThreadTags,
   isEtechTag,
   isInternalThreadTag,
+  makeAutoUntagInternalTag,
   normalizeUserTagInput,
+  threadHasEffectiveTag,
   threadHasUserTag,
   type SidebarTagThreadLike,
 } from "./threadTags.logic";
@@ -30,10 +38,14 @@ function makeTagThread(over: Partial<SidebarTagThreadLike> = {}): SidebarTagThre
 }
 
 describe("threadTags.logic", () => {
-  it("detects internal cn: tags and case-insensitive ETECH tags", () => {
+  it("detects internal cn: tags, untag prefixes, and case-insensitive ETECH tags", () => {
     expect(isInternalThreadTag("cn:favorite")).toBe(true);
+    expect(isInternalThreadTag("cn:untag:etech")).toBe(true);
     expect(isInternalThreadTag("cn:custom")).toBe(true);
     expect(isInternalThreadTag("ETECH")).toBe(false);
+
+    expect(AUTO_UNTAG_PREFIX).toBe("cn:untag:");
+    expect(makeAutoUntagInternalTag("  ETECH  ")).toBe("cn:untag:etech");
 
     expect(isEtechTag("ETECH")).toBe(true);
     expect(isEtechTag("etech")).toBe(true);
@@ -105,7 +117,7 @@ describe("threadTags.logic", () => {
       }),
     ];
 
-    expect(collectSidebarTagCounts(threads, NOW)).toEqual([
+    expect(collectSidebarTagCounts(threads, undefined, NOW)).toEqual([
       { tag: "开源", activeCount: 2, totalCount: 3 },
       { tag: "个人", activeCount: 1, totalCount: 3 },
       { tag: "分支标签", activeCount: 1, totalCount: 1 },
@@ -113,21 +125,101 @@ describe("threadTags.logic", () => {
     ]);
   });
 
+  it("infers auto tags by priority, ignores jieyuexing-universe projectTitle for 总仓, and respects PR repositories", () => {
+    expect(inferAutoThreadTags({ title: "1204_GWH-564 停用菜单" }, "jieyuexing-universe")).toEqual([
+      "ETECH",
+    ]);
+
+    expect(inferAutoThreadTags({ title: "t3code-cn 分栏融合" }, "jieyuexing-universe")).toEqual([
+      "T3",
+    ]);
+
+    expect(
+      inferAutoThreadTags(
+        {
+          title: "Fix sidebar alignment",
+          pullRequests: [{ repository: "jieyuexing/t3code-cn" }],
+        },
+        "jieyuexing-universe",
+      ),
+    ).toEqual(["T3"]);
+
+    expect(
+      inferAutoThreadTags({ title: "总仓 workspaces 与台式机同步" }, "jieyuexing-universe"),
+    ).toEqual(["总仓"]);
+
+    expect(inferAutoThreadTags({ title: "每日同步与 cron 巡检" }, "jieyuexing-universe")).toEqual([
+      "定时",
+    ]);
+
+    expect(
+      inferAutoThreadTags({ title: "inline-brief 与 pluginradar 联合重构" }, "jieyuexing-universe"),
+    ).toEqual(["T3", "开源"]);
+
+    expect(inferAutoThreadTags({ title: "关卡数值调整" }, "game-planet")).toEqual(["游戏"]);
+
+    expect(inferAutoThreadTags({ title: "博客与 X 运营排期" }, "writing")).toEqual(["写作"]);
+
+    expect(inferAutoThreadTags({ title: "随便聊聊" }, "jieyuexing-universe")).toEqual([]);
+  });
+
+  it("resolves effective tags with manual spelling override, cn:untag suppression, and suppression lookup", () => {
+    const threadWithOverrides = {
+      title: "1204_GWH-564 t3code-cn 巡检",
+      tags: ["cn:favorite", "t3", "cn:untag:etech", "紧急"],
+    };
+
+    expect(getSuppressedAutoTagKeys(threadWithOverrides)).toEqual(new Set(["etech"]));
+    expect(findStoredSuppressionTag(threadWithOverrides, "ETECH")).toBe("cn:untag:etech");
+    expect(findStoredSuppressionTag(threadWithOverrides, "T3")).toBeNull();
+
+    expect(getEffectiveThreadTags(threadWithOverrides, "jieyuexing-universe")).toEqual([
+      { tag: "t3", source: "manual" },
+      { tag: "定时", source: "auto" },
+      { tag: "紧急", source: "manual" },
+    ]);
+    expect(getEffectiveThreadTagNames(threadWithOverrides, "jieyuexing-universe")).toEqual([
+      "t3",
+      "定时",
+      "紧急",
+    ]);
+    expect(threadHasEffectiveTag(threadWithOverrides, "ETECH", "jieyuexing-universe")).toBe(false);
+    expect(threadHasEffectiveTag(threadWithOverrides, "T3", "jieyuexing-universe")).toBe(true);
+    expect(threadHasEffectiveTag(threadWithOverrides, "定时", "jieyuexing-universe")).toBe(true);
+  });
+
+  it("collects sidebar tag counts from effective tags including auto tags while excluding ETECH", () => {
+    const threads: SidebarTagThreadLike[] = [
+      makeTagThread({ title: "1204_GWH-564 停用菜单" }),
+      makeTagThread({ title: "t3code-cn 定时任务巡检" }),
+      makeTagThread({ title: "总仓台式机配置", settledOverride: "settled" }),
+      makeTagThread({ title: "1204_GWH-100 被屏蔽", tags: ["cn:untag:etech", "总仓"] }),
+    ];
+
+    expect(collectSidebarTagCounts(threads, () => "jieyuexing-universe", NOW)).toEqual([
+      { tag: "总仓", activeCount: 1, totalCount: 2 },
+      { tag: "定时", activeCount: 1, totalCount: 1 },
+      { tag: "T3", activeCount: 1, totalCount: 1 },
+    ]);
+  });
+
   it("collects tag suggestions from visible threads, current tags, and default presets without duplicates", () => {
     const suggestions = collectTagSuggestions(
       [
-        { tags: ["cn:favorite", "自定义", "开源"], archivedAt: null },
+        { title: "t3code-cn 调试", tags: ["cn:favorite", "自定义", "开源"], archivedAt: null },
         { tags: ["已归档"], archivedAt: "2026-12-01T00:00:00.000Z" },
       ],
       ["当前标签", "etech"],
+      () => "jieyuexing-universe",
     );
 
     expect(suggestions).toEqual([
+      "T3",
       "自定义",
       "开源",
       "当前标签",
       "etech",
-      ...DEFAULT_SUGGESTED_TAGS.filter((t) => t !== "开源" && t !== "ETECH"),
+      ...DEFAULT_SUGGESTED_TAGS.filter((t) => t !== "T3" && t !== "开源" && t !== "ETECH"),
     ]);
     expect(suggestions.some((t) => t.toLowerCase().startsWith("cn:"))).toBe(false);
   });

@@ -46,6 +46,8 @@ describe("isEtechSidebarThread", () => {
     ["Redmine 工时与 SharePoint 同步", null, true],
     ["WebLogic 12c + Eclipse 构建脚本", null, true],
     ["Telin / TET / TEI / GOFCAT / GLGS / OSN / CostMan", null, true],
+    ["NCU / CJP / Jira 研发链路", null, true],
+    ["填写工时明细", "jieyuexing-universe", true],
     ["修复权限问题", "work", true],
     ["日常排查", "etech-ops", true],
   ])("matches ETECH clues case-insensitively (%s / %s -> %s)", (title, project, expected) => {
@@ -65,7 +67,7 @@ describe("isEtechSidebarThread", () => {
     expect(isEtechSidebarThread({ title }, project)).toBe(false);
   });
 
-  it("classifies any thread tagged ETECH (case-insensitively) into ETECH", () => {
+  it("classifies any thread tagged ETECH (case-insensitively) and excludes cn:untag:etech", () => {
     expect(isEtechSidebarThread({ title: "opencvs CLI 修复", tags: ["ETECH"] }, "opencvs")).toBe(
       true,
     );
@@ -74,6 +76,12 @@ describe("isEtechSidebarThread", () => {
     ).toBe(true);
     expect(
       isEtechSidebarThread({ title: "个人整理", tags: ["cn:favorite", "开源"] }, "personal"),
+    ).toBe(false);
+    expect(
+      isEtechSidebarThread(
+        { title: "1204_GWH-564 误判", tags: ["cn:untag:etech"] },
+        "jieyuexing-universe",
+      ),
     ).toBe(false);
   });
 });
@@ -95,6 +103,7 @@ describe("countActiveEtechThreads", () => {
       }),
       makeThread("opencvs CLI 修复"),
       makeThread("tagged ETECH", { tags: ["ETECH"] }),
+      makeThread("1204_GWH-999 手动移出", { tags: ["cn:untag:etech"] }),
     ];
 
     expect(

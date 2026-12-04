@@ -30,9 +30,13 @@ import { cn } from "~/lib/utils";
 import {
   collectTagSuggestions,
   findStoredMatchingTag,
-  getUserThreadTags,
+  findStoredSuppressionTag,
+  getEffectiveThreadTags,
+  getSuppressedAutoTagKeys,
+  inferAutoThreadTags,
+  makeAutoUntagInternalTag,
   normalizeUserTagInput,
-  threadHasUserTag,
+  threadHasEffectiveTag,
   type ThreadTagSource,
 } from "./threadTags.logic";
 import { useThreadTags } from "./useThreadTags";
@@ -46,15 +50,19 @@ export interface ThreadTagDialogThread extends ThreadTagSource {
   readonly lineage?: OrchestrationV2AppThreadLineage | undefined;
 }
 
-export interface ThreadTagsDialogProps {
+export interface ThreadTagsDialogProps<T extends ThreadTagDialogThread = ThreadTagDialogThread> {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
-  readonly thread: ThreadTagDialogThread | null;
-  readonly allThreads: ReadonlyArray<ThreadTagDialogThread>;
+  readonly thread: T | null;
+  readonly projectTitle?: string | null | undefined;
+  readonly allThreads: ReadonlyArray<T>;
+  readonly projectTitleOf?: ((thread: T) => string | null | undefined) | undefined;
 }
 
-export function ThreadTagsDialog(props: ThreadTagsDialogProps) {
-  const { open, onOpenChange, thread, allThreads } = props;
+export function ThreadTagsDialog<T extends ThreadTagDialogThread = ThreadTagDialogThread>(
+  props: ThreadTagsDialogProps<T>,
+) {
+  const { open, onOpenChange, thread, projectTitle = null, allThreads, projectTitleOf } = props;
   const { setThreadTag } = useThreadTags();
   const threadKey = thread
     ? scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
@@ -82,8 +90,22 @@ export function ThreadTagsDialog(props: ThreadTagsDialogProps) {
 
   const [pendingKeys, setPendingKeys] = useState<ReadonlySet<string>>(() => new Set());
 
-  const currentTags = thread ? getUserThreadTags(thread) : [];
-  const suggestions = collectTagSuggestions(allThreads, currentTags);
+  const effectiveTags = thread ? getEffectiveThreadTags(thread, projectTitle) : [];
+  const currentTags = effectiveTags.map((item) => item.tag);
+  const autoTags = thread ? inferAutoThreadTags(thread, projectTitle) : [];
+  const suppressedKeys = thread ? getSuppressedAutoTagKeys(thread) : new Set<string>();
+  const suppressedAutoTags = autoTags.filter((tag) => suppressedKeys.has(tag.toLowerCase()));
+  const suggestions = collectTagSuggestions(allThreads, currentTags, projectTitleOf);
+
+  const findMatchingAutoTag = (tag: string): string | null => {
+    const needle = tag.trim().toLowerCase();
+    return autoTags.find((candidate) => candidate.toLowerCase() === needle) ?? null;
+  };
+
+  const isTagPending = (tag: string): boolean => {
+    const key = tag.trim().toLowerCase();
+    return pendingKeys.has(key) || pendingKeys.has(makeAutoUntagInternalTag(tag));
+  };
 
   const removePendingKey = (key: string) => {
     setPendingKeys((prev) => {
@@ -120,6 +142,20 @@ export function ThreadTagsDialog(props: ThreadTagsDialogProps) {
     return result._tag === "Success";
   };
 
+  const applyAddOrRestoreTag = async (tag: string): Promise<boolean> => {
+    if (!thread) return false;
+    const storedSuppression = findStoredSuppressionTag(thread, tag);
+    if (storedSuppression !== null) {
+      const ok = await runTagMutation(storedSuppression, false);
+      if (!ok) return false;
+    }
+    const matchingAuto = findMatchingAutoTag(tag);
+    if (matchingAuto === null || matchingAuto !== tag) {
+      return runTagMutation(tag, true);
+    }
+    return true;
+  };
+
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (!thread) return;
@@ -128,11 +164,11 @@ export function ThreadTagsDialog(props: ThreadTagsDialogProps) {
       setDraftState((prev) => ({ ...prev, error: parsed.error }));
       return;
     }
-    if (threadHasUserTag(thread, parsed.value)) {
+    if (threadHasEffectiveTag(thread, parsed.value, projectTitle)) {
       setDraftState((prev) => ({ ...prev, error: "该标签已存在" }));
       return;
     }
-    const ok = await runTagMutation(parsed.value, true);
+    const ok = await applyAddOrRestoreTag(parsed.value);
     if (ok) {
       setDraftState((prev) => ({ ...prev, value: "", error: null }));
     }
@@ -140,25 +176,44 @@ export function ThreadTagsDialog(props: ThreadTagsDialogProps) {
 
   const handleRemoveTag = async (tag: string) => {
     if (!thread) return;
-    const stored = findStoredMatchingTag(thread, tag) ?? tag;
     setDraftState((prev) => ({ ...prev, error: null }));
-    await runTagMutation(stored, false);
+    const storedManual = findStoredMatchingTag(thread, tag);
+    if (storedManual !== null) {
+      const ok = await runTagMutation(storedManual, false);
+      if (!ok) return;
+    }
+    if (findMatchingAutoTag(tag) !== null && findStoredSuppressionTag(thread, tag) === null) {
+      await runTagMutation(makeAutoUntagInternalTag(tag), true);
+    }
   };
 
   const handleToggleSuggestion = async (tag: string) => {
     if (!thread) return;
     setDraftState((prev) => ({ ...prev, error: null }));
-    const active = threadHasUserTag(thread, tag);
+    const active = threadHasEffectiveTag(thread, tag, projectTitle);
     if (active) {
-      const stored = findStoredMatchingTag(thread, tag) ?? tag;
-      await runTagMutation(stored, false);
+      await handleRemoveTag(tag);
     } else {
-      await runTagMutation(tag, true);
+      await applyAddOrRestoreTag(tag);
+    }
+  };
+
+  const handleRestoreAutoTags = async () => {
+    if (!thread || suppressedAutoTags.length === 0) return;
+    setDraftState((prev) => ({ ...prev, error: null }));
+    for (const autoTag of suppressedAutoTags) {
+      const storedSuppression =
+        findStoredSuppressionTag(thread, autoTag) ?? makeAutoUntagInternalTag(autoTag);
+      const ok = await runTagMutation(storedSuppression, false);
+      if (!ok) break;
     }
   };
 
   const normalizedDraft = draftState.value.trim().toLowerCase();
   const isSubmittingInput = normalizedDraft.length > 0 && pendingKeys.has(normalizedDraft);
+  const isRestoringAuto = suppressedAutoTags.some((tag) =>
+    pendingKeys.has(makeAutoUntagInternalTag(tag)),
+  );
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -178,18 +233,23 @@ export function ThreadTagsDialog(props: ThreadTagsDialogProps) {
         <DialogPanel>
           <div className="space-y-1.5">
             <div className="text-xs font-medium text-muted-foreground">当前标签</div>
-            {currentTags.length === 0 ? (
+            {effectiveTags.length === 0 ? (
               <p className="text-xs text-muted-foreground">暂无标签</p>
             ) : (
               <div data-thread-current-tags className="flex flex-wrap items-center gap-1.5">
-                {currentTags.map((tag) => {
-                  const isPending = pendingKeys.has(tag.toLowerCase());
+                {effectiveTags.map(({ tag, source }) => {
+                  const isPending = isTagPending(tag);
                   return (
                     <span
                       key={tag}
                       className="inline-flex h-6 items-center gap-1 rounded-full border border-border bg-muted/50 pl-2 pr-1 text-xs text-foreground"
                     >
                       <span>#{tag}</span>
+                      {source === "auto" ? (
+                        <span className="rounded-sm bg-background/80 px-1 text-3xs leading-4 text-muted-foreground">
+                          自动
+                        </span>
+                      ) : null}
                       <button
                         type="button"
                         aria-label={`移除标签 ${tag}`}
@@ -204,6 +264,22 @@ export function ThreadTagsDialog(props: ThreadTagsDialogProps) {
                 })}
               </div>
             )}
+            {suppressedAutoTags.length > 0 ? (
+              <div
+                data-thread-suppressed-auto-tags
+                className="flex flex-wrap items-center gap-1.5 pt-0.5 text-xs text-muted-foreground"
+              >
+                <span>已隐藏自动标签：{suppressedAutoTags.map((tag) => `#${tag}`).join("、")}</span>
+                <button
+                  type="button"
+                  disabled={isRestoringAuto}
+                  onClick={() => void handleRestoreAutoTags()}
+                  className="cursor-pointer font-medium text-primary underline-offset-2 hover:underline disabled:pointer-events-none disabled:opacity-50"
+                >
+                  恢复自动标签
+                </button>
+              </div>
+            ) : null}
           </div>
 
           <form onSubmit={(event) => void handleSubmit(event)} className="space-y-1.5">
@@ -236,8 +312,8 @@ export function ThreadTagsDialog(props: ThreadTagsDialogProps) {
             <div className="text-xs font-medium text-muted-foreground">常用与已有标签</div>
             <div data-thread-suggested-tags className="flex flex-wrap items-center gap-1.5">
               {suggestions.map((tag) => {
-                const active = thread ? threadHasUserTag(thread, tag) : false;
-                const isPending = pendingKeys.has(tag.toLowerCase());
+                const active = thread ? threadHasEffectiveTag(thread, tag, projectTitle) : false;
+                const isPending = isTagPending(tag);
                 return (
                   <button
                     key={tag}
@@ -261,7 +337,7 @@ export function ThreadTagsDialog(props: ThreadTagsDialogProps) {
           </div>
 
           <p className="text-xs text-muted-foreground">
-            打上 ETECH 标签会自动归入左侧 ETECH 分桶；标签随会话持久化保存。
+            系统会按标题自动打标签；你可以随时增删覆盖，修改会随会话持久保存。
           </p>
         </DialogPanel>
 

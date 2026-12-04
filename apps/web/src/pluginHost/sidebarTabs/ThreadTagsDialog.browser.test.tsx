@@ -122,3 +122,115 @@ it("displays current non-internal tags, validates cn: input, adds and toggles ta
   });
   await expect.element(screen.getByText("#WorkItem")).not.toBeInTheDocument();
 });
+
+it("shows auto tags with 自动 badge, persists cn:untag:* suppression on removal, and restores via button or suggestion", async () => {
+  const setTagMock = vi.fn();
+  const initialThread = withTags(
+    makeThreadFixture({
+      environmentId: ENV_A,
+      id: ThreadId.make("t-auto"),
+      projectId: PROJECT_A,
+      title: "1204_GWH-564 t3code-cn 巡检",
+    }),
+    [],
+  );
+
+  function Harness() {
+    const [open, setOpen] = useState(true);
+    const [tags, setTags] = useState<ReadonlyArray<string>>([]);
+
+    vi.mocked(useOrchestrationCommand).mockImplementation((command) => {
+      if (command !== threadEnvironment.setTag) {
+        return vi.fn().mockResolvedValue({ _tag: "Success" }) as never;
+      }
+      return (async (payload: {
+        environmentId: EnvironmentId;
+        input: { threadId: ThreadId; tag: string; tagged: boolean };
+      }) => {
+        setTagMock(payload);
+        setTags((prev) =>
+          payload.input.tagged
+            ? [...prev, payload.input.tag]
+            : prev.filter((item) => item !== payload.input.tag),
+        );
+        return { _tag: "Success", value: { sequence: 1 } };
+      }) as never;
+    });
+
+    const liveThread = withTags(initialThread, tags);
+    return (
+      <ThreadTagsDialog
+        open={open}
+        onOpenChange={setOpen}
+        thread={liveThread}
+        projectTitle="jieyuexing-universe"
+        allThreads={[liveThread]}
+        projectTitleOf={() => "jieyuexing-universe"}
+      />
+    );
+  }
+
+  await using screen = await render(<Harness />);
+
+  await expect.element(screen.getByText("#ETECH")).toBeVisible();
+  const currentTagsContainer = document.querySelector("[data-thread-current-tags]");
+  expect(currentTagsContainer).not.toBeNull();
+  expect(currentTagsContainer!.textContent).toContain("#ETECH");
+  expect(currentTagsContainer!.textContent).toContain("#T3");
+  expect(currentTagsContainer!.textContent).toContain("#定时");
+  expect(currentTagsContainer!.textContent).not.toContain("#总仓");
+  expect(currentTagsContainer!.textContent).toContain("自动");
+
+  // Remove auto #ETECH -> stores cn:untag:etech
+  await userEvent.click(screen.getByRole("button", { name: "移除标签 ETECH" }));
+  await vi.waitFor(() => expect(setTagMock).toHaveBeenCalledTimes(1));
+  expect(setTagMock).toHaveBeenLastCalledWith({
+    environmentId: ENV_A,
+    input: { threadId: initialThread.id, tag: "cn:untag:etech", tagged: true },
+  });
+  await expect.element(screen.getByText("#ETECH")).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "恢复自动标签" })).toBeVisible();
+
+  // Restore via 恢复自动标签 -> clears cn:untag:etech
+  await userEvent.click(screen.getByRole("button", { name: "恢复自动标签" }));
+  await vi.waitFor(() => expect(setTagMock).toHaveBeenCalledTimes(2));
+  expect(setTagMock).toHaveBeenLastCalledWith({
+    environmentId: ENV_A,
+    input: { threadId: initialThread.id, tag: "cn:untag:etech", tagged: false },
+  });
+  await expect.element(screen.getByText("#ETECH")).toBeVisible();
+  expect(document.querySelector("[data-thread-suppressed-auto-tags]")).toBeNull();
+
+  // Remove auto #T3 and re-enable via suggestion toggle -> only removes cn:untag:t3
+  await userEvent.click(screen.getByRole("button", { name: "移除标签 T3" }));
+  await vi.waitFor(() => expect(setTagMock).toHaveBeenCalledTimes(3));
+  expect(setTagMock).toHaveBeenLastCalledWith({
+    environmentId: ENV_A,
+    input: { threadId: initialThread.id, tag: "cn:untag:t3", tagged: true },
+  });
+
+  await userEvent.click(screen.getByRole("button", { name: "T3" }));
+  await vi.waitFor(() => expect(setTagMock).toHaveBeenCalledTimes(4));
+  expect(setTagMock).toHaveBeenLastCalledWith({
+    environmentId: ENV_A,
+    input: { threadId: initialThread.id, tag: "cn:untag:t3", tagged: false },
+  });
+  await expect.element(screen.getByText("#T3")).toBeVisible();
+
+  // Manual spelling override after removing auto #T3: removes cn:untag:t3 and writes lowercase t3
+  await userEvent.click(screen.getByRole("button", { name: "移除标签 T3" }));
+  await vi.waitFor(() => expect(setTagMock).toHaveBeenCalledTimes(5));
+  const input = screen.getByPlaceholder("输入新标签，回车添加…");
+  await userEvent.fill(input, "t3");
+  await userEvent.click(screen.getByRole("button", { name: "添加" }));
+  await vi.waitFor(() => expect(setTagMock).toHaveBeenCalledTimes(7));
+  expect(setTagMock).toHaveBeenNthCalledWith(6, {
+    environmentId: ENV_A,
+    input: { threadId: initialThread.id, tag: "cn:untag:t3", tagged: false },
+  });
+  expect(setTagMock).toHaveBeenNthCalledWith(7, {
+    environmentId: ENV_A,
+    input: { threadId: initialThread.id, tag: "t3", tagged: true },
+  });
+  await expect.element(screen.getByText("#t3")).toBeVisible();
+});
