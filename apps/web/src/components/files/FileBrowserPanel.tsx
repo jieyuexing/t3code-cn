@@ -52,6 +52,7 @@ import { useProjectPathSearch } from "~/state/queries";
 import { isMacPlatform } from "~/lib/utils";
 import { type PreviewAction, subscribePreviewAction } from "../preview/previewActionBus";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import * as FileUpload from "./FileBrowserUpload.cn";
 
 interface FileBrowserPanelProps {
   environmentId: EnvironmentId;
@@ -215,6 +216,7 @@ export default function FileBrowserPanel({
   const previousTreePathsRef = useRef<readonly string[] | null>(null);
   const syncingSelectionRef = useRef(false);
   const treeSelectionPathRef = useRef<string | null>(null);
+  const uploadActivePathRef = useRef<string | null>(null);
   const handledRevealRef = useRef<{ path: string; revealId: number } | null>(null);
   // Tree path of the revealed row. Folders restored or loaded later insert rows above it, so each
   // path update scrolls to it again until the user takes over the scroll position.
@@ -353,6 +355,7 @@ export default function FileBrowserPanel({
         return;
       }
       const selectedPath = selectedPaths.at(-1)?.replace(/\/$/, "");
+      uploadActivePathRef.current = selectedPath ?? null;
       if (selectedPath && entryKindsRef.current.get(selectedPath) === "file") {
         treeSelectionPathRef.current = selectedPath;
         onOpenFile(panelPath(selectedPath));
@@ -526,6 +529,10 @@ export default function FileBrowserPanel({
     if (query.trim()) pathSearch.refresh();
     onRefreshSelectedFile?.();
   };
+  const fileUpload = FileUpload.useController(
+    { environmentId, cwd, hostFolder, entryKinds, selectedPath },
+    { activePathRef: uploadActivePathRef, load, refreshDirectories },
+  );
   useWorkspaceMutationRefresh({
     mutationId: workspaceMutationId,
     refresh: () => {
@@ -637,9 +644,10 @@ export default function FileBrowserPanel({
 
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col bg-background"
+      className="relative flex min-h-0 flex-1 flex-col bg-background"
       data-file-browser-panel={`${environmentId}:${cwd}`}
       data-panel-find-responder={answersPanelFind ? "" : undefined}
+      {...fileUpload.dragHandlers}
       // Capture runs before the tree's shadow-internal row handler opens the menu.
       onContextMenuCapture={(event) => {
         contextMenuPointerRef.current = {
@@ -705,6 +713,7 @@ export default function FileBrowserPanel({
             )}
           </SharedTooltipTrigger>
         ) : null}
+        <FileUpload.Button controller={fileUpload} />
       </div>
       {error || pathSearch.error ? (
         <button
@@ -773,6 +782,7 @@ export default function FileBrowserPanel({
           onPointerOver={titleClippedPierreTreeRow}
         />
       )}
+      <FileUpload.Overlays controller={fileUpload} />
     </div>
   );
 }

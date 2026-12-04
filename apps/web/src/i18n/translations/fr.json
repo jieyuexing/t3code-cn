@@ -22857,5 +22857,40 @@
   "f312f2d6b7258a2a": "Opening terminal…",
   "1038ead5730a8f1f": "The shell process exited.",
   "bd90fd96c98e9c6f": "Restart",
-  "b5a8f9715ec73658": "End session"
+  "b5a8f9715ec73658": "End session",
+  "fc18e9efc62a975d": ["Uploaded 1 file to ", ["_gt_1"]],
+  "d5ffa874c4e20664": ["Uploaded ", ["_gt_1"], " files to ", ["_gt_2"]],
+  "7ef6ea7ed70c0c21": ["Could not upload ", ["_gt_1"]],
+  "ee69c8846ae7cc8a": "Upload unavailable",
+  "103b66a400834ba2": "This session does not have permission to write files here.",
+  "4c74dcfcf93ec4be": "Folders cannot be dropped directly",
+  "50c33b8aec890c07": "Select individual files to upload.",
+  "64428795c3024b25": "Write permission required to upload files",
+  "efe833e6f67afbf4": "Uploading…",
+  "6e3d04009c3db4c5": "Upload files",
+  "a8a1ca38ee672662": "Only this file will be replaced. Remaining queued uploads will continue automatically.",
+  "a428e7248bf5064a": [
+    "Drop files to upload to ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b1b8b279d82e71ed": "Overwrite existing file?",
+  "7c36e70458f26f36": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " already exists in this workspace. Choose whether to replace it."
+  ],
+  "025538a612b475ea": "Skip",
+  "f38ce92f33044dde": "Overwrite",
+  "43d2f7ad564bccc9": "File is too large to upload (limit is 100 MB).",
+  "67d464fd6f86dbd6": "Invalid upload target.",
+  "b4c2b9f8ffe7c20e": "Upload failed. Please try again.",
+  "562b0b591bef18de": "A file with that name already exists.",
+  "71249314cdaef735": "No project available on this environment",
+  "062b29049c41f2b8": ["Add a project to ", ["_gt_1"], " first to browse or upload files."],
+  "bc31f00f9cae28ec": "File transfer"
 }

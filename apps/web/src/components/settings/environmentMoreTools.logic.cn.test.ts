@@ -1,12 +1,15 @@
-import { EnvironmentId, ThreadId, type DesktopPortForward } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId, type DesktopPortForward } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   canShowEnvironmentTerminalTool,
+  canShowFileTransferTool,
   canShowPortForwardTool,
   environmentTerminalThreadId,
   hasAnyEnvironmentTool,
   parsePortInput,
+  resolveEnvironmentFileTransferTarget,
   selectPortForwardsForEnvironment,
 } from "./environmentMoreTools.logic.cn";
 
@@ -106,10 +109,172 @@ describe("canShowEnvironmentTerminalTool", () => {
   });
 });
 
+describe("canShowFileTransferTool", () => {
+  it("requires a connected environment with filesystem read permission", () => {
+    expect(canShowFileTransferTool({ connected: true, hasFilesystemReadScope: true })).toBe(true);
+    expect(canShowFileTransferTool({ connected: false, hasFilesystemReadScope: true })).toBe(false);
+    expect(canShowFileTransferTool({ connected: true, hasFilesystemReadScope: false })).toBe(false);
+  });
+});
+
 describe("hasAnyEnvironmentTool", () => {
   it("returns true only when at least one tool is visible", () => {
-    expect(hasAnyEnvironmentTool({ showPortForward: false, showTerminal: false })).toBe(false);
-    expect(hasAnyEnvironmentTool({ showPortForward: false, showTerminal: true })).toBe(true);
-    expect(hasAnyEnvironmentTool({ showPortForward: true, showTerminal: false })).toBe(true);
+    expect(
+      hasAnyEnvironmentTool({
+        showPortForward: false,
+        showTerminal: false,
+        showFileTransfer: false,
+      }),
+    ).toBe(false);
+    expect(
+      hasAnyEnvironmentTool({
+        showPortForward: false,
+        showTerminal: true,
+        showFileTransfer: false,
+      }),
+    ).toBe(true);
+    expect(
+      hasAnyEnvironmentTool({
+        showPortForward: true,
+        showTerminal: false,
+        showFileTransfer: false,
+      }),
+    ).toBe(true);
+    expect(
+      hasAnyEnvironmentTool({
+        showPortForward: false,
+        showTerminal: false,
+        showFileTransfer: true,
+      }),
+    ).toBe(true);
+  });
+});
+
+describe("resolveEnvironmentFileTransferTarget", () => {
+  const envTarget = EnvironmentId.make("env-target");
+  const envOther = EnvironmentId.make("env-other");
+  const projA = ProjectId.make("proj-a");
+
+  it("prefers the most recently updated active server thread on the target environment", () => {
+    const result = resolveEnvironmentFileTransferTarget({
+      environmentId: envTarget,
+      threads: [
+        {
+          environmentId: envTarget,
+          id: ThreadId.make("t-archived"),
+          updatedAt: DateTime.makeUnsafe(3000),
+          archivedAt: DateTime.makeUnsafe(2500),
+          deletedAt: null,
+        },
+        {
+          environmentId: envOther,
+          id: ThreadId.make("t-other-env"),
+          updatedAt: DateTime.makeUnsafe(4000),
+          archivedAt: null,
+          deletedAt: null,
+        },
+        {
+          environmentId: envTarget,
+          id: ThreadId.make("t-older"),
+          updatedAt: DateTime.makeUnsafe(1000),
+          archivedAt: null,
+          deletedAt: null,
+        },
+        {
+          environmentId: envTarget,
+          id: ThreadId.make("t-latest"),
+          updatedAt: DateTime.makeUnsafe(2000),
+          archivedAt: null,
+          deletedAt: null,
+        },
+      ],
+      draftEntries: [],
+      projects: [],
+    });
+
+    expect(result).toEqual({
+      kind: "server",
+      threadRef: { environmentId: envTarget, threadId: ThreadId.make("t-latest") },
+    });
+  });
+
+  it("falls back to an unpromoted draft thread when no active server thread exists", () => {
+    const result = resolveEnvironmentFileTransferTarget({
+      environmentId: envTarget,
+      threads: [],
+      draftEntries: [
+        [
+          "draft-promoted",
+          {
+            environmentId: envTarget,
+            threadId: ThreadId.make("t-promoted"),
+            projectId: projA,
+            createdAt: "2026-12-04T09:00:00.000Z",
+            promotedTo: { environmentId: envTarget, threadId: ThreadId.make("t-real") },
+          },
+        ],
+        [
+          "draft-active",
+          {
+            environmentId: envTarget,
+            threadId: ThreadId.make("t-draft"),
+            projectId: projA,
+            createdAt: "2026-12-04T08:00:00.000Z",
+            promotedTo: null,
+          },
+        ],
+      ],
+      projects: [
+        {
+          environmentId: envTarget,
+          id: projA,
+          updatedAt: "2026-12-04T07:00:00.000Z",
+          archivedAt: null,
+        },
+      ],
+    });
+
+    expect(result).toEqual({
+      kind: "draft",
+      draftId: "draft-active",
+      threadRef: { environmentId: envTarget, threadId: ThreadId.make("t-draft") },
+    });
+  });
+
+  it("falls back to a non-scratch active project, then none when environment has no projects", () => {
+    const withProject = resolveEnvironmentFileTransferTarget({
+      environmentId: envTarget,
+      threads: [],
+      draftEntries: [],
+      projects: [
+        {
+          environmentId: envTarget,
+          id: ProjectId.make("proj-scratch"),
+          updatedAt: "2026-12-04T09:00:00.000Z",
+          archivedAt: null,
+          isScratch: true,
+        },
+        {
+          environmentId: envTarget,
+          id: projA,
+          updatedAt: "2026-12-04T08:00:00.000Z",
+          archivedAt: null,
+        },
+      ],
+    });
+
+    expect(withProject).toEqual({
+      kind: "project",
+      projectRef: { environmentId: envTarget, projectId: projA },
+    });
+
+    expect(
+      resolveEnvironmentFileTransferTarget({
+        environmentId: envTarget,
+        threads: [],
+        draftEntries: [],
+        projects: [],
+      }),
+    ).toEqual({ kind: "none" });
   });
 });

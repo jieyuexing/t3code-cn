@@ -1,23 +1,31 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  AuthFilesystemReadScope,
   AuthTerminalOperateScope,
   type DesktopPortForward,
   type EnvironmentId,
 } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import { T, Var, useGT, useMessages } from "gt-react";
 import {
   CableIcon,
   ClipboardCopyIcon,
   ExternalLinkIcon,
+  FolderOpenIcon,
   SquareIcon,
   TerminalIcon,
   WrenchIcon,
 } from "lucide-react";
 import { useState } from "react";
 
+import { useComposerDraftStore } from "~/composerDraftStore";
+import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { m } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
+import { useRightPanelStore } from "~/rightPanelStore";
+import { readProjects, readThreadShells } from "~/state/entities";
 import type { EnvironmentPresentation } from "~/state/environments";
 import {
   canForwardPorts,
@@ -29,6 +37,7 @@ import {
   usePortForwards,
 } from "~/state/portForwards";
 import { useEnvironmentScope } from "~/state/session";
+import { buildDraftThreadRouteParams, buildThreadRouteParams } from "~/threadRoutes";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -48,26 +57,33 @@ import { toastManager } from "../ui/toast";
 import { EnvironmentTerminalDialog } from "./EnvironmentTerminalDialog.cn";
 import {
   canShowEnvironmentTerminalTool,
+  canShowFileTransferTool,
   canShowPortForwardTool,
   hasAnyEnvironmentTool,
   parsePortInput,
+  resolveEnvironmentFileTransferTarget,
   selectPortForwardsForEnvironment,
 } from "./environmentMoreTools.logic.cn";
 
 export interface EnvironmentMoreToolsController {
   readonly showPortForward: boolean;
   readonly showTerminal: boolean;
+  readonly showFileTransfer: boolean;
   readonly portForwardsOpen: boolean;
   readonly terminalOpen: boolean;
   readonly openPortForwards: () => void;
   readonly setPortForwardsOpen: (open: boolean) => void;
   readonly openTerminal: () => void;
   readonly setTerminalOpen: (open: boolean) => void;
+  readonly openFileTransfer: () => void;
 }
 
 export function useEnvironmentMoreTools(
   environment: EnvironmentPresentation,
 ): EnvironmentMoreToolsController {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const handleNewThread = useNewThreadHandler();
   const [portForwardsOpen, setPortForwardsOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const canForward = canForwardPorts(environment);
@@ -75,6 +91,7 @@ export function useEnvironmentMoreTools(
     environment.environmentId,
     AuthTerminalOperateScope,
   );
+  const canReadFilesystem = useEnvironmentScope(environment.environmentId, AuthFilesystemReadScope);
   const locality = useForwardLocality(canForward ? environment.environmentId : null);
   const connected = environment.connection.phase === "connected";
   const showPortForward = canShowPortForwardTool({
@@ -87,16 +104,65 @@ export function useEnvironmentMoreTools(
     connected,
     hasTerminalOperateScope: canOperateTerminal,
   });
+  const showFileTransfer = canShowFileTransferTool({
+    connected,
+    hasFilesystemReadScope: canReadFilesystem,
+  });
+
+  const openFileTransfer = () => {
+    const target = resolveEnvironmentFileTransferTarget({
+      environmentId: environment.environmentId,
+      threads: readThreadShells(),
+      draftEntries: Object.entries(useComposerDraftStore.getState().draftThreadsByThreadKey),
+      projects: readProjects(),
+    });
+
+    if (target.kind === "server") {
+      useRightPanelStore.getState().open(target.threadRef, "files");
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(target.threadRef),
+      });
+      return;
+    }
+
+    if (target.kind === "draft") {
+      useRightPanelStore.getState().open(target.threadRef, "files");
+      void navigate({
+        to: "/draft/$draftId",
+        params: buildDraftThreadRouteParams(target.draftId),
+      });
+      return;
+    }
+
+    if (target.kind === "project") {
+      void handleNewThread(target.projectRef, { envMode: "local" }).then((created) => {
+        if (!created) return;
+        useRightPanelStore
+          .getState()
+          .open(scopeThreadRef(target.projectRef.environmentId, created.threadId), "files");
+      });
+      return;
+    }
+
+    toastManager.add({
+      type: "info",
+      title: gt`No project available on this environment`,
+      description: gt`Add a project to ${environment.label} first to browse or upload files.`,
+    });
+  };
 
   return {
     showPortForward,
     showTerminal,
+    showFileTransfer,
     portForwardsOpen,
     terminalOpen,
     openPortForwards: () => setPortForwardsOpen(true),
     setPortForwardsOpen,
     openTerminal: () => setTerminalOpen(true),
     setTerminalOpen,
+    openFileTransfer,
   };
 }
 
@@ -109,6 +175,7 @@ export function EnvironmentMoreToolsMenu({
     !hasAnyEnvironmentTool({
       showPortForward: controller.showPortForward,
       showTerminal: controller.showTerminal,
+      showFileTransfer: controller.showFileTransfer,
     })
   ) {
     return null;
@@ -125,6 +192,12 @@ export function EnvironmentMoreToolsMenu({
           <MenuItem onClick={controller.openTerminal}>
             <TerminalIcon />
             <T>Terminal…</T>
+          </MenuItem>
+        ) : null}
+        {controller.showFileTransfer ? (
+          <MenuItem onClick={controller.openFileTransfer}>
+            <FolderOpenIcon />
+            <T>File transfer</T>
           </MenuItem>
         ) : null}
         {controller.showPortForward ? (

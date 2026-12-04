@@ -1,4 +1,5 @@
-import { EnvironmentId, type DesktopPortForward } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, type DesktopPortForward } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -19,17 +20,23 @@ const ENV_OTHER = EnvironmentId.make("env-other");
 const testState = vi.hoisted(() => ({
   canForward: true,
   canOperateTerminal: true,
+  canReadFilesystem: true,
   locality: "remote" as ForwardLocality,
   forwards: [] as DesktopPortForward[],
   forwardCalls: [] as Array<{ environmentId: string; remotePort: number }>,
   stopCalls: [] as Array<{ environmentId: string; remotePort: number }>,
   terminalViewportMounts: [] as Array<{ threadId: string; terminalId: string; cwd: string }>,
   closeCalls: [] as Array<{ threadId: string; terminalId: string; deleteHistory?: boolean }>,
+  navigateCalls: [] as Array<unknown>,
+  openRightPanelCalls: [] as Array<{ threadRef: unknown; surface: string }>,
+  threads: [] as Array<unknown>,
+  projects: [] as Array<unknown>,
 }));
 
 function setup() {
   testState.canForward = true;
   testState.canOperateTerminal = true;
+  testState.canReadFilesystem = true;
   testState.locality = "remote";
   testState.forwards = [
     { environmentId: ENV_REMOTE, remotePort: 3000, localPort: 13000 },
@@ -39,11 +46,71 @@ function setup() {
   testState.stopCalls = [];
   testState.terminalViewportMounts = [];
   testState.closeCalls = [];
+  testState.navigateCalls = [];
+  testState.openRightPanelCalls = [];
+  testState.threads = [
+    {
+      environmentId: ENV_REMOTE,
+      id: ThreadId.make("thread-latest"),
+      updatedAt: DateTime.makeUnsafe(2000),
+      archivedAt: null,
+      deletedAt: null,
+    },
+  ];
+  testState.projects = [];
 }
 
-vi.mock("~/state/session", () => ({
-  useEnvironmentScope: () => testState.canOperateTerminal,
+vi.mock("@tanstack/react-router", async () => {
+  const actual =
+    await vi.importActual<typeof import("@tanstack/react-router")>("@tanstack/react-router");
+  return {
+    ...actual,
+    useNavigate: () => (opts: unknown) => {
+      testState.navigateCalls.push(opts);
+      return Promise.resolve();
+    },
+  };
+});
+
+vi.mock("~/hooks/useHandleNewThread", () => ({
+  useNewThreadHandler: () => async () => ({
+    draftId: "draft-1",
+    threadId: ThreadId.make("thread-draft"),
+  }),
 }));
+
+vi.mock("~/rightPanelStore", () => ({
+  useRightPanelStore: {
+    getState: () => ({
+      open: (threadRef: unknown, surface: string) => {
+        testState.openRightPanelCalls.push({ threadRef, surface });
+      },
+    }),
+  },
+}));
+
+vi.mock("~/state/entities", () => ({
+  readThreadShells: () => testState.threads,
+  readProjects: () => testState.projects,
+}));
+
+vi.mock("~/composerDraftStore", () => ({
+  useComposerDraftStore: {
+    getState: () => ({
+      draftThreadsByThreadKey: {},
+    }),
+  },
+}));
+
+vi.mock("~/state/session", async () => {
+  const contracts = await import("@t3tools/contracts");
+  return {
+    useEnvironmentScope: (_envId: unknown, scope: unknown) =>
+      scope === contracts.AuthFilesystemReadScope
+        ? testState.canReadFilesystem
+        : testState.canOperateTerminal,
+  };
+});
 
 vi.mock("~/state/filesystem", () => ({
   filesystemEnvironment: {
@@ -226,7 +293,29 @@ describe("EnvironmentMoreTools", () => {
     expect(localScreen.getByText("Port forwarding…").query()).toBeNull();
   });
 
-  it("hides More tools when disconnected or lacking terminal permission", async () => {
+  it("opens File transfer by navigating to the latest thread with its files panel open", async () => {
+    setup();
+    await using screen = await render(<Harness environment={makeEnvironment()} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Row menu" }));
+    await userEvent.hover(screen.getByText("More tools"));
+    await userEvent.click(screen.getByText("File transfer"));
+
+    expect(testState.openRightPanelCalls).toEqual([
+      {
+        threadRef: { environmentId: ENV_REMOTE, threadId: ThreadId.make("thread-latest") },
+        surface: "files",
+      },
+    ]);
+    expect(testState.navigateCalls).toEqual([
+      {
+        to: "/$environmentId/$threadId",
+        params: { environmentId: ENV_REMOTE, threadId: ThreadId.make("thread-latest") },
+      },
+    ]);
+  });
+
+  it("hides More tools when disconnected or lacking all tool scopes", async () => {
     setup();
     await using offlineScreen = await render(
       <Harness environment={makeEnvironment(ENV_REMOTE, "offline")} />,
