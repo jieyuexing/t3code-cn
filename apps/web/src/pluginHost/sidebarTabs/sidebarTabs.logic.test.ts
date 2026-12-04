@@ -14,6 +14,8 @@ const makeThread = (
   title: string,
   over: {
     readonly projectId?: ProjectId;
+    readonly tags?: ReadonlyArray<string>;
+    readonly source?: { readonly tags?: ReadonlyArray<string> };
     readonly archivedAt?: string | null;
     readonly settledOverride?: string | null;
     readonly snoozedAt?: string | null;
@@ -62,6 +64,18 @@ describe("isEtechSidebarThread", () => {
   ])("does not misclassify open-source or personal projects (%s / %s)", (title, project) => {
     expect(isEtechSidebarThread({ title }, project)).toBe(false);
   });
+
+  it("classifies any thread tagged ETECH (case-insensitively) into ETECH", () => {
+    expect(isEtechSidebarThread({ title: "opencvs CLI 修复", tags: ["ETECH"] }, "opencvs")).toBe(
+      true,
+    );
+    expect(
+      isEtechSidebarThread({ title: "个人整理", source: { tags: ["etech"] } }, "personal"),
+    ).toBe(true);
+    expect(
+      isEtechSidebarThread({ title: "个人整理", tags: ["cn:favorite", "开源"] }, "personal"),
+    ).toBe(false);
+  });
 });
 
 describe("countActiveEtechThreads", () => {
@@ -80,6 +94,7 @@ describe("countActiveEtechThreads", () => {
         snoozedUntil: "2026-12-04T09:00:00.000Z",
       }),
       makeThread("opencvs CLI 修复"),
+      makeThread("tagged ETECH", { tags: ["ETECH"] }),
     ];
 
     expect(
@@ -88,7 +103,7 @@ describe("countActiveEtechThreads", () => {
         (thread) => (thread.projectId === "work" ? "work" : "t3code-cn"),
         NOW,
       ),
-    ).toBe(3);
+    ).toBe(4);
   });
 });
 

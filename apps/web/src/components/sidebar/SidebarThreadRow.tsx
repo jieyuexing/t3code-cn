@@ -157,6 +157,7 @@ import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
 import { IssueGlyph, issueStatePresentation } from "../issue/issuePresentation";
+import { SidebarThreadTagBadges } from "../../pluginHost/sidebarTabs/SidebarThreadTagBadges";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
@@ -1702,6 +1703,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       )}
     >
       {renderLine("bottom", tokensFor("bottom"))}
+      <SidebarThreadTagBadges thread={thread} />
     </div>
   );
   const titleLineItems = renderLine("middle", tokensFor("middle"));
@@ -1781,6 +1783,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {draftIndicator}
             {title}
             {multiline ? titleLineItems : null}
+            {multiline && metaLine !== null ? null : <SidebarThreadTagBadges thread={thread} />}
             {pinIndicator}
             {hostPressureIcon}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
@@ -2026,6 +2029,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               {pinIndicator}
               {hostPressureIcon}
               {renderLine("top", topTokens.slice(leadingTopTokens))}
+              {bottomFolds ? <SidebarThreadTagBadges thread={thread} /> : null}
             </div>
             {sortable?.isDragging ? (
               dragDestination

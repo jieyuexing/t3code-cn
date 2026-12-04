@@ -1,3 +1,4 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
@@ -11,6 +12,7 @@ import { userEvent } from "vite-plus/test/browser";
 import Sidebar from "~/components/Sidebar";
 import { SidebarProvider } from "~/components/ui/sidebar";
 import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
+import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
 import { useProjects, useQuietThreadShells } from "~/state/entities";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "~/state/environments";
 import { makeThreadFixture } from "~/test-fixtures";
@@ -23,6 +25,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("~/state/entities", { spy: true });
 vi.mock("~/state/environments", { spy: true });
+vi.mock("~/hooks/useThreadRouteTarget", { spy: true });
 vi.mock("~/components/sidebar/SidebarChrome", () => ({
   SidebarChromeHeader: () => null,
   SidebarChromeFooter: () => null,
@@ -137,6 +140,7 @@ function setupSidebarData(includeEtechActive = true) {
     }),
   ];
   vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
   mocks.hostCall.mockReset();
   mocks.hostCall.mockResolvedValue({ _tag: "Success", value: { value: gtdDigest } });
 }
@@ -212,4 +216,98 @@ it("hides the ETECH badge number when there are zero active ETECH threads", asyn
   const etechTab = screen.getByRole("tab", { name: "ETECH" });
   await expect.element(etechTab).toBeVisible();
   expect(screen.container.querySelector("[data-sidebar-etech-count]")).toBeNull();
+});
+
+it("renders user tag filters, hides cn:favorite and ETECH from tag bar, fuses ETECH-tagged threads, and opens tag dialog for active thread", async () => {
+  using stack = new DisposableStack();
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
+
+  const workProject = makeProject("proj-work", "work", "/Users/me/work");
+  const ossProject = makeProject("proj-oss", "opencvs", "/Users/me/opencvs");
+  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(ENV_A);
+  vi.mocked(useConnectedEnvironmentIds).mockReturnValue([ENV_A]);
+  vi.mocked(useProjects).mockReturnValue([workProject, ossProject]);
+
+  const taggedOssThread = {
+    ...makeThreadFixture({
+      environmentId: ENV_A,
+      id: ThreadId.make("t-oss-tagged"),
+      projectId: ossProject.id,
+      title: "opencvs 标签任务",
+    }),
+    source: {
+      ...makeThreadFixture({
+        environmentId: ENV_A,
+        id: ThreadId.make("t-oss-tagged"),
+        projectId: ossProject.id,
+        title: "opencvs 标签任务",
+      }).source,
+      tags: ["cn:favorite", "ETECH", "开源", "紧急", "个人"],
+    },
+  };
+  const secondOssThread = {
+    ...makeThreadFixture({
+      environmentId: ENV_A,
+      id: ThreadId.make("t-oss-plain"),
+      projectId: ossProject.id,
+      title: "opencvs 普通任务",
+    }),
+    source: {
+      ...makeThreadFixture({
+        environmentId: ENV_A,
+        id: ThreadId.make("t-oss-plain"),
+        projectId: ossProject.id,
+        title: "opencvs 普通任务",
+      }).source,
+      tags: ["个人"],
+    },
+  };
+  vi.mocked(useQuietThreadShells).mockReturnValue([taggedOssThread, secondOssThread]);
+  vi.mocked(useThreadRouteTarget).mockReturnValue({
+    kind: "server",
+    threadRef: scopeThreadRef(ENV_A, taggedOssThread.id),
+  });
+
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+    { router: "/" },
+  );
+
+  // ETECH-tagged thread enters ETECH bucket and badge
+  const etechTab = screen.getByRole("tab", { name: /^ETECH/ });
+  await expect.element(etechTab).toHaveTextContent("ETECH1");
+
+  // Tag bar shows non-ETECH, non-cn:* user tags and excludes cn:favorite / ETECH
+  const tagFilters = screen.container.querySelector("[data-sidebar-tag-filters]");
+  expect(tagFilters).not.toBeNull();
+  expect(tagFilters!.textContent).not.toContain("cn:favorite");
+  expect(tagFilters!.textContent).not.toContain("#ETECH");
+
+  const ossTagButton = screen.getByRole("button", { name: /#开源/ });
+  await expect.element(ossTagButton).toBeVisible();
+  const rowTagContainer = screen.container.querySelector(
+    `[data-sidebar-row="${ENV_A}:${taggedOssThread.id}"] [data-sidebar-thread-tags]`,
+  );
+  expect(rowTagContainer).not.toBeNull();
+  expect(rowTagContainer!.textContent).toContain("#ETECH");
+  expect(rowTagContainer!.textContent).toContain("#开源");
+  expect(rowTagContainer!.textContent).toContain("+2");
+
+  // Filter by #开源 hides the second thread, clicking again clears filter
+  await userEvent.click(ossTagButton);
+  await expect.element(screen.getByText("opencvs 标签任务")).toBeVisible();
+  await expect.element(screen.getByText("opencvs 普通任务")).not.toBeInTheDocument();
+
+  await userEvent.click(ossTagButton);
+  await expect.element(screen.getByText("opencvs 普通任务")).toBeVisible();
+
+  // Top TagIcon button opens ThreadTagsDialog for active route thread
+  const tagActionButton = screen.getByRole("button", { name: "给当前会话打标签" });
+  await expect.element(tagActionButton).toBeEnabled();
+  await userEvent.click(tagActionButton);
+  await expect.element(screen.getByText("管理会话标签")).toBeVisible();
 });

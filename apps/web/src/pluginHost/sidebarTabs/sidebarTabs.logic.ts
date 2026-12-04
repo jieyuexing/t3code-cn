@@ -9,6 +9,8 @@ import {
   type ProjectId,
 } from "@t3tools/contracts";
 
+import { getUserThreadTags, isEtechTag } from "./threadTags.logic";
+
 export type SidebarTab = "all" | "etech" | "gtd";
 
 export const SIDEBAR_TABS: ReadonlyArray<SidebarTab> = ["all", "etech", "gtd"];
@@ -25,22 +27,32 @@ const ETECH_CLUE_PATTERN =
 export interface SidebarThreadMatchable {
   readonly title: string;
   readonly projectId?: ProjectId | string | null | undefined;
+  readonly tags?: ReadonlyArray<string> | undefined;
+  readonly source?: { readonly tags?: ReadonlyArray<string> | undefined } | undefined;
 }
 
-/** Whether a sidebar thread belongs to ETECH / company work based on its title or project title. */
+/** Whether a sidebar thread belongs to ETECH / company work based on its tags, title or project title. */
 export function isEtechSidebarThread(
   thread: SidebarThreadMatchable,
   projectTitle?: string | null,
 ): boolean {
+  if (getUserThreadTags(thread).some(isEtechTag)) return true;
   const candidates = [thread.title, projectTitle];
   return candidates.some(
     (value) => typeof value === "string" && value !== "" && ETECH_CLUE_PATTERN.test(value),
   );
 }
 
-export interface EtechCountThreadLike extends ThreadSnoozeShell {
+export interface EtechCountThreadLike extends Omit<ThreadSnoozeShell, "source"> {
   readonly title: string;
   readonly projectId?: ProjectId | string | null | undefined;
+  readonly tags?: ReadonlyArray<string> | undefined;
+  readonly source?:
+    | (NonNullable<ThreadSnoozeShell["source"]> & {
+        readonly tags?: ReadonlyArray<string> | undefined;
+      })
+    | { readonly tags?: ReadonlyArray<string> | undefined }
+    | undefined;
   readonly archivedAt: string | null;
   readonly deletedAt?: string | null | undefined;
   readonly settledOverride?: string | null | undefined;
@@ -58,7 +70,7 @@ export function countActiveEtechThreads<T extends EtechCountThreadLike>(
     if (thread.archivedAt !== null || thread.deletedAt != null) continue;
     if (thread.lineage !== undefined && !isListedThreadLineage(thread.lineage)) continue;
     if (thread.settledOverride === "settled") continue;
-    if (effectiveSnoozed(thread, { now })) continue;
+    if (effectiveSnoozed(thread as ThreadSnoozeShell, { now })) continue;
     if (isEtechSidebarThread(thread, projectTitleOf(thread))) count += 1;
   }
   return count;

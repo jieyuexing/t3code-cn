@@ -1,0 +1,124 @@
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { useState } from "react";
+import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
+
+import { threadEnvironment } from "~/state/threads";
+import { useOrchestrationCommand } from "~/state/use-orchestration-command";
+import { makeThreadFixture } from "~/test-fixtures";
+import type { Thread } from "~/types";
+import { render } from "../../../test/render";
+import { ThreadTagsDialog } from "./ThreadTagsDialog";
+
+function withTags(thread: Thread, tags: ReadonlyArray<string>): Thread {
+  return { ...thread, source: { ...thread.source, tags } };
+}
+
+vi.mock("~/state/use-orchestration-command", { spy: true });
+
+const ENV_A = EnvironmentId.make("environment-a");
+const PROJECT_A = ProjectId.make("project-a");
+
+it("displays current non-internal tags, validates cn: input, adds and toggles tags without closing", async () => {
+  const setTagMock = vi.fn().mockResolvedValue({ _tag: "Success", value: { sequence: 1 } });
+  vi.mocked(useOrchestrationCommand).mockImplementation((command) => {
+    if (command === threadEnvironment.setTag) return setTagMock as never;
+    return vi.fn().mockResolvedValue({ _tag: "Success" }) as never;
+  });
+
+  const initialThread = withTags(
+    makeThreadFixture({
+      environmentId: ENV_A,
+      id: ThreadId.make("t-1"),
+      projectId: PROJECT_A,
+      title: "测试标签会话",
+    }),
+    ["cn:favorite", "WorkItem"],
+  );
+  const peerThread = withTags(
+    makeThreadFixture({
+      environmentId: ENV_A,
+      id: ThreadId.make("t-2"),
+      projectId: PROJECT_A,
+      title: "同行会话",
+    }),
+    ["已有标签"],
+  );
+
+  function Harness() {
+    const [open, setOpen] = useState(true);
+    const [tags, setTags] = useState<ReadonlyArray<string>>(initialThread.source.tags ?? []);
+
+    vi.mocked(useOrchestrationCommand).mockImplementation((command) => {
+      if (command !== threadEnvironment.setTag) {
+        return vi.fn().mockResolvedValue({ _tag: "Success" }) as never;
+      }
+      return (async (payload: {
+        environmentId: EnvironmentId;
+        input: { threadId: ThreadId; tag: string; tagged: boolean };
+      }) => {
+        setTagMock(payload);
+        setTags((prev) =>
+          payload.input.tagged
+            ? [...prev, payload.input.tag]
+            : prev.filter((item) => item !== payload.input.tag),
+        );
+        return { _tag: "Success", value: { sequence: 1 } };
+      }) as never;
+    });
+
+    const liveThread = withTags(initialThread, tags);
+    return (
+      <ThreadTagsDialog
+        open={open}
+        onOpenChange={setOpen}
+        thread={liveThread}
+        allThreads={[liveThread, peerThread]}
+      />
+    );
+  }
+
+  await using screen = await render(<Harness />);
+
+  await expect.element(screen.getByText("测试标签会话")).toBeVisible();
+  await expect.element(screen.getByText("#WorkItem")).toBeVisible();
+  expect(screen.container.textContent).not.toContain("cn:favorite");
+  await expect.element(screen.getByRole("button", { name: "已有标签" })).toBeVisible();
+
+  const input = screen.getByPlaceholder("输入新标签，回车添加…");
+  await userEvent.fill(input, "cn:secret");
+  await userEvent.click(screen.getByRole("button", { name: "添加" }));
+  await expect.element(screen.getByRole("alert")).toHaveTextContent("不能使用系统保留前缀 cn:");
+  expect(setTagMock).not.toHaveBeenCalled();
+
+  await userEvent.clear(input);
+  await userEvent.fill(input, "新标签");
+  await userEvent.click(screen.getByRole("button", { name: "添加" }));
+  await vi.waitFor(() => expect(setTagMock).toHaveBeenCalledTimes(1));
+  expect(setTagMock).toHaveBeenLastCalledWith({
+    environmentId: ENV_A,
+    input: { threadId: initialThread.id, tag: "新标签", tagged: true },
+  });
+  await expect.element(screen.getByText("#新标签")).toBeVisible();
+  await expect.element(input).toHaveValue("");
+
+  // Quick-toggle suggestion adds ETECH and keeps dialog open
+  await userEvent.click(screen.getByRole("button", { name: "ETECH" }));
+  await vi.waitFor(() => expect(setTagMock).toHaveBeenCalledTimes(2));
+  expect(setTagMock).toHaveBeenLastCalledWith({
+    environmentId: ENV_A,
+    input: { threadId: initialThread.id, tag: "ETECH", tagged: true },
+  });
+  await expect
+    .element(screen.getByRole("button", { name: "ETECH" }))
+    .toHaveAttribute("aria-pressed", "true");
+
+  // Removing via × sends exact stored spelling
+  await userEvent.click(screen.getByRole("button", { name: "移除标签 WorkItem" }));
+  await vi.waitFor(() => expect(setTagMock).toHaveBeenCalledTimes(3));
+  expect(setTagMock).toHaveBeenLastCalledWith({
+    environmentId: ENV_A,
+    input: { threadId: initialThread.id, tag: "WorkItem", tagged: false },
+  });
+  await expect.element(screen.getByText("#WorkItem")).not.toBeInTheDocument();
+});

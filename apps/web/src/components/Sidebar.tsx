@@ -307,11 +307,16 @@ import {
 } from "./sidebar/SidebarListMarkers";
 import { SidebarBucketTabs } from "../pluginHost/sidebarTabs/SidebarBucketTabs";
 import { SidebarGtdView } from "../pluginHost/sidebarTabs/SidebarGtdView";
+import { ThreadTagsDialog } from "../pluginHost/sidebarTabs/ThreadTagsDialog";
 import {
   countActiveEtechThreads,
   isEtechSidebarThread,
   type SidebarTab,
 } from "../pluginHost/sidebarTabs/sidebarTabs.logic";
+import {
+  collectSidebarTagCounts,
+  threadHasUserTag,
+} from "../pluginHost/sidebarTabs/threadTags.logic";
 
 function sameSidebarProviderEntries(
   left: ReadonlyMap<string, SidebarProviderEntry>,
@@ -1214,12 +1219,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             : thread,
         );
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>("all");
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [tagDialogThreadRef, setTagDialogThreadRef] = useState<ScopedThreadRef | null>(null);
+  const handleSidebarTabChange = (nextTab: SidebarTab) => {
+    setSidebarTab(nextTab);
+    if (nextTab === "gtd" || nextTab === "all") {
+      setSelectedTag(null);
+    }
+  };
   const projectTitleOf = (thread: EnvironmentThreadShell) =>
     projectDisplayNameByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null;
-  const sidebarListedThreads =
+  const bucketListedThreads =
     sidebarTab === "etech"
       ? listedThreads.filter((t) => isEtechSidebarThread(t, projectTitleOf(t)))
       : listedThreads;
+  const sidebarListedThreads =
+    selectedTag === null
+      ? bucketListedThreads
+      : bucketListedThreads.filter((t) => threadHasUserTag(t, selectedTag));
   const routeRowThreadKey =
     routeThreadRef === null
       ? null
@@ -1492,6 +1509,31 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectTitleOf,
     snoozeNow,
   );
+  const visibleBucketThreads = filterSidebarV2VisibleThreads(
+    bucketListedThreads,
+    scopedProjectKeys,
+    delegatedUnderParent,
+  );
+  const sidebarTagCounts =
+    sidebarTab === "gtd" ? [] : collectSidebarTagCounts(visibleBucketThreads, snoozeNow);
+  const activeRouteTagThread =
+    routeThreadRef === null
+      ? null
+      : (threads.find(
+          (candidate) =>
+            candidate.environmentId === routeThreadRef.environmentId &&
+            candidate.id === routeThreadRef.threadId &&
+            candidate.archivedAt == null &&
+            candidate.deletedAt == null,
+        ) ?? null);
+  const tagDialogThread =
+    tagDialogThreadRef === null
+      ? null
+      : (threads.find(
+          (candidate) =>
+            candidate.environmentId === tagDialogThreadRef.environmentId &&
+            candidate.id === tagDialogThreadRef.threadId,
+        ) ?? null);
   const showSidebarGtd = sidebarTab === "gtd" && !isSearchingThreads;
 
   // Ranked across environments as the palette ranks them, so one
@@ -1689,7 +1731,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     renamingOriginalTitleRef.current = title;
   });
   const cancelThreadRename = () => setRenamingThreadRef(null);
-  const commitThreadRename = (threadRef: ScopedThreadRef, title: string) => {
+  const commitThreadRename = useStableCallback((threadRef: ScopedThreadRef, title: string) => {
     const originalTitle = renamingOriginalTitleRef.current;
     void (async () => {
       if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
@@ -1715,7 +1757,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
       }
     })();
-  };
+  });
 
   const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);
   const handleThreadClick = (event: ReactMouseEvent, threadRef: ScopedThreadRef) => {
@@ -2917,6 +2959,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 snooze: configLoaded,
                 pinning: configLoaded,
                 favorite: configLoaded && thread.archivedAt == null,
+                tags: configLoaded && thread.archivedAt == null,
                 titleRegeneration: configLoaded,
               },
               snoozePresets,
@@ -3014,6 +3057,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             }
             return;
           }
+          case "edit-tags":
+            setTagDialogThreadRef(threadRef);
+            return;
           case "turn-into-project": {
             const result = await turnThreadIntoProject(threadRef);
             if (result._tag === "Success") {
@@ -3556,8 +3602,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             />
             <SidebarBucketTabs
               tab={sidebarTab}
-              onTabChange={setSidebarTab}
+              onTabChange={handleSidebarTabChange}
               etechCount={etechActiveCount}
+              tagCounts={sidebarTagCounts}
+              selectedTag={selectedTag}
+              onSelectTag={setSelectedTag}
+              canTagActiveThread={activeRouteTagThread !== null}
+              onOpenActiveThreadTags={() => {
+                if (activeRouteTagThread === null) return;
+                setTagDialogThreadRef(
+                  scopeThreadRef(activeRouteTagThread.environmentId, activeRouteTagThread.id),
+                );
+              }}
             />
           </SidebarGroup>
         }
@@ -3740,7 +3796,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       const sharedRowProps = {
                         thread,
                         variant: rowVariant,
-                        layout: rowLayout,
                         navigationParent:
                           folderRow ??
                           (section === "working" ||
@@ -3813,11 +3868,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         onFileDropThreads: handleThreadFileDrop,
                       } as const;
                       if (section === "favorites") {
-                        return <SidebarFavoriteRow key={threadKey} {...sharedRowProps} />;
+                        return (
+                          <SidebarFavoriteRow
+                            key={threadKey}
+                            {...sharedRowProps}
+                            layout={rowLayout}
+                          />
+                        );
                       }
                       return (
                         <SortableThreadRow
                           key={threadKey}
+                          layout={rowLayout}
                           sortableId={threadKey}
                           contextDrag={isContextDrag}
                           sortableDisabled={
@@ -4074,6 +4136,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         </SidebarGroup>
       </SidebarContent>
       <SidebarChromeFooter />
+      <ThreadTagsDialog
+        open={tagDialogThread !== null}
+        onOpenChange={(open) => {
+          if (!open) setTagDialogThreadRef(null);
+        }}
+        thread={tagDialogThread}
+        allThreads={listedThreads}
+      />
     </SidebarFolderDrop>
   );
 }

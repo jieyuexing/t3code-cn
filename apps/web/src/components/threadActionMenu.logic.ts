@@ -14,6 +14,7 @@ export type ThreadActionMenuId =
   | "unpin"
   | "favorite"
   | "unfavorite"
+  | "edit-tags"
   | "settle"
   | "unsettle"
   | "auto-settle"
@@ -127,6 +128,7 @@ export interface ThreadActionMenuState {
     readonly snooze: boolean;
     readonly pinning: boolean;
     readonly favorite?: boolean;
+    readonly tags?: boolean;
     readonly titleRegeneration: boolean;
   };
   readonly snoozePresets: ReadonlyArray<SnoozePreset>;
@@ -212,6 +214,16 @@ export function buildThreadActionMenuItems(
                 label: resolve(msg("Favorite thread")),
                 icon: "star",
               },
+        ]
+      : []),
+    ...(state.supports.tags && state.isArchived !== true
+      ? [
+          {
+            id: "edit-tags" as const,
+            // oxlint-disable-next-line t3code/no-untranslated-copy -- fork-only tag menu item, outside upstream catalogs
+            label: "标签…",
+            icon: "hash",
+          },
         ]
       : []),
     ...(state.supports.settlement
