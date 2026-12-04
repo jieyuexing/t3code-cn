@@ -1,6 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
-import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
+import { resolveThreadSurfaceTitle } from "./sideThreadDisplay.cn";
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -88,9 +88,8 @@ export default function SideThreadPane(props: {
   });
   const projection = useQuietThreadProjection(threadRef)?.projection;
   const thread = shell ?? projection?.thread ?? null;
-  // A tab opens for side chats and subagents only, so an unloaded one is still one of them.
-  const kind = sideThreadKindOf(thread) ?? "subagent";
-  const isSideChat = kind === "side-chat";
+  const sideKind = sideThreadKindOf(thread);
+  const isSideChat = sideKind === "side-chat";
   const canOperate = useEnvironmentScope(parentRef.environmentId, AuthOrchestrationOperateScope);
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const confirmThreadDelete = useClientSettings((settings) => settings.confirmThreadDelete);
@@ -142,14 +141,7 @@ export default function SideThreadPane(props: {
     }
   };
 
-  const title =
-    thread === null
-      ? isSideChat
-        ? gt`Side chat`
-        : gt`Subagent`
-      : isSideChat
-        ? thread.title
-        : formatSubagentDisplayTitle(thread.title);
+  const title = resolveThreadSurfaceTitle(thread, isSideChat ? gt`Side chat` : gt`Subagent`);
 
   return (
     <div

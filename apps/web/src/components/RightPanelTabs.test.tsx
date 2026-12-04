@@ -1,4 +1,4 @@
-import { EnvironmentId, type ThreadPullRequestLink } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, type ThreadPullRequestLink } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -6,6 +6,7 @@ import {
   surfaceShortcutActionForKey,
   surfaceShortcutTargetsTypingContext,
 } from "./RightPanelTabs";
+import { resolveThreadSurfaceTitle } from "./chat/sideThreadDisplay.cn";
 
 function shortcutEvent(
   key: string,
@@ -165,5 +166,71 @@ describe("pull request tab snapshots", () => {
         link,
       ),
     ).toBe(newer);
+  });
+});
+
+describe("resolveThreadSurfaceTitle", () => {
+  const rootThreadId = ThreadId.make("root");
+
+  it("keeps the original title for normal top-level threads and side chats, and formats subagents", () => {
+    expect(resolveThreadSurfaceTitle(null, "Thread")).toBe("Thread");
+
+    expect(
+      resolveThreadSurfaceTitle(
+        {
+          title: "Subagent: Keep full top-level title",
+          lineage: {
+            rootThreadId,
+            parentThreadId: null,
+            relationshipToParent: null,
+          },
+        },
+        "Thread",
+      ),
+    ).toBe("Subagent: Keep full top-level title");
+
+    expect(
+      resolveThreadSurfaceTitle(
+        {
+          title: "Subagent: Side chat title",
+          lineage: {
+            rootThreadId,
+            parentThreadId: rootThreadId,
+            relationshipToParent: "fork",
+            sideChat: true,
+          },
+        },
+        "Thread",
+      ),
+    ).toBe("Subagent: Side chat title");
+
+    expect(
+      resolveThreadSurfaceTitle(
+        {
+          title: "Subagent: Research codebase",
+          lineage: {
+            rootThreadId,
+            parentThreadId: rootThreadId,
+            relationshipToParent: "subagent",
+          },
+        },
+        "Thread",
+      ),
+    ).toBe("Research codebase");
+
+    expect(
+      resolveThreadSurfaceTitle(
+        {
+          title: "Subagent: Provider task",
+          creationSource: "provider",
+          lineage: {
+            rootThreadId,
+            parentThreadId: rootThreadId,
+            relationshipToParent: "subagent",
+          },
+        },
+        "Thread",
+      ),
+    ).toBe("Provider task");
   });
 });

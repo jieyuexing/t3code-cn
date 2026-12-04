@@ -172,6 +172,23 @@ describe("readHtmlRenderLinkRequest", () => {
     ).toEqual({ id: 1, url: "https://example.com/a", metaKey: true, ctrlKey: false });
     expect(readHtmlRenderLinkRequest(link("javascript:alert(1)"))).toBeUndefined();
     expect(readHtmlRenderLinkRequest(link("file:///etc/passwd"))).toBeUndefined();
+    expect(readHtmlRenderLinkRequest(link("t3-thread://v2/env-1/thread-1"))).toEqual({
+      id: 1,
+      url: "t3-thread://v2/env-1/thread-1",
+      metaKey: false,
+      ctrlKey: false,
+    });
+    expect(
+      readHtmlRenderLinkRequest(link("t3-thread://v1/thread-1", { metaKey: true, ctrlKey: false })),
+    ).toEqual({
+      id: 1,
+      url: "t3-thread://v1/thread-1",
+      metaKey: true,
+      ctrlKey: false,
+    });
+    expect(readHtmlRenderLinkRequest(link("t3-thread://v2//"))).toBeUndefined();
+    expect(readHtmlRenderLinkRequest(link("t3-thread://v2/env-1/"))).toBeUndefined();
+    expect(readHtmlRenderLinkRequest(link("t3-thread://v1/"))).toBeUndefined();
     expect(
       readHtmlRenderLinkRequest({
         jsonrpc: "2.0",
@@ -182,6 +199,84 @@ describe("readHtmlRenderLinkRequest", () => {
     expect(
       readHtmlRenderLinkRequest({ type: "t3-html-render-link", url: "https://example.com" }),
     ).toBeUndefined();
+  });
+
+  it("intercepts t3-thread:// link clicks in the bootstrap script and posts ui/open-link", () => {
+    const injected = injectHtmlRenderBootstrap(
+      "<!doctype html><html><head></head><body></body></html>",
+    );
+    const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(injected);
+    expect(scriptMatch?.[1]).toBeDefined();
+
+    const clickListeners: Array<(event: unknown) => void> = [];
+    const posted: Array<{ message: unknown; targetOrigin: string }> = [];
+    const fakeDocument = {
+      baseURI: "https://example.test/render.html",
+      activeElement: null,
+      getElementById: (id: string) => (id === "t3-theme" ? { textContent: "" } : null),
+      addEventListener: (type: string, listener: (event: unknown) => void) => {
+        if (type === "click") clickListeners.push(listener);
+      },
+    };
+    const fakeWindow = {
+      parent: {
+        postMessage: (message: unknown, targetOrigin: string) => {
+          posted.push({ message, targetOrigin });
+        },
+      },
+      addEventListener: () => {},
+    };
+    const fakeLocation = {
+      hash: "",
+      href: "https://example.test/render.html",
+      pathname: "/render.html",
+      search: "",
+    };
+    new Function("window", "document", "location", "history", scriptMatch![1]!)(
+      fakeWindow,
+      fakeDocument,
+      fakeLocation,
+      { state: null, replaceState: () => {} },
+    );
+
+    const dispatchLinkClick = (href: string, modifiers = { metaKey: false, ctrlKey: false }) => {
+      let prevented = false;
+      const anchor = {
+        matches: (selector: string) => selector === "a[href]",
+        getAttribute: (name: string) => (name === "href" ? href : null),
+      };
+      const event = {
+        isTrusted: true,
+        metaKey: modifiers.metaKey,
+        ctrlKey: modifiers.ctrlKey,
+        composedPath: () => [anchor],
+        preventDefault: () => {
+          prevented = true;
+        },
+      };
+      for (const listener of clickListeners) listener(event);
+      return prevented;
+    };
+
+    expect(
+      dispatchLinkClick("t3-thread://v2/env-1/thread-1", { metaKey: true, ctrlKey: false }),
+    ).toBe(true);
+    expect(dispatchLinkClick("javascript:alert(1)")).toBe(false);
+    expect(posted).toEqual([
+      {
+        message: {
+          jsonrpc: "2.0",
+          id: "t3-link-1",
+          method: "ui/open-link",
+          params: {
+            url: "t3-thread://v2/env-1/thread-1",
+            metaKey: true,
+            ctrlKey: false,
+          },
+        },
+        targetOrigin: "*",
+      },
+    ]);
   });
 });
 

@@ -9,6 +9,9 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { readLocalApi } from "~/localApi";
+import { isMacPlatform } from "~/lib/utils";
+import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { render } from "../../../test/render";
 
 import { BrowserDocumentFrame, HtmlRenderDocument } from "./BrowserDocumentFrame";
@@ -97,6 +100,77 @@ describe("HtmlRenderDocument", () => {
       issueUrl,
       threadRef.environmentId,
     );
+  });
+
+  it("opens clicked t3-thread:// links in the right panel by default and in main view on Cmd/Ctrl click", async () => {
+    useRightPanelStore.setState(useRightPanelStore.getInitialState());
+    links.openLink.mockClear();
+    const openExternal = vi
+      .spyOn(readLocalApi()!.shell, "openExternal")
+      .mockImplementation(async () => undefined);
+    using _openExternal = { [Symbol.dispose]: () => openExternal.mockRestore() };
+
+    const threadRef = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("thread"));
+    const targetUrl = "t3-thread://v2/local/target-thread";
+    const selfUrl = "t3-thread://v2/local/thread";
+    const externalUrl = "https://example.com/docs";
+    const html = injectHtmlRenderBootstrap(
+      `<!doctype html><html><body>
+        <a href="${targetUrl}">Target Thread</a>
+        <a href="${selfUrl}">Current Thread</a>
+        <a href="${externalUrl}">External Docs</a>
+      </body></html>`,
+    );
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    await using screen = await render(
+      <HtmlRenderDocument src={src} title="ThreadLinks" threadRef={threadRef} />,
+    );
+
+    const frame = page.frameLocator(screen.getByTitle("ThreadLinks"));
+
+    await frame.getByRole("link", { name: "Current Thread" }).click();
+    await vi.waitFor(() =>
+      expect(
+        selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef).surfaces,
+      ).toEqual([]),
+    );
+    expect(screen.router?.state.location.pathname).toBe("/");
+
+    await frame.getByRole("link", { name: "Target Thread" }).click();
+    await vi.waitFor(() => {
+      const panel = selectThreadRightPanelState(
+        useRightPanelStore.getState().byThreadKey,
+        threadRef,
+      );
+      expect(panel.isOpen).toBe(true);
+      expect(panel.activeSurfaceId).toBe("thread:target-thread");
+      expect(panel.surfaces).toEqual([
+        { id: "thread:target-thread", kind: "thread", threadId: ThreadId.make("target-thread") },
+      ]);
+    });
+    expect(screen.router?.state.location.pathname).toBe("/");
+    expect(links.openLink).not.toHaveBeenCalled();
+    expect(openExternal).not.toHaveBeenCalled();
+
+    const primaryModifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    useRightPanelStore.setState(useRightPanelStore.getInitialState());
+    await frame
+      .getByRole("link", { name: "Target Thread" })
+      .click({ modifiers: [primaryModifier] });
+    await vi.waitFor(() =>
+      expect(screen.router?.state.location.pathname).toBe("/local/target-thread"),
+    );
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef).surfaces,
+    ).toEqual([]);
+    expect(openExternal).not.toHaveBeenCalled();
+    expect(links.openLink).not.toHaveBeenCalled();
+
+    await frame
+      .getByRole("link", { name: "External Docs" })
+      .click({ modifiers: [primaryModifier] });
+    await vi.waitFor(() => expect(openExternal).toHaveBeenCalledWith(externalUrl));
   });
 });
 
