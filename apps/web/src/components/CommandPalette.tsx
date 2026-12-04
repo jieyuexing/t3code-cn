@@ -1928,7 +1928,6 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  actionItems.push(plugins.inboxItem);
   actionItems.push(plugins.settingsItem);
   actionItems.push({
     kind: "action",

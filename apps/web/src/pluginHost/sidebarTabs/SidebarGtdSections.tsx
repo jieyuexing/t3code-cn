@@ -14,9 +14,7 @@ import {
   orphanStats,
   threadIdOfSource,
   wakeGroups,
-} from "./needsYouGtd.logic";
-
-export type GtdTab = "pending" | "wake" | "inbox";
+} from "./sidebarGtd.logic";
 
 /** Copies a path relative to the project, and opens it where the server can open files. */
 function useFileActions(environmentId: EnvironmentId, workspaceRoot: string) {
@@ -39,7 +37,7 @@ type FileActions = ReturnType<typeof useFileActions>;
 
 function FileButtons(props: { readonly file: string; readonly actions: FileActions }) {
   return (
-    <>
+    <div className="flex shrink-0 items-center gap-0.5">
       <Button size="xs" variant="ghost-muted" onClick={() => props.actions.copy(props.file)}>
         复制路径
       </Button>
@@ -48,26 +46,28 @@ function FileButtons(props: { readonly file: string; readonly actions: FileActio
           打开
         </Button>
       ) : null}
-    </>
+    </div>
   );
 }
 
 function DueRow(props: { readonly item: NeedsYouDueItem; readonly actions: FileActions }) {
   const { item } = props;
   return (
-    <li className="flex flex-col gap-1 border-b px-3 py-2 last:border-b-0">
-      <div className="flex items-center gap-2">
+    <li className="flex min-w-0 flex-col gap-1 border-b border-sidebar-border/60 px-2 py-2 last:border-b-0">
+      <div className="flex min-w-0 items-center gap-1.5">
         <Badge variant={item.daysLeft < 0 ? "error" : item.daysLeft <= 3 ? "warning" : "info"}>
           {formatDaysLeft(item.daysLeft)}
         </Badge>
-        <span className="shrink-0 text-muted-foreground text-xs tabular-nums">{item.date}</span>
-        <span className="min-w-0 flex-1 truncate text-muted-foreground text-xs">
+        <span className="shrink-0 text-sidebar-muted-foreground text-xs tabular-nums">
+          {item.date}
+        </span>
+        <span className="min-w-0 flex-1 truncate text-sidebar-muted-foreground text-xs">
           {item.section}
         </span>
       </div>
-      <p className="line-clamp-2 text-sm">{item.excerpt}</p>
-      <div className="flex items-center gap-1.5">
-        <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground text-xs">
+      <p className="line-clamp-2 break-words text-sidebar-foreground text-xs">{item.excerpt}</p>
+      <div className="flex min-w-0 items-center gap-1">
+        <span className="min-w-0 flex-1 truncate font-mono text-sidebar-muted-foreground text-2xs">
           {item.file}:{item.line}
         </span>
         <FileButtons file={item.file} actions={props.actions} />
@@ -77,7 +77,11 @@ function DueRow(props: { readonly item: NeedsYouDueItem; readonly actions: FileA
 }
 
 function GroupTitle(props: { readonly children: string }) {
-  return <h3 className="bg-muted/40 px-3 py-1 text-muted-foreground text-xs">{props.children}</h3>;
+  return (
+    <h3 className="rounded-sm bg-sidebar-row-hover/60 px-2 py-1 font-medium text-sidebar-muted-foreground text-xs">
+      {props.children}
+    </h3>
+  );
 }
 
 export function WakeTab(props: {
@@ -88,14 +92,18 @@ export function WakeTab(props: {
   const actions = useFileActions(props.environmentId, props.cwd);
   const { overdue, upcoming } = wakeGroups(props.gtd);
   if (overdue.length + upcoming.length === 0) {
-    return <p className="px-3 py-4 text-muted-foreground text-sm">{GTD_DUE_DAYS} 天内没有到期项</p>;
+    return (
+      <p className="px-2 py-3 text-sidebar-muted-foreground text-xs">
+        {GTD_DUE_DAYS} 天内没有到期项
+      </p>
+    );
   }
   return (
     <>
       {overdue.length > 0 ? (
         <>
           <GroupTitle>{`已逾期 · ${overdue.length}`}</GroupTitle>
-          <ul>
+          <ul className="min-w-0">
             {overdue.map((item) => (
               <DueRow key={`${item.file}:${item.line}`} item={item} actions={actions} />
             ))}
@@ -105,7 +113,7 @@ export function WakeTab(props: {
       {upcoming.length > 0 ? (
         <>
           <GroupTitle>{`${GTD_DUE_DAYS} 天内到期 · ${upcoming.length}`}</GroupTitle>
-          <ul>
+          <ul className="min-w-0">
             {upcoming.map((item) => (
               <DueRow key={`${item.file}:${item.line}`} item={item} actions={actions} />
             ))}
@@ -128,28 +136,31 @@ export function InboxTab(props: {
     <>
       <GroupTitle>{`话题收件 · ${topics.length}`}</GroupTitle>
       {topics.length === 0 ? (
-        <p className="px-3 py-3 text-muted-foreground text-sm">收件箱是空的</p>
+        <p className="px-2 py-2.5 text-sidebar-muted-foreground text-xs">收件箱是空的</p>
       ) : (
-        <ul>
+        <ul className="min-w-0">
           {topics.map((topic) => {
             const threadId = threadIdOfSource(topic.thread);
             return (
               <li
                 key={`${topic.capturedAt}:${topic.topic}`}
-                className="flex flex-col gap-1 border-b px-3 py-2 last:border-b-0"
+                className="flex min-w-0 flex-col gap-1 border-b border-sidebar-border/60 px-2 py-2 last:border-b-0"
               >
-                <p className="line-clamp-2 text-sm">{topic.topic}</p>
-                <div className="flex items-center gap-2">
+                <p className="line-clamp-2 break-words text-sidebar-foreground text-xs">
+                  {topic.topic}
+                </p>
+                <div className="flex min-w-0 items-center gap-1.5">
                   <Badge variant={topic.status === "started" ? "info" : "secondary"}>
                     {topic.status}
                   </Badge>
-                  <span className="min-w-0 flex-1 truncate text-muted-foreground text-xs tabular-nums">
+                  <span className="min-w-0 flex-1 truncate text-sidebar-muted-foreground text-2xs tabular-nums">
                     {topic.capturedAt}
                   </span>
                   {threadId === null ? null : (
                     <Button
                       size="xs"
                       variant="ghost-muted"
+                      className="shrink-0"
                       onClick={() => props.openThread(threadId)}
                     >
                       打开线程
@@ -162,25 +173,29 @@ export function InboxTab(props: {
         </ul>
       )}
       <GroupTitle>{`近 ${GTD_RECENT_DAYS} 天零入链孤儿 · ${orphans.length}`}</GroupTitle>
-      <p className="px-3 py-1.5 text-muted-foreground text-xs">{orphanStats(props.gtd)}</p>
+      <p className="px-2 py-1 text-sidebar-muted-foreground text-2xs">{orphanStats(props.gtd)}</p>
       {orphans.length === 0 ? (
-        <p className="px-3 py-3 text-muted-foreground text-sm">没有落盘孤儿</p>
+        <p className="px-2 py-2.5 text-sidebar-muted-foreground text-xs">没有落盘孤儿</p>
       ) : (
-        <ul>
+        <ul className="min-w-0">
           {orphans.map((orphan) => (
             <li
               key={`${orphan.date}:${orphan.repo}:${orphan.file}:${orphan.subject}`}
-              className="flex flex-col gap-1 border-b px-3 py-2 last:border-b-0"
+              className="flex min-w-0 flex-col gap-1 border-b border-sidebar-border/60 px-2 py-2 last:border-b-0"
             >
-              <div className="flex items-center gap-2">
-                <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className="shrink-0 text-sidebar-muted-foreground text-2xs tabular-nums">
                   {orphan.date}
                 </span>
-                <span className="shrink-0 text-xs">[{orphan.repo}]</span>
-                <span className="min-w-0 flex-1 truncate text-sm">{orphan.subject}</span>
+                <span className="max-w-20 shrink-0 truncate text-sidebar-muted-foreground text-2xs">
+                  [{orphan.repo}]
+                </span>
+                <span className="min-w-0 flex-1 truncate text-sidebar-foreground text-xs">
+                  {orphan.subject}
+                </span>
               </div>
-              <div className="flex items-center gap-1.5">
-                <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground text-xs">
+              <div className="flex min-w-0 items-center gap-1">
+                <span className="min-w-0 flex-1 truncate font-mono text-sidebar-muted-foreground text-2xs">
                   {orphan.file}
                 </span>
                 <FileButtons file={orphan.file} actions={actions} />

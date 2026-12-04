@@ -4,8 +4,11 @@ import { useEffect, useRef } from "react";
 import { Button } from "~/components/ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
-import { isAdvisorItemChoice, isAdvisorMergeChoice } from "./composerChoices.logic";
-import { FOLLOW_RECOMMENDATION } from "../../needsYou/needsYou.logic";
+import {
+  FOLLOW_RECOMMENDATION,
+  isAdvisorItemChoice,
+  isAdvisorMergeChoice,
+} from "./composerChoices.logic";
 import type { ComposerChoicesController } from "./useComposerChoices";
 
 const ADVISOR_BUTTON_CLASS =

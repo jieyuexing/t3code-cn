@@ -1,9 +1,11 @@
 import type { OrchestrationV2ProjectedTurnItem, RunId } from "@t3tools/contracts";
 
-import { FOLLOW_RECOMMENDATION } from "../../needsYou/needsYou.logic";
+import { pendingItems } from "./replyPending";
 import { replyOptions } from "./replyOptions";
 import type { PromptAdvisorItem, PromptAdvisorKind } from "./promptAdvisorPayload.cn";
-import { pendingItems } from "../../needsYou/replyPending";
+
+/** The text that tells a thread to take the recommendation it just wrote. */
+export const FOLLOW_RECOMMENDATION = "按推荐";
 
 export interface ComposerChoice {
   /** What lands in the composer. */

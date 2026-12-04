@@ -305,6 +305,13 @@ import {
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
+import { SidebarBucketTabs } from "../pluginHost/sidebarTabs/SidebarBucketTabs";
+import { SidebarGtdView } from "../pluginHost/sidebarTabs/SidebarGtdView";
+import {
+  countActiveEtechThreads,
+  isEtechSidebarThread,
+  type SidebarTab,
+} from "../pluginHost/sidebarTabs/sidebarTabs.logic";
 
 function sameSidebarProviderEntries(
   left: ReadonlyMap<string, SidebarProviderEntry>,
@@ -1206,6 +1213,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ? asLaunchingThread(thread)
             : thread,
         );
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>("all");
+  const projectTitleOf = (thread: EnvironmentThreadShell) =>
+    projectDisplayNameByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null;
+  const sidebarListedThreads =
+    sidebarTab === "etech"
+      ? listedThreads.filter((t) => isEtechSidebarThread(t, projectTitleOf(t)))
+      : listedThreads;
   const routeRowThreadKey =
     routeThreadRef === null
       ? null
@@ -1460,7 +1474,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
-    threads: listedThreads,
+    threads: sidebarListedThreads,
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
@@ -1473,6 +1487,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
   });
+  const etechActiveCount = countActiveEtechThreads(
+    filterSidebarV2VisibleThreads(listedThreads, scopedProjectKeys, delegatedUnderParent),
+    projectTitleOf,
+    snoozeNow,
+  );
+  const showSidebarGtd = sidebarTab === "gtd" && !isSearchingThreads;
 
   // Ranked across environments as the palette ranks them, so one
   // environment's list does not sit above another's better matches; rows
@@ -3534,6 +3554,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
             />
+            <SidebarBucketTabs
+              tab={sidebarTab}
+              onTabChange={setSidebarTab}
+              etechCount={etechActiveCount}
+            />
           </SidebarGroup>
         }
       >
@@ -3616,6 +3641,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
           {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
           {!isSearchingThreads &&
+          !showSidebarGtd &&
           !hasProjectFolders &&
           visibleDraftSessionCount === 0 &&
           pinnedThreads.length +
@@ -3664,7 +3690,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               )}
             </div>
           ) : null}
-          {!isSearchingThreads ? (
+          {showSidebarGtd ? (
+            <SidebarGtdView onOpenThread={navigateToThread} />
+          ) : !isSearchingThreads ? (
             <DndContext
               sensors={dndSensors}
               autoScroll={isContextDrag ? false : SIDEBAR_AUTO_SCROLL}

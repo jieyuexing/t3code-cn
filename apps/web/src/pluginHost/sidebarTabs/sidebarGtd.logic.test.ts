@@ -7,7 +7,7 @@ import {
   orphanStats,
   threadIdOfSource,
   wakeGroups,
-} from "./needsYouGtd.logic";
+} from "./sidebarGtd.logic";
 
 const due = (date: string, daysLeft: number, file = "a.md", line = 1): NeedsYouDueItem => ({
   file,

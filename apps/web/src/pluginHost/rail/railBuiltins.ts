@@ -1,9 +1,9 @@
-import type { RailBuiltinId } from "@t3tools/contracts";
+/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { RAIL_BUILTIN_IDS, type RailBuiltinId } from "@t3tools/contracts";
 import {
   FileDiff,
   Files,
   Globe2,
-  MessageCircleQuestionMark,
   MessagesSquare,
   Smartphone,
   TerminalSquare,
@@ -13,9 +13,14 @@ import type { ComponentType } from "react";
 
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 
+export type VisibleRailBuiltinId = Exclude<RailBuiltinId, "needsYou">;
+
+export const VISIBLE_RAIL_BUILTIN_IDS: ReadonlyArray<VisibleRailBuiltinId> =
+  RAIL_BUILTIN_IDS.filter((id): id is VisibleRailBuiltinId => id !== "needsYou");
+
 export const RAIL_BUILTIN_LABELS: Readonly<
   Record<
-    RailBuiltinId,
+    VisibleRailBuiltinId,
     { readonly label: string; readonly icon: LucideIcon | ComponentType<{ className?: string }> }
   >
 > = {
@@ -27,5 +32,4 @@ export const RAIL_BUILTIN_LABELS: Readonly<
   pullRequests: { label: "Linked pull requests", icon: PullRequestGlyph.link },
   device: { label: "Device", icon: Smartphone },
   sideChat: { label: "Side chat", icon: MessagesSquare },
-  needsYou: { label: "Needs you", icon: MessageCircleQuestionMark },
 };

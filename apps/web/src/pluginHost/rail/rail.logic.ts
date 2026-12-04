@@ -2,7 +2,6 @@ import {
   DEFAULT_RAIL_CONFIG,
   railItemKey,
   type PluginHostSnapshot,
-  type RailBuiltinId,
   type RailConfig,
   type RailItem,
 } from "@t3tools/contracts";
@@ -10,16 +9,28 @@ import {
 import type { RightPanelSurface, ThreadRightPanelState } from "../../rightPanelStore";
 import { openableUrl } from "../openUrl";
 import { PLUGIN_STATUS_VARIANT_BY_KIND, pluginStatus } from "../pluginStatus";
+import type { VisibleRailBuiltinId } from "./railBuiltins";
 
 export type WebAppItem = Extract<RailItem, { _tag: "web" }>;
 export type PluginAppItem = Extract<RailItem, { _tag: "plugin" }>;
+export type VisibleBuiltinRailItem = Extract<RailItem, { _tag: "builtin" }> & {
+  readonly id: VisibleRailBuiltinId;
+};
+export type VisibleRailItem = VisibleBuiltinRailItem | PluginAppItem | WebAppItem;
 
-/** The rail as the environment reports it; a server that predates the rail reports none. */
-export const railOf = (snapshot: PluginHostSnapshot | null): RailConfig =>
-  snapshot?.rail ?? DEFAULT_RAIL_CONFIG;
+const isLegacyRetiredItem = (item: RailItem): boolean =>
+  item._tag === "builtin" && item.id === "needsYou";
 
-/** `needsYou` opens a popup, not a tab. */
-const SURFACE_KIND_OF_BUILTIN: Readonly<Record<RailBuiltinId, RightPanelSurface["kind"] | null>> = {
+/** The rail as the environment reports it, stripping retired legacy `needsYou` entries. */
+export const railOf = (snapshot: PluginHostSnapshot | null): RailConfig => {
+  const rail = snapshot?.rail;
+  if (rail === undefined) return DEFAULT_RAIL_CONFIG;
+  return rail.items.some(isLegacyRetiredItem)
+    ? { ...rail, items: rail.items.filter((item) => !isLegacyRetiredItem(item)) }
+    : rail;
+};
+
+const SURFACE_KIND_OF_BUILTIN: Readonly<Record<VisibleRailBuiltinId, RightPanelSurface["kind"]>> = {
   browser: "preview",
   terminal: "terminal",
   files: "files",
@@ -28,7 +39,6 @@ const SURFACE_KIND_OF_BUILTIN: Readonly<Record<RailBuiltinId, RightPanelSurface[
   pullRequests: "pull-requests",
   device: "device",
   sideChat: "thread",
-  needsYou: null,
 };
 
 /** What tells a browser tab opened for a web app from any other tab of the thread's browser. */
@@ -60,6 +70,7 @@ function surfaceMatchesItem(
 ): boolean {
   switch (item._tag) {
     case "builtin":
+      if (item.id === "needsYou") return false;
       if (surface.kind !== SURFACE_KIND_OF_BUILTIN[item.id]) return false;
       return (
         item.id !== "browser" ||
@@ -159,7 +170,9 @@ export function moveItem(config: RailConfig, fromKey: string, toKey: string): Ra
 /** The rail lists built-in panels, then plugin apps, then web apps, each group in pinned order. */
 export function groupRailItems(config: RailConfig) {
   return {
-    builtin: config.items.filter((item) => item._tag === "builtin"),
+    builtin: config.items.filter(
+      (item): item is VisibleBuiltinRailItem => item._tag === "builtin" && item.id !== "needsYou",
+    ),
     plugin: config.items.filter((item): item is PluginAppItem => item._tag === "plugin"),
     web: config.items.filter(
       (item): item is WebAppItem => item._tag === "web" && item.pinned !== false,
@@ -184,27 +197,32 @@ function railItemsHeight(items: ReadonlyArray<RailItem>): number {
 }
 
 /**
- * Splits `items` into what the rail shows in `available` px and what moves into the overflow menu, from the end;
- * `needsYou` has a popup of its own and always shows. An unknown height shows everything.
+ * Splits `items` into what the rail shows in `available` px and what moves into the overflow menu, from the end.
+ * Retired `needsYou` entries are ignored so they neither render nor reserve height.
  */
-export function fitRailItems(
-  items: ReadonlyArray<RailItem>,
+export function fitRailItems<T extends RailItem>(
+  items: ReadonlyArray<T>,
   available: number | null,
-): { readonly visible: ReadonlyArray<RailItem>; readonly hidden: ReadonlyArray<RailItem> } {
-  if (available === null || railItemsHeight(items) <= available) {
-    return { visible: items, hidden: [] };
+): {
+  readonly visible: ReadonlyArray<
+    Exclude<T, { readonly _tag: "builtin"; readonly id: "needsYou" }>
+  >;
+  readonly hidden: ReadonlyArray<Exclude<T, { readonly _tag: "builtin"; readonly id: "needsYou" }>>;
+} {
+  type ActiveItem = Exclude<T, { readonly _tag: "builtin"; readonly id: "needsYou" }>;
+  const activeItems = items.filter((item): item is ActiveItem => !isLegacyRetiredItem(item));
+  if (available === null || railItemsHeight(activeItems) <= available) {
+    return { visible: activeItems, hidden: [] };
   }
   const budget = available - RAIL_OVERFLOW_ROW;
-  const isSticky = (item: RailItem) => item._tag === "builtin" && item.id === "needsYou";
-  const visible = items.filter(isSticky);
-  const hidden: Array<RailItem> = [];
-  for (const item of items) {
-    if (isSticky(item)) continue;
+  const visible: Array<ActiveItem> = [];
+  const hidden: Array<ActiveItem> = [];
+  for (const item of activeItems) {
     const next = [...visible, item];
     if (hidden.length === 0 && railItemsHeight(next) <= budget) visible.push(item);
     else hidden.push(item);
   }
-  return { visible: items.filter((item) => visible.includes(item)), hidden };
+  return { visible, hidden };
 }
 
 export type RailPluginState =

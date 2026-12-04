@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import { TrimmedNonEmptyString } from "../baseSchemas.ts";
 import { PluginId } from "./manifest.ts";
 
-/** What a rail can pin of T3's own: the right panel's surfaces, each opening the matching tab, and `needsYou`, the list of threads waiting on the user. */
+/** What a rail can pin of T3's own: the right panel's surfaces, each opening the matching tab (`needsYou` is kept only to decode legacy `rail.json`). */
 export const RAIL_BUILTIN_IDS = [
   "browser",
   "terminal",
@@ -75,6 +75,5 @@ export const DEFAULT_RAIL_CONFIG: RailConfig = {
     { _tag: "builtin", id: "terminal" },
     { _tag: "builtin", id: "files" },
     { _tag: "builtin", id: "diff" },
-    { _tag: "builtin", id: "needsYou" },
   ],
 };

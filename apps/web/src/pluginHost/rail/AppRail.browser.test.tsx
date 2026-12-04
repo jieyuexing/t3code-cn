@@ -1,4 +1,10 @@
-import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  DEFAULT_RAIL_CONFIG,
+  EnvironmentId,
+  ThreadId,
+  type PluginHostSnapshot,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import type { ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -10,21 +16,19 @@ import { PopoverCreateHandle } from "~/components/ui/popover";
 import { selectThreadPanelOpen, useRightPanelStore } from "~/rightPanelStore";
 import "~/index.css";
 import { render } from "../../../test/render";
-import type { NeedsYouEntry } from "../needsYou/needsYou.logic";
 import { AppRail } from "./AppRail";
 
+const hostMock = vi.hoisted(() => ({
+  snapshot: null as PluginHostSnapshot | null,
+}));
+
 vi.mock("../usePluginHost", () => ({
-  usePluginHostSnapshot: () => ({ snapshot: null, failed: false }),
+  usePluginHostSnapshot: () => ({ snapshot: hostMock.snapshot, failed: false }),
   useCanCallPluginHost: () => false,
   usePluginHostAction: () => async () => ({ _tag: "Success" }),
   usePluginHostCall: () => async () => ({ _tag: "Failure" }),
 }));
 vi.mock("../threadPlan/useThreadPlan", () => ({ useThreadPlanProgress: () => null }));
-vi.mock("../needsYou/useNeedsYou", () => ({ useNeedsYou: () => needsYou.entries }));
-vi.mock("../needsYou/useNeedsYouActions", () => ({ useNeedsYouActions: () => ({}) }));
-vi.mock("../needsYou/useThreadProjectCwd", () => ({ useThreadProjectCwd: () => null }));
-
-const needsYou = vi.hoisted(() => ({ entries: [] as ReadonlyArray<NeedsYouEntry> }));
 
 const threadRef: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
@@ -106,6 +110,7 @@ function Harness({
 type PopoverHandle = ReturnType<typeof PopoverCreateHandle>;
 
 it("opens and closes the details popover from the rail with one click each", async () => {
+  hostMock.snapshot = null;
   useRightPanelStore.setState({ threadPanelVisibilityByThreadKey: {} });
   const anchor = document.createElement("div");
   document.body.append(anchor);
@@ -125,44 +130,32 @@ it("opens and closes the details popover from the rail with one click each", asy
   await expect.element(page.getByText("Details body")).toBeVisible();
 });
 
-const waiting = (threadId: string): NeedsYouEntry => ({
-  kind: "failed",
-  text: "失败",
-  thread: {
-    threadId,
-    title: `Thread ${threadId}`,
-    status: "failed",
-    request: null,
-    requestId: null,
-    lastTurnCompletedAt: null,
-    waitingSince: null,
-  },
-});
-
-it("opens and closes the needs-you list with one click each, and counts only what waits", async () => {
+it("hides legacy needsYou items from the rail and the add popover", async () => {
   useRightPanelStore.setState({ threadPanelVisibilityByThreadKey: {} });
-  needsYou.entries = [];
+  hostMock.snapshot = {
+    hostEnabled: false,
+    registered: 0,
+    plugins: [],
+    views: [],
+    services: [],
+    rail: {
+      enabled: true,
+      items: [...DEFAULT_RAIL_CONFIG.items, { _tag: "builtin", id: "needsYou" }],
+    },
+  };
   const anchor = document.createElement("div");
   document.body.append(anchor);
   using _anchor = { [Symbol.dispose]: () => anchor.remove() };
   await using screen = await render(<Harness anchor={anchor} handle={PopoverCreateHandle()} />);
-  const button = page.getByRole("button", { name: "Needs you" });
-  await expect.element(button).toBeVisible();
-  expect(screen.container.querySelector("[aria-label='Needs you'] span")).toBeNull();
 
-  await userEvent.click(button);
-  await expect.element(page.getByText("没有等你定的事")).toBeVisible();
-  await userEvent.click(button);
-  await expect.element(page.getByText("没有等你定的事")).not.toBeInTheDocument();
-
-  needsYou.entries = [waiting("a"), waiting("b")];
-  await screen.rerender(<Harness anchor={anchor} handle={PopoverCreateHandle()} />);
-  await expect.element(button).toHaveTextContent("2");
-  await userEvent.click(button);
-  await expect.element(page.getByText("待你定 · 2")).toBeVisible();
+  expect(screen.container.querySelector("[aria-label='Needs you']")).toBeNull();
+  await userEvent.click(page.getByRole("button", { name: "Add apps" }));
+  await expect.element(page.getByText("Browser")).toBeVisible();
+  expect(page.getByText("Needs you").elements()).toHaveLength(0);
 });
 
 it("moves the apps that do not fit into a More apps menu, and shows no menu when all fit", async () => {
+  hostMock.snapshot = null;
   useRightPanelStore.setState({ threadPanelVisibilityByThreadKey: {} });
   const anchor = document.createElement("div");
   document.body.append(anchor);
@@ -183,7 +176,6 @@ it("moves the apps that do not fit into a More apps menu, and shows no menu when
   );
   await expect.element(page.getByRole("button", { name: "More apps" })).toBeVisible();
   expect(screen.container.querySelector("[aria-label='Diff']")).toBeNull();
-  await expect.element(page.getByRole("button", { name: "Needs you" })).toBeVisible();
 
   await userEvent.click(page.getByRole("button", { name: "More apps" }));
   await userEvent.click(page.getByRole("button", { name: "Diff" }));

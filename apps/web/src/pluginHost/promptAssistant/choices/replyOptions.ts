@@ -1,4 +1,4 @@
-import { stripMarkdown } from "../../needsYou/replyPending";
+import { stripMarkdown } from "./replyPending";
 
 export interface ReplyOption {
   /** 甲乙丙丁 or A–D. */

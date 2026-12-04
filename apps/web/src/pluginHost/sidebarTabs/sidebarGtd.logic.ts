@@ -1,6 +1,6 @@
 import type { NeedsYouDueItem, NeedsYouGtd } from "@t3tools/contracts";
 
-/** An item due within this many days counts as "soon" for the hint on an empty needs-you list. */
+/** An item due within this many days counts as "soon". */
 const SOON_DAYS = 3;
 export const GTD_DUE_DAYS = 30;
 export const GTD_RECENT_DAYS = 14;
@@ -30,7 +30,7 @@ export function formatDaysLeft(daysLeft: number): string {
   return `${daysLeft} 天后`;
 }
 
-/** Counts for the tab labels and the hint bar. */
+/** Counts for the GTD summary header. */
 export function gtdSummary(gtd: NeedsYouGtd) {
   return {
     wake: gtd.overdue.length + gtd.upcoming.length,

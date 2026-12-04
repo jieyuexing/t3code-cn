@@ -3,7 +3,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { InboxIcon, PuzzleIcon } from "lucide-react";
+import { PuzzleIcon } from "lucide-react";
 
 import {
   ITEM_ICON_CLASS,
@@ -66,17 +66,6 @@ export function usePluginPaletteItems(
         to: "/settings/plugins",
         ...(environmentId === null ? {} : { search: { machine: environmentId } }),
       });
-    },
-  };
-
-  const inboxItem: CommandPaletteActionItem = {
-    kind: "action",
-    value: "action:inbox",
-    searchTerms: ["inbox", "triage", "needs-you", "etech", "gtd", "分诊台"],
-    title: "Open triage inbox",
-    icon: <InboxIcon className={ITEM_ICON_CLASS} />,
-    run: async () => {
-      await navigate({ to: "/inbox" });
     },
   };
 
@@ -176,5 +165,5 @@ export function usePluginPaletteItems(
   }
   const groups: CommandPaletteGroup[] =
     items.length === 0 ? [] : [{ value: "plugins", label: "Plugins", items }];
-  return { settingsItem, inboxItem, groups };
+  return { settingsItem, groups };
 }

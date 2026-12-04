@@ -1,0 +1,215 @@
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  type NeedsYouGtd,
+} from "@t3tools/contracts";
+import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
+
+import Sidebar from "~/components/Sidebar";
+import { SidebarProvider } from "~/components/ui/sidebar";
+import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
+import { useProjects, useQuietThreadShells } from "~/state/entities";
+import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "~/state/environments";
+import { makeThreadFixture } from "~/test-fixtures";
+import type { Project } from "~/types";
+import { render } from "../../../test/render";
+
+const mocks = vi.hoisted(() => ({
+  hostCall: vi.fn(),
+}));
+
+vi.mock("~/state/entities", { spy: true });
+vi.mock("~/state/environments", { spy: true });
+vi.mock("~/components/sidebar/SidebarChrome", () => ({
+  SidebarChromeHeader: () => null,
+  SidebarChromeFooter: () => null,
+}));
+vi.mock("../usePluginHost", () => ({
+  usePluginHostCall: () => mocks.hostCall,
+}));
+vi.mock("~/fileContextMenu", () => ({
+  useFileContextMenu: () => ({
+    capabilities: { canOpenDefault: false },
+    activate: vi.fn(),
+  }),
+}));
+
+const ENV_A = EnvironmentId.make("environment-a");
+const SOURCE_UUID = "2756bac6-cb25-46d8-9777-39732a4d3973";
+
+function makeProject(id: string, title: string, workspaceRoot: string): Project {
+  return {
+    id: ProjectId.make(id),
+    environmentId: ENV_A,
+    title,
+    workspaceRoot,
+    repositoryIdentity: null,
+    defaultModelSelection: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    scripts: [],
+  };
+}
+
+const gtdDigest: NeedsYouGtd = {
+  available: true,
+  overdue: [
+    {
+      file: "host/docs/A.md",
+      line: 3,
+      date: "2026-12-01",
+      daysLeft: -3,
+      section: "逾期",
+      excerpt: "处理逾期工单",
+    },
+  ],
+  upcoming: [],
+  topics: [
+    {
+      topic: "跟进 GWH 发布单",
+      thread: `t3-thread://${SOURCE_UUID}`,
+      capturedAt: "2026-12-03 10:00",
+      status: "pending",
+    },
+  ],
+  orphans: [
+    {
+      date: "2026-12-03",
+      repo: "skills",
+      file: "skills/note.md",
+      subject: "feat: 孤儿笔记",
+    },
+  ],
+  recentLinkedCount: 1,
+  privateCount: 0,
+  reposScanned: 10,
+  errors: [],
+  scannedAt: "2026-12-04T08:00:00.000Z",
+};
+
+function setupSidebarData(includeEtechActive = true) {
+  const workProject = makeProject("proj-work", "work", "/Users/me/work");
+  const ossProject = makeProject("proj-oss", "opencvs", "/Users/me/opencvs");
+  const universeProject = makeProject(
+    "proj-universe",
+    "jieyuexing-universe",
+    "/Users/me/jieyuexing-universe",
+  );
+
+  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(ENV_A);
+  vi.mocked(useConnectedEnvironmentIds).mockReturnValue([ENV_A]);
+  vi.mocked(useProjects).mockReturnValue([workProject, ossProject, universeProject]);
+
+  const threads = [
+    ...(includeEtechActive
+      ? [
+          makeThreadFixture({
+            environmentId: ENV_A,
+            id: ThreadId.make("t-etech-active"),
+            projectId: workProject.id,
+            title: "1204_GWH-564 停用菜单",
+          }),
+        ]
+      : []),
+    makeThreadFixture({
+      environmentId: ENV_A,
+      id: ThreadId.make("t-etech-settled"),
+      projectId: workProject.id,
+      title: "1203_work 已收起",
+      settledOverride: "settled",
+    }),
+    makeThreadFixture({
+      environmentId: ENV_A,
+      id: ThreadId.make("t-etech-snoozed"),
+      projectId: workProject.id,
+      title: "1130_osn 稍后处理",
+      snoozedAt: "2026-12-04T00:00:00.000Z",
+      snoozedUntil: "2099-01-01T00:00:00.000Z",
+    }),
+    makeThreadFixture({
+      environmentId: ENV_A,
+      id: ThreadId.make("t-oss-active"),
+      projectId: ossProject.id,
+      title: "opencvs CLI 修复",
+    }),
+  ];
+  vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+  mocks.hostCall.mockReset();
+  mocks.hostCall.mockResolvedValue({ _tag: "Success", value: { value: gtdDigest } });
+}
+
+it("switches 全部 / ETECH / GTD tabs, displays active ETECH badge, lazily loads GTD and navigates on source thread click", async () => {
+  using stack = new DisposableStack();
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
+  setupSidebarData(true);
+
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+    { router: "/" },
+  );
+
+  const allTab = screen.getByRole("tab", { name: "全部" });
+  const etechTab = screen.getByRole("tab", { name: /^ETECH/ });
+  const gtdTab = screen.getByRole("tab", { name: "GTD" });
+  await expect.element(allTab).toHaveAttribute("aria-selected", "true");
+  await expect.element(etechTab).toHaveTextContent("ETECH1");
+  await expect.element(gtdTab).toBeVisible();
+
+  await expect.element(screen.getByText("1204_GWH-564 停用菜单")).toBeVisible();
+  await expect.element(screen.getByText("opencvs CLI 修复")).toBeVisible();
+  expect(mocks.hostCall).not.toHaveBeenCalled();
+
+  await userEvent.click(etechTab);
+  await expect.element(etechTab).toHaveAttribute("aria-selected", "true");
+  await expect.element(screen.getByText("1204_GWH-564 停用菜单")).toBeVisible();
+  await expect.element(screen.getByText("opencvs CLI 修复")).not.toBeInTheDocument();
+  expect(mocks.hostCall).not.toHaveBeenCalled();
+
+  await userEvent.click(gtdTab);
+  await expect.element(gtdTab).toHaveAttribute("aria-selected", "true");
+  await vi.waitFor(() => expect(mocks.hostCall).toHaveBeenCalledTimes(1));
+  expect(mocks.hostCall).toHaveBeenCalledWith({
+    _tag: "needsYouGtd",
+    cwd: "/Users/me/jieyuexing-universe",
+    dueDays: 30,
+    recentDays: 14,
+  });
+  await expect.element(screen.getByText("处理逾期工单")).toBeVisible();
+  await expect.element(screen.getByText("跟进 GWH 发布单")).toBeVisible();
+  await expect.element(screen.getByText("feat: 孤儿笔记")).toBeVisible();
+
+  const gtdContainer = screen.container.querySelector("[data-sidebar-gtd]");
+  expect(gtdContainer).not.toBeNull();
+  expect(gtdContainer!.scrollWidth).toBeLessThanOrEqual(gtdContainer!.clientWidth + 1);
+
+  await userEvent.click(screen.getByRole("button", { name: "打开线程" }));
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe(`/${ENV_A}/${SOURCE_UUID}`),
+  );
+});
+
+it("hides the ETECH badge number when there are zero active ETECH threads", async () => {
+  using stack = new DisposableStack();
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
+  setupSidebarData(false);
+
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+    { router: "/" },
+  );
+
+  const etechTab = screen.getByRole("tab", { name: "ETECH" });
+  await expect.element(etechTab).toBeVisible();
+  expect(screen.container.querySelector("[data-sidebar-etech-count]")).toBeNull();
+});

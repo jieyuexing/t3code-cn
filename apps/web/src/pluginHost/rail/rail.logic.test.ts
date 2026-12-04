@@ -138,16 +138,25 @@ describe("rail config edits", () => {
     ],
   };
 
-  it("starts with the four common panels and the needs-you list pinned and the rail on", () => {
+  it("starts with the four common panels pinned and the rail on", () => {
     expect(DEFAULT_RAIL_CONFIG.enabled).toBe(true);
     expect(DEFAULT_RAIL_CONFIG.items.map((item) => item._tag === "builtin" && item.id)).toEqual([
       "browser",
       "terminal",
       "files",
       "diff",
-      "needsYou",
     ]);
     expect(railOf(null)).toBe(DEFAULT_RAIL_CONFIG);
+  });
+
+  it("filters legacy needsYou entries from rail snapshots and groups", () => {
+    const legacyRail: RailConfig = {
+      enabled: true,
+      items: [browser, { _tag: "builtin", id: "needsYou" }, terminal],
+    };
+    const snapshot = { ...snapshotWith("standby"), rail: legacyRail };
+    expect(railOf(snapshot).items).toEqual([browser, terminal]);
+    expect(groupRailItems(legacyRail).builtin).toEqual([browser, terminal]);
   });
 
   it("pins and unpins by identity", () => {
@@ -280,9 +289,13 @@ describe("fitRailItems", () => {
     expect(keys(fitRailItems(items, 0).visible)).toEqual([]);
   });
 
-  it("never moves needs-you into the overflow", () => {
-    const fit = fitRailItems([needsYou, terminal, plugin("p1")], 80);
-    expect(keys(fit.visible)).toEqual(keys([needsYou]));
-    expect(keys(fit.hidden)).toEqual(keys([terminal, plugin("p1")]));
+  it("drops retired needsYou items without reserving height", () => {
+    expect(keys(fitRailItems([needsYou, terminal, plugin("p1")], 114).visible)).toEqual(
+      keys([terminal, plugin("p1")]),
+    );
+    const fit = fitRailItems([needsYou, terminal, plugin("p1")], 113);
+    expect(keys(fit.visible)).toEqual(keys([terminal]));
+    expect(keys(fit.hidden)).toEqual(keys([plugin("p1")]));
+    expect(fitRailItems([needsYou], 0)).toEqual({ visible: [], hidden: [] });
   });
 });

@@ -1,5 +1,5 @@
+/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
 import {
-  RAIL_BUILTIN_IDS,
   railItemKey,
   type PluginHostView,
   type RailConfig,
@@ -13,7 +13,7 @@ import { Checkbox } from "~/components/ui/checkbox";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
-import { RAIL_BUILTIN_LABELS } from "./railBuiltins";
+import { RAIL_BUILTIN_LABELS, VISIBLE_RAIL_BUILTIN_IDS } from "./railBuiltins";
 import { isPinned, removeItem, togglePin, type WebAppItem } from "./rail.logic";
 import { railIconOf } from "./railIcons";
 
@@ -107,7 +107,7 @@ export function RailPinPopover(props: {
       <PopoverPopup side="left" align="end" width="md" padding="compact">
         <div className="w-full">
           <SectionTitle>Panels</SectionTitle>
-          {RAIL_BUILTIN_IDS.map((id) => {
+          {VISIBLE_RAIL_BUILTIN_IDS.map((id) => {
             const item: RailItem = { _tag: "builtin", id };
             const { label, icon: Icon } = RAIL_BUILTIN_LABELS[id];
             return (

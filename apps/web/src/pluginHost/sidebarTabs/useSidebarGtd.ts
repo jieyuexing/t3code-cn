@@ -6,19 +6,18 @@ import { useEffect, useState } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 
 import { usePluginHostCall } from "../usePluginHost";
-import { GTD_DUE_DAYS, GTD_RECENT_DAYS } from "./needsYouGtd.logic";
+import { GTD_DUE_DAYS, GTD_RECENT_DAYS } from "./sidebarGtd.logic";
 
 const CACHE_MS = 60_000;
 const decode = Schema.decodeUnknownOption(NeedsYouGtd);
-// The last read per project, kept for the session so reopening the popup within a minute asks nothing.
+// The last read per project, kept for the session so switching back within a minute asks nothing.
 const cache = new Map<string, { readonly at: number; readonly gtd: NeedsYouGtd }>();
 
 /**
  * The GTD digest of the project at `cwd`, read when active and again only on
- * `refresh` or after a minute. There is no polling; a failed read leaves the digest out, so the popup
- * looks the way it did without it.
+ * `refresh` or after a minute. There is no polling; a failed read leaves the digest out.
  */
-export function useNeedsYouGtd(environmentId: EnvironmentId, cwd: string | null, active = true) {
+export function useSidebarGtd(environmentId: EnvironmentId, cwd: string | null, active = true) {
   const call = usePluginHostCall(environmentId);
   const targetCwd = cwd ?? "";
   const key = `${environmentId}\n${targetCwd}`;
