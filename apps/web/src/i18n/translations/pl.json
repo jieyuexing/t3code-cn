@@ -24391,5 +24391,6 @@
   "562b0b591bef18de": "A file with that name already exists.",
   "71249314cdaef735": "No project available on this environment",
   "062b29049c41f2b8": ["Add a project to ", ["_gt_1"], " first to browse or upload files."],
-  "bc31f00f9cae28ec": "File transfer"
+  "bc31f00f9cae28ec": "File transfer",
+  "2f6661d9345afc4f": "This environment's T3 version does not support uploads yet. Update it first."
 }

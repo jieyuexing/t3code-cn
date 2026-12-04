@@ -65,6 +65,9 @@ export type FileUploadOutcome =
 function mapUploadErrorMessage(status: number, serverError: string | null): string {
   if (status === 401) return m(msg("Session expired. Reconnect and try again."));
   if (status === 403) return m(msg("This session does not have permission to write files here."));
+  if (status === 404) {
+    return m(msg("This environment's T3 version does not support uploads yet. Update it first."));
+  }
   if (status === 413) {
     return m(msg("File is too large to upload (limit is 100 MB)."));
   }
