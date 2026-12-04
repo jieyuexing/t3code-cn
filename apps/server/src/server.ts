@@ -62,7 +62,7 @@ import { speechHttpApiLayer } from "./speech/http.ts";
 import { speechStreamRouteLayer } from "./speech/stream.ts";
 import { promptRefinerRouteLayer } from "./http/promptRefinerHttp.cn.ts";
 import { textTranslateRouteLayer } from "./http/textTranslateHttp.cn.ts";
-import { fileUploadRouteLayer } from "./http/fileUploadHttp.cn.ts";
+import { cnRouteLayer } from "./http/cnRoutes.cn.ts";
 import * as PullRequestProviderRegistry from "./pullRequest/PullRequestProviderRegistry.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as IssueService from "./issue/IssueService.ts";
@@ -950,7 +950,7 @@ const layerMakeRoutes = Layer.mergeAll(
     speechStreamRouteLayer,
     promptRefinerRouteLayer.pipe(Layer.provide(ProjectionStoreV2.layer)),
     textTranslateRouteLayer,
-    fileUploadRouteLayer,
+    cnRouteLayer,
   ),
   McpHttpServer.layer.pipe(
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
