@@ -37,16 +37,14 @@ import {
   antigravitySubagentLaunches,
   describeAntigravitySubagentLaunches,
   readAntigravityChildrenAtWork,
+  readAntigravityDetachedChildrenAtWork,
   readAntigravityExecutedModel,
   readAntigravityPendingReply,
   readAntigravitySubagentTranscript,
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
 import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
-import {
-  makeAntigravitySteerTracker,
-  wrapAntigravitySteerText,
-} from "../../provider/acp/AntigravitySteer.cn.ts";
+import { wrapAntigravitySteerText } from "../../provider/acp/AntigravitySteer.cn.ts";
 import {
   antigravityApprovalOptions,
   antigravitySwarmAddChildSessionId,
@@ -56,6 +54,7 @@ import {
   antigravityCommandOutlivesPrompt,
   antigravitySubagentOutput,
   classifyAntigravitySubagentToolCall,
+  createAntigravityPromptSteerBoundary,
   extractAntigravityElicitationForm,
   extractAntigravityUserInputQuestion,
   makeAntigravityReadRepair,
@@ -314,6 +313,7 @@ export function makeAntigravityAcpAdapterFlavor(
     preserveRuntimeOnSettledInterrupt: true,
     // `agy acp` reads a prompt sent mid-turn as a steer; cancel-and-restart killed its subagents.
     steersWithPrompt: antigravitySteersWithPrompt,
+    promptSteerBoundary: createAntigravityPromptSteerBoundary,
     formatSteerText: wrapAntigravitySteerText,
     ...(options.onSessionEvent === undefined ? {} : { onSessionEvent: options.onSessionEvent }),
     applyModelSelection: Effect.fn("AntigravityAdapterV2.applyModelSelection")(function* ({
@@ -367,8 +367,6 @@ export function makeAntigravityAcpAdapterFlavor(
       : {
           watchPromptOutcome: (sessionId, turnStart) =>
             watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
-          makeSteerDeliveryTracker: (sessionId: string) =>
-            makeAntigravitySteerTracker(profileDirectory, sessionId),
           subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds, childSessionIds }) =>
             readAntigravityChildrenAtWork({
               profileDirectory,
@@ -377,6 +375,8 @@ export function makeAntigravityAcpAdapterFlavor(
               ...(childSessionIds === undefined ? {} : { childSessionIds }),
             }),
           toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
+          outlivingSubagentsAtWork: ({ sessionId }) =>
+            readAntigravityDetachedChildrenAtWork({ profileDirectory, rootSessionId: sessionId }),
           readSubagentTranscript: ({
             sessionId,
             nativeTaskId,

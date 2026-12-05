@@ -1,8 +1,11 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { searchSidebarThreads } from "./Sidebar.logic";
-import { sortByTitleDateDesc, titleDateKey } from "./sidebarSearchByDate.cn";
+import {
+  searchThreadListByTitleDate,
+  sortByTitleDateDesc,
+  titleDateKey,
+} from "./sidebarSearchByDate.cn";
 
 const now = new Date(2026, 11, 3, 12).getTime();
 
@@ -42,7 +45,7 @@ describe("sortByTitleDateDesc", () => {
   });
 });
 
-describe("searchSidebarThreads", () => {
+describe("searchThreadListByTitleDate", () => {
   it("侧栏搜索结果按标题日期倒序，不论最近使用", () => {
     const thread = (id: string, title: string, latestUserMessageAt: string) => ({
       environmentId: EnvironmentId.make("environment-local"),
@@ -59,7 +62,7 @@ describe("searchSidebarThreads", () => {
       thread("b", "1203_t3code-cn 搜索", "2026-12-01T00:00:00.000Z"),
       thread("c", "1128_t3code-cn 插件", "2026-11-28T00:00:00.000Z"),
     ];
-    const { titleMatches } = searchSidebarThreads(threads, "t3code", undefined, now);
+    const { titleMatches } = searchThreadListByTitleDate(threads, "t3code", undefined, now);
     expect(titleMatches.map((match) => match.title)).toEqual([
       "1203_t3code-cn 搜索",
       "1128_t3code-cn 插件",

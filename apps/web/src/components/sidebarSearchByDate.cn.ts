@@ -1,3 +1,5 @@
+import { searchThreadList } from "@t3tools/client-runtime/state/thread-list";
+
 const TITLE_DATE = /^(\d{2})(\d{2})_/;
 
 /**
@@ -25,4 +27,18 @@ export function sortByTitleDateDesc<T extends { readonly title: string }>(
     .map((thread) => ({ thread, key: titleDateKey(thread.title, now) }))
     .sort((left, right) => right.key - left.key)
     .map(({ thread }) => thread);
+}
+
+/** 侧栏搜索：沿用上游匹配与截断，结果再按标题日期倒序。 */
+export function searchThreadListByTitleDate<
+  T extends Parameters<typeof searchThreadList>[0][number],
+>(
+  ...args: Parameters<typeof searchThreadList<T>>
+): { readonly titleMatches: T[]; readonly contentMatches: T[] } {
+  const { titleMatches, contentMatches } = searchThreadList(...args);
+  const now = args[3] ?? Date.now();
+  return {
+    titleMatches: sortByTitleDateDesc(titleMatches, now),
+    contentMatches: sortByTitleDateDesc(contentMatches, now),
+  };
 }

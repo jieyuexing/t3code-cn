@@ -22,7 +22,7 @@ import type {
   HostResourcesSnapshot,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { part, plural, useGT } from "gt-react";
+import { part, plural, useGT, useMessages } from "gt-react";
 import {
   AlertTriangleIcon,
   ArrowDownUpIcon,
@@ -49,7 +49,10 @@ import {
   HistoryWindowSelector,
   LastSampleLabel,
 } from "./ResourceTelemetryDiagnostics";
-import { resourceHistoryBarHeight } from "./ResourceTelemetryDiagnostics.logic";
+import {
+  formatHistoryWindowLabel,
+  resourceHistoryBarHeight,
+} from "./ResourceTelemetryDiagnostics.logic";
 import {
   computeMemorySegments,
   formatClockTimestamp,
@@ -1134,6 +1137,7 @@ export function useMachineDiagnostics({
   readonly content: ReactNode;
 } {
   const gt = useGT();
+  const messages = useMessages();
   const [windowMs, setWindowMs] = useState<number>(15 * 60_000);
   const [scopedState, setScopedState] = useState<ScopedMachineViewState>(() => ({
     environmentId,
@@ -1336,14 +1340,14 @@ export function useMachineDiagnostics({
           <OverviewSubtab
             snapshot={activeSnapshot}
             buckets={buckets}
-            windowLabel={selectedWindow.label}
+            windowLabel={formatHistoryWindowLabel(selectedWindow.windowMs, messages)}
           />
         </Tabs.Panel>
         <Tabs.Panel value="cpu-memory">
           <CpuAndMemorySubtab
             snapshot={activeSnapshot}
             buckets={buckets}
-            windowLabel={selectedWindow.label}
+            windowLabel={formatHistoryWindowLabel(selectedWindow.windowMs, messages)}
             selectedCoreIndex={currentView.selectedCoreIndex}
             onSelectCore={(index) => {
               setScopedState({
@@ -1361,7 +1365,7 @@ export function useMachineDiagnostics({
           <NetworkSubtab
             snapshot={activeSnapshot}
             buckets={buckets}
-            windowLabel={selectedWindow.label}
+            windowLabel={formatHistoryWindowLabel(selectedWindow.windowMs, messages)}
           />
         </Tabs.Panel>
         <Tabs.Panel value="processes">

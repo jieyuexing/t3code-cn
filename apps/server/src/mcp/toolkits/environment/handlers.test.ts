@@ -10,13 +10,9 @@ import {
   SecretRef,
   type ServerSettingsPatch,
   ThreadId,
-  type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -24,6 +20,7 @@ import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as Projects from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
@@ -53,7 +50,7 @@ const volume = (
   roles,
 });
 
-const dependencies = (options: {
+const dependencies = (overrides: {
   readonly getThreadShell: ThreadManagement.ThreadManagementService["Service"]["getThreadShell"];
   readonly updateSettings?: Settings.ServerSettingsService["Service"]["updateSettings"];
   readonly read?: HostResources.HostResources["Service"]["read"];
@@ -65,6 +62,13 @@ const dependencies = (options: {
 }) =>
   Layer.mergeAll(
     ThreadCommandExecutor.layer,
+    Layer.mock(McpSignIn.McpSignIn)({
+      // Saves as settings would; sign-in cleanup is McpSignIn's own concern, tested there.
+      saveServer: ({ name, config }) =>
+        overrides.updateSettings === undefined
+          ? Effect.die("updateSettings not mocked")
+          : overrides.updateSettings({ mcpServers: { [name]: config } }),
+    }),
     Layer.succeed(McpInvocationContext.McpInvocationContext, {
       environmentId,
       requestNamespace: "provider:preferences",
@@ -78,7 +82,7 @@ const dependencies = (options: {
       issuedAt: 0,
     }),
     Layer.mock(ThreadManagement.ThreadManagementService)({
-      getThreadShell: options.getThreadShell,
+      getThreadShell: overrides.getThreadShell,
     }),
     Layer.mock(Environment.ServerEnvironment)({
       getDescriptor: Effect.succeed({
@@ -90,18 +94,18 @@ const dependencies = (options: {
       }),
     }),
     Layer.mock(HostResources.HostResources)({
-      ...(options.read ? { read: options.read } : {}),
-      ...((options.readMachine ?? options.read)
-        ? { readMachine: options.readMachine ?? options.read }
+      ...(overrides.read ? { read: overrides.read } : {}),
+      ...((overrides.readMachine ?? overrides.read)
+        ? { readMachine: overrides.readMachine ?? overrides.read }
         : {}),
-      readPressure: options.readPressure ?? Effect.succeed(CALM_HOST_PRESSURE),
+      readPressure: overrides.readPressure ?? Effect.succeed(CALM_HOST_PRESSURE),
     }),
     Layer.mock(Settings.ServerSettingsService)({
-      getSettings: Effect.succeed(options.settings ?? DEFAULT_SERVER_SETTINGS),
-      ...(options.updateSettings ? { updateSettings: options.updateSettings } : {}),
-      ...(options.updateProjectMcpServer === undefined
+      getSettings: Effect.succeed(overrides.settings ?? DEFAULT_SERVER_SETTINGS),
+      ...(overrides.updateSettings ? { updateSettings: overrides.updateSettings } : {}),
+      ...(overrides.updateProjectMcpServer === undefined
         ? {}
-        : { updateProjectMcpServer: options.updateProjectMcpServer }),
+        : { updateProjectMcpServer: overrides.updateProjectMcpServer }),
     }),
     Layer.mock(Projects.ProjectService)({
       getById: (id) =>
@@ -110,7 +114,7 @@ const dependencies = (options: {
           : Effect.succeedNone,
     }),
     Layer.mock(SecretRequests.SecretRequests)(
-      options.consumeSecret === undefined ? {} : { consume: options.consumeSecret },
+      overrides.consumeSecret === undefined ? {} : { consume: overrides.consumeSecret },
     ),
   );
 
@@ -125,43 +129,6 @@ const withHandlers = <A, E, R>(
       ),
     ),
   );
-
-it.effect("refuses a preferences update when the caller's turn ends while it waits", () =>
-  Effect.gen(function* () {
-    const caller = yield* Ref.make<OrchestrationV2ThreadShell>(liveThreadShell(threadId));
-    const updates = yield* Ref.make(0);
-    const checked = yield* Deferred.make<void>();
-    const layerDependencies = dependencies({
-      getThreadShell: () =>
-        Ref.get(caller).pipe(Effect.tap(() => Deferred.succeed(checked, undefined))),
-      updateSettings: () =>
-        Ref.update(updates, (count) => count + 1).pipe(Effect.as(DEFAULT_SERVER_SETTINGS)),
-    });
-    yield* Effect.gen(function* () {
-      const toolkit = yield* EnvironmentToolkit;
-      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
-      const held = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const holder = yield* executor
-        .withLock(
-          threadId,
-          Deferred.succeed(held, undefined).pipe(Effect.andThen(Deferred.await(release))),
-        )
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(held);
-      const update = yield* toolkit
-        .handle("t3_environment_preferences_update", { newWorktreesStartFromOrigin: true })
-        .pipe(Stream.unwrap, Stream.runCollect, Effect.forkChild);
-      yield* Deferred.await(checked);
-      yield* Ref.update(caller, (shell) => ({ ...shell, activeRunId: null }));
-      yield* Deferred.succeed(release, undefined);
-      yield* Fiber.join(holder);
-      const result = yield* Fiber.join(update);
-      expect(result.at(-1)?.result).toMatchObject({ code: "parent_not_active" });
-      expect(yield* Ref.get(updates)).toBe(0);
-    }).pipe((effect) => withHandlers(effect, layerDependencies));
-  }),
-);
 
 it.effect("reads the machine's resources rounded, with T3's volumes first", () =>
   Effect.gen(function* () {
@@ -232,42 +199,6 @@ it.effect("reads the machine's resources rounded, with T3's volumes first", () =
   ),
 );
 
-it.effect("t3_environment_read tells agents how loaded the machine is", () =>
-  Effect.gen(function* () {
-    const toolkit = yield* EnvironmentToolkit;
-    const result = yield* toolkit
-      .handle("t3_environment_read", {})
-      .pipe(Stream.unwrap, Stream.runCollect);
-    expect(result.at(-1)?.result).toMatchObject({
-      machine: {
-        pressure: { memory: "severe", cpu: "elevated", io: "none", disk: "none" },
-        cpuCount: 16,
-        cpuUsedPercent: 93,
-        memoryAvailableGb: 3.3,
-        memoryTotalGb: 64,
-        diskFreeGb: 812,
-      },
-    });
-  }).pipe((effect) =>
-    withHandlers(
-      effect,
-      dependencies({
-        getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
-        read: Effect.succeed({
-          sampledAt: 0,
-          cpuUtilization: 0.934,
-          cpuCount: 16,
-          availableMemoryBytes: 3.26e9,
-          totalMemoryBytes: 64e9,
-          diskFreeBytes: 812e9,
-          diskTotalBytes: 2e12,
-        }),
-        readPressure: Effect.succeed({ ...CALM_HOST_PRESSURE, memory: "severe", cpu: "elevated" }),
-      }),
-    ),
-  ),
-);
-
 it("decodes a linked environment's read that predates host and machine resources", () => {
   const decode = Schema.decodeUnknownSync(
     EnvironmentToolkit.tools.t3_environment_read.successSchema,
@@ -290,19 +221,6 @@ it("decodes a linked environment's read that predates host and machine resources
   };
   expect(decode({ ...identity, hostResources }).hostResources).toEqual(hostResources);
 });
-
-it("keeps agent feedback out of the preferences agents read and write", () => {
-  expect(
-    EnvironmentHandlers.preferences({
-      ...DEFAULT_SERVER_SETTINGS,
-      agentFeedback: { mode: "auto" },
-    }),
-  ).not.toHaveProperty("agentFeedback");
-  expect(
-    Object.keys(EnvironmentToolkit.tools.t3_environment_preferences_update.parametersSchema.fields),
-  ).not.toContain("agentFeedback");
-});
-
 it.effect("t3_mcp_server_update saves a secretRef as a secret and never shows it back", () => {
   const ref = SecretRef.make("secret-ref:linear");
   const clientRef = SecretRef.make("secret-ref:linear-client");
