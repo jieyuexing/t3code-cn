@@ -45,6 +45,7 @@ import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointService from "./CheckpointService.ts";
+import { isCheckpointsDisabledCn } from "./checkpointDisabled.cn.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -1103,7 +1104,12 @@ export const layer: Layer.Layer<
       input: RunBaselineInput,
     ) {
       // Side chats share the parent's worktree; a snapshot would capture the parent's edits.
-      if (input.appThread.lineage.sideChat === true) return;
+      if (
+        input.appThread.lineage.sideChat === true ||
+        (yield* isCheckpointsDisabledCn(input.checkpointScope.cwd))
+      ) {
+        return;
+      }
       yield* checkpointService
         .captureBaseline({
           scope: input.checkpointScope,
