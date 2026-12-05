@@ -146,7 +146,6 @@ describe("DesktopSystemProxy.cn", () => {
         HTTP_PROXY: "http://127.0.0.1:2080",
         NODE_USE_ENV_PROXY: "1",
         NO_PROXY: FIXED,
-        no_proxy: FIXED,
       });
     });
 
@@ -156,7 +155,7 @@ describe("DesktopSystemProxy.cn", () => {
         "PROXY 127.0.0.1:2080",
       );
       assert.equal(patch?.NO_PROXY, "corp.test,127.0.0.1,lan.test,localhost,::1,.ts.net,.local");
-      assert.equal(patch?.no_proxy, patch?.NO_PROXY);
+      assert.notProperty(patch, "no_proxy");
     });
 
     it("returns nothing for DIRECT or SOCKS", () => {
@@ -171,7 +170,6 @@ describe("DesktopSystemProxy.cn", () => {
       HTTP_PROXY: "http://127.0.0.1:2080",
       NODE_USE_ENV_PROXY: "1",
       NO_PROXY: FIXED,
-      no_proxy: FIXED,
     };
     const snapshot = (
       environment: DesktopShellEnvironmentSnapshot["environment"],
@@ -194,11 +192,13 @@ describe("DesktopSystemProxy.cn", () => {
       assert.equal(result.environment.https_proxy, null);
       assert.equal(result.environment.NO_PROXY, system.NO_PROXY);
       assert.isUndefined((result.environment as Record<string, unknown>)["NODE_USE_ENV_PROXY"]);
+      assert.notProperty(result.environment, "no_proxy");
     });
 
     it("keeps the login shell's bypass entries ahead of loopback", () => {
       const result = withSystemProxy(snapshot({ no_proxy: "shell.test" }), system);
       assert.equal(result.environment.NO_PROXY, `shell.test,${FIXED}`);
+      assert.equal(result.environment.no_proxy, "shell.test");
     });
 
     it("leaves a login shell that sets its own proxy untouched", () => {
@@ -261,7 +261,16 @@ describe("DesktopSystemProxy.cn", () => {
           () => Promise.resolve(SCUTIL_OUTPUT),
         );
         assert.equal(env.NO_PROXY, `${FIXED},.crashlytics.com,corp.test`);
-        assert.equal(env.no_proxy, env.NO_PROXY);
+        assert.notProperty(env, "no_proxy");
+      }),
+    );
+
+    it.effect("folds an existing lowercase no_proxy into NO_PROXY without rewriting it", () =>
+      Effect.gen(function* () {
+        const env: NodeJS.ProcessEnv = { no_proxy: "lan.test" };
+        yield* install(env, () => Promise.resolve("PROXY 127.0.0.1:2080"));
+        assert.equal(env.no_proxy, "lan.test");
+        assert.equal(env.NO_PROXY, `lan.test,${FIXED}`);
       }),
     );
 

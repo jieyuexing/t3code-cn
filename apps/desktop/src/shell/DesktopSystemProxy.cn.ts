@@ -27,12 +27,13 @@ class SystemProxyLookupError extends Schema.TaggedError<SystemProxyLookupError>(
   }
 }
 
+// Only uppercase NO_PROXY is written: instance environments override it by name, and a
+// lowercase twin we added would survive that override and win in Node, curl and python.
 interface SystemProxyEnv {
   readonly HTTPS_PROXY: string;
   readonly HTTP_PROXY: string;
   readonly NODE_USE_ENV_PROXY: string;
   readonly NO_PROXY: string;
-  readonly no_proxy: string;
 }
 
 const splitNoProxy = (value: string | null | undefined) =>
@@ -88,7 +89,6 @@ export const systemProxyEnvPatch = (
     HTTP_PROXY: endpoint,
     NODE_USE_ENV_PROXY: "1",
     NO_PROXY: noProxy,
-    no_proxy: noProxy,
   };
 };
 
@@ -114,7 +114,6 @@ export const withSystemProxy = (
       HTTPS_PROXY: system.HTTPS_PROXY,
       HTTP_PROXY: system.HTTP_PROXY,
       NO_PROXY: noProxy,
-      no_proxy: noProxy,
     },
   };
 };
