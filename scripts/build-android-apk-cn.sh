@@ -59,6 +59,8 @@ BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1)"
 "$BUILD_TOOLS/apksigner" verify --print-certs "$APK" | grep -q "Android Debug" && { echo "APK 用了 debug 签名，停止" >&2; exit 1; }
 VERSION_NAME="$("$BUILD_TOOLS/aapt" dump badging "$APK" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
 OUT="$OUT_DIR/t3code-fork-$VERSION_NAME-$T3CODE_ANDROID_VERSION_CODE-$(git -C "$ROOT" rev-parse --short HEAD).apk"
+# 出包目录经 tailscale serve 发给手机，只留最新一个包。
+rm -f "$OUT_DIR"/t3code-fork-*.apk
 cp "$APK" "$OUT"
 echo "APK：$OUT"
 [ "$INSTALL" = 1 ] && adb install -r "$OUT"

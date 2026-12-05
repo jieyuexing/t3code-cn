@@ -74,7 +74,6 @@ vi.mock("./shareFileFromSource", () => ({ shareFileFromSource: mocks.shareFromSo
 import {
   downloadAndShareAttachment,
   downloadAttachmentForPreview,
-  openAttachmentInViewer,
   shareLocalAttachment,
 } from "./attachmentDownload";
 import { isForegroundHandoffActive } from "./foreground-handoff";
@@ -343,22 +342,5 @@ describe("attachment preview files", () => {
     await task;
     expect(mocks.share).not.toHaveBeenCalled();
     expect(mocks.deleted).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("openAttachmentInViewer", () => {
-  it.each([
-    ["app.apk", "application/octet-stream", "application/vnd.android.package-archive"],
-    ["report.pdf", "application/pdf; charset=binary", "application/pdf"],
-  ])("opens %s as %s → %s", async (name, mimeType, expected) => {
-    await openAttachmentInViewer({
-      uri: `https://chosen-environment.example/api/assets/signed-token/${name}`,
-      attachment: { name, mimeType },
-      signal: new AbortController().signal,
-    });
-    expect(mocks.open).toHaveBeenCalledWith(
-      expect.stringMatching(new RegExp(`/${name}$`)),
-      expected,
-    );
   });
 });
