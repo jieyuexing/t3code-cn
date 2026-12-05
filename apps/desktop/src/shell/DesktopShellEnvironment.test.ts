@@ -1336,6 +1336,7 @@ describe("DesktopShellEnvironment", () => {
         const install = yield* DesktopSystemProxy.makeInstaller(
           () => Promise.resolve("PROXY 127.0.0.1:2080"),
           {},
+          () => Promise.resolve(""),
         );
         yield* install;
         const env: NodeJS.ProcessEnv = { SHELL: "/bin/zsh", PATH: "/usr/bin" };
@@ -1350,7 +1351,7 @@ describe("DesktopShellEnvironment", () => {
               const snapshot = Option.getOrThrow(yield* Stream.runHead(service.updates));
               assert.equal(snapshot.environment.HTTPS_PROXY, "http://127.0.0.1:2080");
               assert.equal(snapshot.environment.HTTP_PROXY, "http://127.0.0.1:2080");
-              assert.equal(snapshot.environment.NO_PROXY, "localhost,127.0.0.1,::1");
+              assert.equal(snapshot.environment.NO_PROXY, "localhost,127.0.0.1,::1,.ts.net,.local");
               return true;
             }),
         });

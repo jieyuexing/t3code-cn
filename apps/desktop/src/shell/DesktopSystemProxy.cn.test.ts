@@ -7,14 +7,39 @@ import * as TestClock from "effect/testing/TestClock";
 import {
   makeInstaller,
   needsSystemProxy,
+  noProxyFromExceptions,
   parseProxyEndpoint,
+  parseScutilExceptions,
   systemProxyEnvPatch,
   withSystemProxy,
 } from "./DesktopSystemProxy.cn.ts";
 
-const install = (env: NodeJS.ProcessEnv, resolveProxy: (url: string) => Promise<string>) =>
+const FIXED = "localhost,127.0.0.1,::1,.ts.net,.local";
+const noSettings = () => Promise.resolve("");
+const SCUTIL_OUTPUT = `<dictionary> {
+  ExceptionsList : <array> {
+    0 : 127.0.0.1
+    1 : 192.168.0.0/16
+    2 : localhost
+    3 : *.local
+    4 : *.crashlytics.com
+    5 : <local>
+    6 : *.ts.net
+    7 : corp.test
+  }
+  FTPPassive : 1
+  HTTPEnable : 1
+  HTTPPort : 2080
+}
+`;
+
+const install = (
+  env: NodeJS.ProcessEnv,
+  resolveProxy: (url: string) => Promise<string>,
+  readProxySettings: () => Promise<string> = noSettings,
+) =>
   Effect.gen(function* () {
-    const installer = yield* makeInstaller(resolveProxy, env);
+    const installer = yield* makeInstaller(resolveProxy, env, readProxySettings);
     yield* installer;
     yield* installer;
   });
@@ -36,6 +61,52 @@ describe("DesktopSystemProxy.cn", () => {
       assert.isFalse(needsSystemProxy({ NODE_USE_ENV_PROXY: "0" }));
       assert.isFalse(needsSystemProxy({ NO_PROXY: "*" }));
       assert.isFalse(needsSystemProxy({ no_proxy: "a.test, *" }));
+    });
+  });
+
+  describe("bypass list", () => {
+    it("reads the ExceptionsList entries from scutil output", () => {
+      assert.deepEqual(parseScutilExceptions(SCUTIL_OUTPUT), [
+        "127.0.0.1",
+        "192.168.0.0/16",
+        "localhost",
+        "*.local",
+        "*.crashlytics.com",
+        "<local>",
+        "*.ts.net",
+        "corp.test",
+      ]);
+      assert.deepEqual(parseScutilExceptions("<dictionary> {\n  HTTPEnable : 0\n}\n"), []);
+      assert.deepEqual(parseScutilExceptions(""), []);
+    });
+
+    it("keeps hosts and IPs, turns *.x into .x, drops ranges, <local> and other wildcards", () => {
+      assert.deepEqual(
+        noProxyFromExceptions([
+          "127.0.0.1",
+          "192.168.0.0/16",
+          "10.0.0.0/8",
+          "localhost",
+          "*.local",
+          "*.crashlytics.com",
+          "<local>",
+          "*.ts.net",
+          "192.168.*",
+          "*",
+          "corp.test",
+          "localhost",
+        ]),
+        ["127.0.0.1", "localhost", ".local", ".crashlytics.com", ".ts.net", "corp.test"],
+      );
+    });
+
+    it("merges system exceptions after the fixed fallback without duplicates", () => {
+      const patch = systemProxyEnvPatch(
+        { NO_PROXY: "mine.test" },
+        "PROXY 127.0.0.1:2080",
+        parseScutilExceptions(SCUTIL_OUTPUT),
+      );
+      assert.equal(patch?.NO_PROXY, `mine.test,${FIXED},.crashlytics.com,corp.test`);
     });
   });
 
@@ -74,8 +145,8 @@ describe("DesktopSystemProxy.cn", () => {
         HTTPS_PROXY: "http://127.0.0.1:2080",
         HTTP_PROXY: "http://127.0.0.1:2080",
         NODE_USE_ENV_PROXY: "1",
-        NO_PROXY: "localhost,127.0.0.1,::1",
-        no_proxy: "localhost,127.0.0.1,::1",
+        NO_PROXY: FIXED,
+        no_proxy: FIXED,
       });
     });
 
@@ -84,7 +155,7 @@ describe("DesktopSystemProxy.cn", () => {
         { NO_PROXY: "corp.test,127.0.0.1", no_proxy: "lan.test" },
         "PROXY 127.0.0.1:2080",
       );
-      assert.equal(patch?.NO_PROXY, "corp.test,127.0.0.1,lan.test,localhost,::1");
+      assert.equal(patch?.NO_PROXY, "corp.test,127.0.0.1,lan.test,localhost,::1,.ts.net,.local");
       assert.equal(patch?.no_proxy, patch?.NO_PROXY);
     });
 
@@ -99,8 +170,8 @@ describe("DesktopSystemProxy.cn", () => {
       HTTPS_PROXY: "http://127.0.0.1:2080",
       HTTP_PROXY: "http://127.0.0.1:2080",
       NODE_USE_ENV_PROXY: "1",
-      NO_PROXY: "localhost,127.0.0.1,::1",
-      no_proxy: "localhost,127.0.0.1,::1",
+      NO_PROXY: FIXED,
+      no_proxy: FIXED,
     };
     const snapshot = (
       environment: DesktopShellEnvironmentSnapshot["environment"],
@@ -127,7 +198,7 @@ describe("DesktopSystemProxy.cn", () => {
 
     it("keeps the login shell's bypass entries ahead of loopback", () => {
       const result = withSystemProxy(snapshot({ no_proxy: "shell.test" }), system);
-      assert.equal(result.environment.NO_PROXY, "shell.test,localhost,127.0.0.1,::1");
+      assert.equal(result.environment.NO_PROXY, `shell.test,${FIXED}`);
     });
 
     it("leaves a login shell that sets its own proxy untouched", () => {
@@ -155,7 +226,7 @@ describe("DesktopSystemProxy.cn", () => {
         assert.equal(env.HTTPS_PROXY, "http://127.0.0.1:2080");
         assert.equal(env.HTTP_PROXY, "http://127.0.0.1:2080");
         assert.equal(env.NODE_USE_ENV_PROXY, "1");
-        assert.equal(env.NO_PROXY, "localhost,127.0.0.1,::1");
+        assert.equal(env.NO_PROXY, FIXED);
         assert.lengthOf(probed, 1);
       }),
     );
@@ -164,16 +235,56 @@ describe("DesktopSystemProxy.cn", () => {
       Effect.gen(function* () {
         const env: NodeJS.ProcessEnv = {};
         let asked = 0;
-        const installer = yield* makeInstaller(() => {
-          asked += 1;
-          return Promise.resolve("PROXY 127.0.0.1:2080");
-        }, env);
+        const installer = yield* makeInstaller(
+          () => {
+            asked += 1;
+            return Promise.resolve("PROXY 127.0.0.1:2080");
+          },
+          env,
+          noSettings,
+        );
         yield* installer;
         delete env.HTTPS_PROXY;
         delete env.HTTP_PROXY;
         yield* installer;
         assert.equal(env.HTTPS_PROXY, "http://127.0.0.1:2080");
         assert.equal(asked, 1);
+      }),
+    );
+
+    it.effect("adds the system bypass list to NO_PROXY", () =>
+      Effect.gen(function* () {
+        const env: NodeJS.ProcessEnv = {};
+        yield* install(
+          env,
+          () => Promise.resolve("PROXY 127.0.0.1:2080"),
+          () => Promise.resolve(SCUTIL_OUTPUT),
+        );
+        assert.equal(env.NO_PROXY, `${FIXED},.crashlytics.com,corp.test`);
+        assert.equal(env.no_proxy, env.NO_PROXY);
+      }),
+    );
+
+    it.effect("keeps the fixed fallback when the bypass list cannot be read", () =>
+      Effect.gen(function* () {
+        const failed: NodeJS.ProcessEnv = {};
+        yield* install(
+          failed,
+          () => Promise.resolve("PROXY 127.0.0.1:2080"),
+          () => Promise.reject(new Error("scutil missing")),
+        );
+        assert.equal(failed.NO_PROXY, FIXED);
+        assert.equal(failed.HTTPS_PROXY, "http://127.0.0.1:2080");
+
+        const hung: NodeJS.ProcessEnv = {};
+        const fiber = yield* install(
+          hung,
+          () => Promise.resolve("PROXY 127.0.0.1:2080"),
+          () => new Promise<string>(() => {}),
+        ).pipe(Effect.forkChild);
+        yield* TestClock.adjust("3 seconds");
+        yield* Fiber.join(fiber);
+        assert.equal(hung.NO_PROXY, FIXED);
       }),
     );
 
