@@ -111,7 +111,23 @@ const cli = (args: ReadonlyArray<string>) => {
   }
 };
 
-function seedProjects() {
+async function startThread(args: ReadonlyArray<string>) {
+  // 首次 ACP 探测完成前 devReplay 只挂出 placeholder default 模型，等探测落盘后重试。
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return cli(args);
+    } catch (error) {
+      const stderr = (error as { stderr?: string }).stderr ?? String(error);
+      if (attempt < 40 && stderr.includes("is not advertised by provider devReplay")) {
+        await sleep(300);
+        continue;
+      }
+      throw error;
+    }
+  }
+}
+
+async function seedProjects() {
   NodeFS.rmSync(demoRoot, { recursive: true, force: true });
   const threads: Record<string, string> = {};
   for (const project of story.projects) {
@@ -132,7 +148,7 @@ function seedProjects() {
     for (const thread of project.threads) {
       const [first = "Start", ...rest] = thread.messages;
       const replay = ["--provider", "devReplay", "--model", thread.model];
-      const started = cli([
+      const started = await startThread([
         "thread",
         "start",
         dir,
@@ -203,7 +219,7 @@ async function main() {
       );
       await sleep(2000);
     }
-    const threads = seedProjects();
+    const threads = await seedProjects();
     const browser = await chromium.launch();
     const context = await browser.newContext({
       viewport: VIEWPORT,
