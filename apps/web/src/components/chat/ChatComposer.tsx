@@ -338,7 +338,7 @@ import {
   PromptRefinerCard,
 } from "~/pluginHost/promptAssistant/refiner/PromptRefinerBar";
 import { usePromptRefiner } from "~/pluginHost/promptAssistant/refiner/usePromptRefiner";
-import { isPromptAdvisorPayload } from "~/pluginHost/promptAssistant/choices/promptAdvisorPayload.cn";
+import { isPromptAdvisorPayload } from "@t3tools/client-runtime/composer-choices-cn";
 import { useFreshSessionArmed } from "./freshSessionArms";
 
 function consumePasteAsTextShortcut(deadline: { current: number }): boolean {

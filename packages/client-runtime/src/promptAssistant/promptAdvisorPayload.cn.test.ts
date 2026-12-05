@@ -4,7 +4,7 @@ import {
   PROMPT_ADVISOR_PREFIX,
   isPromptAdvisorPayload,
   parsePromptAdvisorPayload,
-} from "./promptAdvisorPayload.cn";
+} from "./promptAdvisorPayload.cn.ts";
 
 const encode = (value: unknown) => `${PROMPT_ADVISOR_PREFIX}${JSON.stringify(value)}`;
 const item = (kind: string, label: string, fill: string) => ({ kind, label, fill });

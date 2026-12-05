@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { pendingItems } from "./replyPending";
+import { pendingItems } from "./replyPending.cn.ts";
 
 describe("找「待你定」段", () => {
   it.each([

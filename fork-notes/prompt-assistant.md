@@ -8,32 +8,38 @@
 - **提示词优化（Prompt Refiner）**：草稿写得模糊时，发送前原地打磨，结果先进预览卡，点「应用替换」才改草稿，从不自动发送。按需触发，偏强表达。
 - **统一配置、温槽与设置面板**：两个角色各有自己的实例、模型、思考档，存同一份服务端配置，共用或隔离同一个 Antigravity 运行时里的温槽，在同一块设置页里调。
 
-前端全部收在 `apps/web/src/pluginHost/promptAssistant/` 下三个子目录；「待你定」弹层仍留在 `needsYou/`，两者只共用 `needsYou/replyPending.ts` 的 Markdown 清理（`stripMarkdown`、`pendingItems`）与 `needsYou.logic.ts` 的 `FOLLOW_RECOMMENDATION`。
+网页前端收在 `apps/web/src/pluginHost/promptAssistant/` 下三个子目录；快捷条的纯逻辑网页与手机端共用，放在 `packages/client-runtime/src/promptAssistant/`（`*.cn.ts`，单一出口 `@t3tools/client-runtime/composer-choices-cn`）；手机端只接了快捷条与上下文顾问，见下文「手机端」。
 
-| 子目录                      | 内容                            |
-| --------------------------- | ------------------------------- |
-| `promptAssistant/choices/`  | 快捷条与上下文顾问（10 个文件） |
-| `promptAssistant/refiner/`  | 提示词优化（6 个文件）          |
-| `promptAssistant/settings/` | 统一设置面板（10 个文件）       |
+| 子目录                      | 内容                           |
+| --------------------------- | ------------------------------ |
+| `promptAssistant/choices/`  | 快捷条与上下文顾问（4 个文件） |
+| `promptAssistant/refiner/`  | 提示词优化（6 个文件）         |
+| `promptAssistant/settings/` | 统一设置面板（10 个文件）      |
 
 ## 输入框快捷条与上下文顾问
 
 回复里列了带标号的选项（甲乙丙丁、A–D）时，输入框编辑区上方给每个选项一个按钮，外加「按推荐」。点选项按钮只把标号填进输入框、不发送，光标在末尾（用户常接着补一句）；点「按推荐」直接把这三个字作为一条消息发出，走输入框自己的发送路径（`submitComposer`），与空输入框里打“按推荐”回车等价，不走「待你定」弹层的 `startTurn`；输入框一有字就收起，清空后重新出现。Tab（输入框为空且聚焦）只填入第一个按钮的内容，第一个是「按推荐」时也不发送；Esc 本轮收起。回复里有两组以上选项（同一标号出现两次以上），或只有「待你定」段没有标号时，只给「按推荐」。规则按钮只读回复文字，0ms 出现，不调模型；服务端的上下文顾问另给 1–3 枚可多选切换的虚线建议按钮。受上游 Labs「下一步建议」开关 `promptSuggestionsEnabled` 控制，不新增设置项。
 
-### 前端结构（`promptAssistant/choices/`）
+### 前端结构
 
-- `replyOptions.ts`：从回复 Markdown 提取选项；推荐项排第一，最多 4 项。
-- `composerChoices.logic.ts`：选项转按钮、`formatAdvisorSelection` 多选文本拼装，以及 `isAdvisorItemChoice` / `isAdvisorMergeChoice` 区分；取最新一轮最后一条非 commentary 的助手回复。
+共用纯逻辑（`packages/client-runtime/src/promptAssistant/`，依赖只有 `@t3tools/contracts` 的类型，各带单测）：
+
+- `replyPending.cn.ts`：Markdown 清理（`stripMarkdown`）与「待你定」段条目（`pendingItems`）。
+- `replyOptions.cn.ts`：从回复 Markdown 提取选项；推荐项排第一，最多 4 项。
+- `composerChoices.cn.ts`：唯一出口。选项转按钮与 `FOLLOW_RECOMMENDATION`、融合规则（`mergeComposerChoices`）、`formatAdvisorSelection` 多选文本拼装、`isAdvisorItemChoice` / `isAdvisorMergeChoice` 区分、取最新一轮最后一条非 commentary 的助手回复（`lastAnswerItem`），以及两端共用的多选状态（`advisorSelectionKey`、`activeAdvisorIndices`、`toggledAdvisorIndices`、`advisorSelection`、`composerChoicesVisible`）；并转出顾问编码串解析。
+- `promptAdvisorPayload.cn.ts`：顾问编码串的解析（与服务端同一协议，见下）。
+
+网页（`apps/web/src/pluginHost/promptAssistant/choices/`）：
+
 - `useComposerChoices.ts`：最新一轮完成后才订阅回复文字（流式输出时输入框不跟着重渲染），并托管顾问多选状态与快捷条可见性（按环境、线程、`runId` 与 `promptSuggestion` 隔离，换轮清零，输入框等于最后生成文本或为空时保持显示）。
 - `composerChoiceDismissal.ts`：Esc 的收起状态，按环境加轮次记，跨重挂载保留。
 - `ComposerChoiceStrip.tsx`：快捷条。规则按钮用 `Button size="xs" variant="outline"`；顾问按钮与「全部」按钮为切换按钮（`aria-pressed`，选中态为实线边框与 accent 背景）；Tab/Esc 在文档上以捕获阶段监听，只处理焦点在本输入框编辑区且无修饰键、非输入法组字的按键；卸载时清空多选状态。
-- `promptAdvisorPayload.cn.ts`：顾问编码串的解析（与服务端同一协议，见下）。
 
 ### 上下文顾问
 
 每个完成的 run 之后，服务端用本机 Antigravity 看最近对话，给 0–3 条建议；模型默认自动优选 Neon（`low` 思考档，回退 Hydrogen、3.8 Flash、实例默认），可在设置页改。所有 provider（Claude、Codex、Grok、Antigravity）的回合都由它统一采样；本机有可用顾问时上游各 adapter 自带的下一句预测一律关闭（`promptSuggestions` 传 false），避免每轮双份请求，没有 Antigravity 时自动退回上游原生灰字。
 
-- **零合同编码**：不改 `packages/contracts`，结构化建议塞进现有 `promptSuggestion.text`：前缀 `\u001et3cn-advisor:v1:` 加 JSON `{"items":[{"kind":"challenge|next|angle","label":"≤24 字符","fill":"≤240 字符"}]}`。前缀常量两端各存一份（`apps/server/src/textGeneration/promptAdvisor.cn.ts`、`promptAssistant/choices/promptAdvisorPayload.cn.ts`），改版本号要两处一起改。带前缀但 JSON 损坏解成空列表，仍视为协议串，不会落进灰字占位；不带前缀的串照旧是上游灰字。
+- **零合同编码**：不改 `packages/contracts`，结构化建议塞进现有 `promptSuggestion.text`：前缀 `\u001et3cn-advisor:v1:` 加 JSON `{"items":[{"kind":"challenge|next|angle","label":"≤24 字符","fill":"≤240 字符"}]}`。前缀常量两端各存一份（`apps/server/src/textGeneration/promptAdvisor.cn.ts`、`packages/client-runtime/src/promptAssistant/promptAdvisorPayload.cn.ts`），改版本号要两处一起改。带前缀但 JSON 损坏解成空列表，仍视为协议串，不会落进灰字占位；不带前缀的串照旧是上游灰字。
 - **融合规则**（`mergeComposerChoices`、`formatAdvisorSelection`）：规则有按钮时原样保留，再最多追加 1 枚顾问按钮（优先 `challenge`，其次 `angle`，忽略 `next`），徽标 `盲点`/`换角度`（英文 fill 用 `Blind spot`/`Angle`）；规则为空时顾问的 1–3 枚全部展示，徽标 `反问`/`推进`/`换角度`（英文 `Challenge`/`Next`/`Angle`），顾问在 2 枚及以上时末尾追加一枚切换按钮（中文建议用 `全部` + `合并 N 条`，英文全部不含 CJK 时用 `All` + `Merge N`），未全选时点它选中全部、已全选时点它全部取消。选中 1 枚时输入框实时填入该条 `fill` 原文；选中 2 枚及以上时按按钮显示顺序生成编号文本（选中的建议含 CJK 用 `请逐条回应以下几点：\n1. ...`，否则用 `Please respond to each point:\n1. ...`）；全部取消则清空输入框。组件容器的 `aria-label`（`Reply options` / `回复里的选项`）接入上游 `gt-react` 词表随界面语言切换。顾问按钮未选中时为虚线边框，选中为实线边框与 accent 背景，悬停看 `fill` 全文。
 - **交互**：顾问按钮一律只实时填入不发送，哪怕 `fill` 恰好是「按推荐」；只要输入框内容仍等于快捷条最后生成的文本或为空，快捷条保持显示，用户手动改动文字后收起（退格不重开，清空后重新出现并回到未选中态）；在已有顾问预览时点击规则按钮会整段替换输入框（或按推荐直接发送）。发送只属于规则里的「按推荐」。Tab 仍填第一枚（若首枚为顾问按钮则等价于只选中第一枚），Esc 收起本轮并清零选择，新的一轮（`runId` 变化）选择状态清零。
 - **四阶段镜片**：提示词把四套成熟 Skill 的方法论蒸馏成旁观镜片，由顾问按对话所处阶段自己挑一两个用，多数轮次一个都用不上：决策前沿与减法（grilling + keel：只问最能改变结果的一个问题并给推荐默认、哪些可砍、边界与失败路径）、根因先于补丁（systematic-debugging：先复现、读全错误、一次一个假设）、改动影响面实证（blast-radius：diff 外的调用方、存储格式、配置、文档，要真代码证据）。三个开关对应设置页三个镜片；全关等于原有提示词。需要真干活时（深度拷问、复现、查影响面）`next` 的 `fill` 写成一句自然语言指令，把有工具的主 Agent 推进对应工作流，不写斜杠命令或 Skill 名（四家 provider 通用）。已有显式选项时不出杠杆，仍只允许 0–1 条 `challenge`/`angle`、绝不出 `next`。
@@ -41,7 +47,7 @@
 - **提示词结构**：可替换的只有开头的“思考指令”（内置文本加镜片，或设置里的全文覆盖，再接补充指令）；JSON 输出格式、`label ≤ 24` 与 `fill ≤ 240`、`hasExplicitChoices` 两行、禁迎合句与 `Delegated task`、跟随末条用户消息语言、`Each request is independent` 和对话定界符永远由代码包裹，清洗函数照旧兜底。设置页展示的“当前生效提示词”与真实请求用同一个构造函数，只是把对话换成占位。
 - **服务端结构**：`textGeneration/promptAdvisor.cn.ts`（提示词、清洗、温进程采样器：隔离边界同 `AntigravityTextGeneration`，单次 30 秒超时，出错、超时或被中断立刻重建）、`promptAdvisorConfig.cn.ts`（配置类型、校验、默认值、落盘与进程内当前值）、`promptAdvisorRegistry.cn.ts`（进程内注册表，`AntigravityDriver` 启用时注册、Scope 关闭时注销；按角色解析实例，显式指定的实例不可用时回退自动优选，状态里同时给出请求与实际实例）、`orchestration-v2/promptAdvisorService.cn.ts`（订阅已提交的 `run.updated`，同线程新 run 开始即取消旧采样，写回 `promptSuggestionStore`）。
 - **跳过条件**：开关关、无可用顾问、已删除线程、子会话（`relationshipToParent === "subagent"`）与委派线程（`delegatedFrom` 非空）、续跑与委派任务的 run、定时任务触发的 run（`scheduledTaskId !== undefined`）、唤醒与 `/compact` 触发的 run、采样结束时最新 run 已变；分叉线程（`relationshipToParent === "fork"`）照常采样。
-- **末条回复已有显式选项**（`hasExplicitReplyChoices`）：与前端 `replyOptions.ts`（`BOLD_OPTION`、`LISTED_OPTION`）及 `needsYou/replyPending.ts`（`PENDING_HEADING`、`PENDING_INLINE_HEADING`、`PENDING_LEAD_IN`）对齐，只在出现两个以上标号选项或真正「待你定」标题/引导行时判定为已有显式选项（避免正文顺口提到“待你定”误判）；此时顾问只允许给 0–1 条 `challenge`/`angle`，没有真盲点就不出。
+- **末条回复已有显式选项**（`hasExplicitReplyChoices`）：与前端 `replyOptions.cn.ts`（`BOLD_OPTION`、`LISTED_OPTION`）及 `replyPending.cn.ts`（`PENDING_HEADING`、`PENDING_INLINE_HEADING`、`PENDING_LEAD_IN`）对齐，只在出现两个以上标号选项或真正「待你定」标题/引导行时判定为已有显式选项（避免正文顺口提到“待你定”误判）；此时顾问只允许给 0–1 条 `challenge`/`angle`，没有真盲点就不出。
 
 ## 输入框提示词优化（Prompt Refiner）
 
@@ -89,7 +95,7 @@
 - **路由**（都在 `promptRefinerHttp.cn.ts` 的 `promptRefinerRouteLayer` 里，`server.ts` 零新增，鉴权同 `prompt-refine`）：`GET`/`PUT /api/cn/prompt-advisor/config` 返回 `{ config, status, previews, defaults }`（没有任何可用实例时也是 200，状态为 `unavailable`；`PUT` 整份替换，入参不合法回 400，保存失败回 500）；`POST /api/cn/prompt-advisor/test-run`，入参 `{ role: "advisor", scenario: "vague" | "debugging" | "explicit_choices" }` 或 `{ role: "refiner", mode? }`，可再带 `config`（未保存的整份草稿，同样校验，不合法回 400）。用内置的三段中文示例对话或一段示例草稿真实跑一遍：不带 `config` 用已生效配置并走温槽；带 `config` 时不写盘、不改进程内配置，也不动任何温槽、复用计数与活动记录，而是在 `runIsolated` 起一个一次性进程（单独一把锁、跑完即关）按草稿的实例、模型、思考档与提示词跑。返回 `{ role, durationMs, draft, ran: { resolvedInstanceId, activeModel, activeThinking }, items + dropped | refined, status }`，`status` 始终是已保存配置的状态；失败回 503/502 与 `{ error, status }`。
 - **前端**（`promptAssistant/settings/`）：`promptAdvisorConfig.logic.ts` 类型、校验、状态文案；`promptAdvisorConfigClient.ts` 取票并在 401 时换票重试一次，复用 `refiner/promptRefinerClient.ts` 的 `readAccess`；`usePromptAdvisorSettings.ts` 加载、保存排队与试跑；`PromptAdvisorSettingsSection.tsx` 只收 `environmentId`；`promptAdvisorSettings.testing.ts` 为测试夹具。挂在 fork 自有的 `apps/web/src/pluginHost/PluginsSettings.tsx` 的「App rail」之后、「Plugins」之前，不碰上游 `LabsSettingsPanel.tsx`、`SettingsSidebarNav.tsx` 与 `packages/contracts/src/settings.ts`。
 - **面板行为**：分上下两块：「上下文顾问」（实时状态条、实例/模型/思考档、三个镜片开关、补充指令、全文覆盖、当前完整生效提示词、用示例对话试跑）与「提示词优化」（实时状态条并标明共用还是独立温槽、跟随顾问开关，关闭后才出现独立选择器、三档提示词查看与微调、用示例草稿试跑）。所有改动先进表单草稿，底部浮出「未保存」栏（保存 / 放弃），点保存才整份 `PUT`；保存期间控件禁用；有草稿时「用示例试跑」仍可点，直接把草稿作为 `config` 传给 `test-run`，结果旁标注“按你尚未保存的草稿试跑”，满意后再保存；提示词预览与实时状态在保存前仍显示已保存的设置。覆盖框下写明 JSON 输出格式、长度上限与定界符由应用固定，不用自己写。只在挂载、保存后和点刷新时拉状态，不轮询。日后迁入 `#40222` 插件时整块搬走，只要把 `PromptAdvisorSettingsSection` 注册成设置位置的页面。
-- **未覆盖**：真实 Neon 采样与真实设置页走查没有在自动测试里做（只用替身运行时与 mock 客户端）；手机端未接入；`evals/` 目前没有覆盖顾问与优化提示词的用例，改措辞靠单测里的断言（优化的 `promptRefiner.cn.test.ts` 断言反八股禁令、语言跟随、独立请求声明与选区切分）与设置页的试跑。
+- **未覆盖**：真实 Neon 采样与真实设置页走查没有在自动测试里做（只用替身运行时与 mock 客户端）；手机端只接了快捷条，提示词优化与设置面板未接入；`evals/` 目前没有覆盖顾问与优化提示词的用例，改措辞靠单测里的断言（优化的 `promptRefiner.cn.test.ts` 断言反八股禁令、语言跟随、独立请求声明与选区切分）与设置页的试跑。
 
 ## 会话推进小精灵（影子观察模式）
 
@@ -104,6 +110,17 @@
   - `POST /api/cn/prompt-advisor/sprite/scan`：接收可选 `{ bypassQuietHours?, bypassIdle? }`，手动触发扫描（与后台扫描共用 `scanLock` 互斥）并返回 `{ scanned, wouldAdvance, blocked, errors, snapshotCount, skipReason, summary, entries }`，其中 `skipReason` 为 `"quiet_hours" | "hourly_cap" | "no_snapshots" | null`。
   - 前端在 `promptAssistant/settings/` 拆出独立 `SessionSpriteSettingsBlock.tsx` 与 `useSessionSpriteLedger.ts`，在 `PromptAdvisorSettingsSection.tsx` 底部极薄挂载，沿用统一草稿保存与 `cn-prompt-advisor.json`（缺失 `sprite` 字段向后兼容回退默认值）；状态栏在 `Shadow · read-only` 旁按已保存的 `enabled` 展示 `Background active` / `Background off` 启停徽标，手动扫描区展示 `skipReason` 或全量已评估/冷却说明、草稿未保存时提示按已保存配置扫描，并将已知 `blockReason` 码映射为可读文案。
 - **零上游逻辑改动与未覆盖项**：服务端逻辑全在 `.cn.ts` / `.cn.test.ts` 中，前端设置全在 `pluginHost/promptAssistant/settings/` 下（仅同步多语言词表 `apps/web/src/i18n/translations/*.json`）；未在自动测试中连接真实 Antigravity/Neon 进程或启动真实桌面端走查。
+
+## 手机端（快捷条与上下文顾问）
+
+安卓与 iOS 共用同一实现，行为对齐网页：最新一轮完成后，输入框上方出一行可横向滑动的按钮。规则按钮是回复里的标号选项加「按推荐」；顾问按钮是服务端顾问的 1–3 枚「反问／推进／换角度」，可多选，2 枚以上时有「全部／合并 N 条」；融合规则、徽标与多选拼装文本直接用共用纯逻辑，与网页一致。点「按推荐」把这三个字写进草稿后走输入框自己的 `handleSend`（与手打“按推荐”点发送等价）；点其他按钮只填进输入框、光标放到末尾、不发送。手动改字就收起，退格回到生成文本也不重开，清空后重新出现且回到未选中；换轮（`runId` 变化）清零。受上游 `promptSuggestionsEnabled` 开关控制，不新增设置项。
+
+- 没有键盘 Tab/Esc；末尾一个小 × 收起本轮（按环境加 `runId` 记，跨重挂载保留，换轮重新出现）。长按按钮弹窗看全文（顾问的 `fill`、规则选项的说明）。
+- 文件：`apps/mobile/src/features/threads/composerChoices/ComposerChoicesBar.cn.tsx`（外层判开关、最新一轮是否完成、是否已收起，内层以 `runId` 为 key 订阅回复文字与 `orchestrationEnvironment.v2.promptSuggestion`，只认 `runId` 与本轮一致的建议）、`composerChoicesGate.cn.ts`（取哪一轮、建议是否属于本轮、收起记录、改字后丢弃多选，带单测）。
+- 共用逻辑的出口在上游 `packages/client-runtime/package.json` 多一条 `./composer-choices-cn`（4 行）；网页 `ChatComposer.tsx` 的 `isPromptAdvisorPayload` 改从这里导入（改 1 行 import 路径）。
+- 手机端上游接线只有 `apps/mobile/src/features/threads/ThreadComposer.tsx` 一处：1 行 import，`ComposerSurface` 之前挂 `<ComposerChoicesBar>`（11 行）；在语音输入中、输入框隐藏、无操作权限或模型不可用时不显示。文案「Reply options」「Hide reply options」追加在 `apps/mobile/src/i18n/translations/*.json` 末尾（中文为「回复里的选项」「收起回复选项」，其他语言暂为英文原文）。
+- 编码串不会出现在手机端：手机端此前没有任何 `promptSuggestion` 灰字，顾问串只在快捷条里解析。
+- 局限：`LinkedThreadSheet` 的子会话输入框没有接入；手机端单测只覆盖纯逻辑，组件交互（点按、程序化填入后编辑器回显、「按推荐」发送）靠真机验收；没有网页那套 `offeredPromptSuggestion` 的“插话后未见的 run”细判，只按 `runId` 相等匹配。
 
 ## 上游薄接线与同步清单
 

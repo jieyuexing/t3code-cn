@@ -1,8 +1,16 @@
 import type { OrchestrationV2ProjectedTurnItem, RunId } from "@t3tools/contracts";
 
-import { pendingItems } from "./replyPending";
-import { replyOptions } from "./replyOptions";
-import type { PromptAdvisorItem, PromptAdvisorKind } from "./promptAdvisorPayload.cn";
+import { pendingItems } from "./replyPending.cn.ts";
+import { replyOptions } from "./replyOptions.cn.ts";
+import type { PromptAdvisorItem, PromptAdvisorKind } from "./promptAdvisorPayload.cn.ts";
+
+export {
+  isPromptAdvisorPayload,
+  parsePromptAdvisorPayload,
+  PROMPT_ADVISOR_PREFIX,
+  type PromptAdvisorItem,
+  type PromptAdvisorKind,
+} from "./promptAdvisorPayload.cn.ts";
 
 /** The text that tells a thread to take the recommendation it just wrote. */
 export const FOLLOW_RECOMMENDATION = "按推荐";
@@ -124,12 +132,90 @@ export function mergeComposerChoices(
   return extra === undefined ? rules : [...rules, advisorChoice(extra, true)];
 }
 
+/** Advisor buttons picked for one run's strip, and the composer text picking them produced. */
+export interface AdvisorSelection {
+  /** The environment, thread, run and suggestion the selection belongs to. */
+  readonly key: string;
+  readonly indices: ReadonlyArray<number>;
+  readonly generatedText: string;
+}
+
+const NO_INDICES: ReadonlyArray<number> = [];
+export const EMPTY_ADVISOR_SELECTION: AdvisorSelection = {
+  key: "",
+  indices: NO_INDICES,
+  generatedText: "",
+};
+
+export function advisorSelectionKey(
+  environmentId: string,
+  threadId: string,
+  runId: RunId | null,
+  promptSuggestion: string | null,
+): string {
+  return runId === null
+    ? ""
+    : `${environmentId}\u0000${threadId}\u0000${runId}\u0000${promptSuggestion ?? ""}`;
+}
+
+/** The picked advisor buttons, while the selection is this strip's and the composer still holds its text. */
+export function activeAdvisorIndices(
+  selection: AdvisorSelection,
+  key: string,
+  prompt: string,
+  advisorCount: number,
+): ReadonlyArray<number> {
+  return selection.key === key && selection.indices.length > 0 && prompt === selection.generatedText
+    ? selection.indices.filter((index) => index >= 0 && index < advisorCount)
+    : NO_INDICES;
+}
+
+/** The indices after pressing advisor button `index`, or the merge button for "all". */
+export function toggledAdvisorIndices(
+  active: ReadonlyArray<number>,
+  index: number | "all",
+  advisorCount: number,
+): ReadonlyArray<number> {
+  if (index === "all") {
+    return active.length === advisorCount
+      ? NO_INDICES
+      : Array.from({ length: advisorCount }, (_, item) => item);
+  }
+  return active.includes(index)
+    ? active.filter((item) => item !== index)
+    : [...active, index].sort((a, b) => a - b);
+}
+
+/** A selection of `indices` among the strip's advisor buttons, with the text it fills in. */
+export function advisorSelection(
+  key: string,
+  indices: ReadonlyArray<number>,
+  advisorChoices: ReadonlyArray<ComposerChoice>,
+): AdvisorSelection {
+  const valid = indices.filter((index) => index >= 0 && index < advisorChoices.length);
+  return {
+    key,
+    indices: valid,
+    generatedText: formatAdvisorSelection(valid.map((index) => advisorChoices[index]!)),
+  };
+}
+
+/** The strip shows over an empty composer, or one still holding the advisor text it generated. */
+export function composerChoicesVisible(
+  choiceCount: number,
+  prompt: string,
+  activeCount: number,
+): boolean {
+  return choiceCount > 0 && (prompt.length === 0 || activeCount > 0);
+}
+
 /** The item of the run's last assistant message that is not a commentary line, or undefined. */
 export function lastAnswerItem(
   rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
   runId: RunId,
 ) {
-  for (const { item, visibility } of rows.toReversed()) {
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const { item, visibility } = rows[index]!;
     if (
       visibility === "local" &&
       item.type === "assistant_message" &&

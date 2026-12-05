@@ -51,6 +51,10 @@
       "types": "./src/composerThreadQuery.cn.ts",
       "default": "./src/composerThreadQuery.cn.ts"
     },
+    "./composer-choices-cn": {
+      "types": "./src/promptAssistant/composerChoices.cn.ts",
+      "default": "./src/promptAssistant/composerChoices.cn.ts"
+    },
     "./composer-model-mentions": {
       "types": "./src/composerModelMentions.ts",
       "default": "./src/composerModelMentions.ts"

@@ -19,7 +19,7 @@ import {
   type FakeDriver,
 } from "../../../../test/fakeEnvironment";
 import { render } from "../../../../test/render";
-import { PROMPT_ADVISOR_PREFIX } from "./promptAdvisorPayload.cn";
+import { PROMPT_ADVISOR_PREFIX } from "@t3tools/client-runtime/composer-choices-cn";
 
 // The socket is the only fake layer, so a send lands in `dispatchedCommands` and goes nowhere else.
 vi.mock(

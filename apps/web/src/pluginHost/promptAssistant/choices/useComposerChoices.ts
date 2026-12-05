@@ -10,28 +10,22 @@ import {
 } from "~/state/entities";
 import type { Thread } from "~/types";
 
-import { dismissChoices, useChoicesDismissed } from "./composerChoiceDismissal";
 import {
-  formatAdvisorSelection,
+  activeAdvisorIndices,
+  advisorSelection,
+  advisorSelectionKey,
+  composerChoicesVisible,
+  EMPTY_ADVISOR_SELECTION,
   isAdvisorItemChoice,
   lastAnswerItem,
   mergeComposerChoices,
+  parsePromptAdvisorPayload,
+  toggledAdvisorIndices,
+  type AdvisorSelection,
   type ComposerChoice,
-} from "./composerChoices.logic";
-import { parsePromptAdvisorPayload } from "./promptAdvisorPayload.cn";
+} from "@t3tools/client-runtime/composer-choices-cn";
 
-interface AdvisorSelectionState {
-  readonly key: string;
-  readonly indices: ReadonlyArray<number>;
-  readonly generatedText: string;
-}
-
-const EMPTY_INDICES: ReadonlyArray<number> = [];
-const EMPTY_SELECTION: AdvisorSelectionState = {
-  key: "",
-  indices: EMPTY_INDICES,
-  generatedText: "",
-};
+import { dismissChoices, useChoicesDismissed } from "./composerChoiceDismissal";
 
 export interface ComposerChoicesController {
   readonly choices: ReadonlyArray<ComposerChoice>;
@@ -70,46 +64,39 @@ export function useComposerChoices(
   const choices = text === null ? [] : mergeComposerChoices(text, advisorItems);
   const advisorChoices = choices.filter(isAdvisorItemChoice);
 
-  const [selection, setSelection] = useState<AdvisorSelectionState>(EMPTY_SELECTION);
-  const selectionKey =
-    runId === null
-      ? ""
-      : `${environmentId}\u0000${threadRef.threadId}\u0000${runId}\u0000${promptSuggestion ?? ""}`;
-  const activeSelection =
-    selection.key === selectionKey &&
-    selection.indices.length > 0 &&
-    prompt === selection.generatedText
-      ? selection.indices.filter((index) => index >= 0 && index < advisorChoices.length)
-      : EMPTY_INDICES;
+  const [selection, setSelection] = useState<AdvisorSelection>(EMPTY_ADVISOR_SELECTION);
+  const selectionKey = advisorSelectionKey(
+    environmentId,
+    threadRef.threadId,
+    runId,
+    promptSuggestion,
+  );
+  const activeSelection = activeAdvisorIndices(
+    selection,
+    selectionKey,
+    prompt,
+    advisorChoices.length,
+  );
 
   const commitSelection = (nextIndices: ReadonlyArray<number>): string => {
-    const valid = nextIndices.filter((index) => index >= 0 && index < advisorChoices.length);
-    const nextText = formatAdvisorSelection(valid.map((index) => advisorChoices[index]!));
-    setSelection({ key: selectionKey, indices: valid, generatedText: nextText });
-    return nextText;
+    const next = advisorSelection(selectionKey, nextIndices, advisorChoices);
+    setSelection(next);
+    return next.generatedText;
   };
 
   const resetSelection = useStableCallback(() => {
-    setSelection((current) => (current.indices.length === 0 ? current : EMPTY_SELECTION));
+    setSelection((current) => (current.indices.length === 0 ? current : EMPTY_ADVISOR_SELECTION));
   });
 
   return {
     choices,
-    visible: choices.length > 0 && (prompt.length === 0 || activeSelection.length > 0),
+    visible: composerChoicesVisible(choices.length, prompt, activeSelection.length),
     selectedAdvisorIndices: activeSelection,
     toggleAdvisor: (index) =>
-      commitSelection(
-        activeSelection.includes(index)
-          ? activeSelection.filter((item) => item !== index)
-          : [...activeSelection, index].toSorted((a, b) => a - b),
-      ),
+      commitSelection(toggledAdvisorIndices(activeSelection, index, advisorChoices.length)),
     toggleAllAdvisors: () =>
-      commitSelection(
-        activeSelection.length === advisorChoices.length
-          ? EMPTY_INDICES
-          : advisorChoices.map((_, index) => index),
-      ),
-    selectFirstAdvisor: () => commitSelection(advisorChoices.length > 0 ? [0] : EMPTY_INDICES),
+      commitSelection(toggledAdvisorIndices(activeSelection, "all", advisorChoices.length)),
+    selectFirstAdvisor: () => commitSelection([0]),
     dismiss: () => {
       resetSelection();
       if (runId !== null) dismissChoices(environmentId, runId);

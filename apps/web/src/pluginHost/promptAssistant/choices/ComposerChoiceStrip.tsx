@@ -8,7 +8,7 @@ import {
   FOLLOW_RECOMMENDATION,
   isAdvisorItemChoice,
   isAdvisorMergeChoice,
-} from "./composerChoices.logic";
+} from "@t3tools/client-runtime/composer-choices-cn";
 import type { ComposerChoicesController } from "./useComposerChoices";
 
 const ADVISOR_BUTTON_CLASS =

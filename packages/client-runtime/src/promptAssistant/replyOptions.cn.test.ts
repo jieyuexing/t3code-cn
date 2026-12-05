@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { replyOptions } from "./replyOptions";
+import { replyOptions } from "./replyOptions.cn.ts";
 
 const labels = (reply: string) => {
   const options = replyOptions(reply);

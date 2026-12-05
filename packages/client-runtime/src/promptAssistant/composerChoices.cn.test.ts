@@ -1,12 +1,19 @@
+import { RunId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  activeAdvisorIndices,
+  advisorSelection,
+  advisorSelectionKey,
   composerChoices,
+  composerChoicesVisible,
+  EMPTY_ADVISOR_SELECTION,
   formatAdvisorSelection,
   isAdvisorItemChoice,
   isAdvisorMergeChoice,
   mergeComposerChoices,
-} from "./composerChoices.logic";
-import type { PromptAdvisorItem } from "./promptAdvisorPayload.cn";
+  toggledAdvisorIndices,
+} from "./composerChoices.cn.ts";
+import type { PromptAdvisorItem } from "./promptAdvisorPayload.cn.ts";
 
 const fills = (reply: string) => composerChoices(reply).map((choice) => choice.fill);
 
@@ -232,5 +239,57 @@ describe("规则按钮与上下文顾问的融合", () => {
     ]);
     expect(merged.map((choice) => isAdvisorItemChoice(choice))).toEqual([true, true, false]);
     expect(merged.map((choice) => isAdvisorMergeChoice(choice))).toEqual([false, false, true]);
+  });
+});
+
+describe("顾问多选状态（网页与手机端共用）", () => {
+  const items: PromptAdvisorItem[] = [
+    { kind: "challenge", label: "先确认", fill: "先确认需求边界" },
+    { kind: "next", label: "继续", fill: "继续实现下一步" },
+    { kind: "angle", label: "换个看法", fill: "从用户角度看" },
+  ];
+  const advisors = mergeComposerChoices("做完了。", items).filter(isAdvisorItemChoice);
+  const key = advisorSelectionKey("env", "thread", RunId.make("run-1"), "payload");
+
+  it("多选按显示顺序拼装，输入框文字等于生成文本时保持选中", () => {
+    const picked = advisorSelection(key, toggledAdvisorIndices([], 2, 3), advisors);
+    const both = advisorSelection(
+      key,
+      toggledAdvisorIndices(activeAdvisorIndices(picked, key, picked.generatedText, 3), 0, 3),
+      advisors,
+    );
+    expect(both.indices).toEqual([0, 2]);
+    expect(both.generatedText).toBe("请逐条回应以下几点：\n1. 先确认需求边界\n2. 从用户角度看");
+    expect(activeAdvisorIndices(both, key, both.generatedText, 3)).toEqual([0, 2]);
+    expect(composerChoicesVisible(4, both.generatedText, 2)).toBe(true);
+  });
+
+  it("用户改了文字：选择失效、快捷条收起；清空后重新出现且回到未选中", () => {
+    const picked = advisorSelection(key, [1], advisors);
+    const edited = `${picked.generatedText}，顺便补测试`;
+    expect(activeAdvisorIndices(picked, key, edited, 3)).toEqual([]);
+    expect(composerChoicesVisible(4, edited, 0)).toBe(false);
+    expect(activeAdvisorIndices(picked, key, "", 3)).toEqual([]);
+    expect(composerChoicesVisible(4, "", 0)).toBe(true);
+  });
+
+  it("换轮或换建议：旧选择不再生效", () => {
+    const picked = advisorSelection(key, [0], advisors);
+    const nextRun = advisorSelectionKey("env", "thread", RunId.make("run-2"), "payload");
+    expect(activeAdvisorIndices(picked, nextRun, picked.generatedText, 3)).toEqual([]);
+    expect(advisorSelectionKey("env", "thread", null, "payload")).toBe("");
+    expect(activeAdvisorIndices(EMPTY_ADVISOR_SELECTION, "", "", 3)).toEqual([]);
+  });
+
+  it("「全部」未全选时全选、已全选时全部取消；单枚再点取消", () => {
+    expect(toggledAdvisorIndices([1], "all", 3)).toEqual([0, 1, 2]);
+    expect(toggledAdvisorIndices([0, 1, 2], "all", 3)).toEqual([]);
+    expect(toggledAdvisorIndices([0, 2], 2, 3)).toEqual([0]);
+    expect(advisorSelection(key, [], advisors).generatedText).toBe("");
+    expect(advisorSelection(key, [5], advisors).indices).toEqual([]);
+  });
+
+  it("没有按钮时不显示", () => {
+    expect(composerChoicesVisible(0, "", 0)).toBe(false);
   });
 });
