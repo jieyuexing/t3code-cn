@@ -75,8 +75,11 @@ interface ComposerChoicesBarProps {
 export function ComposerChoicesBar(props: ComposerChoicesBarProps) {
   const enabled =
     useServerConfigs().get(props.environmentId)?.settings.promptSuggestionsEnabled === true;
+  // A thread that never ran (a new-task draft) has no reply, and may not exist on the server yet.
   const threadRef =
-    enabled && !props.hidden ? scopeThreadRef(props.environmentId, props.thread.id) : null;
+    enabled && !props.hidden && props.thread.latestRun !== null
+      ? scopeThreadRef(props.environmentId, props.thread.id)
+      : null;
   const runs = useAtomValue(
     threadRef === null ? NO_THREAD_ATOM : environmentThreadDetails.threadAtom(threadRef),
     selectRuns,
