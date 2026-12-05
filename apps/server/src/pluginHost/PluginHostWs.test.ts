@@ -47,6 +47,7 @@ import * as IssueService from "../issue/IssueService.ts";
 import * as IssueTrackerConnections from "../issue/IssueTrackerConnections.ts";
 import * as McpAppRequests from "../mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "../mcpApps/McpSignIn.ts";
+import * as AgentMcpServers from "../mcp/AgentMcpServers.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import * as WorkflowRuntime from "../workflows/WorkflowRuntime.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
@@ -225,6 +226,7 @@ const layerRpcServices = Layer.mergeAll(
   Layer.mock(ServerEnvironment.ServerEnvironment)({}),
   Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
   Layer.mock(McpSignIn.McpSignIn)({}),
+  Layer.mock(AgentMcpServers.AgentMcpServers)({}),
   Workflows.layerDisabled,
   Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
   Layer.mock(FeedbackStore.FeedbackStore)({}),

@@ -6,7 +6,7 @@ import {
 import { useSyncExternalStore } from "react";
 
 import { FAVORITE_THREAD_TAG, isThreadFavorited } from "../../hooks/useThreadFavorite.cn";
-import { resolveSidebarRowStatus } from "../Sidebar.logic";
+import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
 
 export { FAVORITE_THREAD_TAG, isThreadFavorited };
 export const FAVORITES_SHELF_EXPANDED_STORAGE_KEY = "t3code-cn:sidebar:favorites-expanded:v1";
@@ -16,7 +16,7 @@ type FavoriteTagInput = {
   readonly source?: { readonly tags?: ReadonlyArray<string> | undefined } | undefined;
 };
 
-type FavoriteStatusThread = Parameters<typeof resolveSidebarRowStatus>[0] &
+type FavoriteStatusThread = Parameters<typeof resolveThreadListRowStatus>[0] &
   Parameters<typeof hasQueuedTurnStart>[0] & {
     readonly interactionMode: "default" | "plan";
     readonly hasActionableProposedPlan: boolean;
@@ -64,7 +64,7 @@ function shouldFavoriteThreadUseNormalSection(
     readonly now?: string;
   } = {},
 ): boolean {
-  if (resolveSidebarRowStatus(thread) !== "ready") return true;
+  if (resolveThreadListRowStatus(thread) !== "ready") return true;
   if (options.workingShelfEnabled === true && options.isWorkingInInbox === true) return true;
   if (options.now !== undefined && hasQueuedTurnStart(thread, { now: options.now })) return true;
   if (

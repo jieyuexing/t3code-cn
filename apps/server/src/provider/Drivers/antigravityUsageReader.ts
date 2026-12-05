@@ -21,7 +21,7 @@ const STAT_CONCURRENCY = 32;
 
 const ROOT_FIELDS: ReadonlySet<number> = new Set([1]);
 const GEN_FIELDS: ReadonlySet<number> = new Set([3, 4, 9, 17, 19, 21]);
-const STEP_FIELDS: ReadonlySet<number> = new Set([1, 8, 9, 24, 28]);
+const STEP_FIELDS: ReadonlySet<number> = new Set([1, 7, 8, 9, 24, 28]);
 const STEP_MODEL_FIELDS: ReadonlySet<number> = new Set([1, 8, 12]);
 const USAGE_FIELDS: ReadonlySet<number> = new Set([1, 2, 3, 4, 5, 7, 9, 10, 11, 12]);
 const RETRY_FIELDS: ReadonlySet<number> = new Set([2]);

@@ -1,11 +1,14 @@
-import { hasUnseenCompletion, resolveSidebarThreadStatus } from "../Sidebar.logic";
+import {
+  hasUnseenCompletion,
+  resolveThreadListStatus,
+} from "@t3tools/client-runtime/state/thread-status";
 
 type FolderThread = Parameters<typeof hasUnseenCompletion>[0] &
-  Parameters<typeof resolveSidebarThreadStatus>[0] & { readonly title: string };
+  Parameters<typeof resolveThreadListStatus>[0] & { readonly title: string };
 
 // Same classification as the closed-folder dot, so order and dot never disagree.
 function folderStatusTier(thread: FolderThread): number {
-  switch (resolveSidebarThreadStatus(thread)) {
+  switch (resolveThreadListStatus(thread)) {
     case "input":
     case "approval":
     case "request":

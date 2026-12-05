@@ -4,7 +4,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import * as DateTime from "effect/DateTime";
 
-import { resolveSidebarThreadStatus } from "../components/Sidebar.logic";
+import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 
 export type PendingThreadShell = Pick<
   EnvironmentThreadShell,
@@ -51,7 +51,7 @@ export interface PendingThread {
 // The sidebar's own classification; a usage limit needs the user as much as a failure does.
 // Connection states replace a running thread's status, so plugins keep seeing it as working.
 const PENDING_STATUS: Readonly<
-  Record<ReturnType<typeof resolveSidebarThreadStatus>, PendingThreadStatus>
+  Record<ReturnType<typeof resolveThreadListStatus>, PendingThreadStatus>
 > = {
   connecting: "working",
   reconnecting: "working",
@@ -100,7 +100,7 @@ export function pendingThreads(input: {
         threadId: thread.id,
         title: thread.title,
         project: input.projectNames.get(thread.projectId) ?? null,
-        status: PENDING_STATUS[resolveSidebarThreadStatus(thread)],
+        status: PENDING_STATUS[resolveThreadListStatus(thread)],
         request:
           request === null
             ? null

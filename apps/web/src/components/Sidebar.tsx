@@ -40,6 +40,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   deriveThreadListShelves,
+  filterVisibleThreadListThreads,
   partitionThreadList,
   resolveOlderSettledScopes,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
@@ -1562,11 +1563,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
   });
-  const visibleAllThreads = filterSidebarV2VisibleThreads(
-    listedThreads,
+  const visibleAllThreads = filterVisibleThreadListThreads(listedThreads, {
     scopedProjectKeys,
     delegatedUnderParent,
-  );
+  });
   const etechActiveCount = countActiveEtechThreads(visibleAllThreads, projectTitleOf, snoozeNow);
   const visibleBucketThreads =
     sidebarTab === "etech"
