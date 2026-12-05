@@ -205,6 +205,9 @@ describe("threadTags.logic", () => {
       { tag: "定时", activeCount: 1, totalCount: 1 },
       { tag: "T3", activeCount: 1, totalCount: 1 },
     ]);
+    const withEtech = collectSidebarTagCounts(threads, () => "jieyuexing-universe", NOW, true);
+    expect(withEtech).toHaveLength(4);
+    expect(withEtech).toContainEqual({ tag: "ETECH", activeCount: 1, totalCount: 1 });
   });
 
   it("collects tag suggestions from visible threads, current tags, and default presets without duplicates", () => {

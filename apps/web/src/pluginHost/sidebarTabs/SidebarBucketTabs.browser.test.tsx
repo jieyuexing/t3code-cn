@@ -219,7 +219,7 @@ it("hides the ETECH badge number when there are zero active ETECH threads", asyn
   expect(screen.container.querySelector("[data-sidebar-etech-count]")).toBeNull();
 });
 
-it("renders user tag filters, hides cn:favorite and ETECH from tag bar, fuses ETECH-tagged threads, and opens tag dialog for active thread", async () => {
+it("renders user tag filters, hides cn:favorite, shows #ETECH only in 全部, fuses ETECH-tagged threads, and opens tag dialog for active thread", async () => {
   using stack = new DisposableStack();
   const previousSettings = getClientSettings();
   stack.defer(() => __setClientSettingsForTests(previousSettings));
@@ -282,11 +282,18 @@ it("renders user tag filters, hides cn:favorite and ETECH from tag bar, fuses ET
   const etechTab = screen.getByRole("tab", { name: /^ETECH/ });
   await expect.element(etechTab).toHaveTextContent("ETECH1");
 
-  // Tag bar shows non-ETECH, non-cn:* user tags and excludes cn:favorite / ETECH
+  // 全部 tag bar shows #ETECH and user tags but no cn:* tags; the ETECH tab drops #ETECH
   const tagFilters = screen.container.querySelector("[data-sidebar-tag-filters]");
   expect(tagFilters).not.toBeNull();
   expect(tagFilters!.textContent).not.toContain("cn:favorite");
-  expect(tagFilters!.textContent).not.toContain("#ETECH");
+  expect(tagFilters!.textContent).toContain("#ETECH1");
+  await userEvent.click(etechTab);
+  await expect.element(etechTab).toHaveAttribute("aria-selected", "true");
+  await expect.element(screen.getByRole("button", { name: /#开源/ })).toBeVisible();
+  expect(screen.container.querySelector("[data-sidebar-tag-filters]")!.textContent).not.toContain(
+    "#ETECH",
+  );
+  await userEvent.click(screen.getByRole("tab", { name: "全部" }));
 
   const ossTagButton = screen.getByRole("button", { name: /#开源/ });
   await expect.element(ossTagButton).toBeVisible();
@@ -475,11 +482,15 @@ it("excludes tags with Alt+click or right-click, keeps include and exclude exclu
     await using screen = await renderSidebar();
     expect(summaryText(screen.container)).toBeNull();
     const ossTag = screen.getByRole("button", { name: /#开源/ });
-    await expect.element(ossTag).toHaveAttribute("title", "Alt+点击或右键排除");
+    await userEvent.hover(ossTag);
+    await expect.element(screen.getByText("Alt+点击或右键排除")).toBeVisible();
+    await userEvent.unhover(ossTag);
 
     altClick(ossTag.element());
     await expect.element(ossTag).toHaveAttribute("data-excluded", "true");
-    await expect.element(ossTag).toHaveAttribute("title", "已排除，Alt+点击或右键取消");
+    await userEvent.hover(ossTag);
+    await expect.element(screen.getByText("已排除，Alt+点击或右键取消")).toBeVisible();
+    await userEvent.unhover(ossTag);
     await expect.element(ossTag).toHaveAttribute("aria-pressed", "false");
     await expect.element(screen.getByText("只有开源")).not.toBeInTheDocument();
     await expect.element(screen.getByText("开源又个人")).not.toBeInTheDocument();
@@ -502,33 +513,44 @@ it("excludes tags with Alt+click or right-click, keeps include and exclude exclu
     await expect.element(screen.getByText("只有个人")).not.toBeInTheDocument();
     await expect.element(screen.getByText("1204_GWH-564 停用菜单")).toBeVisible();
 
-    // Right-click the ETECH tab excludes ETECH from 全部; the badge keeps counting
-    const etechTab = screen.getByRole("tab", { name: /^ETECH/ });
-    await userEvent.click(etechTab, { button: "right" });
-    await expect.element(etechTab).toHaveAttribute("data-excluded", "true");
-    await expect.element(etechTab).toHaveTextContent("ETECH2");
-    await expect
-      .element(screen.getByRole("tab", { name: "全部" }))
-      .toHaveAttribute("aria-selected", "true");
+    // #ETECH in 全部 includes like any other chip
+    const etechTag = screen.getByRole("button", { name: /#ETECH/ });
+    await userEvent.click(etechTag);
+    await expect.element(etechTag).toHaveAttribute("aria-pressed", "true");
+    await expect.element(screen.getByText("1204_GWH-564 停用菜单")).toBeVisible();
+    await expect.element(screen.getByText("1204_GWH-600 开源审计")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("只有个人")).not.toBeInTheDocument();
+
+    // Right-click #ETECH excludes it from 全部; the tab badge keeps counting
+    await userEvent.click(etechTag, { button: "right" });
+    await expect.element(etechTag).toHaveAttribute("data-excluded", "true");
+    await expect.element(etechTag).toHaveAttribute("aria-pressed", "false");
     await expect.element(screen.getByText("1204_GWH-564 停用菜单")).not.toBeInTheDocument();
     expect(summaryText(screen.container)).toBe("已排除 3 个标签·清除");
-    await expect
-      .element(screen.getByRole("button", { name: /#ETECH/ }))
-      .toHaveAttribute("data-excluded", "true");
+    const etechTab = screen.getByRole("tab", { name: /^ETECH/ });
+    await expect.element(etechTab).toHaveTextContent("ETECH2");
+    await expect.element(etechTab).not.toHaveAttribute("data-excluded");
 
     // The ETECH tab ignores the ETECH exclusion but still applies the others
     await userEvent.click(etechTab);
     await expect.element(etechTab).toHaveAttribute("aria-selected", "true");
     await expect.element(screen.getByText("1204_GWH-564 停用菜单")).toBeVisible();
     await expect.element(screen.getByText("1204_GWH-600 开源审计")).not.toBeInTheDocument();
-    // #个人 has no ETECH thread but stays on the strip so it can be cancelled
+    // #个人 has no ETECH thread but stays on the strip so it can be cancelled; #ETECH does not
     await expect
       .element(screen.getByRole("button", { name: /#个人/ }))
       .toHaveAttribute("data-excluded", "true");
+    expect(screen.container.querySelector("[data-sidebar-tag-filters]")!.textContent).not.toContain(
+      "#ETECH",
+    );
+    expect(summaryText(screen.container)).toBe("已排除 3 个标签·清除");
 
     await userEvent.click(screen.getByRole("tab", { name: "GTD" }));
     await expect.element(screen.getByText("处理逾期工单")).toBeVisible();
     expect(summaryText(screen.container)).toBe("已排除 3 个标签·清除");
+    expect(screen.container.querySelector("[data-sidebar-tag-filters]")!.textContent).not.toContain(
+      "#ETECH",
+    );
     await userEvent.click(screen.getByRole("tab", { name: "全部" }));
   }
 
@@ -553,7 +575,7 @@ it("excludes tags with Alt+click or right-click, keeps include and exclude exclu
     await expect.element(screen.getByText("开源又个人")).toBeVisible();
     await expect.element(screen.getByText("1204_GWH-600 开源审计")).toBeVisible();
     await expect
-      .element(screen.getByRole("tab", { name: /^ETECH/ }))
+      .element(screen.getByRole("button", { name: /#ETECH/ }))
       .not.toHaveAttribute("data-excluded");
   }
   expect(window.localStorage.getItem(SIDEBAR_EXCLUDED_TAGS_KEY)).toBe("[]");

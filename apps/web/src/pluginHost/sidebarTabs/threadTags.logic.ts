@@ -377,11 +377,12 @@ function isVisibleListedThread(thread: {
   return true;
 }
 
-/** Aggregates non-ETECH effective tag counts across unarchived, non-deleted, top-level threads. */
+/** Aggregates effective tag counts across unarchived, non-deleted, top-level threads; ETECH only when asked. */
 export function collectSidebarTagCounts<T extends SidebarTagThreadLike>(
   threads: ReadonlyArray<T>,
   projectTitleOf: (thread: T) => string | null | undefined = () => null,
   now: string = new Date().toISOString(),
+  includeEtech = false,
 ): ReadonlyArray<SidebarTagCount> {
   const byKey = new Map<string, { tag: string; activeCount: number; totalCount: number }>();
 
@@ -392,7 +393,7 @@ export function collectSidebarTagCounts<T extends SidebarTagThreadLike>(
       !effectiveSnoozed(thread as ThreadSnoozeShell, { now });
 
     for (const tag of getEffectiveThreadTagNames(thread, projectTitleOf(thread))) {
-      if (isEtechTag(tag)) continue;
+      if (!includeEtech && isEtechTag(tag)) continue;
       const key = tag.toLowerCase();
       const existing = byKey.get(key);
       if (existing) {

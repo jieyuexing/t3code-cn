@@ -8,6 +8,7 @@ import "~/index.css";
 
 import { AppRoot } from "~/AppRoot";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { SIDEBAR_EXCLUDED_TAGS_KEY } from "~/pluginHost/sidebarTabs/sidebarTabs.logic";
 import * as primaryAuth from "~/environments/primary/auth";
 import { getRouter } from "~/router";
 import {
@@ -62,4 +63,40 @@ it("keeps the search query and results after opening a result", async () => {
   });
   await expect.element(search).toHaveValue("search-");
   await expect.element(results.getByRole("option")).toHaveLength(2);
+});
+
+it("leaves threads with an excluded tag out of search results and keeps the exclusion summary", async () => {
+  using stack = new DisposableStack();
+  stack.defer(() => window.localStorage.removeItem(SIDEBAR_EXCLUDED_TAGS_KEY));
+  window.localStorage.removeItem(SIDEBAR_EXCLUDED_TAGS_KEY);
+  // "t3code" in the title infers #T3.
+  const tagged = threadWithHistory("search-t3code", 1);
+  const plain = threadWithHistory("search-plain", 1);
+  using _environment = installFakeEnvironment([tagged, plain]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  using _auth = vi
+    .spyOn(primaryAuth, "resolveInitialServerAuthGateState")
+    .mockResolvedValue({ status: "authenticated" });
+  await page.viewport(1400, 900);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${plain.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+
+  const t3Tag = screen.getByRole("button", { name: /#T3/ });
+  await userEvent.click(t3Tag, { button: "right" });
+  await expect.element(t3Tag).toHaveAttribute("data-excluded", "true");
+
+  await userEvent.fill(screen.getByRole("combobox", { name: "Search threads" }), "search-");
+  const results = screen.getByRole("listbox", { name: "Thread search results" });
+  await expect
+    .element(results.getByRole("option", { name: new RegExp(plain.title) }))
+    .toBeVisible();
+  await expect.element(results.getByRole("option")).toHaveLength(1);
+  await expect.element(screen.getByText("已排除 1 个标签")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "清除" })).toBeVisible();
 });

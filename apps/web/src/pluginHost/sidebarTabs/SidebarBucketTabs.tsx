@@ -1,6 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
 import { TagIcon } from "lucide-react";
-import type { MouseEvent } from "react";
 
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { cn } from "~/lib/utils";
@@ -45,20 +44,14 @@ export function SidebarBucketTabs(props: SidebarBucketTabsProps) {
     onOpenActiveThreadTags,
   } = props;
 
+  // Only 全部 offers #ETECH; the other tabs leave it to the ETECH tab itself.
+  const pinnedExcludedTags =
+    tab === "all" ? excludedTags : excludedTags.filter((tag) => !isEtechTag(tag));
   const visibleTagCounts = withPinnedSidebarTags(
     tagCounts,
-    selectedTag === null ? excludedTags : [selectedTag, ...excludedTags],
+    selectedTag === null ? pinnedExcludedTags : [selectedTag, ...pinnedExcludedTags],
   );
   const showTagStrip = visibleTagCounts.length > 0;
-  const etechExcluded = excludedTags.some(isEtechTag);
-  // Alt+click and right-click toggle exclusion; plain clicks keep their include behavior.
-  const excludeGesture = (tag: string) => ({
-    onContextMenu: (event: MouseEvent) => {
-      event.preventDefault();
-      onToggleExcludedTag?.(tag);
-    },
-    title: isTagInList(excludedTags, tag) ? EXCLUDED_HINT : EXCLUDE_HINT,
-  });
 
   return (
     <div className="mt-1.5 w-full">
@@ -76,11 +69,7 @@ export function SidebarBucketTabs(props: SidebarBucketTabsProps) {
                 type="button"
                 role="tab"
                 aria-selected={selected}
-                data-excluded={id === "etech" && etechExcluded ? "true" : undefined}
-                onClick={(event) =>
-                  id === "etech" && event.altKey ? onToggleExcludedTag?.("ETECH") : onTabChange(id)
-                }
-                {...(id === "etech" ? excludeGesture("ETECH") : {})}
+                onClick={() => onTabChange(id)}
                 className={cn(
                   "flex h-6 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1 rounded-md px-2 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70",
                   selected
@@ -88,9 +77,7 @@ export function SidebarBucketTabs(props: SidebarBucketTabsProps) {
                     : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
                 )}
               >
-                <span className={cn(id === "etech" && etechExcluded && "line-through")}>
-                  {SIDEBAR_TAB_LABELS[id]}
-                </span>
+                <span>{SIDEBAR_TAB_LABELS[id]}</span>
                 {id === "etech" && etechCount > 0 ? (
                   <span
                     data-sidebar-etech-count
@@ -131,31 +118,39 @@ export function SidebarBucketTabs(props: SidebarBucketTabsProps) {
               selectedTag !== null && item.tag.toLowerCase() === selectedTag.toLowerCase();
             const isExcluded = isTagInList(excludedTags, item.tag);
             return (
-              <button
+              <SharedTooltipTrigger
                 key={item.tag.toLowerCase()}
-                type="button"
-                aria-pressed={isSelected}
-                data-excluded={isExcluded ? "true" : undefined}
-                onClick={(event) =>
-                  event.altKey
-                    ? onToggleExcludedTag?.(item.tag)
-                    : onSelectTag?.(tab === "gtd" ? item.tag : isSelected ? null : item.tag)
+                label={isExcluded ? EXCLUDED_HINT : EXCLUDE_HINT}
+                render={
+                  <button
+                    type="button"
+                    aria-pressed={isSelected}
+                    data-excluded={isExcluded ? "true" : undefined}
+                    onClick={(event) =>
+                      event.altKey
+                        ? onToggleExcludedTag?.(item.tag)
+                        : onSelectTag?.(tab === "gtd" ? item.tag : isSelected ? null : item.tag)
+                    }
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      onToggleExcludedTag?.(item.tag);
+                    }}
+                    className={cn(
+                      "inline-flex h-5 max-w-full cursor-pointer items-center gap-1 rounded-full border px-1.5 text-2xs leading-none transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70",
+                      isSelected
+                        ? "border-primary/40 bg-primary/12 font-medium text-primary"
+                        : isExcluded
+                          ? "border-destructive/30 bg-transparent text-destructive/70 line-through hover:bg-sidebar-row-hover"
+                          : "border-sidebar-border/70 bg-transparent text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                    )}
+                  />
                 }
-                {...excludeGesture(item.tag)}
-                className={cn(
-                  "inline-flex h-5 max-w-full cursor-pointer items-center gap-1 rounded-full border px-1.5 text-2xs leading-none transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70",
-                  isSelected
-                    ? "border-primary/40 bg-primary/12 font-medium text-primary"
-                    : isExcluded
-                      ? "border-destructive/30 bg-transparent text-destructive/70 line-through hover:bg-sidebar-row-hover"
-                      : "border-sidebar-border/70 bg-transparent text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-                )}
               >
                 <span className="truncate">#{item.tag}</span>
                 {item.activeCount > 0 ? (
                   <span className="tabular-nums opacity-75">{item.activeCount}</span>
                 ) : null}
-              </button>
+              </SharedTooltipTrigger>
             );
           })}
         </div>

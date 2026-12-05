@@ -1550,6 +1550,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     sidebarTab === "etech" ? visibleBucketThreads : visibleAllThreads,
     projectTitleOf,
     snoozeNow,
+    sidebarTab === "all",
   );
   const activeRouteTagThread =
     routeThreadRef === null
