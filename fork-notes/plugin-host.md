@@ -89,7 +89,7 @@ t3code-cn 自建的通用插件系统，语义参照 Cordis：插件按清单声
 | `apps/server/src/pluginHost/`                      | 加载、对账、子进程、服务转发、Agent 工具、视图交付                                                                      |
 | `apps/web/src/pluginHost/`                         | 视图框与桥、命令面板项、右侧面板「打开视图」与 “+” 菜单里的视图入口、服务面板、设置页                                   |
 | `apps/web/src/pluginHost/rail/`                    | 应用栏：组件、固定与点击的纯逻辑、图标表、「＋」弹层与「…」弹层、网页应用表单与标签记录、配置读写、栏是否可见的 hook    |
-| `apps/web/src/pluginHost/sidebarTabs/`             | 左侧栏分桶：`全部 / ETECH / GTD` 切换条、ETECH 活跃过滤与角标计数、GTD 摘要视图与分段组件                               |
+| `apps/web/src/pluginHost/sidebarTabs/`             | 左侧栏分桶：`全部 / ETECH` 切换条、ETECH 活跃过滤与角标计数、会话标签条（只看与排除）                                   |
 | `packages/client-runtime/src/state/pluginHost*.ts` | 网页端按环境的快照状态                                                                                                  |
 | `plugin-host-examples/`                            | 示例 `echo-clock`（带 `icon`）、`greeter`、`git-status`                                                                 |
 | `plugin-host-cordis/`                              | 可选的 Cordis 适配包与示例 `example.counter`                                                                            |
@@ -171,7 +171,7 @@ git diff -U0 v0.1.10-nightly.20261114.4709 HEAD -- <文件>            # 逐行�
 
 ## 应用栏「待你定」格（已退役）
 
-已移除应用栏「待你定」弹层与独立 `/inbox` 分诊台，历史 `rail.json` 中遗留的 `needsYou` 在前端自动过滤；`全部 / ETECH / GTD` 三桶并入左侧边栏自有目录 `apps/web/src/pluginHost/sidebarTabs/`（GTD 仍复用服务端 `needsYouGtd` RPC）。
+已移除应用栏「待你定」弹层与独立 `/inbox` 分诊台，历史 `rail.json` 中遗留的 `needsYou` 在前端自动过滤。左侧边栏自有目录 `apps/web/src/pluginHost/sidebarTabs/` 只有 `全部 / ETECH` 两个分页；GTD 分页与服务端 `needsYouGtd` RPC 已于 12-05 删除，到期提醒改由总仓定时任务「日历到期提醒（每天 08:15）」承担。
 
 ## 详情卡「Plan」
 

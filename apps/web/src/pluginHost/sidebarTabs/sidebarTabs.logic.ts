@@ -4,7 +4,6 @@ import {
 } from "@t3tools/client-runtime/state/thread-settled";
 import {
   isListedThreadLineage,
-  type EnvironmentId,
   type OrchestrationV2AppThreadLineage,
   type ProjectId,
 } from "@t3tools/contracts";
@@ -15,16 +14,15 @@ import {
   type ThreadTagSource,
 } from "./threadTags.logic";
 
-export type SidebarTab = "all" | "etech" | "gtd";
+export type SidebarTab = "all" | "etech";
 
-export const SIDEBAR_TABS: ReadonlyArray<SidebarTab> = ["all", "etech", "gtd"];
+export const SIDEBAR_TABS: ReadonlyArray<SidebarTab> = ["all", "etech"];
 
 export const SIDEBAR_EXCLUDED_TAGS_KEY = "t3code:sidebar:excluded-tags";
 
 export const SIDEBAR_TAB_LABELS: Readonly<Record<SidebarTab, string>> = {
   all: "全部",
   etech: "ETECH",
-  gtd: "GTD",
 };
 
 export interface SidebarThreadMatchable extends ThreadTagSource {
@@ -76,35 +74,4 @@ export function countActiveEtechThreads<T extends EtechCountThreadLike>(
     if (isEtechSidebarThread(thread, projectTitleOf(thread))) count += 1;
   }
   return count;
-}
-
-export interface SidebarGtdProjectLike {
-  readonly environmentId: EnvironmentId;
-  readonly workspaceRoot?: string | null | undefined;
-}
-
-/** Picks the environment's universe root project cwd for GTD, falling back to the first project with a root. */
-export function resolveSidebarGtdCwd(
-  projects: ReadonlyArray<SidebarGtdProjectLike>,
-  environmentId: EnvironmentId | null,
-): string | null {
-  if (environmentId === null) return null;
-  const scoped = projects.filter(
-    (project) =>
-      project.environmentId === environmentId &&
-      typeof project.workspaceRoot === "string" &&
-      project.workspaceRoot.length > 0,
-  );
-  const exactUniverse = scoped.find((project) => {
-    const normalized = project.workspaceRoot!.replace(/[\\/]+$/, "");
-    return (
-      normalized.endsWith("/jieyuexing-universe") || normalized.endsWith("\\jieyuexing-universe")
-    );
-  });
-  if (exactUniverse) return exactUniverse.workspaceRoot!;
-  const containingUniverse = scoped.find((project) =>
-    project.workspaceRoot!.includes("jieyuexing-universe"),
-  );
-  if (containingUniverse) return containingUniverse.workspaceRoot!;
-  return scoped[0]?.workspaceRoot ?? null;
 }

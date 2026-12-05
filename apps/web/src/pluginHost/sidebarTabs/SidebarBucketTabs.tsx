@@ -44,7 +44,7 @@ export function SidebarBucketTabs(props: SidebarBucketTabsProps) {
     onOpenActiveThreadTags,
   } = props;
 
-  // Only 全部 offers #ETECH; the other tabs leave it to the ETECH tab itself.
+  // Only 全部 offers #ETECH; the ETECH tab is already that filter.
   const pinnedExcludedTags =
     tab === "all" ? excludedTags : excludedTags.filter((tag) => !isEtechTag(tag));
   const visibleTagCounts = withPinnedSidebarTags(
@@ -129,7 +129,7 @@ export function SidebarBucketTabs(props: SidebarBucketTabsProps) {
                     onClick={(event) =>
                       event.altKey
                         ? onToggleExcludedTag?.(item.tag)
-                        : onSelectTag?.(tab === "gtd" ? item.tag : isSelected ? null : item.tag)
+                        : onSelectTag?.(isSelected ? null : item.tag)
                     }
                     onContextMenu={(event) => {
                       event.preventDefault();

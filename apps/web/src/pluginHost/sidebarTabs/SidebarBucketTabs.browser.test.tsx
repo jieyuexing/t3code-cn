@@ -1,11 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  DEFAULT_CLIENT_SETTINGS,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  type NeedsYouGtd,
-} from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -42,7 +36,6 @@ vi.mock("~/fileContextMenu", () => ({
 }));
 
 const ENV_A = EnvironmentId.make("environment-a");
-const SOURCE_UUID = "2756bac6-cb25-46d8-9777-39732a4d3973";
 
 function makeProject(id: string, title: string, workspaceRoot: string): Project {
   return {
@@ -57,42 +50,6 @@ function makeProject(id: string, title: string, workspaceRoot: string): Project 
     scripts: [],
   };
 }
-
-const gtdDigest: NeedsYouGtd = {
-  available: true,
-  overdue: [
-    {
-      file: "host/docs/A.md",
-      line: 3,
-      date: "2026-12-01",
-      daysLeft: -3,
-      section: "逾期",
-      excerpt: "处理逾期工单",
-    },
-  ],
-  upcoming: [],
-  topics: [
-    {
-      topic: "跟进 GWH 发布单",
-      thread: `t3-thread://${SOURCE_UUID}`,
-      capturedAt: "2026-12-03 10:00",
-      status: "pending",
-    },
-  ],
-  orphans: [
-    {
-      date: "2026-12-03",
-      repo: "skills",
-      file: "skills/note.md",
-      subject: "feat: 孤儿笔记",
-    },
-  ],
-  recentLinkedCount: 1,
-  privateCount: 0,
-  reposScanned: 10,
-  errors: [],
-  scannedAt: "2026-12-04T08:00:00.000Z",
-};
 
 function setupSidebarData(includeEtechActive = true) {
   const workProject = makeProject("proj-work", "work", "/Users/me/work");
@@ -143,10 +100,35 @@ function setupSidebarData(includeEtechActive = true) {
   vi.mocked(useQuietThreadShells).mockReturnValue(threads);
   vi.mocked(useThreadRouteTarget).mockReturnValue(null);
   mocks.hostCall.mockReset();
-  mocks.hostCall.mockResolvedValue({ _tag: "Success", value: { value: gtdDigest } });
 }
 
-it("switches 全部 / ETECH / GTD tabs, displays active ETECH badge, lazily loads GTD and navigates on source thread click", async () => {
+it("defaults to 全部 with only 全部 and ETECH tabs, no GTD content and no plugin host call", async () => {
+  using stack = new DisposableStack();
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
+  setupSidebarData(true);
+
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+    { router: "/" },
+  );
+
+  const tabs = screen.getByRole("tablist", { name: "侧栏分桶" }).getByRole("tab");
+  await expect.element(tabs).toHaveLength(2);
+  expect(tabs.elements().map((tab) => tab.textContent)).toEqual(["全部", "ETECH1"]);
+  await expect
+    .element(screen.getByRole("tab", { name: "全部" }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect.element(screen.getByText("1204_GWH-564 停用菜单")).toBeVisible();
+  expect(screen.container.textContent).not.toContain("GTD");
+  expect(screen.container.querySelector("[data-sidebar-gtd]")).toBeNull();
+  expect(mocks.hostCall).not.toHaveBeenCalled();
+});
+
+it("switches 全部 / ETECH tabs and displays the active ETECH badge", async () => {
   using stack = new DisposableStack();
   const previousSettings = getClientSettings();
   stack.defer(() => __setClientSettingsForTests(previousSettings));
@@ -162,42 +144,19 @@ it("switches 全部 / ETECH / GTD tabs, displays active ETECH badge, lazily load
 
   const allTab = screen.getByRole("tab", { name: "全部" });
   const etechTab = screen.getByRole("tab", { name: /^ETECH/ });
-  const gtdTab = screen.getByRole("tab", { name: "GTD" });
   await expect.element(allTab).toHaveAttribute("aria-selected", "true");
   await expect.element(etechTab).toHaveTextContent("ETECH1");
-  await expect.element(gtdTab).toBeVisible();
-
   await expect.element(screen.getByText("1204_GWH-564 停用菜单")).toBeVisible();
   await expect.element(screen.getByText("opencvs CLI 修复")).toBeVisible();
-  expect(mocks.hostCall).not.toHaveBeenCalled();
 
   await userEvent.click(etechTab);
   await expect.element(etechTab).toHaveAttribute("aria-selected", "true");
   await expect.element(screen.getByText("1204_GWH-564 停用菜单")).toBeVisible();
   await expect.element(screen.getByText("opencvs CLI 修复")).not.toBeInTheDocument();
-  expect(mocks.hostCall).not.toHaveBeenCalled();
 
-  await userEvent.click(gtdTab);
-  await expect.element(gtdTab).toHaveAttribute("aria-selected", "true");
-  await vi.waitFor(() => expect(mocks.hostCall).toHaveBeenCalledTimes(1));
-  expect(mocks.hostCall).toHaveBeenCalledWith({
-    _tag: "needsYouGtd",
-    cwd: "/Users/me/jieyuexing-universe",
-    dueDays: 30,
-    recentDays: 14,
-  });
-  await expect.element(screen.getByText("处理逾期工单")).toBeVisible();
-  await expect.element(screen.getByText("跟进 GWH 发布单")).toBeVisible();
-  await expect.element(screen.getByText("feat: 孤儿笔记")).toBeVisible();
-
-  const gtdContainer = screen.container.querySelector("[data-sidebar-gtd]");
-  expect(gtdContainer).not.toBeNull();
-  expect(gtdContainer!.scrollWidth).toBeLessThanOrEqual(gtdContainer!.clientWidth + 1);
-
-  await userEvent.click(screen.getByRole("button", { name: "打开线程" }));
-  await vi.waitFor(() =>
-    expect(screen.router?.state.location.pathname).toBe(`/${ENV_A}/${SOURCE_UUID}`),
-  );
+  await userEvent.click(allTab);
+  await expect.element(allTab).toHaveAttribute("aria-selected", "true");
+  await expect.element(screen.getByText("opencvs CLI 修复")).toBeVisible();
 });
 
 it("hides the ETECH badge number when there are zero active ETECH threads", async () => {
@@ -320,7 +279,7 @@ it("renders user tag filters, hides cn:favorite, shows #ETECH only in 全部, fu
   await expect.element(screen.getByText("管理会话标签")).toBeVisible();
 });
 
-it("shows auto-inferred tags, excludes universe false positive, intersects in ETECH, and jumps from GTD on tag click", async () => {
+it("shows auto-inferred tags, excludes universe false positive, filters by tag and intersects in ETECH", async () => {
   using stack = new DisposableStack();
   const previousSettings = getClientSettings();
   stack.defer(() => __setClientSettingsForTests(previousSettings));
@@ -382,9 +341,6 @@ it("shows auto-inferred tags, excludes universe false positive, intersects in ET
     suppressedEtechThread,
   ]);
   vi.mocked(useThreadRouteTarget).mockReturnValue(null);
-  mocks.hostCall.mockReset();
-  mocks.hostCall.mockResolvedValue({ _tag: "Success", value: { value: gtdDigest } });
-
   await using screen = await render(
     <SidebarProvider>
       <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
@@ -413,10 +369,7 @@ it("shows auto-inferred tags, excludes universe false positive, intersects in ET
   );
   expect(suppressedRowTags).toBeNull();
 
-  // Switch to GTD: tag strip remains visible and clicking #T3 switches back to 全部 + filters by #T3
-  const gtdTab = screen.getByRole("tab", { name: "GTD" });
-  await userEvent.click(gtdTab);
-  await expect.element(gtdTab).toHaveAttribute("aria-selected", "true");
+  // Clicking #T3 in 全部 filters by #T3
   const t3TagButton = screen.getByRole("button", { name: /#T3/ });
   await expect.element(t3TagButton).toBeVisible();
   await userEvent.click(t3TagButton);
@@ -465,9 +418,6 @@ it("excludes tags with Alt+click or right-click, keeps include and exclude exclu
     makeTaggedThread("t-etech-oss", workProject.id, "1204_GWH-600 开源审计", ["开源"]),
   ]);
   vi.mocked(useThreadRouteTarget).mockReturnValue(null);
-  mocks.hostCall.mockReset();
-  mocks.hostCall.mockResolvedValue({ _tag: "Success", value: { value: gtdDigest } });
-
   const renderSidebar = () =>
     render(
       <SidebarProvider>
@@ -544,13 +494,6 @@ it("excludes tags with Alt+click or right-click, keeps include and exclude exclu
       "#ETECH",
     );
     expect(summaryText(screen.container)).toBe("已排除 3 个标签·清除");
-
-    await userEvent.click(screen.getByRole("tab", { name: "GTD" }));
-    await expect.element(screen.getByText("处理逾期工单")).toBeVisible();
-    expect(summaryText(screen.container)).toBe("已排除 3 个标签·清除");
-    expect(screen.container.querySelector("[data-sidebar-tag-filters]")!.textContent).not.toContain(
-      "#ETECH",
-    );
     await userEvent.click(screen.getByRole("tab", { name: "全部" }));
   }
 

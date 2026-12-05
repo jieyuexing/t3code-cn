@@ -306,7 +306,6 @@ import {
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
 import { SidebarBucketTabs } from "../pluginHost/sidebarTabs/SidebarBucketTabs";
-import { SidebarGtdView } from "../pluginHost/sidebarTabs/SidebarGtdView";
 import { ThreadTagsDialog } from "../pluginHost/sidebarTabs/ThreadTagsDialog";
 import {
   countActiveEtechThreads,
@@ -1238,9 +1237,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setSelectedTag(null);
   };
   const handleSelectSidebarTag = (nextTag: string | null) => {
-    if (sidebarTab === "gtd" && nextTag !== null) {
-      setSidebarTab("all");
-    }
     if (nextTag !== null && isTagInList(excludedTags, nextTag)) {
       setExcludedTags(toggleTagInList(excludedTags, nextTag));
     }
@@ -1570,7 +1566,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             candidate.environmentId === tagDialogThreadRef.environmentId &&
             candidate.id === tagDialogThreadRef.threadId,
         ) ?? null);
-  const showSidebarGtd = sidebarTab === "gtd" && !isSearchingThreads;
 
   // Ranked across environments as the palette ranks them, so one
   // environment's list does not sit above another's better matches; rows
@@ -3736,7 +3731,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
           {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
           {!isSearchingThreads &&
-          !showSidebarGtd &&
           !hasProjectFolders &&
           visibleDraftSessionCount === 0 &&
           pinnedThreads.length +
@@ -3785,9 +3779,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               )}
             </div>
           ) : null}
-          {showSidebarGtd ? (
-            <SidebarGtdView onOpenThread={navigateToThread} />
-          ) : !isSearchingThreads ? (
+          {!isSearchingThreads ? (
             <DndContext
               sensors={dndSensors}
               autoScroll={isContextDrag ? false : SIDEBAR_AUTO_SCROLL}

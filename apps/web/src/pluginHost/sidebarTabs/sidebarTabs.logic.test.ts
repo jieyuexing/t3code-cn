@@ -1,10 +1,9 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   countActiveEtechThreads,
   isEtechSidebarThread,
-  resolveSidebarGtdCwd,
   type EtechCountThreadLike,
 } from "./sidebarTabs.logic";
 
@@ -113,56 +112,5 @@ describe("countActiveEtechThreads", () => {
         NOW,
       ),
     ).toBe(4);
-  });
-});
-
-describe("resolveSidebarGtdCwd", () => {
-  const envA = EnvironmentId.make("env-a");
-  const envB = EnvironmentId.make("env-b");
-
-  it("prefers exact universe root, then universe substring, then first project root", () => {
-    expect(
-      resolveSidebarGtdCwd(
-        [
-          { environmentId: envA, workspaceRoot: "/Users/me/jieyuexing-universe-extra" },
-          { environmentId: envA, workspaceRoot: "/Users/me/jieyuexing-universe/" },
-          { environmentId: envB, workspaceRoot: "/Users/me/other-b" },
-        ],
-        envA,
-      ),
-    ).toBe("/Users/me/jieyuexing-universe/");
-
-    expect(
-      resolveSidebarGtdCwd(
-        [
-          { environmentId: envA, workspaceRoot: "/Users/me/other" },
-          { environmentId: envA, workspaceRoot: "C:\\src\\jieyuexing-universe" },
-        ],
-        envA,
-      ),
-    ).toBe("C:\\src\\jieyuexing-universe");
-
-    expect(
-      resolveSidebarGtdCwd(
-        [
-          { environmentId: envA, workspaceRoot: "/Users/me/other" },
-          { environmentId: envA, workspaceRoot: "/Users/me/jieyuexing-universe-worktree" },
-        ],
-        envA,
-      ),
-    ).toBe("/Users/me/jieyuexing-universe-worktree");
-
-    expect(
-      resolveSidebarGtdCwd(
-        [
-          { environmentId: envA, workspaceRoot: "/Users/me/other" },
-          { environmentId: envB, workspaceRoot: "/Users/me/jieyuexing-universe" },
-        ],
-        envA,
-      ),
-    ).toBe("/Users/me/other");
-
-    expect(resolveSidebarGtdCwd([], envA)).toBeNull();
-    expect(resolveSidebarGtdCwd([{ environmentId: envA, workspaceRoot: "/a" }], null)).toBeNull();
   });
 });
