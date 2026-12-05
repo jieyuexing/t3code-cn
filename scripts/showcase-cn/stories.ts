@@ -1795,7 +1795,6 @@ const sidebarTags: Story = {
     {
       label: "filter-work",
       target: '[data-sidebar-tag-filters] button:has-text("#work")',
-      zoom: { x: 0, y: 0, w: 860 },
       settle: 600,
       hold: 1.0,
       after: async ({ page }) => {
@@ -1819,7 +1818,6 @@ const sidebarTags: Story = {
     {
       label: "switch-game",
       target: '[data-sidebar-tag-filters] button:has-text("#game")',
-      zoom: { x: 0, y: 0, w: 860 },
       settle: 600,
       hold: 1.0,
       after: async ({ page }) => {
