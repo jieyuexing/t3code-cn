@@ -307,6 +307,10 @@ const config: ExpoConfig = {
   android: {
     icon: variant.assets.appIcon,
     package: variant.androidPackage,
+    // fork 自建安卓版：本机出包时传递增版本号，会话里发来的 APK 才能覆盖安装。
+    ...(repoEnv.T3CODE_ANDROID_VERSION_CODE
+      ? { versionCode: Number(repoEnv.T3CODE_ANDROID_VERSION_CODE) }
+      : {}),
     ...(repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
       ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
       : {}),
@@ -322,6 +326,8 @@ const config: ExpoConfig = {
     predictiveBackGestureEnabled: true,
     // expo-sensors declares this for its pedometer, which the app does not use.
     blockedPermissions: ["android.permission.ACTIVITY_RECOGNITION"],
+    // fork 自建安卓版：点开会话里的 APK 附件即可安装更新。
+    permissions: ["android.permission.REQUEST_INSTALL_PACKAGES"],
     intentFilters: [
       {
         action: "VIEW",

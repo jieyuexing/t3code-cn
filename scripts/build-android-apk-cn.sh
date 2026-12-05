@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# fork 自建安卓版本机出包：production 包名、关 OTA、自有签名、递增 versionCode，只出 arm64。
+# 用法：scripts/build-android-apk-cn.sh --signing-dir <目录> --out-dir <目录> [--init-script <gradle 初始化脚本>] [--install]
+# 签名目录内放 release.jks 与 signing.properties（storePassword、keyPassword、keyAlias）。
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+MOBILE="$ROOT/apps/mobile"
+SIGNING_DIR="" OUT_DIR="" INIT_SCRIPT="" INSTALL=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --signing-dir) SIGNING_DIR="$2"; shift 2 ;;
+    --out-dir) OUT_DIR="$2"; shift 2 ;;
+    --init-script) INIT_SCRIPT="$2"; shift 2 ;;
+    --install) INSTALL=1; shift ;;
+    *) echo "未知参数：$1" >&2; exit 2 ;;
+  esac
+done
+[ -f "$SIGNING_DIR/release.jks" ] && [ -f "$SIGNING_DIR/signing.properties" ] || { echo "签名目录缺 release.jks 或 signing.properties：$SIGNING_DIR" >&2; exit 2; }
+[ -n "$OUT_DIR" ] || { echo "缺 --out-dir" >&2; exit 2; }
+mkdir -p "$OUT_DIR"
+prop() { sed -n "s/^$1=//p" "$SIGNING_DIR/signing.properties"; }
+
+export APP_VARIANT=production T3CODE_MOBILE_UPDATES_ENABLED=0 EXPO_NO_GIT_STATUS=1 NODE_ENV=production
+export T3CODE_ANDROID_VERSION_CODE="${T3CODE_ANDROID_VERSION_CODE:-$(date +%y%m%d%H)}"
+# 与官方发布同一组公开标识（见仓库根 .env.example），不是密钥。
+export T3CODE_CLERK_PUBLISHABLE_KEY=pk_live_Y2xlcmsudDMuY29kZXMk T3CODE_CLERK_JWT_TEMPLATE=t3-relay \
+  T3CODE_CLERK_CLI_OAUTH_CLIENT_ID=hzxSgY2cH10sDU2r T3CODE_RELAY_URL=https://relay.t3.codes
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+# 用户环境的 JAVA_HOME 可能是 Java 8，Gradle 要 17 以上。
+export JAVA_HOME="${T3CODE_ANDROID_JAVA_HOME:-/opt/homebrew/opt/openjdk@17}"
+
+cd "$MOBILE"
+npx expo prebuild --clean --platform android --no-install
+
+GRADLE_ARGS=(assembleRelease -PreactNativeArchitectures=arm64-v8a
+  "-Pandroid.injected.signing.store.file=$SIGNING_DIR/release.jks"
+  "-Pandroid.injected.signing.store.password=$(prop storePassword)"
+  "-Pandroid.injected.signing.key.alias=$(prop keyAlias)"
+  "-Pandroid.injected.signing.key.password=$(prop keyPassword)"
+  -Dorg.gradle.internal.repository.max.retries=10 -Dorg.gradle.internal.repository.initial.backoff=1500)
+[ -n "$INIT_SCRIPT" ] && GRADLE_ARGS=(--init-script "$INIT_SCRIPT" "${GRADLE_ARGS[@]}")
+# Java 不读 HTTPS_PROXY，按环境变量转成系统属性。
+if [ -n "${HTTPS_PROXY:-}" ]; then
+  proxy="${HTTPS_PROXY#*://}"; proxy="${proxy%/}"
+  GRADLE_ARGS+=("-Dhttps.proxyHost=${proxy%:*}" "-Dhttps.proxyPort=${proxy##*:}"
+    "-Dhttp.proxyHost=${proxy%:*}" "-Dhttp.proxyPort=${proxy##*:}"
+    "-Dhttp.nonProxyHosts=localhost|127.0.0.1|maven.aliyun.com")
+fi
+cd android
+for attempt in 1 2 3; do
+  ./gradlew "${GRADLE_ARGS[@]}" && break
+  [ "$attempt" = 3 ] && exit 1
+  echo "第 $attempt 次构建失败，重试" >&2
+done
+
+APK="$MOBILE/android/app/build/outputs/apk/release/app-release.apk"
+BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1)"
+"$BUILD_TOOLS/apksigner" verify --print-certs "$APK" | grep -q "Android Debug" && { echo "APK 用了 debug 签名，停止" >&2; exit 1; }
+VERSION_NAME="$("$BUILD_TOOLS/aapt" dump badging "$APK" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
+OUT="$OUT_DIR/t3code-fork-$VERSION_NAME-$T3CODE_ANDROID_VERSION_CODE-$(git -C "$ROOT" rev-parse --short HEAD).apk"
+cp "$APK" "$OUT"
+echo "APK：$OUT"
+[ "$INSTALL" = 1 ] && adb install -r "$OUT"
+exit 0

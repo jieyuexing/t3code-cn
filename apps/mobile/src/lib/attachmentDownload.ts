@@ -169,6 +169,12 @@ export function nativeViewerErrorMessage(cause: unknown): string {
     : m(msg("The file could not be opened. Check the connection and try again."));
 }
 
+// fork：APK 附件常以通用类型上传，按扩展名交给系统安装器。
+function viewerMimeType(attachment: AttachmentFileMetadata): string {
+  if (/\.apk$/i.test(attachment.name)) return "application/vnd.android.package-archive";
+  return attachment.mimeType.split(";", 1)[0]?.trim() || "application/octet-stream";
+}
+
 export async function openAttachmentInViewer(input: {
   readonly uri: string;
   readonly attachment: AttachmentFileMetadata;
@@ -189,10 +195,7 @@ export async function openAttachmentInViewer(input: {
     try {
       await requireNativeModule<{ openFile(uri: string, mimeType: string): Promise<void> }>(
         "T3NativeControls",
-      ).openFile(
-        cached.file.uri,
-        input.attachment.mimeType.split(";", 1)[0]?.trim() || "application/octet-stream",
-      );
+      ).openFile(cached.file.uri, viewerMimeType(input.attachment));
       cached.retainAfterHandoff();
     } finally {
       endHandoff();
