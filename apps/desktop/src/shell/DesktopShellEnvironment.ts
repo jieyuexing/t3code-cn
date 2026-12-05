@@ -28,6 +28,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as DesktopSystemProxy from "./DesktopSystemProxy.cn.ts";
 
 type EnvironmentPatch = Record<string, string>;
 
@@ -880,7 +881,7 @@ export const make = Effect.gen(function* () {
         Stream.fromSubscription(subscription),
       );
     }),
-  );
+  ).pipe(Stream.map(DesktopSystemProxy.keepSystemProxy));
   return DesktopShellEnvironment.of({
     installIntoProcess,
     awaitDiscovery: installIntoProcess.pipe(

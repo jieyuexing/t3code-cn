@@ -22,6 +22,7 @@ import { vi } from "vite-plus/test";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopShellEnvironment from "./DesktopShellEnvironment.ts";
+import * as DesktopSystemProxy from "./DesktopSystemProxy.cn.ts";
 
 vi.mock("node:os", { spy: true });
 
@@ -1325,5 +1326,34 @@ describe("DesktopShellEnvironment", () => {
       assert.equal(env.XDG_SESSION_DESKTOP, "KDE");
       assert.equal(env.XDG_SESSION_TYPE, "wayland");
     }),
+  );
+
+  // Last in the file: installing an OS proxy is module state that later tests would inherit.
+  it.effect(
+    "keeps an installed OS proxy in snapshots after discovery clears the process proxy",
+    () =>
+      Effect.gen(function* () {
+        const install = yield* DesktopSystemProxy.makeInstaller(
+          () => Promise.resolve("PROXY 127.0.0.1:2080"),
+          {},
+        );
+        yield* install;
+        const env: NodeJS.ProcessEnv = { SHELL: "/bin/zsh", PATH: "/usr/bin" };
+
+        yield* runShellEnvironment({
+          env,
+          platform: "darwin",
+          handler: () => envOutput({ PATH: "/opt/homebrew/bin:/usr/bin" }),
+          use: (service) =>
+            Effect.gen(function* () {
+              yield* service.awaitDiscovery;
+              const snapshot = Option.getOrThrow(yield* Stream.runHead(service.updates));
+              assert.equal(snapshot.environment.HTTPS_PROXY, "http://127.0.0.1:2080");
+              assert.equal(snapshot.environment.HTTP_PROXY, "http://127.0.0.1:2080");
+              assert.equal(snapshot.environment.NO_PROXY, "localhost,127.0.0.1,::1");
+              return true;
+            }),
+        });
+      }),
   );
 });
