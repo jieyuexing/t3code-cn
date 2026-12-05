@@ -19,6 +19,8 @@ export type SidebarTab = "all" | "etech" | "gtd";
 
 export const SIDEBAR_TABS: ReadonlyArray<SidebarTab> = ["all", "etech", "gtd"];
 
+export const SIDEBAR_EXCLUDED_TAGS_KEY = "t3code:sidebar:excluded-tags";
+
 export const SIDEBAR_TAB_LABELS: Readonly<Record<SidebarTab, string>> = {
   all: "全部",
   etech: "ETECH",

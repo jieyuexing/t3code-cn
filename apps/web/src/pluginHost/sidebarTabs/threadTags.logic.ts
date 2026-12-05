@@ -287,6 +287,46 @@ export function threadHasEffectiveTag(
   );
 }
 
+function sameTag(left: string, right: string): boolean {
+  return left.trim().toLowerCase() === right.trim().toLowerCase();
+}
+
+export function isTagInList(tags: ReadonlyArray<string>, tag: string): boolean {
+  return tags.some((candidate) => sameTag(candidate, tag));
+}
+
+/** Adds `tag`, or removes it when the list already holds it in any casing. */
+export function toggleTagInList(tags: ReadonlyArray<string>, tag: string): ReadonlyArray<string> {
+  return isTagInList(tags, tag)
+    ? tags.filter((candidate) => !sameTag(candidate, tag))
+    : [...tags, tag.trim()];
+}
+
+export function threadHasAnyEffectiveTag(
+  thread: ThreadTagSource,
+  tags: ReadonlyArray<string>,
+  projectTitle?: string | null,
+): boolean {
+  if (tags.length === 0) return false;
+  return getEffectiveThreadTagNames(thread, projectTitle).some((candidate) =>
+    isTagInList(tags, candidate),
+  );
+}
+
+/** Keeps selected or excluded tags on the strip at zero when no visible thread counts them, so they stay reversible. */
+export function withPinnedSidebarTags(
+  tagCounts: ReadonlyArray<SidebarTagCount>,
+  pinnedTags: ReadonlyArray<string>,
+): ReadonlyArray<SidebarTagCount> {
+  const missing: string[] = [];
+  for (const tag of pinnedTags) {
+    if (isTagInList(missing, tag) || tagCounts.some((item) => sameTag(item.tag, tag))) continue;
+    missing.push(tag);
+  }
+  if (missing.length === 0) return tagCounts;
+  return [...missing.map((tag) => ({ tag, activeCount: 0, totalCount: 0 })), ...tagCounts];
+}
+
 export function normalizeUserTagInput(raw: string): NormalizeUserTagResult {
   const trimmed = raw.trim();
   if (trimmed.length === 0) {

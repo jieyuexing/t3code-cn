@@ -18,6 +18,7 @@ import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "~/state/env
 import { makeThreadFixture } from "~/test-fixtures";
 import type { Project } from "~/types";
 import { render } from "../../../test/render";
+import { SIDEBAR_EXCLUDED_TAGS_KEY } from "./sidebarTabs.logic";
 
 const mocks = vi.hoisted(() => ({
   hostCall: vi.fn(),
@@ -425,4 +426,135 @@ it("shows auto-inferred tags, excludes universe false positive, intersects in ET
   const urgentTagButton = screen.getByRole("button", { name: /#紧急/ });
   await userEvent.click(urgentTagButton);
   await expect.element(screen.getByText("1204_GWH-564 研发链路")).toBeVisible();
+});
+
+function makeTaggedThread(id: string, projectId: ProjectId, title: string, tags: string[]) {
+  const base = makeThreadFixture({ environmentId: ENV_A, id: ThreadId.make(id), projectId, title });
+  return { ...base, source: { ...base.source, tags } };
+}
+
+function altClick(element: Element) {
+  element.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, altKey: true }));
+}
+
+it("excludes tags with Alt+click or right-click, keeps include and exclude exclusive, shows a clearable summary and persists", async () => {
+  using stack = new DisposableStack();
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  stack.defer(() => window.localStorage.removeItem(SIDEBAR_EXCLUDED_TAGS_KEY));
+  window.localStorage.removeItem(SIDEBAR_EXCLUDED_TAGS_KEY);
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
+
+  const workProject = makeProject("proj-work", "work", "/Users/me/work");
+  const ossProject = makeProject("proj-oss", "opencvs", "/Users/me/opencvs");
+  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(ENV_A);
+  vi.mocked(useConnectedEnvironmentIds).mockReturnValue([ENV_A]);
+  vi.mocked(useProjects).mockReturnValue([workProject, ossProject]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    makeTaggedThread("t-oss-only", ossProject.id, "只有开源", ["开源"]),
+    makeTaggedThread("t-personal-only", ossProject.id, "只有个人", ["个人"]),
+    makeTaggedThread("t-both", ossProject.id, "开源又个人", ["开源", "个人"]),
+    makeTaggedThread("t-etech", workProject.id, "1204_GWH-564 停用菜单", []),
+    makeTaggedThread("t-etech-oss", workProject.id, "1204_GWH-600 开源审计", ["开源"]),
+  ]);
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+  mocks.hostCall.mockReset();
+  mocks.hostCall.mockResolvedValue({ _tag: "Success", value: { value: gtdDigest } });
+
+  const renderSidebar = () =>
+    render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+      { router: "/" },
+    );
+  const summaryText = (container: HTMLElement) =>
+    container.querySelector("[data-sidebar-excluded-summary]")?.textContent ?? null;
+
+  {
+    await using screen = await renderSidebar();
+    expect(summaryText(screen.container)).toBeNull();
+    const ossTag = screen.getByRole("button", { name: /#开源/ });
+    await expect.element(ossTag).toHaveAttribute("title", "Alt+点击或右键排除");
+
+    altClick(ossTag.element());
+    await expect.element(ossTag).toHaveAttribute("data-excluded", "true");
+    await expect.element(ossTag).toHaveAttribute("title", "已排除，Alt+点击或右键取消");
+    await expect.element(ossTag).toHaveAttribute("aria-pressed", "false");
+    await expect.element(screen.getByText("只有开源")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("开源又个人")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("只有个人")).toBeVisible();
+    await expect.element(screen.getByText("1204_GWH-564 停用菜单")).toBeVisible();
+    expect(summaryText(screen.container)).toBe("已排除 1 个标签·清除");
+
+    // Include #个人 while #开源 stays excluded
+    const personalTag = screen.getByRole("button", { name: /#个人/ });
+    await userEvent.click(personalTag);
+    await expect.element(personalTag).toHaveAttribute("aria-pressed", "true");
+    await expect.element(screen.getByText("只有个人")).toBeVisible();
+    await expect.element(screen.getByText("开源又个人")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("1204_GWH-564 停用菜单")).not.toBeInTheDocument();
+
+    // Excluding the included tag clears the include
+    await userEvent.click(personalTag, { button: "right" });
+    await expect.element(personalTag).toHaveAttribute("data-excluded", "true");
+    await expect.element(personalTag).toHaveAttribute("aria-pressed", "false");
+    await expect.element(screen.getByText("只有个人")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("1204_GWH-564 停用菜单")).toBeVisible();
+
+    // Right-click the ETECH tab excludes ETECH from 全部; the badge keeps counting
+    const etechTab = screen.getByRole("tab", { name: /^ETECH/ });
+    await userEvent.click(etechTab, { button: "right" });
+    await expect.element(etechTab).toHaveAttribute("data-excluded", "true");
+    await expect.element(etechTab).toHaveTextContent("ETECH2");
+    await expect
+      .element(screen.getByRole("tab", { name: "全部" }))
+      .toHaveAttribute("aria-selected", "true");
+    await expect.element(screen.getByText("1204_GWH-564 停用菜单")).not.toBeInTheDocument();
+    expect(summaryText(screen.container)).toBe("已排除 3 个标签·清除");
+    await expect
+      .element(screen.getByRole("button", { name: /#ETECH/ }))
+      .toHaveAttribute("data-excluded", "true");
+
+    // The ETECH tab ignores the ETECH exclusion but still applies the others
+    await userEvent.click(etechTab);
+    await expect.element(etechTab).toHaveAttribute("aria-selected", "true");
+    await expect.element(screen.getByText("1204_GWH-564 停用菜单")).toBeVisible();
+    await expect.element(screen.getByText("1204_GWH-600 开源审计")).not.toBeInTheDocument();
+    // #个人 has no ETECH thread but stays on the strip so it can be cancelled
+    await expect
+      .element(screen.getByRole("button", { name: /#个人/ }))
+      .toHaveAttribute("data-excluded", "true");
+
+    await userEvent.click(screen.getByRole("tab", { name: "GTD" }));
+    await expect.element(screen.getByText("处理逾期工单")).toBeVisible();
+    expect(summaryText(screen.container)).toBe("已排除 3 个标签·清除");
+    await userEvent.click(screen.getByRole("tab", { name: "全部" }));
+  }
+
+  {
+    await using screen = await renderSidebar();
+    await expect.element(screen.getByText("只有个人")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("只有开源")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("1204_GWH-564 停用菜单")).not.toBeInTheDocument();
+    expect(summaryText(screen.container)).toBe("已排除 3 个标签·清除");
+
+    // A plain click on an excluded tag lifts the exclusion and includes it
+    const ossTag = screen.getByRole("button", { name: /#开源/ });
+    await expect.element(ossTag).toHaveAttribute("data-excluded", "true");
+    await userEvent.click(ossTag);
+    await expect.element(ossTag).toHaveAttribute("aria-pressed", "true");
+    await expect.element(ossTag).not.toHaveAttribute("data-excluded");
+    await expect.element(screen.getByText("只有开源")).toBeVisible();
+    expect(summaryText(screen.container)).toBe("已排除 2 个标签·清除");
+
+    await userEvent.click(screen.getByRole("button", { name: "清除" }));
+    expect(summaryText(screen.container)).toBeNull();
+    await expect.element(screen.getByText("开源又个人")).toBeVisible();
+    await expect.element(screen.getByText("1204_GWH-600 开源审计")).toBeVisible();
+    await expect
+      .element(screen.getByRole("tab", { name: /^ETECH/ }))
+      .not.toHaveAttribute("data-excluded");
+  }
+  expect(window.localStorage.getItem(SIDEBAR_EXCLUDED_TAGS_KEY)).toBe("[]");
 });

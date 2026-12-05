@@ -15,9 +15,13 @@ import {
   inferAutoThreadTags,
   isEtechTag,
   isInternalThreadTag,
+  isTagInList,
   makeAutoUntagInternalTag,
   normalizeUserTagInput,
+  threadHasAnyEffectiveTag,
   threadHasEffectiveTag,
+  toggleTagInList,
+  withPinnedSidebarTags,
   threadHasUserTag,
   type SidebarTagThreadLike,
 } from "./threadTags.logic";
@@ -222,5 +226,32 @@ describe("threadTags.logic", () => {
       ...DEFAULT_SUGGESTED_TAGS.filter((t) => t !== "T3" && t !== "开源" && t !== "ETECH"),
     ]);
     expect(suggestions.some((t) => t.toLowerCase().startsWith("cn:"))).toBe(false);
+  });
+
+  it("toggles excluded tags case-insensitively and keeps multiple exclusions", () => {
+    const first = toggleTagInList([], " 开源 ");
+    expect(first).toEqual(["开源"]);
+    const second = toggleTagInList(first, "T3");
+    expect(second).toEqual(["开源", "T3"]);
+    expect(isTagInList(second, "t3")).toBe(true);
+    expect(toggleTagInList(second, "t3")).toEqual(["开源"]);
+  });
+
+  it("matches a thread against any excluded effective tag, including inferred ETECH", () => {
+    const etechThread = { title: "1204_GWH-564 停用菜单", tags: ["紧急"] };
+    expect(threadHasAnyEffectiveTag(etechThread, [])).toBe(false);
+    expect(threadHasAnyEffectiveTag(etechThread, ["etech"])).toBe(true);
+    expect(threadHasAnyEffectiveTag(etechThread, ["开源", "紧急"])).toBe(true);
+    expect(threadHasAnyEffectiveTag(etechThread, ["开源"])).toBe(false);
+    expect(threadHasAnyEffectiveTag({ title: "随便", tags: [] }, ["etech"], "work")).toBe(true);
+  });
+
+  it("pins selected and excluded tags missing from counts at zero without duplicating counted tags", () => {
+    const counts = [{ tag: "T3", activeCount: 2, totalCount: 3 }];
+    expect(withPinnedSidebarTags(counts, [])).toBe(counts);
+    expect(withPinnedSidebarTags(counts, ["t3", "开源", "开源"])).toEqual([
+      { tag: "开源", activeCount: 0, totalCount: 0 },
+      { tag: "T3", activeCount: 2, totalCount: 3 },
+    ]);
   });
 });

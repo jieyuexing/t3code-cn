@@ -1,11 +1,20 @@
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
 import { TagIcon } from "lucide-react";
+import type { MouseEvent } from "react";
 
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { cn } from "~/lib/utils";
 
 import { SIDEBAR_TABS, SIDEBAR_TAB_LABELS, type SidebarTab } from "./sidebarTabs.logic";
-import type { SidebarTagCount } from "./threadTags.logic";
+import {
+  isEtechTag,
+  isTagInList,
+  withPinnedSidebarTags,
+  type SidebarTagCount,
+} from "./threadTags.logic";
+
+const EXCLUDE_HINT = "Alt+点击或右键排除";
+const EXCLUDED_HINT = "已排除，Alt+点击或右键取消";
 
 export interface SidebarBucketTabsProps {
   readonly tab: SidebarTab;
@@ -14,6 +23,9 @@ export interface SidebarBucketTabsProps {
   readonly tagCounts?: ReadonlyArray<SidebarTagCount>;
   readonly selectedTag?: string | null;
   readonly onSelectTag?: (tag: string | null) => void;
+  readonly excludedTags?: ReadonlyArray<string>;
+  readonly onToggleExcludedTag?: (tag: string) => void;
+  readonly onClearExcludedTags?: () => void;
   readonly canTagActiveThread?: boolean;
   readonly onOpenActiveThreadTags?: () => void;
 }
@@ -26,18 +38,27 @@ export function SidebarBucketTabs(props: SidebarBucketTabsProps) {
     tagCounts = [],
     selectedTag = null,
     onSelectTag,
+    excludedTags = [],
+    onToggleExcludedTag,
+    onClearExcludedTags,
     canTagActiveThread = false,
     onOpenActiveThreadTags,
   } = props;
 
-  const hasSelectedInCounts =
-    selectedTag !== null &&
-    tagCounts.some((item) => item.tag.toLowerCase() === selectedTag.toLowerCase());
-  const visibleTagCounts: ReadonlyArray<SidebarTagCount> =
-    selectedTag !== null && !hasSelectedInCounts
-      ? [{ tag: selectedTag, activeCount: 0, totalCount: 0 }, ...tagCounts]
-      : tagCounts;
+  const visibleTagCounts = withPinnedSidebarTags(
+    tagCounts,
+    selectedTag === null ? excludedTags : [selectedTag, ...excludedTags],
+  );
   const showTagStrip = visibleTagCounts.length > 0;
+  const etechExcluded = excludedTags.some(isEtechTag);
+  // Alt+click and right-click toggle exclusion; plain clicks keep their include behavior.
+  const excludeGesture = (tag: string) => ({
+    onContextMenu: (event: MouseEvent) => {
+      event.preventDefault();
+      onToggleExcludedTag?.(tag);
+    },
+    title: isTagInList(excludedTags, tag) ? EXCLUDED_HINT : EXCLUDE_HINT,
+  });
 
   return (
     <div className="mt-1.5 w-full">
@@ -55,7 +76,11 @@ export function SidebarBucketTabs(props: SidebarBucketTabsProps) {
                 type="button"
                 role="tab"
                 aria-selected={selected}
-                onClick={() => onTabChange(id)}
+                data-excluded={id === "etech" && etechExcluded ? "true" : undefined}
+                onClick={(event) =>
+                  id === "etech" && event.altKey ? onToggleExcludedTag?.("ETECH") : onTabChange(id)
+                }
+                {...(id === "etech" ? excludeGesture("ETECH") : {})}
                 className={cn(
                   "flex h-6 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1 rounded-md px-2 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70",
                   selected
@@ -63,7 +88,9 @@ export function SidebarBucketTabs(props: SidebarBucketTabsProps) {
                     : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
                 )}
               >
-                <span>{SIDEBAR_TAB_LABELS[id]}</span>
+                <span className={cn(id === "etech" && etechExcluded && "line-through")}>
+                  {SIDEBAR_TAB_LABELS[id]}
+                </span>
                 {id === "etech" && etechCount > 0 ? (
                   <span
                     data-sidebar-etech-count
@@ -102,19 +129,26 @@ export function SidebarBucketTabs(props: SidebarBucketTabsProps) {
           {visibleTagCounts.map((item) => {
             const isSelected =
               selectedTag !== null && item.tag.toLowerCase() === selectedTag.toLowerCase();
+            const isExcluded = isTagInList(excludedTags, item.tag);
             return (
               <button
                 key={item.tag.toLowerCase()}
                 type="button"
                 aria-pressed={isSelected}
-                onClick={() =>
-                  onSelectTag?.(tab === "gtd" ? item.tag : isSelected ? null : item.tag)
+                data-excluded={isExcluded ? "true" : undefined}
+                onClick={(event) =>
+                  event.altKey
+                    ? onToggleExcludedTag?.(item.tag)
+                    : onSelectTag?.(tab === "gtd" ? item.tag : isSelected ? null : item.tag)
                 }
+                {...excludeGesture(item.tag)}
                 className={cn(
                   "inline-flex h-5 max-w-full cursor-pointer items-center gap-1 rounded-full border px-1.5 text-2xs leading-none transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70",
                   isSelected
                     ? "border-primary/40 bg-primary/12 font-medium text-primary"
-                    : "border-sidebar-border/70 bg-transparent text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                    : isExcluded
+                      ? "border-destructive/30 bg-transparent text-destructive/70 line-through hover:bg-sidebar-row-hover"
+                      : "border-sidebar-border/70 bg-transparent text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
                 )}
               >
                 <span className="truncate">#{item.tag}</span>
@@ -124,6 +158,23 @@ export function SidebarBucketTabs(props: SidebarBucketTabsProps) {
               </button>
             );
           })}
+        </div>
+      ) : null}
+
+      {excludedTags.length > 0 ? (
+        <div
+          data-sidebar-excluded-summary
+          className="mt-1 flex items-center gap-1 text-2xs text-sidebar-muted-foreground"
+        >
+          <span>已排除 {excludedTags.length} 个标签</span>
+          <span aria-hidden>·</span>
+          <button
+            type="button"
+            onClick={() => onClearExcludedTags?.()}
+            className="cursor-pointer rounded-sm underline-offset-2 outline-none hover:text-sidebar-foreground hover:underline focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70"
+          >
+            清除
+          </button>
         </div>
       ) : null}
     </div>

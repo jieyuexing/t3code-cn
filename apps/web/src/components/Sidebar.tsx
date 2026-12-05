@@ -311,11 +311,16 @@ import { ThreadTagsDialog } from "../pluginHost/sidebarTabs/ThreadTagsDialog";
 import {
   countActiveEtechThreads,
   isEtechSidebarThread,
+  SIDEBAR_EXCLUDED_TAGS_KEY,
   type SidebarTab,
 } from "../pluginHost/sidebarTabs/sidebarTabs.logic";
 import {
   collectSidebarTagCounts,
+  isEtechTag,
+  isTagInList,
+  threadHasAnyEffectiveTag,
   threadHasEffectiveTag,
+  toggleTagInList,
 } from "../pluginHost/sidebarTabs/threadTags.logic";
 
 function sameSidebarProviderEntries(
@@ -379,6 +384,8 @@ const REVEAL_ROW_CLASS_NAME =
 const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
+const ExcludedTagsSchema = Schema.Array(Schema.String);
+const NO_EXCLUDED_TAGS: ReadonlyArray<string> = [];
 
 const inboxReturns = createInboxReturnTracker();
 
@@ -1220,6 +1227,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>("all");
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [excludedTags, setExcludedTags] = useLocalStorage(
+    SIDEBAR_EXCLUDED_TAGS_KEY,
+    NO_EXCLUDED_TAGS,
+    ExcludedTagsSchema,
+  );
   const [tagDialogThreadRef, setTagDialogThreadRef] = useState<ScopedThreadRef | null>(null);
   const handleSidebarTabChange = (nextTab: SidebarTab) => {
     setSidebarTab(nextTab);
@@ -1229,8 +1241,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (sidebarTab === "gtd" && nextTag !== null) {
       setSidebarTab("all");
     }
+    if (nextTag !== null && isTagInList(excludedTags, nextTag)) {
+      setExcludedTags(toggleTagInList(excludedTags, nextTag));
+    }
     setSelectedTag(nextTag);
   };
+  const handleToggleExcludedTag = (tag: string) => {
+    if (selectedTag !== null && isTagInList([selectedTag], tag)) {
+      setSelectedTag(null);
+    }
+    setExcludedTags(toggleTagInList(excludedTags, tag));
+  };
+  // The ETECH tab is defined by its tag, so excluding ETECH never empties it.
+  const appliedExcludedTags =
+    sidebarTab === "etech" ? excludedTags.filter((tag) => !isEtechTag(tag)) : excludedTags;
   const projectTitleOf = (thread: EnvironmentThreadShell) =>
     projectDisplayNameByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null;
   const bucketListedThreads =
@@ -1238,9 +1262,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? listedThreads.filter((t) => isEtechSidebarThread(t, projectTitleOf(t)))
       : listedThreads;
   const sidebarListedThreads =
-    selectedTag === null
+    selectedTag === null && appliedExcludedTags.length === 0
       ? bucketListedThreads
-      : bucketListedThreads.filter((t) => threadHasEffectiveTag(t, selectedTag, projectTitleOf(t)));
+      : bucketListedThreads.filter(
+          (t) =>
+            (selectedTag === null || threadHasEffectiveTag(t, selectedTag, projectTitleOf(t))) &&
+            !threadHasAnyEffectiveTag(t, appliedExcludedTags, projectTitleOf(t)),
+        );
   const routeRowThreadKey =
     routeThreadRef === null
       ? null
@@ -3614,6 +3642,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               tagCounts={sidebarTagCounts}
               selectedTag={selectedTag}
               onSelectTag={handleSelectSidebarTag}
+              excludedTags={excludedTags}
+              onToggleExcludedTag={handleToggleExcludedTag}
+              onClearExcludedTags={() => setExcludedTags(NO_EXCLUDED_TAGS)}
               canTagActiveThread={activeRouteTagThread !== null}
               onOpenActiveThreadTags={() => {
                 if (activeRouteTagThread === null) return;
