@@ -1,4 +1,4 @@
-import type { ProjectId } from "@t3tools/contracts";
+import { CommandId, MessageId, type ProjectId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -35,6 +35,7 @@ import {
   type SessionSpriteAdvisorSnapshot,
 } from "../textGeneration/sessionSpriteRegistry.cn.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
+import type { ThreadManagementSendInput } from "./ThreadManagementService.ts";
 
 const DEFAULT_LEDGER_LIMIT = 30;
 const MANUAL_SCAN_LIMIT = 5;
@@ -50,6 +51,7 @@ const TRANSIENT_BLOCK_REASONS = new Set<SessionSpriteThreadBlockReason>([
 export interface SessionSpriteServiceDeps {
   readonly projectionStore: Pick<ProjectionStoreV2Shape, "findThread" | "getThreadShell">;
   readonly ledgerPath: string;
+  readonly sendToThread?: (input: ThreadManagementSendInput) => Effect.Effect<unknown, Error>;
   readonly resolveAdvisor?: Effect.Effect<Option.Option<PromptAdvisorRuntime>>;
   readonly readConfig?: () => PromptAdvisorConfig;
   readonly readSnapshots?: () => ReadonlyArray<SessionSpriteAdvisorSnapshot>;
@@ -67,6 +69,7 @@ export type SessionSpriteScanSkipReason = "quiet_hours" | "hourly_cap" | "no_sna
 
 export interface SessionSpriteScanResult {
   readonly scanned: number;
+  readonly advanced: number;
   readonly wouldAdvance: number;
   readonly blocked: number;
   readonly errors: number;
@@ -79,8 +82,8 @@ export interface SessionSpriteScanResult {
 const toIso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
 
 /**
- * Runs one shadow-mode session-sprite scan across captured advisor snapshots.
- * Never mutates threads or dispatches messages; every evaluated candidate writes to the JSONL ledger.
+ * Runs one session-sprite scan across captured advisor snapshots.
+ * Manual scans and shadow mode only record to the JSONL ledger; periodic auto scans dispatch at most one message.
  */
 export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
   deps: SessionSpriteServiceDeps,
@@ -89,6 +92,7 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
   const trigger = options.trigger ?? "periodic";
   const config = (deps.readConfig ?? getPromptAdvisorConfig)();
   const spriteConfig = config.sprite;
+  const mode = spriteConfig.mode;
   const readNow = deps.now ?? Clock.currentTimeMillis;
   const nowMs = yield* readNow;
 
@@ -97,6 +101,7 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
   const snapshotCount = snapshots.length;
   const ledgerEntries = [...existing.entries];
   let scanned = 0;
+  let advanced = 0;
   let wouldAdvance = 0;
   let blockedThread = 0;
   let blockedItems = 0;
@@ -106,6 +111,7 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
     skipReason: SessionSpriteScanSkipReason | null,
   ): SessionSpriteScanResult => ({
     scanned,
+    advanced,
     wouldAdvance,
     blocked: blockedThread + blockedItems,
     errors,
@@ -116,6 +122,7 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
         ? existing.summary
         : {
             totalEvaluated: existing.summary.totalEvaluated + scanned,
+            advanced: existing.summary.advanced + advanced,
             wouldAdvance: existing.summary.wouldAdvance + wouldAdvance,
             blockedThread: existing.summary.blockedThread + blockedThread,
             blockedItems: existing.summary.blockedItems + blockedItems,
@@ -190,6 +197,7 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
       snoozedUntil:
         thread.snoozedUntil != null ? DateTime.toEpochMillis(thread.snoozedUntil) : null,
       activeRunId: shell.activeRunId,
+      interactionMode: thread.interactionMode,
       relationshipToParent: thread.lineage.relationshipToParent,
       delegatedFrom: thread.delegatedFrom,
       scheduledTaskId: snapshot.scheduledTaskId,
@@ -198,12 +206,11 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
       worktreePath: thread.worktreePath,
       workspaceRoot,
       sampledAt: snapshot.sampledAt,
+      // Never fall back to latestUserMessageAt: agent/server sends advance it and would reset the turn cap.
       lastHumanMessageAt:
         shell.latestUserAuthoredMessageAt != null
           ? DateTime.toEpochMillis(shell.latestUserAuthoredMessageAt)
-          : shell.latestUserMessageAt != null
-            ? DateTime.toEpochMillis(shell.latestUserMessageAt)
-            : null,
+          : null,
     };
 
     const eligibility = evaluateThreadEligibility(candidate, spriteConfig, ledgerEntries, nowMs, {
@@ -216,7 +223,7 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
       const entryTs = toIso(yield* readNow);
       yield* record({
         ts: entryTs,
-        mode: "shadow",
+        mode,
         trigger,
         threadId: snapshot.threadId,
         threadTitle: thread.title,
@@ -237,7 +244,7 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
       const entryTs = toIso(yield* readNow);
       yield* record({
         ts: entryTs,
-        mode: "shadow",
+        mode,
         trigger,
         threadId: snapshot.threadId,
         threadTitle: thread.title,
@@ -259,7 +266,7 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
       const finishedAt = yield* readNow;
       yield* record({
         ts: toIso(finishedAt),
-        mode: "shadow",
+        mode,
         trigger,
         threadId: snapshot.threadId,
         threadTitle: thread.title,
@@ -279,6 +286,7 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
       threadTitle: thread.title,
       lastReplyExcerpt: snapshot.lastReplyExcerpt,
       items,
+      mode,
     });
     const outcome = yield* runtime.value.runAdvisorPrompt(prompt).pipe(Effect.result);
     const finishedAt = yield* readNow;
@@ -286,7 +294,7 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
     if (outcome._tag === "Failure") {
       yield* record({
         ts: toIso(finishedAt),
-        mode: "shadow",
+        mode,
         trigger,
         threadId: snapshot.threadId,
         threadTitle: thread.title,
@@ -302,11 +310,11 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
       continue;
     }
 
-    const triage = parseSessionSpriteTriage(outcome.success, items);
+    const triage = parseSessionSpriteTriage(outcome.success, items, mode);
     if (triage._tag === "Unparseable") {
       yield* record({
         ts: toIso(finishedAt),
-        mode: "shadow",
+        mode,
         trigger,
         threadId: snapshot.threadId,
         threadTitle: thread.title,
@@ -325,7 +333,7 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
     if (triage.keptItems.length === 0) {
       yield* record({
         ts: toIso(finishedAt),
-        mode: "shadow",
+        mode,
         trigger,
         threadId: snapshot.threadId,
         threadTitle: thread.title,
@@ -341,10 +349,105 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
       continue;
     }
 
-    const draftMessage = formatSpriteDraftMessage(triage.keptItems);
+    const draftMessage = formatSpriteDraftMessage(triage.keptItems, {
+      mode,
+      idleMinutes: spriteConfig.idleMinutes,
+    });
+    if (mode === "auto" && trigger === "periodic" && draftMessage !== null) {
+      const freshThread = yield* deps.projectionStore
+        .findThread(snapshot.threadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      const freshShell = yield* deps.projectionStore
+        .getThreadShell(snapshot.threadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (
+        freshThread === null ||
+        freshShell === null ||
+        freshShell.latestRunId !== snapshot.runId ||
+        freshShell.activeRunId !== null ||
+        freshShell.activityRunStatus != null ||
+        freshThread.deletedAt !== null ||
+        freshShell.deletedAt !== null ||
+        freshThread.archivedAt !== null ||
+        freshShell.pendingRuntimeRequest !== null ||
+        (freshThread.interactionMode != null && freshThread.interactionMode !== "default")
+      ) {
+        continue;
+      }
+      if (deps.sendToThread === undefined) {
+        yield* record({
+          ts: toIso(finishedAt),
+          mode,
+          trigger,
+          threadId: snapshot.threadId,
+          threadTitle: freshThread.title,
+          runId: snapshot.runId,
+          decision: "error",
+          blockReason: "send_unavailable",
+          keptItems: [],
+          droppedItems: triage.droppedItems,
+          draftMessage,
+          durationMs,
+        });
+        errors += 1;
+        continue;
+      }
+      const sent = yield* deps
+        .sendToThread({
+          projectId: freshThread.projectId,
+          commandId: CommandId.make(`sprite:${snapshot.threadId}:${snapshot.runId}`),
+          threadId: snapshot.threadId,
+          messageId: MessageId.make(`sprite-message:${snapshot.threadId}:${snapshot.runId}`),
+          text: draftMessage,
+          attachments: [],
+          mode: "queue",
+          createdBy: "agent",
+          creationSource: "server",
+        })
+        .pipe(Effect.result);
+      const sentAt = yield* readNow;
+      const totalDurationMs = Math.max(0, sentAt - startedAt);
+      if (sent._tag === "Failure") {
+        const reason = sent.failure.message.length > 0 ? sent.failure.message : "send_failed";
+        yield* record({
+          ts: toIso(sentAt),
+          mode,
+          trigger,
+          threadId: snapshot.threadId,
+          threadTitle: freshThread.title,
+          runId: snapshot.runId,
+          decision: "error",
+          blockReason: reason,
+          keptItems: [],
+          droppedItems: triage.droppedItems,
+          draftMessage,
+          durationMs: totalDurationMs,
+        });
+        errors += 1;
+        continue;
+      }
+      yield* record({
+        ts: toIso(sentAt),
+        mode,
+        trigger,
+        threadId: snapshot.threadId,
+        threadTitle: freshThread.title,
+        runId: snapshot.runId,
+        decision: "advanced",
+        blockReason: null,
+        keptItems: triage.keptItems,
+        droppedItems: triage.droppedItems,
+        draftMessage,
+        durationMs: totalDurationMs,
+      });
+      advanced += 1;
+      recentWouldAdvance += 1;
+      break;
+    }
+
     yield* record({
       ts: toIso(finishedAt),
-      mode: "shadow",
+      mode,
       trigger,
       threadId: snapshot.threadId,
       threadTitle: thread.title,

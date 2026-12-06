@@ -18,6 +18,7 @@ import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import { authenticateMediaRequest } from "../auth/http.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { threadWorkspaceRoot } from "../project/threadWorkspaceRoot.ts";
 import {
@@ -445,6 +446,7 @@ const handlePostSpriteScan = Effect.fn("SessionSpriteHttp.postScan")(function* (
 export const promptRefinerRouteLayer = Layer.unwrap(
   Effect.gen(function* () {
     const projection = yield* ProjectionStore.ProjectionStoreV2;
+    const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const projects = yield* ProjectService.ProjectService;
     const { stateDir } = yield* ServerConfig.ServerConfig;
     const path = yield* Path.Path;
@@ -456,6 +458,7 @@ export const promptRefinerRouteLayer = Layer.unwrap(
     const spriteDeps: SessionSpriteServiceDeps = {
       projectionStore: projection,
       ledgerPath,
+      sendToThread: (input) => threadManagement.sendToThread(input),
       getProjectRoot: (projectId) =>
         projects.getById(projectId).pipe(
           Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),

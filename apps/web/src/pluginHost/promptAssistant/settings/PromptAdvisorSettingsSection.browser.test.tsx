@@ -735,3 +735,60 @@ it("renders readable blockReason text instead of raw internal codes", async () =
   await expect.element(screen.getByText("Company scope or blocked title keyword")).toBeVisible();
   expect(screen.getByText("company_or_blocked_scope").query()).toBeNull();
 });
+
+it("switches session sprite to auto-send mode with recommended defaults and updates status badge after save", async () => {
+  const server = serve();
+  client.loadSessionSpriteLedger.mockReset().mockResolvedValueOnce(
+    ok(
+      spriteLedgerPayload({
+        summary: spriteLedgerSummary({ totalEvaluated: 1, advanced: 1, wouldAdvance: 0 }),
+        entries: [
+          spriteLedgerEntry({
+            mode: "auto",
+            trigger: "periodic",
+            decision: "advanced",
+            draftMessage: "[自动推进｜非用户原话，闲置 3 小时后由小精灵发出]\n\n1. 补单测",
+          }),
+        ],
+      }),
+    ),
+  );
+
+  await using screen = await open();
+  await expect
+    .element(screen.getByTestId("session-sprite-mode-badge"))
+    .toHaveTextContent("Shadow · read-only");
+  await expect
+    .element(
+      screen.getByText("Evaluated 1 · Sent 1 · Would advance 0 · Blocked 0 · Errors 0", {
+        exact: false,
+      }),
+    )
+    .toBeVisible();
+
+  await screen.getByRole("combobox", { name: "Sprite mode" }).click();
+  await screen.getByRole("option", { name: "Auto-send" }).click();
+
+  await expect.element(screen.getByText("Session sprite (auto-advance)")).toBeVisible();
+  await expect
+    .element(screen.getByTestId("session-sprite-mode-badge"))
+    .toHaveTextContent("Shadow · read-only");
+
+  await screen.getByRole("switch", { name: "Enable auto-advance" }).click();
+  await save(screen).click();
+  await vi.waitFor(() => expect(server.saved()).toHaveLength(1));
+  expect(server.saved()[0]?.sprite).toMatchObject({
+    enabled: true,
+    mode: "auto",
+    idleMinutes: 180,
+    maxPerThreadPerHumanTurn: 3,
+    quietHoursEnabled: false,
+  });
+  await expect
+    .element(screen.getByTestId("session-sprite-mode-badge"))
+    .toHaveTextContent("Auto-send");
+
+  await screen.getByRole("button", { name: "View recent observations (1)" }).click();
+  await expect.element(screen.getByText("Advanced")).toBeVisible();
+  await expect.element(screen.getByText("1 item sent")).toBeVisible();
+});

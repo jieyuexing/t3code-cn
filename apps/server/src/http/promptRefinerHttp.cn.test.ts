@@ -972,10 +972,24 @@ describe("session sprite HTTP routes and config compatibility", () => {
         const invalidMode = yield* api.request("PUT", PROMPT_ADVISOR_CONFIG_PATH, {
           config: {
             ...DEFAULT_PROMPT_ADVISOR_CONFIG,
-            sprite: { ...DEFAULT_PROMPT_ADVISOR_CONFIG.sprite, mode: "auto" },
+            sprite: { ...DEFAULT_PROMPT_ADVISOR_CONFIG.sprite, mode: "invalid" },
           },
         });
         expect(invalidMode.status).toBe(400);
+
+        const validAuto = yield* api.request("PUT", PROMPT_ADVISOR_CONFIG_PATH, {
+          config: {
+            ...DEFAULT_PROMPT_ADVISOR_CONFIG,
+            sprite: {
+              ...DEFAULT_PROMPT_ADVISOR_CONFIG.sprite,
+              mode: "auto",
+              idleMinutes: 180,
+              maxPerThreadPerHumanTurn: 3,
+              quietHoursEnabled: false,
+            },
+          },
+        });
+        expect(validAuto.status).toBe(200);
       }),
     ),
   );

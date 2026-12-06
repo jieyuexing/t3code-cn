@@ -23319,5 +23319,42 @@
   ],
   "d91f708db2445555": "This session does not have permission to restart or shut down this machine.",
   "8e24d65ff1e40e9e": "This environment's T3 version does not support host power controls yet. Update it first.",
-  "78ca345864e447f0": "Power command failed. Please try again."
+  "78ca345864e447f0": "Power command failed. Please try again.",
+  "6fe437174eedd62b": "Advanced",
+  "a60fb053244918ec": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " item sent"],
+        "other": [["count"], " items sent"]
+      }
+    ]
+  ],
+  "ded7911a5066abda": "Sent message",
+  "5b0d89a4c1146199": "Observe only",
+  "767486d32dc70feb": "Auto-send",
+  "0b8b75888ca9c5ca": "Session sprite (auto-advance)",
+  "1683469f4f9ee20a": "Auto-send",
+  "c15d6c07a0751249": [
+    "Evaluated ",
+    ["total"],
+    " · Sent ",
+    ["sent"],
+    " · Would advance ",
+    ["would"],
+    " · Blocked ",
+    ["blocked"],
+    " · Errors ",
+    ["errors"]
+  ],
+  "e0f6671015d48437": "Enable auto-advance",
+  "c6119271909aea38": "Periodically evaluates idle non-company top-level threads and sends safe merged advisor follow-ups back to the thread.",
+  "86758faaafb763fe": "Operating mode",
+  "4a4be9bab5d2740c": "Recommended: 180m idle wait, 3 advances per human turn, quiet hours off. Manual scan only records to the ledger and never sends.",
+  "acd6c9d663d0eee3": "Records candidate drafts to the ledger without sending any messages.",
+  "8cdbb731c657ec6b": "Sprite mode",
+  "96568ccf4c6dae9b": "Thread is not in default interaction mode (e.g. plan mode)",
+  "4a259265b35f040f": "Thread send service unavailable",
+  "b0c0ca6863bd5eb9": "Failed to send message to thread"
 }

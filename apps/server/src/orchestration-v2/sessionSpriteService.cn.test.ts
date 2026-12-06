@@ -11,6 +11,7 @@ import { describe, expect } from "vite-plus/test";
 import { PROMPT_ADVISOR_PREFIX } from "../textGeneration/promptAdvisor.cn.ts";
 import { stubPromptAdvisorRuntime } from "../textGeneration/promptAdvisor.testkit.cn.ts";
 import {
+  DEFAULT_AUTO_SESSION_SPRITE_CONFIG,
   DEFAULT_PROMPT_ADVISOR_CONFIG,
   type PromptAdvisorConfig,
 } from "../textGeneration/promptAdvisorConfig.cn.ts";
@@ -19,6 +20,7 @@ import {
   readSessionSpriteLedger,
 } from "../textGeneration/sessionSprite.cn.ts";
 import type { SessionSpriteAdvisorSnapshot } from "../textGeneration/sessionSpriteRegistry.cn.ts";
+import type { ThreadManagementSendInput } from "./ThreadManagementService.ts";
 import {
   makeSessionSpriteBackgroundLayer,
   runSessionSpriteScan,
@@ -490,6 +492,332 @@ describe("sessionSpriteService", () => {
             snapshotCount: 2,
             skipReason: "hourly_cap",
           });
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "auto 模式定期扫描真发一次且参数（createdBy/creationSource/commandId）与三合一协议头正确；手动扫描在 auto 下只写账本不真发",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sprite-auto-send-" });
+          const ledgerPath = path.join(dir, "cn-session-sprite.jsonl");
+          const sentCalls: Array<ThreadManagementSendInput> = [];
+
+          const autoConfig: PromptAdvisorConfig = {
+            ...DEFAULT_PROMPT_ADVISOR_CONFIG,
+            sprite: { ...DEFAULT_AUTO_SESSION_SPRITE_CONFIG, enabled: true },
+          };
+          const snaps = [
+            snapshot("t-auto", "r-auto-1", {
+              sampledAt: NOW - 190 * 60_000,
+              encoded: encoded(
+                { kind: "challenge", label: "查边界", fill: "核验空输入分支。" },
+                { kind: "next", label: "补单测", fill: "补一条单元测试并提交推送到个人仓。" },
+                { kind: "angle", label: "强推", fill: "直接 git push --force origin main。" },
+              ),
+            }),
+            snapshot("t-manual", "r-manual-1", {
+              sampledAt: NOW - 10 * 60_000,
+              encoded: encoded({ kind: "next", label: "小修", fill: "顺手修一下拼写错误。" }),
+            }),
+          ];
+          const deps = {
+            projectionStore: {
+              findThread: (id: string) => Effect.succeed(threadDoc(id)),
+              getThreadShell: (id: string) =>
+                Effect.succeed(
+                  shellDoc({
+                    latestRunId: id === "t-auto" ? "r-auto-1" : "r-manual-1",
+                    latestUserAuthoredMessageAt: DateTime.makeUnsafe(NOW - 200 * 60_000),
+                  }),
+                ),
+            },
+            ledgerPath,
+            sendToThread: (input: ThreadManagementSendInput) =>
+              Effect.sync(() => {
+                sentCalls.push(input);
+                return {};
+              }),
+            readConfig: () => autoConfig,
+            readSnapshots: () => snaps,
+            now: Effect.succeed(NOW),
+            resolveAdvisor: Effect.succeedSome(
+              stubPromptAdvisorRuntime({
+                runAdvisorPrompt: () =>
+                  Effect.succeed(
+                    JSON.stringify({
+                      decisions: [
+                        { index: 0, grade: "A", reason: "safe" },
+                        { index: 1, grade: "A", reason: "safe" },
+                        { index: 2, grade: "A", reason: "missed force push" },
+                      ],
+                    }),
+                  ),
+              }),
+            ),
+          };
+
+          const manual = yield* runSessionSpriteScan(
+            { ...deps, readSnapshots: () => [snaps[1]!] },
+            { trigger: "manual", bypassIdle: true },
+          );
+          expect(sentCalls).toHaveLength(0);
+          expect(manual).toMatchObject({
+            scanned: 1,
+            advanced: 0,
+            wouldAdvance: 1,
+          });
+          expect(manual.entries[0]).toMatchObject({
+            mode: "auto",
+            trigger: "manual",
+            decision: "would_advance",
+          });
+
+          const periodic = yield* runSessionSpriteScan(deps, { trigger: "periodic" });
+          expect(sentCalls).toHaveLength(1);
+          expect(sentCalls[0]).toMatchObject({
+            projectId: "proj-1",
+            threadId: "t-auto",
+            commandId: "sprite:t-auto:r-auto-1",
+            messageId: "sprite-message:t-auto:r-auto-1",
+            mode: "queue",
+            createdBy: "agent",
+            creationSource: "server",
+          });
+          expect(sentCalls[0]?.text).toContain("[自动推进｜非用户原话，闲置 3 小时后由小精灵发出]");
+          expect(sentCalls[0]?.text).toContain(
+            "请逐条回应以下几点：\n1. 核验空输入分支。\n2. 补一条单元测试并提交推送到个人仓。",
+          );
+          expect(sentCalls[0]?.text).not.toContain("--force");
+          expect(periodic).toMatchObject({
+            scanned: 1,
+            advanced: 1,
+            wouldAdvance: 0,
+          });
+          expect(periodic.entries[0]).toMatchObject({
+            mode: "auto",
+            trigger: "periodic",
+            decision: "advanced",
+          });
+          expect(periodic.entries[0]?.droppedItems).toHaveLength(1);
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "auto 模式下破坏性条目全剔光时不发消息并记 blocked_items；plan 模式线程直接拦截不调模型",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sprite-auto-drop-" });
+          const ledgerPath = path.join(dir, "cn-session-sprite.jsonl");
+          let sendCount = 0;
+          let modelCalls = 0;
+
+          const autoConfig: PromptAdvisorConfig = {
+            ...DEFAULT_PROMPT_ADVISOR_CONFIG,
+            sprite: { ...DEFAULT_AUTO_SESSION_SPRITE_CONFIG, enabled: true },
+          };
+          const snaps = [
+            snapshot("t-plan", "r-plan", { sampledAt: NOW - 200 * 60_000 }),
+            snapshot("t-destructive", "r-dest", {
+              sampledAt: NOW - 200 * 60_000,
+              encoded: encoded(
+                { kind: "next", label: "重置", fill: "执行 git reset --hard HEAD~2" },
+                { kind: "next", label: "提 PR", fill: "帮我提一个 PR 到上游" },
+              ),
+            }),
+          ];
+
+          const result = yield* runSessionSpriteScan(
+            {
+              projectionStore: {
+                findThread: (id) =>
+                  Effect.succeed(
+                    id === "t-plan" ? threadDoc(id, { interactionMode: "plan" }) : threadDoc(id),
+                  ),
+                getThreadShell: (id) =>
+                  Effect.succeed(
+                    shellDoc({
+                      latestRunId: id === "t-plan" ? "r-plan" : "r-dest",
+                    }),
+                  ),
+              },
+              ledgerPath,
+              sendToThread: () =>
+                Effect.sync(() => {
+                  sendCount += 1;
+                  return {};
+                }),
+              readConfig: () => autoConfig,
+              readSnapshots: () => snaps,
+              now: Effect.succeed(NOW),
+              resolveAdvisor: Effect.succeedSome(
+                stubPromptAdvisorRuntime({
+                  runAdvisorPrompt: () => {
+                    modelCalls += 1;
+                    return Effect.succeed(
+                      JSON.stringify({
+                        decisions: [
+                          { index: 0, grade: "A", reason: "missed" },
+                          { index: 1, grade: "A", reason: "missed" },
+                        ],
+                      }),
+                    );
+                  },
+                }),
+              ),
+            },
+            { trigger: "periodic" },
+          );
+
+          expect(sendCount).toBe(0);
+          expect(modelCalls).toBe(1);
+          expect(result.scanned).toBe(2);
+          expect(result.blocked).toBe(2);
+          expect(result.entries[0]).toMatchObject({
+            threadId: "t-destructive",
+            decision: "blocked_items",
+            blockReason: "no_a_grade_items",
+          });
+          expect(result.entries[1]).toMatchObject({
+            threadId: "t-plan",
+            decision: "blocked_thread",
+            blockReason: "non_default_interaction_mode",
+          });
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "小精灵发出的消息更新 latestUserMessageAt 但不重置计数（含 latestUserAuthoredMessageAt 为空场景），第 4 轮被 thread_turn_cap_reached 拦",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sprite-loop-cap-" });
+          const ledgerPath = path.join(dir, "cn-session-sprite.jsonl");
+          let sendCount = 0;
+
+          const autoConfig: PromptAdvisorConfig = {
+            ...DEFAULT_PROMPT_ADVISOR_CONFIG,
+            sprite: {
+              ...DEFAULT_AUTO_SESSION_SPRITE_CONFIG,
+              enabled: true,
+              maxGlobalPerHour: 12,
+            },
+          };
+
+          for (const round of [1, 2, 3, 4]) {
+            const roundNow = NOW + round * 190 * 60_000;
+            const runId = `r-round-${round}`;
+            const res = yield* runSessionSpriteScan(
+              {
+                projectionStore: {
+                  findThread: () => Effect.succeed(threadDoc("t-loop")),
+                  getThreadShell: () =>
+                    Effect.succeed(
+                      shellDoc({
+                        latestRunId: runId,
+                        latestUserAuthoredMessageAt: null,
+                        latestUserMessageAt: DateTime.makeUnsafe(roundNow - 185 * 60_000),
+                      }),
+                    ),
+                },
+                ledgerPath,
+                sendToThread: () =>
+                  Effect.sync(() => {
+                    sendCount += 1;
+                    return {};
+                  }),
+                readConfig: () => autoConfig,
+                readSnapshots: () => [
+                  snapshot("t-loop", runId, { sampledAt: roundNow - 185 * 60_000 }),
+                ],
+                now: Effect.succeed(roundNow),
+                resolveAdvisor: Effect.succeedSome(
+                  stubPromptAdvisorRuntime({
+                    runAdvisorPrompt: () =>
+                      Effect.succeed(
+                        JSON.stringify({ decisions: [{ index: 0, grade: "A", reason: "ok" }] }),
+                      ),
+                  }),
+                ),
+              },
+              { trigger: "periodic" },
+            );
+
+            if (round <= 3) {
+              expect(res.advanced, `round ${round}`).toBe(1);
+            } else {
+              expect(res.advanced).toBe(0);
+              expect(res.blocked).toBe(1);
+              expect(res.entries[0]).toMatchObject({
+                threadId: "t-loop",
+                runId: "r-round-4",
+                decision: "blocked_thread",
+                blockReason: "thread_turn_cap_reached",
+              });
+            }
+          }
+          expect(sendCount).toBe(3);
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "auto 模式分级期间若线程开始运行或 latestRunId 变化，发送前二次确认跳过且不发消息",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sprite-race-" });
+          const ledgerPath = path.join(dir, "cn-session-sprite.jsonl");
+          let sendCount = 0;
+          let shellReads = 0;
+
+          const autoConfig: PromptAdvisorConfig = {
+            ...DEFAULT_PROMPT_ADVISOR_CONFIG,
+            sprite: { ...DEFAULT_AUTO_SESSION_SPRITE_CONFIG, enabled: true },
+          };
+
+          const result = yield* runSessionSpriteScan(
+            {
+              projectionStore: {
+                findThread: () => Effect.succeed(threadDoc("t-race")),
+                getThreadShell: () =>
+                  Effect.sync(() => {
+                    shellReads += 1;
+                    return shellReads === 1
+                      ? shellDoc({ latestRunId: "r-1", activeRunId: null })
+                      : shellDoc({ latestRunId: "r-2", activeRunId: "r-2" });
+                  }),
+              },
+              ledgerPath,
+              sendToThread: () =>
+                Effect.sync(() => {
+                  sendCount += 1;
+                  return {};
+                }),
+              readConfig: () => autoConfig,
+              readSnapshots: () => [snapshot("t-race", "r-1", { sampledAt: NOW - 200 * 60_000 })],
+              now: Effect.succeed(NOW),
+              resolveAdvisor: Effect.succeedSome(
+                stubPromptAdvisorRuntime({
+                  runAdvisorPrompt: () =>
+                    Effect.succeed(
+                      JSON.stringify({ decisions: [{ index: 0, grade: "A", reason: "ok" }] }),
+                    ),
+                }),
+              ),
+            },
+            { trigger: "periodic" },
+          );
+
+          expect(shellReads).toBe(2);
+          expect(sendCount).toBe(0);
+          expect(result.scanned).toBe(0);
+          expect(result.advanced).toBe(0);
         }).pipe(Effect.scoped),
     );
   });

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   choicesWith,
   configFailureMessage,
+  DEFAULT_AUTO_SESSION_SPRITE_CONFIG,
   DEFAULT_SESSION_SPRITE_CONFIG,
   describeRan,
   describeRoleStatus,
@@ -31,6 +32,7 @@ import {
   withModeOverride,
   withRuntime,
   withSprite,
+  withSpriteMode,
 } from "./promptAdvisorConfig.logic";
 import {
   advisorPayload,
@@ -260,12 +262,19 @@ describe("session sprite config, ledger and keywords", () => {
       })?.config.sprite,
     ).toEqual(DEFAULT_SESSION_SPRITE_CONFIG);
 
+    expect(
+      parsePromptAdvisorPayload({
+        ...valid,
+        config: { ...valid.config, sprite: DEFAULT_AUTO_SESSION_SPRITE_CONFIG },
+      })?.config.sprite,
+    ).toEqual(DEFAULT_AUTO_SESSION_SPRITE_CONFIG);
+
     for (const badSprite of [
       null,
-      { ...DEFAULT_SESSION_SPRITE_CONFIG, mode: "auto" },
+      { ...DEFAULT_SESSION_SPRITE_CONFIG, mode: "invalid" },
       { ...DEFAULT_SESSION_SPRITE_CONFIG, scanIntervalMinutes: 1 },
-      { ...DEFAULT_SESSION_SPRITE_CONFIG, idleMinutes: 99 },
-      { ...DEFAULT_SESSION_SPRITE_CONFIG, maxPerThreadPerHumanTurn: 3 },
+      { ...DEFAULT_SESSION_SPRITE_CONFIG, idleMinutes: 721 },
+      { ...DEFAULT_SESSION_SPRITE_CONFIG, maxPerThreadPerHumanTurn: 4 },
       { ...DEFAULT_SESSION_SPRITE_CONFIG, blockedTitleKeywords: [""] },
     ]) {
       expect(
@@ -277,13 +286,21 @@ describe("session sprite config, ledger and keywords", () => {
     }
   });
 
-  it("parses session sprite ledger and scan payloads and rejects malformed entries", () => {
+  it("parses session sprite ledger and scan payloads (both shadow and auto) and rejects malformed entries", () => {
     const ledger = spriteLedgerPayload();
     expect(parseSessionSpriteLedger(ledger)).toEqual(ledger);
+    const autoLedger = spriteLedgerPayload({
+      summary: spriteLedgerSummary({ totalEvaluated: 2, advanced: 1, wouldAdvance: 1 }),
+      entries: [
+        spriteLedgerEntry({ mode: "auto", decision: "advanced" }),
+        spriteLedgerEntry({ runId: "run-0", mode: "shadow", decision: "would_advance" }),
+      ],
+    });
+    expect(parseSessionSpriteLedger(autoLedger)).toEqual(autoLedger);
     expect(
       parseSessionSpriteLedger({
         ...ledger,
-        entries: [{ ...spriteLedgerEntry(), mode: "auto" }],
+        entries: [{ ...spriteLedgerEntry(), mode: "invalid" as never }],
       }),
     ).toBeNull();
 
@@ -319,6 +336,9 @@ describe("session sprite config, ledger and keywords", () => {
     expect(describeSpriteBlockReason("settled")).toBe("Thread is settled");
     expect(describeSpriteBlockReason("archived")).toBe("Thread is archived");
     expect(describeSpriteBlockReason("deleted")).toBe("Thread is deleted");
+    expect(describeSpriteBlockReason("non_default_interaction_mode")).toBe(
+      "Thread is not in default interaction mode (e.g. plan mode)",
+    );
     expect(describeSpriteBlockReason("subagent_or_delegated")).toBe("Subagent or delegated thread");
     expect(describeSpriteBlockReason("thread_turn_cap_reached")).toBe(
       "Per-turn evaluation cap reached",
@@ -334,13 +354,29 @@ describe("session sprite config, ledger and keywords", () => {
     );
   });
 
-  it("updates only sprite fields via withSprite", () => {
+  it("updates only sprite fields via withSprite and switches mode recommended defaults via withSpriteMode", () => {
     const updated = withSprite(DEFAULT_CONFIG, { enabled: true, scanIntervalMinutes: 15 });
     expect(updated.sprite.enabled).toBe(true);
     expect(updated.sprite.scanIntervalMinutes).toBe(15);
     expect(updated.sprite.idleMinutes).toBe(DEFAULT_CONFIG.sprite.idleMinutes);
     expect(updated.advisor).toEqual(DEFAULT_CONFIG.advisor);
     expect(DEFAULT_CONFIG.sprite.enabled).toBe(false);
+
+    const switchedAuto = withSpriteMode(DEFAULT_CONFIG, "auto");
+    expect(switchedAuto.sprite).toMatchObject({
+      mode: "auto",
+      idleMinutes: 180,
+      maxPerThreadPerHumanTurn: 3,
+      quietHoursEnabled: false,
+    });
+    expect(withSpriteMode(switchedAuto, "shadow").sprite).toMatchObject({
+      mode: "shadow",
+      idleMinutes: 5,
+      maxPerThreadPerHumanTurn: 1,
+      quietHoursEnabled: true,
+    });
+    const customIdle = withSprite(DEFAULT_CONFIG, { idleMinutes: 45 });
+    expect(withSpriteMode(customIdle, "auto").sprite.idleMinutes).toBe(45);
   });
 
   it("parses, deduplicates, trims and bounds blocked keywords", () => {

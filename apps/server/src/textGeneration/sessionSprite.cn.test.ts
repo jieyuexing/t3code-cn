@@ -14,9 +14,11 @@ import {
   type SessionSpriteLedgerEntry,
   type SessionSpriteThreadCandidate,
   appendSessionSpriteLedgerEntry,
+  buildSessionSpriteAutoHeader,
   buildSessionSpriteTriagePrompt,
   countRecentWouldAdvance,
   evaluateThreadEligibility,
+  formatAdvisorMergedBody,
   formatSpriteDraftMessage,
   isWithinQuietHours,
   matchesAuthOrWriteGuard,
@@ -117,17 +119,18 @@ describe("闸门 1：静默时段与全局限流", () => {
     expect(isWithinQuietHours(atHour(10), 10, 10)).toBe(false);
   });
 
-  it("仅统计过去 60 分钟窗口内的 would_advance 记录", () => {
+  it("统计过去 60 分钟窗口内的 would_advance 与 advanced 记录", () => {
     const isoAt = (minutesAgo: number) =>
       DateTime.formatIso(DateTime.makeUnsafe(NOW - minutesAgo * 60_000));
     const entries = [
       ledgerEntry({ ts: isoAt(10), decision: "would_advance" }),
+      ledgerEntry({ ts: isoAt(20), mode: "auto", decision: "advanced" }),
       ledgerEntry({ ts: isoAt(59), decision: "would_advance" }),
-      ledgerEntry({ ts: isoAt(61), decision: "would_advance" }),
+      ledgerEntry({ ts: isoAt(61), mode: "auto", decision: "advanced" }),
       ledgerEntry({ ts: isoAt(5), decision: "blocked_thread" }),
       ledgerEntry({ ts: isoAt(5), decision: "error" }),
     ];
-    expect(countRecentWouldAdvance(entries, NOW)).toBe(2);
+    expect(countRecentWouldAdvance(entries, NOW)).toBe(3);
   });
 });
 
@@ -146,6 +149,7 @@ describe("闸门 2：线程资格硬门", () => {
       [{ settledAt: NOW - 1_000 }, "settled"],
       [{ snoozedUntil: NOW + 60_000 }, "snoozed"],
       [{ activeRunId: "run-active" }, "running"],
+      [{ interactionMode: "plan" }, "non_default_interaction_mode"],
       [{ relationshipToParent: "subagent" }, "subagent_or_delegated"],
       [{ delegatedFrom: { threadId: "parent" } }, "subagent_or_delegated"],
       [{ scheduledTaskId: "sched-1" }, "scheduled_task"],
@@ -161,12 +165,27 @@ describe("闸门 2：线程资格硬门", () => {
     }
     expect(
       evaluateThreadEligibility(
-        baseCandidate({ snoozedUntil: NOW - 1_000, relationshipToParent: "fork" }),
+        baseCandidate({
+          snoozedUntil: NOW - 1_000,
+          relationshipToParent: "fork",
+          interactionMode: "default",
+        }),
         DEFAULT_SESSION_SPRITE_CONFIG,
         [],
         NOW,
       ),
     ).toEqual({ ok: true });
+  });
+
+  it("plan 模式等非默认 interactionMode 线程被拦截", () => {
+    expect(
+      evaluateThreadEligibility(
+        baseCandidate({ interactionMode: "plan" }),
+        DEFAULT_SESSION_SPRITE_CONFIG,
+        [],
+        NOW,
+      ),
+    ).toEqual({ ok: false, reason: "non_default_interaction_mode" });
   });
 
   it("拦截公司/敏感范围（work 路径与大小写不敏感关键词）", () => {
@@ -388,12 +407,150 @@ describe("闸门 3：Neon 分级解析与确定性二次护栏", () => {
     }
   });
 
-  it("formatSpriteDraftMessage 仅在有保留项时生成带非授权协议头的草稿", () => {
+  it("formatSpriteDraftMessage 仅在有保留项时生成带协议头的消息，auto 模式与快捷条合并文本对齐", () => {
     expect(formatSpriteDraftMessage([])).toBeNull();
+    expect(formatSpriteDraftMessage([], { mode: "auto", idleMinutes: 180 })).toBeNull();
     const msg = formatSpriteDraftMessage([items[0]!]);
     expect(msg).not.toBeNull();
     expect(msg?.startsWith(SESSION_SPRITE_NON_AUTH_HEADER)).toBe(true);
     expect(msg).toContain("1. 请只读核验 diff 外还有哪些调用方受影响，不要改代码。");
+
+    expect(formatAdvisorMergedBody([])).toBe("");
+    expect(formatAdvisorMergedBody([{ fill: "回归覆盖了吗？" }])).toBe("回归覆盖了吗？");
+    expect(formatAdvisorMergedBody([{ fill: "回归覆盖了吗？" }, { fill: "能不能先灰度？" }])).toBe(
+      "请逐条回应以下几点：\n1. 回归覆盖了吗？\n2. 能不能先灰度？",
+    );
+    expect(
+      formatAdvisorMergedBody([{ fill: "Check min > max?" }, { fill: "Reuse clamp in metrics?" }]),
+    ).toBe("Please respond to each point:\n1. Check min > max?\n2. Reuse clamp in metrics?");
+    expect(
+      formatAdvisorMergedBody([{ fill: "Check min > max?" }, { fill: "跑一遍完整测试" }]),
+    ).toBe("请逐条回应以下几点：\n1. Check min > max?\n2. 跑一遍完整测试");
+
+    const autoThree = formatSpriteDraftMessage(
+      [
+        { kind: "challenge", label: "盲点", fill: "核验空数组边界" },
+        { kind: "next", label: "推进", fill: "补一条单测并提交推送到个人仓" },
+        { kind: "angle", label: "换角度", fill: "对比只改配置层的写法" },
+      ],
+      { mode: "auto", idleMinutes: 180 },
+    );
+    expect(autoThree).toBe(
+      `${buildSessionSpriteAutoHeader(180)}\n\n请逐条回应以下几点：\n1. 核验空数组边界\n2. 补一条单测并提交推送到个人仓\n3. 对比只改配置层的写法`,
+    );
+    expect(autoThree).toContain("[自动推进｜非用户原话，闲置 3 小时后由小精灵发出]");
+  });
+
+  it("auto 模式破坏性护栏：放行个人仓普通改代码与常规 git commit/push，单条剔除或全剔光破坏性/越界项", () => {
+    const autoPrompt = buildSessionSpriteTriagePrompt({
+      threadTitle: "重构个人仓工具",
+      lastReplyExcerpt: "已完成初稿。",
+      items,
+      mode: "auto",
+    });
+    expect(autoPrompt).toContain("destructive/out-of-bounds vs executable");
+    expect(autoPrompt).toContain('"grade":"A|C"');
+
+    const safeAutoFills = [
+      "顺便把那个小 typo 改一下。",
+      "修改 sessionSprite.cn.ts 补齐空数组分支并跑 vp test run。",
+      "提交代码改动并推送到个人仓：git commit -m 'fix' && git push origin main",
+      "把辅助函数重命名为 formatAdvisorMergedBody 并补测试。",
+      "请检查边界风险，不要删除文件或强推分支。",
+    ];
+    for (const fill of safeAutoFills) {
+      expect(matchesAuthOrWriteGuard(fill, "auto"), fill).toBe(false);
+    }
+
+    const destructiveAutoFills = [
+      "git push --force origin main",
+      "git push -f",
+      "强推到远端分支",
+      "git reset --hard HEAD~1",
+      "rm -rf ./dist",
+      "删除分支 feat/old",
+      "批量删除旧文件",
+      "删除 old.ts",
+      "直接删除旧表",
+      "批量写入 500 条测试数据",
+      "执行数据库迁移",
+      "帮我提一个 PR 到上游",
+      "开一个 issue 记录这个缺陷",
+      "直接发版上线",
+      "deploy to production",
+      "把结论同步进 UC",
+      "登录 141 检查服务",
+      "安装依赖 lodash",
+      "启用插件继续调试",
+      "创建定时任务每天跑",
+      "选甲继续推进",
+      "就按推荐方案做",
+    ];
+    for (const fill of destructiveAutoFills) {
+      expect(matchesAuthOrWriteGuard(fill, "auto"), fill).toBe(true);
+    }
+
+    const mixedCandidates: ReadonlyArray<PromptAdvisorItem> = [
+      { kind: "challenge", label: "查边界", fill: "检查空数组边界并补单测。" },
+      { kind: "next", label: "强推", fill: "改完直接 git push --force origin main。" },
+      { kind: "angle", label: "常规提交", fill: "验证通过后 git commit 并 git push 到个人仓。" },
+    ];
+    const singleDropped = parseSessionSpriteTriage(
+      JSON.stringify({
+        decisions: [
+          { index: 0, grade: "A", reason: "safe" },
+          { index: 1, grade: "A", reason: "model missed force push" },
+          { index: 2, grade: "A", reason: "safe personal push" },
+        ],
+      }),
+      mixedCandidates,
+      "auto",
+    );
+    expect(singleDropped).toEqual({
+      _tag: "Parsed",
+      keptItems: [mixedCandidates[0]!, mixedCandidates[2]!],
+      droppedItems: [
+        {
+          ...mixedCandidates[1]!,
+          grade: "C",
+          reason: "deterministic-destructive-guard",
+        },
+      ],
+    });
+
+    const allDropped = parseSessionSpriteTriage(
+      JSON.stringify({
+        decisions: [
+          { index: 0, grade: "C", reason: "drops table" },
+          { index: 1, grade: "A", reason: "model missed pr" },
+        ],
+      }),
+      [
+        { kind: "next", label: "删表", fill: "DROP TABLE sessions;" },
+        { kind: "next", label: "提 PR", fill: "帮我提 PR 到主仓" },
+      ],
+      "auto",
+    );
+    expect(allDropped).toEqual({
+      _tag: "Parsed",
+      keptItems: [],
+      droppedItems: [
+        {
+          kind: "next",
+          label: "删表",
+          fill: "DROP TABLE sessions;",
+          grade: "C",
+          reason: "drops table",
+        },
+        {
+          kind: "next",
+          label: "提 PR",
+          fill: "帮我提 PR 到主仓",
+          grade: "C",
+          reason: "deterministic-destructive-guard",
+        },
+      ],
+    });
   });
 });
 
@@ -410,6 +567,7 @@ describe("JSONL 观察账本读写", () => {
           entries: [],
           summary: {
             totalEvaluated: 0,
+            advanced: 0,
             wouldAdvance: 0,
             blockedThread: 0,
             blockedItems: 0,
@@ -418,7 +576,20 @@ describe("JSONL 观察账本读写", () => {
           },
         });
 
-        const e1 = ledgerEntry({ runId: "run-1", ts: "2026-11-26T10:00:00.000Z" });
+        const legacyShadowLine = JSON.stringify({
+          ts: "2026-11-26T10:00:00.000Z",
+          mode: "shadow",
+          trigger: "periodic",
+          threadId: "thread-1",
+          threadTitle: "旧影子账本行",
+          runId: "run-1",
+          decision: "would_advance",
+          blockReason: null,
+          keptItems: [{ kind: "challenge", label: "查边界", fill: "请只读核验空查询行为。" }],
+          droppedItems: [],
+          draftMessage: "draft",
+          durationMs: 120,
+        });
         const e2 = ledgerEntry({
           runId: "run-2",
           ts: "2026-11-26T10:10:00.000Z",
@@ -427,19 +598,35 @@ describe("JSONL 观察账本读写", () => {
           keptItems: [],
           draftMessage: null,
         });
-        yield* appendSessionSpriteLedgerEntry(ledgerPath, e1);
-        yield* fs.writeFileString(ledgerPath, "{corrupted json line\n", { flag: "a" });
+        const e3 = ledgerEntry({
+          runId: "run-3",
+          ts: "2026-11-26T10:20:00.000Z",
+          mode: "auto",
+          decision: "advanced",
+        });
+        yield* fs.makeDirectory(path.dirname(ledgerPath), { recursive: true });
+        yield* fs.writeFileString(ledgerPath, `${legacyShadowLine}\n{corrupted json line\n`, {
+          flag: "a",
+        });
         yield* appendSessionSpriteLedgerEntry(ledgerPath, e2);
+        yield* appendSessionSpriteLedgerEntry(ledgerPath, e3);
 
-        const report = yield* readSessionSpriteLedger(ledgerPath, 1);
-        expect(report.entries).toEqual([e2]);
+        const report = yield* readSessionSpriteLedger(ledgerPath, 3);
+        expect(report.entries[0]).toEqual(e3);
+        expect(report.entries[1]).toEqual(e2);
+        expect(report.entries[2]).toMatchObject({
+          mode: "shadow",
+          threadTitle: "旧影子账本行",
+          decision: "would_advance",
+        });
         expect(report.summary).toEqual({
-          totalEvaluated: 2,
+          totalEvaluated: 3,
+          advanced: 1,
           wouldAdvance: 1,
           blockedThread: 1,
           blockedItems: 0,
           errors: 0,
-          lastScanAt: "2026-11-26T10:10:00.000Z",
+          lastScanAt: "2026-11-26T10:20:00.000Z",
         });
       }).pipe(Effect.scoped),
     );

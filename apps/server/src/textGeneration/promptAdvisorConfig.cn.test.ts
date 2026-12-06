@@ -9,6 +9,7 @@ import { describe, expect } from "vite-plus/test";
 import type { PromptAdvisorInspection } from "./promptAdvisor.cn.ts";
 import { IDLE_INSPECTION, stubPromptAdvisorRuntime } from "./promptAdvisor.testkit.cn.ts";
 import {
+  DEFAULT_AUTO_SESSION_SPRITE_CONFIG,
   DEFAULT_PROMPT_ADVISOR_CONFIG,
   DEFAULT_SESSION_SPRITE_CONFIG,
   decodePromptAdvisorConfig,
@@ -48,10 +49,22 @@ const split = (
 });
 
 describe("提示词顾问配置：结构与目标解析", () => {
-  it("默认配置通过校验，往返不变", () => {
+  it("默认配置与 auto 推荐配置均通过校验，往返不变", () => {
     expect(decodePromptAdvisorConfig(DEFAULT_PROMPT_ADVISOR_CONFIG)).toEqual(
       Option.some(DEFAULT_PROMPT_ADVISOR_CONFIG),
     );
+    const autoConfig: PromptAdvisorConfig = {
+      ...DEFAULT_PROMPT_ADVISOR_CONFIG,
+      sprite: DEFAULT_AUTO_SESSION_SPRITE_CONFIG,
+    };
+    expect(decodePromptAdvisorConfig(autoConfig)).toEqual(Option.some(autoConfig));
+    expect(DEFAULT_AUTO_SESSION_SPRITE_CONFIG).toMatchObject({
+      enabled: false,
+      mode: "auto",
+      idleMinutes: 180,
+      maxPerThreadPerHumanTurn: 3,
+      quietHoursEnabled: false,
+    });
   });
 
   it("缺字段、错类型、空标识、超长文本、错版本都不通过", () => {
@@ -72,11 +85,12 @@ describe("提示词顾问配置：结构与目标解析", () => {
       },
       { ...base, sprite: null },
       { ...base, sprite: {} },
-      { ...base, sprite: { ...base.sprite, mode: "auto" } },
+      { ...base, sprite: { ...base.sprite, mode: "invalid" } },
       { ...base, sprite: { ...base.sprite, scanIntervalMinutes: 1 } },
       { ...base, sprite: { ...base.sprite, scanIntervalMinutes: 61 } },
       { ...base, sprite: { ...base.sprite, idleMinutes: 0 } },
-      { ...base, sprite: { ...base.sprite, maxPerThreadPerHumanTurn: 3 } },
+      { ...base, sprite: { ...base.sprite, idleMinutes: 721 } },
+      { ...base, sprite: { ...base.sprite, maxPerThreadPerHumanTurn: 4 } },
       { ...base, sprite: { ...base.sprite, maxGlobalPerHour: 13 } },
       { ...base, sprite: { ...base.sprite, quietStartHour: 25 } },
       { ...base, sprite: { ...base.sprite, quietEndHour: -1 } },

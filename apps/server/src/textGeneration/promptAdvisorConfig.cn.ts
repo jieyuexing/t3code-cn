@@ -18,9 +18,11 @@ export interface PromptAdvisorLensesConfig {
   readonly blastRadius: boolean;
 }
 
+export type SessionSpriteMode = "shadow" | "auto";
+
 export interface SessionSpriteConfig {
   readonly enabled: boolean;
-  readonly mode: "shadow";
+  readonly mode: SessionSpriteMode;
   readonly scanIntervalMinutes: number;
   readonly idleMinutes: number;
   readonly maxPerThreadPerHumanTurn: number;
@@ -81,6 +83,14 @@ export const DEFAULT_SESSION_SPRITE_CONFIG: SessionSpriteConfig = {
   ],
 };
 
+export const DEFAULT_AUTO_SESSION_SPRITE_CONFIG: SessionSpriteConfig = {
+  ...DEFAULT_SESSION_SPRITE_CONFIG,
+  mode: "auto",
+  idleMinutes: 180,
+  maxPerThreadPerHumanTurn: 3,
+  quietHoursEnabled: false,
+};
+
 export const DEFAULT_PROMPT_ADVISOR_CONFIG: PromptAdvisorConfig = {
   version: 1,
   advisor: {
@@ -119,10 +129,10 @@ const BlockedKeyword = Schema.String.check(
 
 const SessionSpriteConfigSchema = Schema.Struct({
   enabled: Schema.Boolean,
-  mode: Schema.Literal("shadow"),
+  mode: Schema.Literals(["shadow", "auto"]),
   scanIntervalMinutes: Schema.Int.check(Schema.isBetween({ minimum: 5, maximum: 60 })),
-  idleMinutes: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 60 })),
-  maxPerThreadPerHumanTurn: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2 })),
+  idleMinutes: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 720 })),
+  maxPerThreadPerHumanTurn: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3 })),
   maxGlobalPerHour: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 12 })),
   quietHoursEnabled: Schema.Boolean,
   quietStartHour: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 23 })),

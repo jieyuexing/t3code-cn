@@ -33,13 +33,16 @@ import {
   type PromptAdvisorPayload,
   type SessionSpriteConfig,
   type SessionSpriteLedgerEntry,
+  type SessionSpriteMode,
   withSprite,
+  withSpriteMode,
 } from "./promptAdvisorConfig.logic";
 import { useSessionSpriteLedger } from "./useSessionSpriteLedger";
 
+const SPRITE_MODE_OPTIONS: ReadonlyArray<SessionSpriteMode> = ["shadow", "auto"];
 const SCAN_INTERVAL_OPTIONS = [5, 10, 15, 30, 60] as const;
-const IDLE_MINUTES_OPTIONS = [1, 3, 5, 10, 15, 30] as const;
-const PER_TURN_OPTIONS = [1, 2] as const;
+const IDLE_MINUTES_OPTIONS = [1, 3, 5, 10, 15, 30, 60, 120, 180, 360, 720] as const;
+const PER_TURN_OPTIONS = [1, 2, 3] as const;
 const HOURLY_LIMIT_OPTIONS = [1, 2, 3, 5, 8, 12] as const;
 const HOUR_OPTIONS = Array.from({ length: 24 }, (_, hour) => hour);
 const MAX_VISIBLE_LEDGER_ENTRIES = 20;
@@ -134,6 +137,7 @@ function LedgerEntryRow(props: { readonly entry: SessionSpriteLedgerEntry }) {
   const resolve = useMessages();
   const { entry } = props;
   const decisionLabel: Record<SessionSpriteLedgerEntry["decision"], string> = {
+    advanced: gt({ context: "session sprite ledger decision" })`Advanced`,
     would_advance: gt`Would advance`,
     blocked_thread: gt`Blocked (thread)`,
     blocked_items: gt`Blocked (items)`,
@@ -141,11 +145,13 @@ function LedgerEntryRow(props: { readonly entry: SessionSpriteLedgerEntry }) {
   };
   const formattedTime = formatDateTimeTimestamp(entry.ts, "locale") || entry.ts;
   const summaryNote =
-    entry.decision === "would_advance"
-      ? gt`${plural({ count: entry.keptItems.length }, { one: part`${{ count: entry.keptItems.length }} item kept`, other: part`${{ count: entry.keptItems.length }} items kept` })}`
-      : entry.blockReason !== null
-        ? describeSpriteBlockReason(entry.blockReason, resolve)
-        : gt`${plural({ count: entry.droppedItems.length }, { one: part`${{ count: entry.droppedItems.length }} item filtered`, other: part`${{ count: entry.droppedItems.length }} items filtered` })}`;
+    entry.decision === "advanced"
+      ? gt`${plural({ count: entry.keptItems.length }, { one: part`${{ count: entry.keptItems.length }} item sent`, other: part`${{ count: entry.keptItems.length }} items sent` })}`
+      : entry.decision === "would_advance"
+        ? gt`${plural({ count: entry.keptItems.length }, { one: part`${{ count: entry.keptItems.length }} item kept`, other: part`${{ count: entry.keptItems.length }} items kept` })}`
+        : entry.blockReason !== null
+          ? describeSpriteBlockReason(entry.blockReason, resolve)
+          : gt`${plural({ count: entry.droppedItems.length }, { one: part`${{ count: entry.droppedItems.length }} item filtered`, other: part`${{ count: entry.droppedItems.length }} items filtered` })}`;
   const hasDetails =
     entry.draftMessage !== null || entry.keptItems.length > 0 || entry.droppedItems.length > 0;
 
@@ -166,7 +172,9 @@ function LedgerEntryRow(props: { readonly entry: SessionSpriteLedgerEntry }) {
           <Disclosure title={gt({ context: "session sprite ledger entry" })`Details`}>
             {entry.draftMessage === null ? null : (
               <div className="space-y-1">
-                <p className="font-medium text-muted-foreground">{gt`Draft message`}</p>
+                <p className="font-medium text-muted-foreground">
+                  {entry.decision === "advanced" ? gt`Sent message` : gt`Draft message`}
+                </p>
                 <pre className="max-h-48 overflow-auto rounded-md border border-border bg-muted/40 p-2 font-mono text-xs whitespace-pre-wrap text-foreground">
                   {entry.draftMessage}
                 </pre>
@@ -216,19 +224,26 @@ export function SessionSpriteSettingsBlock(props: {
   readonly disabled: boolean;
   readonly dirty: boolean;
   readonly savedEnabled: boolean;
+  readonly savedMode?: SessionSpriteMode;
   readonly onEdit: (config: PromptAdvisorConfig) => void;
 }) {
   const gt = useGT();
   const { config, defaults } = props.payload;
   const sprite = config.sprite;
+  const savedMode = props.savedMode ?? "shadow";
   const editSprite = (patch: Partial<SessionSpriteConfig>) =>
     props.onEdit(withSprite(config, patch));
+  const modeOptionLabel: Record<SessionSpriteMode, string> = {
+    shadow: gt({ context: "session sprite mode option" })`Observe only`,
+    auto: gt({ context: "session sprite mode option" })`Auto-send`,
+  };
 
   const ledgerState = useSessionSpriteLedger(props.environmentId);
   const { ledger, lastScanResult } = ledgerState;
   const visibleEntries = (ledger?.entries ?? []).slice(0, MAX_VISIBLE_LEDGER_ENTRIES);
   const blockedTotal =
     ledger === null ? 0 : ledger.summary.blockedThread + ledger.summary.blockedItems;
+  const advancedTotal = ledger?.summary.advanced ?? 0;
   const lastScanText =
     ledger?.summary.lastScanAt !== undefined && ledger.summary.lastScanAt !== null
       ? formatDateTimeTimestamp(ledger.summary.lastScanAt, "locale") || ledger.summary.lastScanAt
@@ -251,13 +266,27 @@ export function SessionSpriteSettingsBlock(props: {
   );
 
   return (
-    <SettingsSection title={gt`Session sprite (shadow observation)`}>
+    <SettingsSection
+      title={
+        sprite.mode === "auto"
+          ? gt`Session sprite (auto-advance)`
+          : gt`Session sprite (shadow observation)`
+      }
+    >
       <SettingsRow
         title={gt`Live status`}
         status={
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-1.5">
-              <Badge variant="outline">{gt`Shadow · read-only`}</Badge>
+              {savedMode === "auto" ? (
+                <Badge variant="warning" data-testid="session-sprite-mode-badge">
+                  {gt({ context: "session sprite status badge" })`Auto-send`}
+                </Badge>
+              ) : (
+                <Badge variant="outline" data-testid="session-sprite-mode-badge">
+                  {gt`Shadow · read-only`}
+                </Badge>
+              )}
               <Badge variant={props.savedEnabled ? "success" : "secondary"}>
                 {props.savedEnabled ? gt`Background active` : gt`Background off`}
               </Badge>
@@ -265,6 +294,10 @@ export function SessionSpriteSettingsBlock(props: {
                 ledgerState.loading ? (
                   <span>{gt`Loading ledger…`}</span>
                 ) : null
+              ) : advancedTotal > 0 ? (
+                <span>
+                  {gt`Evaluated ${{ total: ledger.summary.totalEvaluated }} · Sent ${{ sent: advancedTotal }} · Would advance ${{ would: ledger.summary.wouldAdvance }} · Blocked ${{ blocked: blockedTotal }} · Errors ${{ errors: ledger.summary.errors }}`}
+                </span>
               ) : (
                 <span>
                   {gt`Evaluated ${{ total: ledger.summary.totalEvaluated }} · Would advance ${{ would: ledger.summary.wouldAdvance }} · Blocked ${{ blocked: blockedTotal }} · Errors ${{ errors: ledger.summary.errors }}`}
@@ -324,15 +357,55 @@ export function SessionSpriteSettingsBlock(props: {
         ) : null}
       </SettingsRow>
       <SettingsRow
-        title={gt`Enable shadow observation`}
-        description={gt`Periodically evaluates idle threads and records candidate drafts to the ledger without sending any messages.`}
+        title={sprite.mode === "auto" ? gt`Enable auto-advance` : gt`Enable shadow observation`}
+        description={
+          sprite.mode === "auto"
+            ? gt`Periodically evaluates idle non-company top-level threads and sends safe merged advisor follow-ups back to the thread.`
+            : gt`Periodically evaluates idle threads and records candidate drafts to the ledger without sending any messages.`
+        }
         control={
           <Switch
             checked={sprite.enabled}
             disabled={props.disabled}
-            aria-label={gt`Enable shadow observation`}
+            aria-label={
+              sprite.mode === "auto" ? gt`Enable auto-advance` : gt`Enable shadow observation`
+            }
             onCheckedChange={(enabled) => editSprite({ enabled })}
           />
+        }
+      />
+      <SettingsRow
+        title={gt`Operating mode`}
+        description={
+          sprite.mode === "auto"
+            ? gt`Recommended: 180m idle wait, 3 advances per human turn, quiet hours off. Manual scan only records to the ledger and never sends.`
+            : gt`Records candidate drafts to the ledger without sending any messages.`
+        }
+        control={
+          <Select
+            value={sprite.mode}
+            onValueChange={(next) => {
+              if (SPRITE_MODE_OPTIONS.some((entry) => entry === next)) {
+                props.onEdit(withSpriteMode(config, next as SessionSpriteMode));
+              }
+            }}
+            disabled={props.disabled}
+          >
+            <SelectTrigger
+              size="sm"
+              className="min-w-0 w-36 shrink-0"
+              aria-label={gt({ context: "session sprite operating mode picker" })`Sprite mode`}
+            >
+              <SelectValue>{modeOptionLabel[sprite.mode]}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              {SPRITE_MODE_OPTIONS.map((option) => (
+                <SelectItem hideIndicator key={option} value={option}>
+                  {modeOptionLabel[option]}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
         }
       />
       <SettingsRow

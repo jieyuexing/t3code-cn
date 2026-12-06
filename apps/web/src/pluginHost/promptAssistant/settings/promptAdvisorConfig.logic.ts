@@ -19,9 +19,11 @@ export const MAX_SPRITE_BLOCKED_KEYWORDS = 64;
 export const MAX_SPRITE_KEYWORD_CHARS = 64;
 const AUTO_VALUE = "__auto__";
 
+export type SessionSpriteMode = "shadow" | "auto";
+
 export const DEFAULT_SESSION_SPRITE_CONFIG = {
   enabled: false,
-  mode: "shadow" as const,
+  mode: "shadow" as SessionSpriteMode,
   scanIntervalMinutes: 10,
   idleMinutes: 5,
   maxPerThreadPerHumanTurn: 1,
@@ -45,6 +47,14 @@ export const DEFAULT_SESSION_SPRITE_CONFIG = {
   ],
 };
 
+export const DEFAULT_AUTO_SESSION_SPRITE_CONFIG = {
+  ...DEFAULT_SESSION_SPRITE_CONFIG,
+  mode: "auto" as SessionSpriteMode,
+  idleMinutes: 180,
+  maxPerThreadPerHumanTurn: 3,
+  quietHoursEnabled: false,
+};
+
 const BlockedKeywordSchema = Schema.String.check(
   Schema.isMinLength(1),
   Schema.isMaxLength(MAX_SPRITE_KEYWORD_CHARS),
@@ -52,10 +62,10 @@ const BlockedKeywordSchema = Schema.String.check(
 
 const SessionSpriteConfigSchema = Schema.Struct({
   enabled: Schema.Boolean,
-  mode: Schema.Literal("shadow"),
+  mode: Schema.Literals(["shadow", "auto"]),
   scanIntervalMinutes: Schema.Int.check(Schema.isBetween({ minimum: 5, maximum: 60 })),
-  idleMinutes: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 60 })),
-  maxPerThreadPerHumanTurn: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2 })),
+  idleMinutes: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 720 })),
+  maxPerThreadPerHumanTurn: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3 })),
   maxGlobalPerHour: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 12 })),
   quietHoursEnabled: Schema.Boolean,
   quietStartHour: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 23 })),
@@ -157,12 +167,18 @@ const LedgerDroppedItemSchema = Schema.Struct({
 });
 const SessionSpriteLedgerEntrySchema = Schema.Struct({
   ts: Schema.String,
-  mode: Schema.Literal("shadow"),
+  mode: Schema.Literals(["shadow", "auto"]),
   trigger: Schema.Literals(["periodic", "manual"]),
   threadId: Schema.String,
   threadTitle: Schema.String,
   runId: Schema.String,
-  decision: Schema.Literals(["would_advance", "blocked_thread", "blocked_items", "error"]),
+  decision: Schema.Literals([
+    "advanced",
+    "would_advance",
+    "blocked_thread",
+    "blocked_items",
+    "error",
+  ]),
   blockReason: Schema.NullOr(Schema.String),
   keptItems: Schema.Array(LedgerItemSchema),
   droppedItems: Schema.Array(LedgerDroppedItemSchema),
@@ -171,6 +187,7 @@ const SessionSpriteLedgerEntrySchema = Schema.Struct({
 });
 const SessionSpriteLedgerSummarySchema = Schema.Struct({
   totalEvaluated: Schema.Number,
+  advanced: Schema.optional(Schema.Number),
   wouldAdvance: Schema.Number,
   blockedThread: Schema.Number,
   blockedItems: Schema.Number,
@@ -184,6 +201,7 @@ const SessionSpriteLedgerPayloadSchema = Schema.Struct({
 });
 const SessionSpriteScanResultSchema = Schema.Struct({
   scanned: Schema.Number,
+  advanced: Schema.optional(Schema.Number),
   wouldAdvance: Schema.Number,
   blocked: Schema.Number,
   errors: Schema.Number,
@@ -357,6 +375,35 @@ export const withSprite = (
   sprite: { ...config.sprite, ...patch },
 });
 
+/** Switches sprite mode and applies target mode's recommended defaults for fields still at the prior mode's default. */
+export function withSpriteMode(
+  config: PromptAdvisorConfig,
+  mode: SessionSpriteMode,
+): PromptAdvisorConfig {
+  if (config.sprite.mode === mode) return config;
+  const fromDefaults =
+    config.sprite.mode === "auto"
+      ? DEFAULT_AUTO_SESSION_SPRITE_CONFIG
+      : DEFAULT_SESSION_SPRITE_CONFIG;
+  const toDefaults =
+    mode === "auto" ? DEFAULT_AUTO_SESSION_SPRITE_CONFIG : DEFAULT_SESSION_SPRITE_CONFIG;
+  return withSprite(config, {
+    mode,
+    idleMinutes:
+      config.sprite.idleMinutes === fromDefaults.idleMinutes
+        ? toDefaults.idleMinutes
+        : config.sprite.idleMinutes,
+    maxPerThreadPerHumanTurn:
+      config.sprite.maxPerThreadPerHumanTurn === fromDefaults.maxPerThreadPerHumanTurn
+        ? toDefaults.maxPerThreadPerHumanTurn
+        : config.sprite.maxPerThreadPerHumanTurn,
+    quietHoursEnabled:
+      config.sprite.quietHoursEnabled === fromDefaults.quietHoursEnabled
+        ? toDefaults.quietHoursEnabled
+        : config.sprite.quietHoursEnabled,
+  });
+}
+
 export function parseKeywordsInput(text: string): ReadonlyArray<string> {
   const seen = new Set<string>();
   const result: string[] = [];
@@ -457,11 +504,14 @@ const SPRITE_BLOCK_REASON_MESSAGES = {
   settled: msg("Thread is settled"),
   archived: msg("Thread is archived"),
   deleted: msg("Thread is deleted"),
+  non_default_interaction_mode: msg("Thread is not in default interaction mode (e.g. plan mode)"),
   subagent_or_delegated: msg("Subagent or delegated thread"),
   thread_turn_cap_reached: msg("Per-turn evaluation cap reached"),
   no_items: msg("No advisor suggestions"),
   no_a_grade_items: msg("No safe A-grade suggestions"),
   advisor_unavailable: msg("Advisor runtime unavailable"),
+  send_unavailable: msg("Thread send service unavailable"),
+  send_failed: msg("Failed to send message to thread"),
   unparseable_triage_output: msg("Unparseable triage output"),
   snoozed: msg("Thread is snoozed"),
   running: msg("Turn is currently running"),
