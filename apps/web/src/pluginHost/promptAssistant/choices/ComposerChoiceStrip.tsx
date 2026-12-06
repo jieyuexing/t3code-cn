@@ -15,8 +15,8 @@ const ADVISOR_BUTTON_CLASS =
   "inline-flex h-7 max-w-[260px] cursor-pointer items-center gap-1 rounded-md border border-dashed border-input bg-popover px-2 text-sm text-foreground outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:border-solid aria-pressed:border-primary/50 aria-pressed:bg-accent aria-pressed:text-accent-foreground aria-pressed:hover:bg-accent/80 sm:h-6 sm:text-xs";
 
 /**
- * Advisor toggles (leading merge button when 2+) before reply option buttons above an empty
- * composer. Tab fills the first reply option when present, or triggers the first advisor button
+ * Advisor toggles (leading merge button when 2+), then 按推荐, then reply option buttons above an
+ * empty composer. Tab fills the first reply option when present (else 按推荐), or triggers the first advisor button
  * (merge toggle when 2+, first item when single); Esc dismisses before the editor sees it.
  */
 export function ComposerChoiceStrip(props: {
@@ -37,7 +37,9 @@ export function ComposerChoiceStrip(props: {
   const gt = useGT();
   const stripRef = useRef<HTMLDivElement>(null);
   const firstChoice = choices[0];
-  const firstRuleChoice = choices.find((choice) => choice.source !== "advisor");
+  const ruleChoices = choices.filter((choice) => choice.source !== "advisor");
+  const firstRuleChoice =
+    ruleChoices.find((choice) => choice.fill !== FOLLOW_RECOMMENDATION) ?? ruleChoices[0];
   const advisorChoices = choices.filter(isAdvisorItemChoice);
   const allAdvisorsSelected =
     advisorChoices.length > 0 && selectedAdvisorIndices.length === advisorChoices.length;

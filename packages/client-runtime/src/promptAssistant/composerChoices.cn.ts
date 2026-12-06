@@ -29,12 +29,12 @@ export interface ComposerChoice {
   readonly badge?: string;
 }
 
-/** The buttons for one reply: its options and 按推荐, or 按推荐 alone when the labels cannot be told apart or only 待你定 is there. */
+/** The buttons for one reply: 按推荐 then its options, or 按推荐 alone when the labels cannot be told apart or only 待你定 is there. */
 export function composerChoices(reply: string): ReadonlyArray<ComposerChoice> {
   const options = replyOptions(reply);
   const follow: ComposerChoice = { fill: FOLLOW_RECOMMENDATION, detail: "" };
   if (options !== "multi" && options.length >= 2) {
-    return [...options.map((option) => ({ fill: option.label, detail: option.text })), follow];
+    return [follow, ...options.map((option) => ({ fill: option.label, detail: option.text }))];
   }
   return options === "multi" || pendingItems(reply).length > 0 ? [follow] : [];
 }

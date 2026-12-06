@@ -151,9 +151,9 @@ it("有规则按钮时顾问整组（含前置合并按钮）排在左侧，「�
   expect(buttons[0]).toMatch(/全部.*合并 2 条/);
   expect(buttons[1]).toMatch(/推进.*验收/);
   expect(buttons[2]).toMatch(/反问.*漏了回滚/);
-  expect(buttons[3]).toMatch(/^甲/);
-  expect(buttons[4]).toMatch(/^乙/);
-  expect(buttons[5]).toBe("按推荐");
+  expect(buttons[3]).toBe("按推荐");
+  expect(buttons[4]).toMatch(/^甲/);
+  expect(buttons[5]).toMatch(/^乙/);
 
   await view.strip.getByRole("button", { name: "按推荐", exact: true }).click();
   await vi.waitFor(() => expect(view.sent()).toHaveLength(1));

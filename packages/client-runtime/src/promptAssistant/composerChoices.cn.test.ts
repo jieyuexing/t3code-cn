@@ -18,12 +18,12 @@ import type { PromptAdvisorItem } from "./promptAdvisorPayload.cn.ts";
 const fills = (reply: string) => composerChoices(reply).map((choice) => choice.fill);
 
 describe("输入框决策快捷条的按钮", () => {
-  it("两个以上选项：选项加「按推荐」，推荐项在前", () => {
+  it("两个以上选项：「按推荐」在最前，其后是选项，推荐项在前", () => {
     expect(fills("**甲**：慢\n**乙（推荐）**：快\n**丙**：折中")).toEqual([
+      "按推荐",
       "乙",
       "甲",
       "丙",
-      "按推荐",
     ]);
   });
 
@@ -76,15 +76,15 @@ describe("规则按钮与上下文顾问的融合", () => {
       ["advisor", "推进", "先跑回归"],
       ["advisor", "换角度", "有没有不拆分的做法？"],
       ["advisor", "反问", "两个方案都没说怎么回滚？"],
+      ["rule", undefined, "按推荐"],
       ["rule", undefined, "甲"],
       ["rule", undefined, "乙"],
-      ["rule", undefined, "按推荐"],
     ]);
     expect(view(LISTED, [advisor("next", "验收", "先跑回归")])).toEqual([
       ["advisor", "推进", "先跑回归"],
+      ["rule", undefined, "按推荐"],
       ["rule", undefined, "甲"],
       ["rule", undefined, "乙"],
-      ["rule", undefined, "按推荐"],
     ]);
   });
 
@@ -209,7 +209,7 @@ describe("规则按钮与上下文顾问的融合", () => {
       fill: "请逐条回应以下几点：\n1. 漏了回滚？\n2. 能不能先灰度？",
       detail: "",
     });
-    expect(withOptions.slice(3).map((choice) => choice.fill)).toEqual(["甲", "乙", "按推荐"]);
+    expect(withOptions.slice(3).map((choice) => choice.fill)).toEqual(["按推荐", "甲", "乙"]);
 
     const withPendingOnly = mergeComposerChoices("## 待你定\n1. 要不要合并？", [
       advisor("challenge", "盲点", "CI 绿了吗？"),

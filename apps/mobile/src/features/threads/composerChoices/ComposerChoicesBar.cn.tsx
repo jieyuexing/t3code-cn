@@ -69,7 +69,7 @@ interface ComposerChoicesBarProps {
 }
 
 /**
- * Buttons above the composer for the latest completed reply: its labelled options plus 按推荐, and
+ * Buttons above the composer for the latest completed reply: 按推荐 then its labelled options, and
  * the context advisor's toggles. Shown while the next-step suggestions setting is on.
  */
 export function ComposerChoicesBar(props: ComposerChoicesBarProps) {
