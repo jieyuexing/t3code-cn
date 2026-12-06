@@ -465,3 +465,66 @@ it("规则按钮与顾问按钮共存时，先点顾问再点规则按钮会完�
   await expect.element(view.strip).not.toBeInTheDocument();
   expect(view.sent()).toHaveLength(0);
 });
+
+const socraticPayload = (...items: ReadonlyArray<readonly [string, string, string]>) =>
+  `${PROMPT_ADVISOR_PREFIX}${JSON.stringify({
+    style: "socratic",
+    items: items.map(([kind, label, fill]) => ({ kind, label, fill })),
+  })}`;
+
+it("socratic：没有合并按钮；单选思考锚点只填「顾问反问＋我的回答」不发送，点另一枚换题，再点清空", async () => {
+  await using view = await openThread(
+    "choices-socratic",
+    "改完了，测试通过。",
+    socraticPayload(
+      ["challenge", "回滚路径", "出问题时你打算怎么回滚？"],
+      ["next", "验收标准", "你怎么判断这件事算做完了？"],
+    ),
+  );
+  await expect.element(view.strip.getByRole("button", { name: /合并/ })).not.toBeInTheDocument();
+  const first = view.strip.getByRole("button", { name: /思考\s*回滚路径/ });
+  const second = view.strip.getByRole("button", { name: /思考\s*验收标准/ });
+  const paragraphs = () =>
+    [...view.editor.element().querySelectorAll("p")].map((p) => p.textContent);
+
+  await first.click();
+  await expect.element(first).toHaveAttribute("aria-pressed", "true");
+  await expect.element(view.strip).toBeVisible();
+  expect(paragraphs()).toEqual(["顾问反问：出问题时你打算怎么回滚？", "我的回答："]);
+
+  await second.click();
+  await expect.element(second).toHaveAttribute("aria-pressed", "true");
+  await expect.element(first).toHaveAttribute("aria-pressed", "false");
+  expect(paragraphs()).toEqual(["顾问反问：你怎么判断这件事算做完了？", "我的回答："]);
+  expect(view.editor.element().textContent).not.toContain("请逐条回应以下几点");
+  expect(view.editor.element().querySelectorAll("ol")).toHaveLength(0);
+
+  await second.click();
+  await expect.element(second).toHaveAttribute("aria-pressed", "false");
+  expect(view.editor.element().textContent).toBe("");
+  expect(view.sent()).toHaveLength(0);
+});
+
+it("socratic：没有回复选项时 Tab 只选第一枚反问，不合并", async () => {
+  await using view = await openThread(
+    "choices-socratic-tab",
+    "改完了。",
+    socraticPayload(
+      ["challenge", "回滚路径", "出问题时你打算怎么回滚？"],
+      ["next", "验收标准", "你怎么判断这件事算做完了？"],
+    ),
+  );
+  await userEvent.click(view.editor);
+  await userEvent.keyboard("{Tab}");
+  await expect
+    .element(view.strip.getByRole("button", { name: /回滚路径/ }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect
+    .element(view.strip.getByRole("button", { name: /验收标准/ }))
+    .toHaveAttribute("aria-pressed", "false");
+  expect([...view.editor.element().querySelectorAll("p")].map((p) => p.textContent)).toEqual([
+    "顾问反问：出问题时你打算怎么回滚？",
+    "我的回答：",
+  ]);
+  expect(view.sent()).toHaveLength(0);
+});

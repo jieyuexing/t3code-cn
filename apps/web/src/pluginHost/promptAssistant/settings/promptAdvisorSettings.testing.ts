@@ -17,6 +17,7 @@ export const DEFAULT_CONFIG: PromptAdvisorConfig = {
     lenses: { grilling: true, debugging: true, blastRadius: true },
     customAppendix: "",
     promptOverride: "",
+    outputStyle: "socratic",
   },
   refiner: {
     followAdvisorRuntime: true,

@@ -10,6 +10,7 @@ import {
   formatAdvisorSelection,
   isAdvisorItemChoice,
   isAdvisorMergeChoice,
+  isSocraticAdvisor,
   mergeComposerChoices,
   toggledAdvisorIndices,
 } from "./composerChoices.cn.ts";
@@ -336,5 +337,80 @@ describe("顾问多选状态（网页与手机端共用）", () => {
 
   it("没有按钮时不显示", () => {
     expect(composerChoicesVisible(0, "", 0)).toBe(false);
+  });
+});
+
+describe("苏格拉底反问模式（去嘴替，网页与手机端共用）", () => {
+  const questions: PromptAdvisorItem[] = [
+    { kind: "challenge", label: "回滚路径", fill: "这次改动出问题时你打算怎么回滚？" },
+    { kind: "next", label: "验收标准", fill: "你怎么判断这件事算做完了？" },
+    { kind: "angle", label: "缩小范围", fill: "只改登录页够不够？" },
+  ];
+  const choices = mergeComposerChoices("**甲（推荐）**：快\n**乙**：稳", questions, "socratic");
+  const advisors = choices.filter(isAdvisorItemChoice);
+  const key = advisorSelectionKey("env", "thread", RunId.make("run-s"), "payload");
+
+  it("坏样本②：2 枚以上反问也没有「全部 / 合并 N 条」按钮，徽标统一为「思考」", () => {
+    expect(choices.some(isAdvisorMergeChoice)).toBe(false);
+    expect(advisors.map((choice) => [choice.badge, choice.label, choice.style])).toEqual([
+      ["思考", "回滚路径", "socratic"],
+      ["思考", "验收标准", "socratic"],
+      ["思考", "缩小范围", "socratic"],
+    ]);
+    expect(choices.slice(3).map((choice) => choice.fill)).toEqual(["按推荐", "甲", "乙"]);
+    expect(
+      mergeComposerChoices(
+        "做完了。",
+        [
+          { kind: "challenge", label: "Rollback", fill: "How would you roll back?" },
+          { kind: "next", label: "Done?", fill: "What tells you it is done?" },
+        ],
+        "socratic",
+      ).map((choice) => choice.badge),
+    ).toEqual(["Think", "Think"]);
+  });
+
+  it("坏样本②：即使拿到多条，拼装也绝不出「请逐条回应以下几点」或编号列表", () => {
+    const text = formatAdvisorSelection(advisors);
+    expect(text).not.toMatch(/请逐条回应以下几点|Please respond to each point|^\d+\. /m);
+    expect(text).toBe("顾问反问：这次改动出问题时你打算怎么回滚？\n我的回答：");
+    const picked = advisorSelection(key, [0, 2], advisors);
+    expect(picked.indices).toEqual([0]);
+    expect(picked.generatedText).toBe(text);
+  });
+
+  it("单选思考锚点：点另一枚换成那一枚，再点取消清空，「全部」无效", () => {
+    expect(toggledAdvisorIndices([], 1, 3, true)).toEqual([1]);
+    expect(toggledAdvisorIndices([1], 2, 3, true)).toEqual([2]);
+    expect(toggledAdvisorIndices([2], 2, 3, true)).toEqual([]);
+    expect(toggledAdvisorIndices([2], "all", 3, true)).toEqual([2]);
+    const picked = advisorSelection(key, toggledAdvisorIndices([], 1, 3, true), advisors);
+    expect(picked.generatedText).toBe("顾问反问：你怎么判断这件事算做完了？\n我的回答：");
+    expect(activeAdvisorIndices(picked, key, picked.generatedText, 3)).toEqual([1]);
+    expect(composerChoicesVisible(choices.length, picked.generatedText, 1)).toBe(true);
+    expect(isSocraticAdvisor(advisors)).toBe(true);
+  });
+
+  it("英文反问用英文锚点", () => {
+    const english = mergeComposerChoices(
+      "Done.",
+      [{ kind: "challenge", label: "Rollback", fill: "How would you roll back?" }],
+      "socratic",
+    ).filter(isAdvisorItemChoice);
+    expect(formatAdvisorSelection(english)).toBe(
+      "Advisor question: How would you roll back?\nMy answer:",
+    );
+  });
+
+  it("direct（含不带 style 的旧编码串）行为零回归：照旧有合并按钮与编号拼装", () => {
+    const direct = mergeComposerChoices("做完了。", questions, "direct");
+    expect(direct).toEqual(mergeComposerChoices("做完了。", questions));
+    expect(direct.some(isAdvisorMergeChoice)).toBe(true);
+    expect(direct.some((choice) => choice.style !== undefined)).toBe(false);
+    expect(isSocraticAdvisor(direct.filter(isAdvisorItemChoice))).toBe(false);
+    expect(toggledAdvisorIndices([1], 2, 3)).toEqual([1, 2]);
+    expect(formatAdvisorSelection(direct.filter(isAdvisorItemChoice))).toMatch(
+      /^请逐条回应以下几点：\n1\. /,
+    );
   });
 });

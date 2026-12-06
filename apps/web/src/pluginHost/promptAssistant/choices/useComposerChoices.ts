@@ -17,9 +17,11 @@ import {
   composerChoicesVisible,
   EMPTY_ADVISOR_SELECTION,
   isAdvisorItemChoice,
+  isSocraticAdvisor,
   lastAnswerItem,
   mergeComposerChoices,
   parsePromptAdvisorPayload,
+  parsePromptAdvisorStyle,
   toggledAdvisorIndices,
   type AdvisorSelection,
   type ComposerChoice,
@@ -61,8 +63,12 @@ export function useComposerChoices(
   const answerId = open === null || runId === null ? undefined : lastAnswerItem(rows, runId)?.id;
   const text = useAssistantMessageText(open, answerId);
   const advisorItems = parsePromptAdvisorPayload(promptSuggestion) ?? [];
-  const choices = text === null ? [] : mergeComposerChoices(text, advisorItems);
+  const choices =
+    text === null
+      ? []
+      : mergeComposerChoices(text, advisorItems, parsePromptAdvisorStyle(promptSuggestion));
   const advisorChoices = choices.filter(isAdvisorItemChoice);
+  const single = isSocraticAdvisor(advisorChoices);
 
   const [selection, setSelection] = useState<AdvisorSelection>(EMPTY_ADVISOR_SELECTION);
   const selectionKey = advisorSelectionKey(
@@ -93,7 +99,7 @@ export function useComposerChoices(
     visible: composerChoicesVisible(choices.length, prompt, activeSelection.length),
     selectedAdvisorIndices: activeSelection,
     toggleAdvisor: (index) =>
-      commitSelection(toggledAdvisorIndices(activeSelection, index, advisorChoices.length)),
+      commitSelection(toggledAdvisorIndices(activeSelection, index, advisorChoices.length, single)),
     toggleAllAdvisors: () =>
       commitSelection(toggledAdvisorIndices(activeSelection, "all", advisorChoices.length)),
     selectFirstAdvisor: () => commitSelection([0]),

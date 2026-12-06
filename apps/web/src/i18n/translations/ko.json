@@ -22186,5 +22186,7 @@
     ["site"],
     "은(는) 이 컴퓨터의 브라우저에서만 열립니다. 이 스레드의 브라우저는 서버에서 실행됩니다"
   ],
-  "1d2296f5d73eb6a7": [["site"], "을(를) 열 수 없습니다"]
+  "1d2296f5d73eb6a7": [["site"], "을(를) 열 수 없습니다"],
+  "894f1ecd5ac1d5bd": "Ask me questions instead of writing my message",
+  "b15bdfa2feedeec0": "On: each suggestion is one question for you to answer in your own words, picked one at a time and never merged. Off: the earlier first-person drafts you can merge into one message."
 }

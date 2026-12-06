@@ -91,6 +91,9 @@ const ConfigSchema = Schema.Struct({
     }),
     customAppendix: Schema.String,
     promptOverride: Schema.String,
+    outputStyle: Schema.Literals(["socratic", "direct"]).pipe(
+      Schema.withDecodingDefaultKey(Effect.succeed("socratic" as const)),
+    ),
   }),
   refiner: Schema.Struct({
     followAdvisorRuntime: Schema.Boolean,
@@ -151,6 +154,7 @@ export type RoleStatus = typeof RoleStatusSchema.Type;
 export type PromptAdvisorStatus = typeof StatusSchema.Type;
 export type PromptAdvisorPayload = typeof PayloadSchema.Type;
 export type LensKey = keyof PromptAdvisorConfig["advisor"]["lenses"];
+export type AdvisorOutputStyle = PromptAdvisorConfig["advisor"]["outputStyle"];
 export type RefineModeKey = keyof PromptAdvisorConfig["refiner"]["modeOverrides"];
 
 const LedgerItemSchema = Schema.Struct({
@@ -342,6 +346,11 @@ export const withFollow = (config: PromptAdvisorConfig, follow: boolean): Prompt
   ...config,
   refiner: { ...config.refiner, followAdvisorRuntime: follow },
 });
+
+export const withOutputStyle = (
+  config: PromptAdvisorConfig,
+  outputStyle: AdvisorOutputStyle,
+): PromptAdvisorConfig => ({ ...config, advisor: { ...config.advisor, outputStyle } });
 
 export const withLens = (
   config: PromptAdvisorConfig,

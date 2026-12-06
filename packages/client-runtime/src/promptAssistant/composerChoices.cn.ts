@@ -2,14 +2,20 @@ import type { OrchestrationV2ProjectedTurnItem, RunId } from "@t3tools/contracts
 
 import { pendingItems } from "./replyPending.cn.ts";
 import { replyOptions } from "./replyOptions.cn.ts";
-import type { PromptAdvisorItem, PromptAdvisorKind } from "./promptAdvisorPayload.cn.ts";
+import type {
+  PromptAdvisorItem,
+  PromptAdvisorKind,
+  PromptAdvisorStyle,
+} from "./promptAdvisorPayload.cn.ts";
 
 export {
   isPromptAdvisorPayload,
   parsePromptAdvisorPayload,
+  parsePromptAdvisorStyle,
   PROMPT_ADVISOR_PREFIX,
   type PromptAdvisorItem,
   type PromptAdvisorKind,
+  type PromptAdvisorStyle,
 } from "./promptAdvisorPayload.cn.ts";
 
 /** The text that tells a thread to take the recommendation it just wrote. */
@@ -27,6 +33,8 @@ export interface ComposerChoice {
   readonly label?: string;
   /** The advisor kind's tag shown before the caption. */
   readonly badge?: string;
+  /** Set on a Socratic advisor question: picked one at a time, never merged. */
+  readonly style?: "socratic";
 }
 
 /** The buttons for one reply: 按推荐 then its options, or 按推荐 alone when the labels cannot be told apart or only 待你定 is there. */
@@ -46,12 +54,40 @@ const BADGES: Record<PromptAdvisorKind, { readonly zh: string; readonly en: stri
   angle: { zh: "换角度", en: "Angle" },
 };
 
-function advisorChoice(item: PromptAdvisorItem): ComposerChoice {
+const SOCRATIC_BADGE = { zh: "思考", en: "Think" } as const;
+
+/**
+ * Picking a Socratic question fills this, so the user answers it in their own words. The markers
+ * are fixed: they tell the agent the line is a quoted question, and let usage be counted later.
+ */
+const SOCRATIC_ANCHOR = {
+  zh: { question: "顾问反问：", answer: "我的回答：" },
+  en: { question: "Advisor question: ", answer: "My answer:" },
+} as const;
+
+function socraticAnchor(fill: string): string {
+  const copy = CJK.test(fill) ? SOCRATIC_ANCHOR.zh : SOCRATIC_ANCHOR.en;
+  return `${copy.question}${fill}\n${copy.answer}`;
+}
+
+function advisorChoice(item: PromptAdvisorItem, style: PromptAdvisorStyle): ComposerChoice {
+  const zh = CJK.test(item.fill);
+  if (style === "socratic") {
+    return {
+      source: "advisor",
+      kind: item.kind,
+      badge: zh ? SOCRATIC_BADGE.zh : SOCRATIC_BADGE.en,
+      label: item.label,
+      fill: item.fill,
+      detail: "",
+      style,
+    };
+  }
   const badges = BADGES[item.kind];
   return {
     source: "advisor",
     kind: item.kind,
-    badge: CJK.test(item.fill) ? badges.zh : badges.en,
+    badge: zh ? badges.zh : badges.en,
     label: item.label,
     fill: item.fill,
     detail: "",
@@ -89,26 +125,38 @@ export function isAdvisorMergeChoice(choice: ComposerChoice): boolean {
   return choice.source === "advisor" && choice.kind === undefined;
 }
 
-/** Format the composer text for the selected advisor items (already in display order). */
-export function formatAdvisorSelection(selected: ReadonlyArray<{ readonly fill: string }>): string {
+/** Whether the strip's advisor buttons are Socratic questions, picked one at a time. */
+export function isSocraticAdvisor(advisorChoices: ReadonlyArray<ComposerChoice>): boolean {
+  return advisorChoices.some((choice) => choice.style === "socratic");
+}
+
+/**
+ * Format the composer text for the selected advisor items (already in display order). A Socratic
+ * question is never merged: only the first one becomes a question for the user to answer.
+ */
+export function formatAdvisorSelection(
+  selected: ReadonlyArray<{ readonly fill: string; readonly style?: "socratic" }>,
+): string {
   if (selected.length === 0) return "";
+  if (selected[0]!.style === "socratic") return socraticAnchor(selected[0]!.fill);
   if (selected.length === 1) return selected[0]!.fill;
   const copy = selected.some((item) => CJK.test(item.fill)) ? MERGE_COPY.zh : MERGE_COPY.en;
   return mergedAdvisorFill(selected, copy.header);
 }
 
 /**
- * The context advisor's suggestions (prefixed with a merge toggle when 2+ items exist) placed to
- * the left of the reply's own rule buttons.
+ * The context advisor's suggestions (prefixed with a merge toggle when 2+ direct items exist)
+ * placed to the left of the reply's own rule buttons. Socratic questions never get a merge toggle.
  */
 export function mergeComposerChoices(
   reply: string,
   advisorItems: ReadonlyArray<PromptAdvisorItem>,
+  style: PromptAdvisorStyle = "direct",
 ): ReadonlyArray<ComposerChoice> {
   const rules = composerChoices(reply);
   if (advisorItems.length === 0) return rules;
-  const advisors = advisorItems.map(advisorChoice);
-  if (advisors.length < 2) return [...advisors, ...rules];
+  const advisors = advisorItems.map((item) => advisorChoice(item, style));
+  if (advisors.length < 2 || style === "socratic") return [...advisors, ...rules];
   const copy = advisorItems.some((item) => CJK.test(item.fill)) ? MERGE_COPY.zh : MERGE_COPY.en;
   const merge: ComposerChoice = {
     source: "advisor",
@@ -158,12 +206,20 @@ export function activeAdvisorIndices(
     : NO_INDICES;
 }
 
-/** The indices after pressing advisor button `index`, or the merge button for "all". */
+/**
+ * The indices after pressing advisor button `index`, or the merge button for "all". With `single`
+ * (Socratic questions) a press replaces the pick and "all" does nothing.
+ */
 export function toggledAdvisorIndices(
   active: ReadonlyArray<number>,
   index: number | "all",
   advisorCount: number,
+  single = false,
 ): ReadonlyArray<number> {
+  if (single) {
+    if (index === "all") return active;
+    return active.includes(index) ? NO_INDICES : [index];
+  }
   if (index === "all") {
     return active.length === advisorCount
       ? NO_INDICES
@@ -180,7 +236,8 @@ export function advisorSelection(
   indices: ReadonlyArray<number>,
   advisorChoices: ReadonlyArray<ComposerChoice>,
 ): AdvisorSelection {
-  const valid = indices.filter((index) => index >= 0 && index < advisorChoices.length);
+  const inRange = indices.filter((index) => index >= 0 && index < advisorChoices.length);
+  const valid = isSocraticAdvisor(advisorChoices) ? inRange.slice(0, 1) : inRange;
   return {
     key,
     indices: valid,

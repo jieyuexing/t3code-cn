@@ -23458,5 +23458,7 @@
     ["site"],
     " s’ouvre uniquement dans le navigateur de cet ordinateur ; le navigateur de ce fil s’exécute sur son serveur"
   ],
-  "1d2296f5d73eb6a7": ["Impossible d’ouvrir ", ["site"]]
+  "1d2296f5d73eb6a7": ["Impossible d’ouvrir ", ["site"]],
+  "894f1ecd5ac1d5bd": "Ask me questions instead of writing my message",
+  "b15bdfa2feedeec0": "On: each suggestion is one question for you to answer in your own words, picked one at a time and never merged. Off: the earlier first-person drafts you can merge into one message."
 }

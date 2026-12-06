@@ -9,6 +9,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import {
   decodePromptAdvisorItems,
+  decodePromptAdvisorStyle,
   type PromptAdvisorRuntime,
 } from "../textGeneration/promptAdvisor.cn.ts";
 import {
@@ -240,7 +241,9 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
     }
 
     const items = decodePromptAdvisorItems(snapshot.encoded);
-    if (items.length === 0) {
+    // Socratic items are questions for the user to answer; sending them would put words in the user's mouth.
+    const socratic = decodePromptAdvisorStyle(snapshot.encoded) === "socratic";
+    if (items.length === 0 || socratic) {
       const entryTs = toIso(yield* readNow);
       yield* record({
         ts: entryTs,
@@ -250,7 +253,7 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
         threadTitle: thread.title,
         runId: snapshot.runId,
         decision: "blocked_items",
-        blockReason: "no_items",
+        blockReason: socratic ? "socratic_style" : "no_items",
         keptItems: [],
         droppedItems: [],
         draftMessage: null,

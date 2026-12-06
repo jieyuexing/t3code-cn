@@ -43,6 +43,7 @@ import {
   withAdvisorText,
   withFollow,
   withLens,
+  withOutputStyle,
   withModeOverride,
   withRuntime,
 } from "./promptAdvisorConfig.logic";
@@ -340,6 +341,20 @@ function AdvisorBlock(props: {
         description={gt`Runs after every turn, so a fast, light model is usually enough.`}
         disabled={props.disabled}
         onChange={props.onEdit}
+      />
+      <SettingsRow
+        title={gt`Ask me questions instead of writing my message`}
+        description={gt`On: each suggestion is one question for you to answer in your own words, picked one at a time and never merged. Off: the earlier first-person drafts you can merge into one message.`}
+        control={
+          <Switch
+            checked={config.advisor.outputStyle === "socratic"}
+            disabled={props.disabled}
+            aria-label={gt`Ask me questions instead of writing my message`}
+            onCheckedChange={(socratic) =>
+              props.onEdit(withOutputStyle(config, socratic ? "socratic" : "direct"))
+            }
+          />
+        }
       />
       {lenses.map((lens) => (
         <SettingsRow

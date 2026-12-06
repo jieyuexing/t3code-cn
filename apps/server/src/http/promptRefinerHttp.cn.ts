@@ -194,6 +194,7 @@ const configPayload = Effect.fn("PromptAdvisorConfigHttp.payload")(function* (
       advisorBuiltInInstructions: builtInAdvisorInstructions(
         DEFAULT_PROMPT_ADVISOR_CONFIG.advisor.lenses,
         false,
+        config.advisor.outputStyle,
       ),
       refinerBuiltInDirectives: MODE_DIRECTIVES,
     },
@@ -306,7 +307,10 @@ const runAdvisorScenario = Effect.fn("PromptAdvisorConfigHttp.runAdvisor")(funct
   const reading =
     isolated === undefined
       ? yield* runtime.sampleDetailed(input)
-      : readPromptAdvisorOutput(isolated.output, input);
+      : readPromptAdvisorOutput(isolated.output, {
+          hasExplicitChoices: input.hasExplicitChoices,
+          style: config.advisor.outputStyle,
+        });
   if (reading._tag === "Unparseable") {
     return yield* new TextGenerationError({
       operation: "samplePromptAdvisor",

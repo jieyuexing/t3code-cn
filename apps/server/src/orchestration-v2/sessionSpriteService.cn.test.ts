@@ -147,6 +147,59 @@ describe("sessionSpriteService", () => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect("socratic 反问快照不调模型、不代发，记 blocked_items/socratic_style", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sprite-svc-" });
+        let modelCalls = 0;
+        const sent: Array<ThreadManagementSendInput> = [];
+        const socraticSnapshot = snapshot("t-safe", "r-socratic", {
+          encoded: `${PROMPT_ADVISOR_PREFIX}${JSON.stringify({
+            style: "socratic",
+            items: [{ kind: "challenge", label: "回滚路径", fill: "出问题时你打算怎么回滚？" }],
+          })}`,
+        });
+
+        const result = yield* runSessionSpriteScan(
+          {
+            projectionStore: {
+              findThread: () => Effect.succeed(threadDoc("t-safe")),
+              getThreadShell: () => Effect.succeed(shellDoc({ latestRunId: "r-socratic" })),
+            },
+            ledgerPath: path.join(dir, "cn-session-sprite.jsonl"),
+            readConfig: () => ({
+              ...enabledConfig,
+              sprite: { ...DEFAULT_AUTO_SESSION_SPRITE_CONFIG, enabled: true, idleMinutes: 1 },
+            }),
+            readSnapshots: () => [socraticSnapshot],
+            now: Effect.succeed(NOW),
+            resolveAdvisor: Effect.succeedSome(
+              stubPromptAdvisorRuntime({
+                runPrompt: () => {
+                  modelCalls += 1;
+                  return Effect.succeed('{"decisions":[{"index":0,"grade":"A","reason":"x"}]}');
+                },
+              }),
+            ),
+            sendToThread: (input) =>
+              Effect.sync(() => {
+                sent.push(input);
+              }),
+          },
+          { trigger: "periodic" },
+        );
+
+        expect(modelCalls).toBe(0);
+        expect(sent).toHaveLength(0);
+        expect(result.entries[0]).toMatchObject({
+          decision: "blocked_items",
+          blockReason: "socratic_style",
+          draftMessage: null,
+        });
+      }).pipe(Effect.scoped),
+    );
+
     it.effect("模型不可用或失败记 error，且下一次扫描仍可重新评估同一 run", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;

@@ -8,9 +8,11 @@ import {
   FOLLOW_RECOMMENDATION,
   isAdvisorItemChoice,
   isAdvisorMergeChoice,
+  isSocraticAdvisor,
   lastAnswerItem,
   mergeComposerChoices,
   parsePromptAdvisorPayload,
+  parsePromptAdvisorStyle,
   toggledAdvisorIndices,
   type AdvisorSelection,
   type ComposerChoice,
@@ -120,8 +122,15 @@ function ComposerChoicesStrip(
       : environmentThreadDetails.assistantMessageTextAtom(threadRef, answerId),
   );
   const choices =
-    text === null ? [] : mergeComposerChoices(text, parsePromptAdvisorPayload(advisorText) ?? []);
+    text === null
+      ? []
+      : mergeComposerChoices(
+          text,
+          parsePromptAdvisorPayload(advisorText) ?? [],
+          parsePromptAdvisorStyle(advisorText),
+        );
   const advisorChoices = choices.filter(isAdvisorItemChoice);
+  const single = isSocraticAdvisor(advisorChoices);
 
   const [selection, setSelection] = useState<AdvisorSelection>(EMPTY_ADVISOR_SELECTION);
   const selectionKey = advisorSelectionKey(environmentId, threadRef.threadId, runId, advisorText);
@@ -144,7 +153,7 @@ function ComposerChoicesStrip(
   const press = (choice: ComposerChoice) => {
     if (isAdvisorItemChoice(choice)) {
       const index = advisorChoices.indexOf(choice);
-      pickAdvisors(toggledAdvisorIndices(active, index, advisorChoices.length));
+      pickAdvisors(toggledAdvisorIndices(active, index, advisorChoices.length, single));
     } else if (isAdvisorMergeChoice(choice)) {
       pickAdvisors(toggledAdvisorIndices(active, "all", advisorChoices.length));
     } else if (choice.fill === FOLLOW_RECOMMENDATION) {

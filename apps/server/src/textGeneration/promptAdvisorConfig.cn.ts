@@ -20,6 +20,12 @@ export interface PromptAdvisorLensesConfig {
 
 export type SessionSpriteMode = "shadow" | "auto";
 
+/**
+ * `socratic`: each suggestion is one question put to the user, never a message in their voice.
+ * `direct`: the earlier first-person drafts the composer can merge and the user can send.
+ */
+export type PromptAdvisorOutputStyle = "socratic" | "direct";
+
 export interface SessionSpriteConfig {
   readonly enabled: boolean;
   readonly mode: SessionSpriteMode;
@@ -40,6 +46,7 @@ export interface PromptAdvisorConfig {
     readonly lenses: PromptAdvisorLensesConfig;
     readonly customAppendix: string;
     readonly promptOverride: string;
+    readonly outputStyle: PromptAdvisorOutputStyle;
   };
   readonly refiner: {
     readonly followAdvisorRuntime: boolean;
@@ -98,6 +105,7 @@ export const DEFAULT_PROMPT_ADVISOR_CONFIG: PromptAdvisorConfig = {
     lenses: { grilling: true, debugging: true, blastRadius: true },
     customAppendix: "",
     promptOverride: "",
+    outputStyle: "socratic",
   },
   refiner: {
     followAdvisorRuntime: true,
@@ -153,6 +161,11 @@ const PromptAdvisorConfigSchema = Schema.Struct({
     }),
     customAppendix: Schema.String.check(Schema.isMaxLength(MAX_APPENDIX_CHARS)),
     promptOverride: Prompt,
+    outputStyle: Schema.Literals(["socratic", "direct"]).pipe(
+      Schema.withDecodingDefaultKey(
+        Effect.succeed(DEFAULT_PROMPT_ADVISOR_CONFIG.advisor.outputStyle),
+      ),
+    ),
   }),
   refiner: Schema.Struct({
     followAdvisorRuntime: Schema.Boolean,
@@ -189,6 +202,7 @@ export const rolesWithChangedPrompts = (
   const advisorChanged =
     previous.advisor.customAppendix !== next.advisor.customAppendix ||
     previous.advisor.promptOverride !== next.advisor.promptOverride ||
+    previous.advisor.outputStyle !== next.advisor.outputStyle ||
     previous.advisor.lenses.grilling !== next.advisor.lenses.grilling ||
     previous.advisor.lenses.debugging !== next.advisor.lenses.debugging ||
     previous.advisor.lenses.blastRadius !== next.advisor.lenses.blastRadius;

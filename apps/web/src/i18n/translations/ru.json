@@ -24821,5 +24821,7 @@
     ["site"],
     " открывается только в браузере этого компьютера; браузер этого треда работает на его сервере"
   ],
-  "1d2296f5d73eb6a7": ["Не удалось открыть ", ["site"]]
+  "1d2296f5d73eb6a7": ["Не удалось открыть ", ["site"]],
+  "894f1ecd5ac1d5bd": "Ask me questions instead of writing my message",
+  "b15bdfa2feedeec0": "On: each suggestion is one question for you to answer in your own words, picked one at a time and never merged. Off: the earlier first-person drafts you can merge into one message."
 }

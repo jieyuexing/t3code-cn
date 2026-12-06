@@ -30,6 +30,7 @@ import {
   withFollow,
   withLens,
   withModeOverride,
+  withOutputStyle,
   withRuntime,
   withSprite,
   withSpriteMode,
@@ -67,6 +68,14 @@ describe("parsePromptAdvisorPayload", () => {
     ]) {
       expect(parsePromptAdvisorPayload(broken)).toBeNull();
     }
+  });
+
+  it("reads a payload from a server that predates output styles as Socratic", () => {
+    const { outputStyle: _omitted, ...legacyAdvisor } = DEFAULT_CONFIG.advisor;
+    const legacy = advisorPayload({
+      config: { ...DEFAULT_CONFIG, advisor: legacyAdvisor } as never,
+    });
+    expect(parsePromptAdvisorPayload(legacy)?.config.advisor.outputStyle).toBe("socratic");
   });
 });
 
@@ -136,6 +145,10 @@ describe("config edits", () => {
       blastRadius: true,
     });
     expect(withFollow(base, false).refiner.followAdvisorRuntime).toBe(false);
+    expect(withOutputStyle(base, "direct").advisor).toEqual({
+      ...base.advisor,
+      outputStyle: "direct",
+    });
     expect(withAdvisorText(base, "customAppendix", "多问回归").advisor).toMatchObject({
       customAppendix: "多问回归",
       promptOverride: "",
