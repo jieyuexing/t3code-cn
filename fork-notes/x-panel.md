@@ -32,14 +32,18 @@ fork 自有（`apps/mobile/src/features/xPanel/`）：`xPanelTab.cn.ts`（常量
 
 ## 局限
 
-- 登录、冷启动保持登录没有在真机或模拟器验证（本机没有 AVD，也不该用用户账号）。谷歌、苹果一键登录在嵌入 WebView 里大概率被拒（谷歌按 UA 里的 `wv` 拦），且它们走弹窗回传，这里外跳系统浏览器后结果回不来；用户名加密码是预期可用路径。若 X 本身拒绝 WebView 登录，第一步是给 WebView 传去掉 `; wv` 的 `userAgent` 再出包。
+- 登录、冷启动保持登录没有在真机或模拟器验证（本机没有 AVD，也不该用用户账号）。谷歌、苹果一键登录在嵌入 WebView 里大概率被拒（谷歌按 UA 里的 `wv` 拦），且它们走弹窗回传，这里外跳系统浏览器后结果回不来；用户名加密码是预期可用路径。若真机实测 x.com 拦登录或登录保不住，先按下文「撤回」把 X 从 main 藏起来并重出包，改 UA 等尝试只在分支上做，确认登录能稳定保持后再放回主干（用户 12-06「别急着改 UA 硬扛」）。
 - cookie 只在整页加载完成时落盘，登录后立刻杀进程可能丢登录；真机请登录后多点一两个页面再冷启动。
 - 安卓 cookie 全应用共用：设置里的法律文档页用 `incognito` WebView，打开它会 `removeAllCookies`（库源码 `RNCWebViewManagerImpl.kt` 的 `setIncognito`），X 随之掉登录。这一刀不动上游。
+- 打开 PR 或问题的深链（`AdaptiveWorkspaceLayout.tsx` 发 `select`）会把 `xPanelSlotTab` 一并记成该项，之后第二格停在 PR 或问题，要在下拉里手动切回 X；上游 `sharedSlotTab` 同样如此。
 - 隐藏的 X 面板常驻，正在播的视频切走后可能继续出声。
 - 平板与折叠屏的分栏布局下 X 只在内容区显示，侧栏列为空；`apps/mobile-nitro` 与 iOS 没有接。
 - 「选句发到英语线程」未做。
 
 ## 撤回
+
+- **开关（首选）**：`xPanelAvailable.cn.android.ts` 改为 `false`，安卓即走上游排序、隐藏与下拉规则，X 不出现（单测「没有 X 面板的平台沿用上游规则」覆盖该分支），重出包即可。
+- **整笔撤回**：`git revert dea5857203`，或按下面手工还原。
 
 删 `apps/mobile/src/features/xPanel/` 与 `t3_x.xml`，把上表各文件改回上游版本（同步时冲突直接取上游）。用户手机上残留的 `xPanelSlotTab` 会被清洗函数丢掉，无需迁移。
 
