@@ -57,10 +57,16 @@ done
 APK="$MOBILE/android/app/build/outputs/apk/release/app-release.apk"
 BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1)"
 "$BUILD_TOOLS/apksigner" verify --print-certs "$APK" | grep -q "Android Debug" && { echo "APK 用了 debug 签名，停止" >&2; exit 1; }
-VERSION_NAME="$("$BUILD_TOOLS/aapt" dump badging "$APK" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
-OUT="$OUT_DIR/t3code-fork-$VERSION_NAME-$T3CODE_ANDROID_VERSION_CODE-$(git -C "$ROOT" rev-parse --short HEAD).apk"
+BADGING="$("$BUILD_TOOLS/aapt" dump badging "$APK")"
+VERSION_NAME="$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<<"$BADGING")"
+VERSION_CODE="$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" <<<"$BADGING")"
+[ -n "$VERSION_CODE" ] || { echo "读不出 APK 的 versionCode" >&2; exit 1; }
+OUT="$OUT_DIR/t3code-fork-$VERSION_NAME-$VERSION_CODE-$(git -C "$ROOT" rev-parse --short HEAD).apk"
 # 出包目录经 tailscale serve 发给手机，留最新两个包：新包有问题时上一个还在。
 cp "$APK" "$OUT"
+# App 设置「关于 → 从电脑更新」读它找最新包；先写临时文件再改名，手机不会读到半截。
+printf '{"file":"%s","versionCode":%s}\n' "$(basename "$OUT")" "$VERSION_CODE" >"$OUT_DIR/latest.json.tmp"
+mv "$OUT_DIR/latest.json.tmp" "$OUT_DIR/latest.json"
 ls -t "$OUT_DIR"/t3code-fork-*.apk | tail -n +3 | xargs rm -f
 echo "APK：$OUT"
 [ "$INSTALL" = 1 ] && adb install -r "$OUT"

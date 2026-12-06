@@ -322,6 +322,8 @@ const config: ExpoConfig = {
     predictiveBackGestureEnabled: true,
     // expo-sensors declares this for its pedometer, which the app does not use.
     blockedPermissions: ["android.permission.ACTIVITY_RECOGNITION"],
+    // fork 自建安卓版：设置「关于」里从电脑下载新包后调起系统安装器。
+    permissions: ["android.permission.REQUEST_INSTALL_PACKAGES"],
     intentFilters: [
       {
         action: "VIEW",
