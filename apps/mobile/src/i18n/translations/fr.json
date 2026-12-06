@@ -13620,5 +13620,12 @@
   "e0b1e4e4415cd59a": "L’appareil photo n’est pas disponible sur cet appareil.",
   "b3e9819921187846": "Impossible d’ouvrir l’appareil photo.",
   "65d533149624697e": "Impossible de prendre la photo",
-  "56ef974c72b05473": "Prendre une photo"
+  "56ef974c72b05473": "Prendre une photo",
+  "65c3e1c9d99bbd8f": "The system text-to-speech engine did not start. Check the default engine in Android settings.",
+  "d93af94a0673846f": "The system text-to-speech engine has no Chinese voice. Install Chinese voice data for it in Android settings.",
+  "484a4881a1a9891f": "The system text-to-speech engine could not read this reply.",
+  "ff8fb65849d17b46": "Read replies aloud",
+  "88e63f144acff25e": "Stop reading",
+  "783ec466c11516e1": "Stop reading replies aloud",
+  "420434dd46bd6886": "New replies in this chat are read as they arrive"
 }
