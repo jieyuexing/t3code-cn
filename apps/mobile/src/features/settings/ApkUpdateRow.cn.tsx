@@ -1,12 +1,14 @@
+import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId } from "@t3tools/contracts";
 import * as Application from "expo-application";
 import * as Option from "effect/Option";
+import { Atom } from "effect/reactivity";
 import { useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Platform } from "react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { beginForegroundHandoff } from "../../lib/foreground-handoff";
-import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironments } from "../../state/environments";
 import { environmentSession } from "../../state/session";
 import {
@@ -28,6 +30,19 @@ type UpdateState =
   | { readonly phase: "installing" }
   | { readonly phase: "current"; readonly versionCode: number };
 
+// 流式连接 atom 没有订阅者时只给初始的 none，点按时现读会误报没连上，所以整页挂着订阅。
+const manifestUrlsAtom = Atom.family((connectedKey: string) =>
+  Atom.make((get) =>
+    apkManifestUrls(
+      connectedKey.split("\n").flatMap((id) => {
+        if (!id) return [];
+        const prepared = get(environmentSession.preparedConnectionValueAtom(id as EnvironmentId));
+        return Option.isSome(prepared) ? [prepared.value] : [];
+      }),
+    ),
+  ),
+);
+
 /** fork 自建安卓版：从已连接电脑的 `/apk` 下载新包并交给系统安装器，见 fork-notes/apk-update.md。 */
 export function ApkUpdateRow() {
   return Platform.OS === "android" ? <AndroidApkUpdateRow /> : null;
@@ -36,21 +51,18 @@ export function ApkUpdateRow() {
 function AndroidApkUpdateRow() {
   const gt = useGT();
   const { environments } = useEnvironments();
+  const connectedKey = environments
+    .filter((environment) => environment.connection.phase === "connected")
+    .map((environment) => environment.environmentId)
+    .join("\n");
+  const manifestUrls = useAtomValue(manifestUrlsAtom(connectedKey));
   const [state, setState] = useState<UpdateState>({ phase: "idle" });
   const requestRef = useRef<AbortController | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight APK download when the screen unmounts
   useEffect(() => () => requestRef.current?.abort(), []);
 
   async function run(request: AbortController) {
-    const urls = apkManifestUrls(
-      environments.flatMap((environment) => {
-        if (environment.connection.phase !== "connected") return [];
-        const prepared = appAtomRegistry.get(
-          environmentSession.preparedConnectionValueAtom(environment.environmentId),
-        );
-        return Option.isSome(prepared) ? [prepared.value] : [];
-      }),
-    );
+    const urls = manifestUrls;
     if (urls.length === 0) {
       Dialog.alert(
         gt`No computer connected`,
@@ -171,11 +183,17 @@ async function downloadApk(
   if (directory.exists) directory.delete();
   directory.create({ intermediates: true });
   const file = new File(directory, fileName);
-  await File.downloadFileAsync(url, file, {
-    idempotent: true,
-    signal,
-    onProgress: ({ bytesWritten, totalBytes }) => onProgress(bytesWritten, totalBytes),
-  });
+  try {
+    await File.downloadFileAsync(url, file, {
+      idempotent: true,
+      signal,
+      onProgress: ({ bytesWritten, totalBytes }) => onProgress(bytesWritten, totalBytes),
+    });
+  } catch (cause) {
+    // 取消或失败留下的半截包不留到下次。
+    if (directory.exists) directory.delete();
+    throw cause;
+  }
   return file.uri;
 }
 
