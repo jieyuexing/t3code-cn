@@ -358,8 +358,6 @@ interface LiveSessionEntry {
   /** Scope revocation to recorded credential ids so superseded sessions cannot revoke replacements opened before detach. */
   readonly mcpCredentialIdByThread: ReadonlyMap<ThreadId, string>;
   readonly supportsMultipleProviderThreads: boolean;
-  /** Compared with the registry's current adapter to retire sessions opened before a settings change. */
-  readonly adapter: ProviderAdapter.ProviderAdapterV2["Service"];
   readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
   readonly exposedRuntime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
   readonly eventSubscribers: Ref.Ref<
@@ -1882,32 +1880,6 @@ export const layerWithOptions = (
           ),
         );
 
-      // A settings change rebuilds the instance's adapter, but its live sessions keep their old process.
-      const releaseIfAdapterRebuilt = Effect.fn("ProviderSessionManager.releaseIfAdapterRebuilt")(
-        function* (entry: LiveSessionEntry) {
-          const current = yield* registry.get(entry.runtime.instanceId).pipe(Effect.option);
-          if (Option.isNone(current) || current.value === entry.adapter) return false;
-          const hasPendingWork =
-            entry.runtime.hasPendingBackgroundWork === undefined
-              ? false
-              : yield* entry.runtime.hasPendingBackgroundWork.pipe(
-                  Effect.catchCause(() => Effect.succeed(true)),
-                );
-          if (hasPendingWork) return false;
-          const providerSessionId = entry.runtime.providerSessionId;
-          // A busy turn keeps the stale session; a later open retires it once idle.
-          yield* releaseEntry({
-            providerSessionId,
-            reason: "manual_shutdown",
-            detail: "Provider settings changed.",
-            keepIfBusyOtherThan: { providerThreadIds: [], throughRunOrdinal: 0 },
-          }).pipe(logReleaseFailure(providerSessionId));
-          // Runtime, not entry: activity updates replace the entry of a session that was kept.
-          const live = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
-          return live?.runtime !== entry.runtime;
-        },
-      );
-
       const releaseIfStillIdle = Effect.fn("ProviderSessionManager.releaseIfStillIdle")(
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
@@ -2329,7 +2301,7 @@ export const layerWithOptions = (
       const markIdle = (
         providerSessionId: ProviderSessionId,
         providerThreadId: ProviderThreadId,
-        turnKey: string,
+        runOrdinal: number,
       ) =>
         withActivityError(
           providerSessionId,
@@ -2341,7 +2313,7 @@ export const layerWithOptions = (
                 return current;
               }
               const busyTurns = new Set(entry.busyTurns);
-              busyTurns.delete(turnKey);
+              busyTurns.delete(busyTurnKey(providerThreadId, runOrdinal));
               const updated = new Map(current);
               updated.set(key, {
                 ...entry,
@@ -2994,11 +2966,7 @@ export const layerWithOptions = (
                   Exit.isFailure(exit)
                     ? observeActivity(
                         providerSessionId,
-                        markIdle(
-                          providerSessionId,
-                          input.providerThread.id,
-                          busyTurnKey(input.providerThread.id, input.runOrdinal),
-                        ),
+                        markIdle(providerSessionId, input.providerThread.id, input.runOrdinal),
                       ).pipe(
                         // A failed start can leave its native thread gone (Claude rejecting a
                         // resume), so the next start must ask the adapter to resume it again.
@@ -3144,34 +3112,6 @@ export const layerWithOptions = (
               ),
               Effect.map(({ loaded }) => loaded),
             ),
-          // A rollback cut off by a settings-change release could rewind the native thread unrecorded.
-          rollbackThread: (input) => {
-            const rollbackKey = `${busyTurnPrefix(input.providerThread.id)}rollback`;
-            return Effect.acquireUseRelease(
-              markBusy(providerSessionId, rollbackKey, runtime).pipe(
-                Effect.catchCause(() => Effect.succeed(true)),
-                // A released session's process may still answer, then die mid-rollback.
-                Effect.flatMap((marked) =>
-                  marked
-                    ? Effect.void
-                    : Effect.fail(
-                        new ProviderAdapter.ProviderAdapterRollbackThreadError({
-                          driver: runtime.driver,
-                          providerThreadId: input.providerThread.id,
-                          checkpointId: input.target.checkpointId,
-                          cause: "The provider session was released before the rollback started.",
-                        }),
-                      ),
-                ),
-              ),
-              () => runtime.rollbackThread(input),
-              () =>
-                observeActivity(
-                  providerSessionId,
-                  markIdle(providerSessionId, input.providerThread.id, rollbackKey),
-                ),
-            );
-          },
           startTurn: (input) =>
             busyTurn(input, () =>
               agentFeedbackMode.pipe(
@@ -3511,7 +3451,7 @@ export const layerWithOptions = (
                 ? markIdle(
                     entry.runtime.providerSessionId,
                     event.providerThreadId,
-                    busyTurnKey(event.providerThreadId, event.runOrdinal),
+                    event.runOrdinal,
                   )
                 : metadataOnly
                   ? Effect.void
@@ -3754,7 +3694,7 @@ export const layerWithOptions = (
                 instanceId: input.modelSelection.instanceId,
                 expectedDriver: input.expectedDriver,
               };
-              if (existing !== undefined && !(yield* releaseIfAdapterRebuilt(existing))) {
+              if (existing !== undefined) {
                 yield* checkDriver(target, existing.runtime.driver);
                 const attached = existing.attachedThreadIds.has(input.threadId);
                 if (!attached && !existing.supportsMultipleProviderThreads) {
@@ -3864,7 +3804,6 @@ export const layerWithOptions = (
                 supportsMultipleProviderThreads:
                   runtime.providerSession.capabilities.sessions
                     .supportsMultipleProviderThreadsPerSession,
-                adapter,
                 runtime,
                 exposedRuntime,
                 eventSubscribers,
