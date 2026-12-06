@@ -3,7 +3,6 @@ import {
   type McpServerProjectOverride,
   type McpServerVariable,
   OrchestratorMcpFailure,
-  type HostResourcesSnapshot,
   type ProjectId,
   type SecretRef,
   type ServerSettings,
@@ -43,58 +42,6 @@ export function preferences(settings: ServerSettings) {
     },
   };
 }
-const MAX_DISKS = 6;
-const gib = (bytes: number) => Math.round((bytes / 1024 ** 3) * 10) / 10;
-const percent = (share: number) => Math.round(share * 100);
-
-function machineResources(snapshot: HostResourcesSnapshot) {
-  const { storage, gpu, swap, loadAverage } = snapshot;
-  return {
-    cpu: {
-      usedPercent: snapshot.cpuUtilization === null ? null : percent(snapshot.cpuUtilization),
-      cores: snapshot.cpuCount,
-      ...(snapshot.cpuModel ? { model: snapshot.cpuModel } : {}),
-      ...(loadAverage ? { load1m: Math.round(loadAverage.one * 10) / 10 } : {}),
-    },
-    memory: {
-      availableGiB: gib(snapshot.availableMemoryBytes),
-      totalGiB: gib(snapshot.totalMemoryBytes),
-    },
-    ...(swap && swap.totalBytes > 0
-      ? { swap: { usedGiB: gib(swap.usedBytes), totalGiB: gib(swap.totalBytes) } }
-      : {}),
-    // HostStorage lists T3's own volumes first.
-    ...(storage
-      ? {
-          disks: storage.volumes.slice(0, MAX_DISKS).map((volume) => ({
-            mount: volume.mountPoint,
-            freeGiB: gib(volume.availableBytes),
-            totalGiB: gib(volume.totalBytes),
-            ...(volume.roles.length > 0 ? { holds: volume.roles } : {}),
-          })),
-        }
-      : {}),
-    ...(storage?.unavailableReason ? { disksUnavailable: storage.unavailableReason } : {}),
-    ...(gpu && gpu.gpus.length > 0
-      ? {
-          gpus: gpu.gpus.map(({ name, utilization, memoryTotalBytes, memoryUsedBytes }) => ({
-            name,
-            ...(utilization === undefined ? {} : { usedPercent: percent(utilization) }),
-            ...(memoryTotalBytes === undefined
-              ? {}
-              : {
-                  ...(memoryUsedBytes === undefined
-                    ? {}
-                    : { memoryFreeGiB: gib(Math.max(0, memoryTotalBytes - memoryUsedBytes)) }),
-                  memoryTotalGiB: gib(memoryTotalBytes),
-                }),
-          })),
-        }
-      : {}),
-    ...(gpu?.unavailableReason ? { gpusUnavailable: gpu.unavailableReason } : {}),
-  };
-}
-
 type McpServerEntry = McpServerConfig | McpServerProjectOverride;
 
 /** MCP servers as `t3_mcp_servers_read` shows them: a secret only as `{ stored }`. */
@@ -339,19 +286,13 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
     Effect.gen(function* () {
       const { descriptor, settings } = yield* access;
       const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
-      const resources = yield* HostResources.HostResources;
-      const hostResources = yield* resources.read;
-      // Bounded: storage answers within its 3 s deadline, with its last reading after that.
-      const machineDetail = yield* resources.readMachine;
       return {
         environmentId: descriptor.environmentId,
         label: descriptor.label,
         serverVersion: descriptor.serverVersion,
         platform: descriptor.platform,
         preferences: preferences(current),
-        hostResources,
         machine: yield* machine,
-        machineResources: machineResources(machineDetail),
       };
     }),
   ),

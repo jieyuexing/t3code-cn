@@ -373,7 +373,7 @@ export const McpToolUseCase = Schema.Struct({
      * Canned tool results by bare name, T3 or native; `"default"` uses the runner's result. A T3
      * `DeviceError` or `PreviewAutomationError` fails the call. `{"$peerFailure": "unreachable" |
      * "sessionNotStarted" | "replyLost"}` fails it as a linked environment's lost transport does.
-     * `$sequence`, `$byArg` and `$byArgs`: see `nextMock`.
+     * `$sequence` and `$byArgs`: see `nextMock`.
      */
     mocks: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
     /** Regexes on one part of a shell command. A match wins over the shell simulator. */
@@ -1094,16 +1094,11 @@ export const makeSample = (testCase: McpToolUseCase, base: Base): Sample => {
 };
 
 /**
- * `{"$sequence": [...]}` answers its nth call with the nth result, then repeats the last.
- * `{"$byArg": "<key>", "results": {...}}` answers by that argument's value (`""` when missing).
- * `{"$byArgs": [{"args": {...}, "result": ...}]}` answers with the first entry whose `args` match
- * the call partially, as `expect` matches them; with none, the runner's default.
+ * A `{"$sequence": [...]}` mock answers its nth call with the nth result, then repeats the last.
+ * A `{"$byArgs": [{"args": {...}, "result": ...}]}` mock answers with the first entry whose `args`
+ * match the call partially, as `expect` matches them; with none, the runner's default.
  */
 const nextMock = (sample: Sample, name: string, mock: unknown, input: unknown) => {
-  if (isRecord(mock) && typeof mock.$byArg === "string" && isRecord(mock.results)) {
-    const value = isRecord(input) ? input[mock.$byArg] : undefined;
-    return mock.results[typeof value === "string" ? value : ""];
-  }
   if (isRecord(mock) && Array.isArray(mock.$byArgs)) {
     const hit = mock.$byArgs.find((entry) => isRecord(entry) && matches(entry.args ?? {}, input));
     return isRecord(hit) ? hit.result : undefined;
