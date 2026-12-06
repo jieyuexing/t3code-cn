@@ -102,32 +102,42 @@ const executable = NodePath.join(
   `${values.platform}-x64`,
   values.platform === "win" ? "node.exe" : "node",
 );
-// bin.mjs 只是 bootstrap，CLI 本体作为 binMain.mjs 资产内嵌；build-exe 用完即删资产目录，
-// 这里按同一 pack 配置重出一份，资产与 execArgv 和 apps/server/vite.config.ts 的 seaConfig 保持一致。
+// build-exe 用完即删 CLI 资产目录，这里按同一 pack 配置重出一份。
 const cliAssetDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-zh-cli-asset-"));
 const seaConfig = NodePath.join(root, "apps/server/dist-exe/zh-sea-config.json");
+const packEnv = {
+  T3CODE_CLI_ASSET_DIR: cliAssetDir,
+  T3CODE_PACK_EXE_TARGET: `${values.platform}-x64`,
+};
+// 封装配置（资产、execArgv 等）直接取上游 vite.config 的 seaConfig，只覆盖 tsdown 自己填的
+// main/output/executable，避免手抄后与上游漂移；拼法同 tsdown。
+async function upstreamSeaConfig() {
+  const saved = { ...process.env };
+  Object.assign(process.env, packEnv, { T3CODE_PACK_EXE: "1" });
+  try {
+    const { default: config } = await import(
+      NodeURL.pathToFileURL(NodePath.join(root, "apps/server/vite.config.ts")).href
+    );
+    return config.pack.exe.seaConfig;
+  } finally {
+    for (const name of Object.keys(process.env)) if (!(name in saved)) delete process.env[name];
+    Object.assign(process.env, saved);
+  }
+}
 try {
   await run("vp", ["pack"], {
     cwd: NodePath.join(root, "apps/server"),
-    env: {
-      ...process.env,
-      T3CODE_PACK_EXE: "bundle",
-      T3CODE_CLI_ASSET_DIR: cliAssetDir,
-      T3CODE_PACK_EXE_TARGET: `${values.platform}-x64`,
-    },
+    env: { ...process.env, ...packEnv, T3CODE_PACK_EXE: "bundle" },
   });
   NodeFS.writeFileSync(
     seaConfig,
     JSON.stringify({
+      disableExperimentalSEAWarning: true,
+      ...(await upstreamSeaConfig()),
       main: "apps/server/dist-exe/bin.mjs",
       mainFormat: "module",
       executable,
       output: `apps/server/dist-exe/t3-${values.platform}-x64${values.platform === "win" ? ".exe" : ""}`,
-      disableExperimentalSEAWarning: true,
-      useCodeCache: false,
-      useSnapshot: false,
-      execArgv: ["--require-module"],
-      assets: { "binMain.mjs": NodePath.join(cliAssetDir, "binMain.mjs") },
     }),
   );
   await run(process.execPath, ["--build-sea", seaConfig]);
