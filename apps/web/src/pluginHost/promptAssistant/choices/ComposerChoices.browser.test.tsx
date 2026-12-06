@@ -135,7 +135,7 @@ it("普通回复：顾问的建议显示成虚线按钮，点了只填入不发�
   expect(document.body.textContent).not.toContain("t3cn-advisor");
 });
 
-it("有规则按钮时顾问只追加一枚，「按推荐」照旧直接发送", async () => {
+it("有规则按钮时顾问整组（含前置合并按钮）排在左侧，「按推荐」照旧直接发送", async () => {
   await using view = await openThread(
     "choices-advisor-listed",
     LISTED,
@@ -144,8 +144,17 @@ it("有规则按钮时顾问只追加一枚，「按推荐」照旧直接发送"
       ["challenge", "漏了回滚", "两个方案都没说怎么回滚？"],
     ),
   );
-  await expect.element(view.strip.getByRole("button", { name: /盲点/ })).toBeVisible();
-  await expect.element(view.strip.getByRole("button", { name: /推进/ })).not.toBeInTheDocument();
+  const buttons = [...view.strip.element().querySelectorAll("button")].map(
+    (button) => button.textContent?.trim() ?? "",
+  );
+  expect(buttons).toHaveLength(6);
+  expect(buttons[0]).toMatch(/全部.*合并 2 条/);
+  expect(buttons[1]).toMatch(/推进.*验收/);
+  expect(buttons[2]).toMatch(/反问.*漏了回滚/);
+  expect(buttons[3]).toMatch(/^甲/);
+  expect(buttons[4]).toMatch(/^乙/);
+  expect(buttons[5]).toBe("按推荐");
+
   await view.strip.getByRole("button", { name: "按推荐", exact: true }).click();
   await vi.waitFor(() => expect(view.sent()).toHaveLength(1));
   expect(JSON.stringify(view.sent()[0])).toContain("按推荐");
@@ -373,15 +382,16 @@ it("选中顾问建议后手动改动输入框文字则快捷条收起，清空�
   await expect.element(first).toHaveAttribute("aria-pressed", "false");
 });
 
-it("已选其他顾问按钮时按 Tab 仍只选中并填入第一枚", async () => {
+it("没有回复选项且有 2 枚以上顾问时，Tab 触发前置合并按钮切换全选与全清", async () => {
   await using view = await openThread(
-    "choices-advisor-tab-override",
+    "choices-advisor-tab-merge",
     "改完了。",
     advisorPayload(
       ["challenge", "回归没验证", "回归测试覆盖了吗？"],
       ["next", "跑完整测试", "跑一遍完整测试"],
     ),
   );
+  const mergeButton = view.strip.getByRole("button", { name: /全部\s*合并 2 条/ });
   const first = view.strip.getByRole("button", { name: /回归没验证/ });
   const second = view.strip.getByRole("button", { name: /跑完整测试/ });
 
@@ -390,9 +400,51 @@ it("已选其他顾问按钮时按 Tab 仍只选中并填入第一枚", async ()
   await userEvent.click(view.editor);
   await userEvent.keyboard("{Tab}");
 
+  await expect.element(mergeButton).toHaveAttribute("aria-pressed", "true");
   await expect.element(first).toHaveAttribute("aria-pressed", "true");
+  await expect.element(second).toHaveAttribute("aria-pressed", "true");
+  expect([...view.editor.element().querySelectorAll("ol li")].map((li) => li.textContent)).toEqual([
+    "回归测试覆盖了吗？",
+    "跑一遍完整测试",
+  ]);
+
+  await userEvent.keyboard("{Tab}");
+  await expect.element(mergeButton).toHaveAttribute("aria-pressed", "false");
+  await expect.element(first).toHaveAttribute("aria-pressed", "false");
   await expect.element(second).toHaveAttribute("aria-pressed", "false");
-  await expect.element(view.editor).toHaveTextContent("回归测试覆盖了吗？");
+  expect(view.editor.element().textContent).toBe("");
+  expect(view.sent()).toHaveLength(0);
+});
+
+it("同时存在顾问按钮与「按推荐」时，Tab 填入「按推荐」且不发送", async () => {
+  await using view = await openThread(
+    "choices-advisor-pending-tab",
+    ONLY_PENDING,
+    advisorPayload(
+      ["challenge", "回归没验证", "回归测试覆盖了吗？"],
+      ["next", "跑完整测试", "跑一遍完整测试"],
+    ),
+  );
+  await expect.element(view.strip.getByRole("button", { name: /全部\s*合并 2 条/ })).toBeVisible();
+  await userEvent.click(view.editor);
+  await userEvent.keyboard("{Tab}");
+  await expect.element(view.editor).toHaveTextContent("按推荐");
+  expect(view.sent()).toHaveLength(0);
+});
+
+it("同时存在顾问按钮与标号选项时，Tab 填入第一个回复选项且不发送", async () => {
+  await using view = await openThread(
+    "choices-advisor-listed-tab",
+    LISTED,
+    advisorPayload(
+      ["challenge", "回归没验证", "回归测试覆盖了吗？"],
+      ["next", "跑完整测试", "跑一遍完整测试"],
+    ),
+  );
+  await expect.element(view.strip.getByRole("button", { name: /全部\s*合并 2 条/ })).toBeVisible();
+  await userEvent.click(view.editor);
+  await userEvent.keyboard("{Tab}");
+  await expect.element(view.editor).toHaveTextContent("甲");
   expect(view.sent()).toHaveLength(0);
 });
 
@@ -402,9 +454,9 @@ it("规则按钮与顾问按钮共存时，先点顾问再点规则按钮会完�
     LISTED,
     advisorPayload(["challenge", "漏了回滚", "两个方案都没说怎么回滚？"]),
   );
-  const blindSpot = view.strip.getByRole("button", { name: /盲点/ });
-  await blindSpot.click();
-  await expect.element(blindSpot).toHaveAttribute("aria-pressed", "true");
+  const challenge = view.strip.getByRole("button", { name: /反问/ });
+  await challenge.click();
+  await expect.element(challenge).toHaveAttribute("aria-pressed", "true");
   await expect.element(view.editor).toHaveTextContent("两个方案都没说怎么回滚？");
 
   await view.strip.getByRole("button", { name: /^乙/ }).click();

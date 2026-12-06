@@ -61,34 +61,52 @@ describe("规则按钮与上下文顾问的融合", () => {
     expect(mergeComposerChoices("做完了。", [])).toEqual([]);
   });
 
-  it("规则有按钮：全部保留原顺序，只追加 1 枚顾问按钮，优先 challenge，其次 angle，忽略 next", () => {
+  it("规则有按钮：顾问整组排在回复选项左侧，2 枚以上带前置合并按钮，1 枚时不带合并按钮", () => {
     const items = [
       advisor("next", "验收", "先跑回归"),
       advisor("angle", "第三条路", "有没有不拆分的做法？"),
       advisor("challenge", "漏了回滚", "两个方案都没说怎么回滚？"),
     ];
     expect(view(LISTED, items)).toEqual([
+      [
+        "advisor",
+        "全部",
+        "请逐条回应以下几点：\n1. 先跑回归\n2. 有没有不拆分的做法？\n3. 两个方案都没说怎么回滚？",
+      ],
+      ["advisor", "推进", "先跑回归"],
+      ["advisor", "换角度", "有没有不拆分的做法？"],
+      ["advisor", "反问", "两个方案都没说怎么回滚？"],
       ["rule", undefined, "甲"],
       ["rule", undefined, "乙"],
       ["rule", undefined, "按推荐"],
-      ["advisor", "盲点", "两个方案都没说怎么回滚？"],
     ]);
-    expect(view(LISTED, items.slice(0, 2)).at(-1)).toEqual([
-      "advisor",
-      "换角度",
-      "有没有不拆分的做法？",
-    ]);
-    expect(view(LISTED, [advisor("next", "验收", "先跑回归")])).toHaveLength(3);
-  });
-
-  it("只有「按推荐」时同样追加 1 枚", () => {
-    expect(view("## 待你定\n1. 合并吗？", [advisor("challenge", "盲点", "CI 绿了吗？")])).toEqual([
+    expect(view(LISTED, [advisor("next", "验收", "先跑回归")])).toEqual([
+      ["advisor", "推进", "先跑回归"],
+      ["rule", undefined, "甲"],
+      ["rule", undefined, "乙"],
       ["rule", undefined, "按推荐"],
-      ["advisor", "盲点", "CI 绿了吗？"],
     ]);
   });
 
-  it("规则为空：顾问的 1–3 枚全部展示，徽标按 kind，英文 fill 用英文徽标；2 枚以上末尾追加合并按钮", () => {
+  it("只有「按推荐」时，顾问整组同样排在「按推荐」左侧", () => {
+    expect(view("## 待你定\n1. 合并吗？", [advisor("challenge", "盲点", "CI 绿了吗？")])).toEqual([
+      ["advisor", "反问", "CI 绿了吗？"],
+      ["rule", undefined, "按推荐"],
+    ]);
+    expect(
+      view("## 待你定\n1. 合并吗？", [
+        advisor("challenge", "盲点", "CI 绿了吗？"),
+        advisor("angle", "收窄", "能不能拆成两步？"),
+      ]),
+    ).toEqual([
+      ["advisor", "全部", "请逐条回应以下几点：\n1. CI 绿了吗？\n2. 能不能拆成两步？"],
+      ["advisor", "反问", "CI 绿了吗？"],
+      ["advisor", "换角度", "能不能拆成两步？"],
+      ["rule", undefined, "按推荐"],
+    ]);
+  });
+
+  it("规则为空：顾问的 1–3 枚全部展示，徽标按 kind，英文 fill 用英文徽标；2 枚以上最前面放合并按钮", () => {
     expect(
       view("改完了，测试通过。", [
         advisor("challenge", "盲点", "回归测试覆盖了吗？"),
@@ -96,14 +114,14 @@ describe("规则按钮与上下文顾问的融合", () => {
         advisor("angle", "收窄", "只改登录页会怎样？"),
       ]),
     ).toEqual([
-      ["advisor", "反问", "回归测试覆盖了吗？"],
-      ["advisor", "推进", "跑一遍完整测试"],
-      ["advisor", "换角度", "只改登录页会怎样？"],
       [
         "advisor",
         "全部",
         "请逐条回应以下几点：\n1. 回归测试覆盖了吗？\n2. 跑一遍完整测试\n3. 只改登录页会怎样？",
       ],
+      ["advisor", "反问", "回归测试覆盖了吗？"],
+      ["advisor", "推进", "跑一遍完整测试"],
+      ["advisor", "换角度", "只改登录页会怎样？"],
     ]);
     expect(
       view("Done.", [
@@ -111,13 +129,13 @@ describe("规则按钮与上下文顾问的融合", () => {
         advisor("next", "Verify", "Run the full suite"),
         advisor("angle", "Narrow", "What if only the login page changes?"),
       ]).map(([, badge]) => badge),
-    ).toEqual(["Challenge", "Next", "Angle", "All"]);
-    expect(view(LISTED, [advisor("challenge", "Gap", "Did you check rollback?")]).at(-1)?.[1]).toBe(
-      "Blind spot",
+    ).toEqual(["All", "Challenge", "Next", "Angle"]);
+    expect(view(LISTED, [advisor("challenge", "Gap", "Did you check rollback?")]).at(0)?.[1]).toBe(
+      "Challenge",
     );
   });
 
-  it("合并按钮：0 或 1 枚顾问不出，有解析选项时不出，2 或 3 枚单独顾问时按建议语言输出中英文并正确拼装", () => {
+  it("合并按钮：0 或 1 枚顾问不出，2 或 3 枚顾问时放在最前面（有或没有回复选项均一致），按建议语言输出中英文并正确拼装", () => {
     expect(mergeComposerChoices("改完了。", [])).toEqual([]);
     expect(mergeComposerChoices("改完了。", [advisor("next", "验收", "跑测试")])).toHaveLength(1);
 
@@ -126,7 +144,7 @@ describe("规则按钮与上下文顾问的融合", () => {
       advisor("next", "验收", "跑一遍完整测试"),
     ]);
     expect(two).toHaveLength(3);
-    expect(two.at(-1)).toEqual({
+    expect(two[0]).toEqual({
       source: "advisor",
       badge: "全部",
       label: "合并 2 条",
@@ -140,7 +158,7 @@ describe("规则按钮与上下文顾问的融合", () => {
       advisor("angle", "收窄", "问题三"),
     ]);
     expect(three).toHaveLength(4);
-    expect(three.at(-1)).toEqual({
+    expect(three[0]).toEqual({
       source: "advisor",
       badge: "全部",
       label: "合并 3 条",
@@ -154,7 +172,7 @@ describe("规则按钮与上下文顾问的融合", () => {
       advisor("angle", "Narrow", "What if only the login page changes?"),
     ]);
     expect(threeEn).toHaveLength(4);
-    expect(threeEn.at(-1)).toEqual({
+    expect(threeEn[0]).toEqual({
       source: "advisor",
       badge: "All",
       label: "Merge 3",
@@ -171,7 +189,7 @@ describe("规则按钮与上下文顾问的融合", () => {
       advisor("challenge", "Gap", "Did the regression suite cover this?"),
       advisor("next", "验收", "跑一遍完整测试"),
     ]);
-    expect(mixed.at(-1)).toEqual({
+    expect(mixed[0]).toEqual({
       source: "advisor",
       badge: "全部",
       label: "合并 2 条",
@@ -183,17 +201,23 @@ describe("规则按钮与上下文顾问的融合", () => {
       advisor("challenge", "盲点", "漏了回滚？"),
       advisor("angle", "收窄", "能不能先灰度？"),
     ]);
-    expect(withOptions.some((choice) => choice.badge === "全部" || choice.badge === "All")).toBe(
-      false,
-    );
+    expect(withOptions).toHaveLength(6);
+    expect(withOptions[0]).toEqual({
+      source: "advisor",
+      badge: "全部",
+      label: "合并 2 条",
+      fill: "请逐条回应以下几点：\n1. 漏了回滚？\n2. 能不能先灰度？",
+      detail: "",
+    });
+    expect(withOptions.slice(3).map((choice) => choice.fill)).toEqual(["甲", "乙", "按推荐"]);
 
     const withPendingOnly = mergeComposerChoices("## 待你定\n1. 要不要合并？", [
       advisor("challenge", "盲点", "CI 绿了吗？"),
       advisor("angle", "收窄", "能不能拆成两步？"),
     ]);
-    expect(
-      withPendingOnly.some((choice) => choice.badge === "全部" || choice.badge === "All"),
-    ).toBe(false);
+    expect(withPendingOnly).toHaveLength(4);
+    expect(withPendingOnly[0]?.label).toBe("合并 2 条");
+    expect(withPendingOnly.at(-1)?.fill).toBe("按推荐");
   });
 
   it("顾问按钮保留 kind、label 与完整 fill", () => {
@@ -237,8 +261,29 @@ describe("规则按钮与上下文顾问的融合", () => {
       advisor("challenge", "盲点", "问题一"),
       advisor("next", "验收", "问题二"),
     ]);
-    expect(merged.map((choice) => isAdvisorItemChoice(choice))).toEqual([true, true, false]);
-    expect(merged.map((choice) => isAdvisorMergeChoice(choice))).toEqual([false, false, true]);
+    expect(merged.map((choice) => isAdvisorItemChoice(choice))).toEqual([false, true, true]);
+    expect(merged.map((choice) => isAdvisorMergeChoice(choice))).toEqual([true, false, false]);
+
+    const mergedWithRules = mergeComposerChoices(LISTED, [
+      advisor("challenge", "盲点", "问题一"),
+      advisor("next", "验收", "问题二"),
+    ]);
+    expect(mergedWithRules.map((choice) => isAdvisorItemChoice(choice))).toEqual([
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+    ]);
+    expect(mergedWithRules.map((choice) => isAdvisorMergeChoice(choice))).toEqual([
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+    ]);
   });
 });
 

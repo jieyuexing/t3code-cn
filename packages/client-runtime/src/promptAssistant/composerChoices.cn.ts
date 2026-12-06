@@ -45,13 +45,9 @@ const BADGES: Record<PromptAdvisorKind, { readonly zh: string; readonly en: stri
   next: { zh: "推进", en: "Next" },
   angle: { zh: "换角度", en: "Angle" },
 };
-const BESIDE_RULES: Record<"challenge" | "angle", { readonly zh: string; readonly en: string }> = {
-  challenge: { zh: "盲点", en: "Blind spot" },
-  angle: { zh: "换角度", en: "Angle" },
-};
 
-function advisorChoice(item: PromptAdvisorItem, beside: boolean): ComposerChoice {
-  const badges = beside && item.kind !== "next" ? BESIDE_RULES[item.kind] : BADGES[item.kind];
+function advisorChoice(item: PromptAdvisorItem): ComposerChoice {
+  const badges = BADGES[item.kind];
   return {
     source: "advisor",
     kind: item.kind,
@@ -88,7 +84,7 @@ export function isAdvisorItemChoice(choice: ComposerChoice): boolean {
   return choice.source === "advisor" && choice.kind !== undefined;
 }
 
-/** Whether a choice is the trailing select-all/clear-all advisor merge button. */
+/** Whether a choice is the leading select-all/clear-all advisor merge button. */
 export function isAdvisorMergeChoice(choice: ComposerChoice): boolean {
   return choice.source === "advisor" && choice.kind === undefined;
 }
@@ -102,34 +98,26 @@ export function formatAdvisorSelection(selected: ReadonlyArray<{ readonly fill: 
 }
 
 /**
- * The reply's own buttons, shown at once, with the context advisor's suggestions: one blind-spot
- * or angle button beside rule buttons, all of them when the reply held no options (plus a trailing
- * merge chip when 2+ advisor items appear alone).
+ * The context advisor's suggestions (prefixed with a merge toggle when 2+ items exist) placed to
+ * the left of the reply's own rule buttons.
  */
 export function mergeComposerChoices(
   reply: string,
   advisorItems: ReadonlyArray<PromptAdvisorItem>,
 ): ReadonlyArray<ComposerChoice> {
   const rules = composerChoices(reply);
-  if (rules.length === 0) {
-    const advisors = advisorItems.map((item) => advisorChoice(item, false));
-    if (advisors.length < 2) return advisors;
-    const copy = advisorItems.some((item) => CJK.test(item.fill)) ? MERGE_COPY.zh : MERGE_COPY.en;
-    return [
-      ...advisors,
-      {
-        source: "advisor",
-        badge: copy.badge,
-        label: copy.label(advisors.length),
-        fill: mergedAdvisorFill(advisorItems, copy.header),
-        detail: "",
-      },
-    ];
-  }
-  const extra =
-    advisorItems.find((item) => item.kind === "challenge") ??
-    advisorItems.find((item) => item.kind === "angle");
-  return extra === undefined ? rules : [...rules, advisorChoice(extra, true)];
+  if (advisorItems.length === 0) return rules;
+  const advisors = advisorItems.map(advisorChoice);
+  if (advisors.length < 2) return [...advisors, ...rules];
+  const copy = advisorItems.some((item) => CJK.test(item.fill)) ? MERGE_COPY.zh : MERGE_COPY.en;
+  const merge: ComposerChoice = {
+    source: "advisor",
+    badge: copy.badge,
+    label: copy.label(advisors.length),
+    fill: mergedAdvisorFill(advisorItems, copy.header),
+    detail: "",
+  };
+  return [merge, ...advisors, ...rules];
 }
 
 /** Advisor buttons picked for one run's strip, and the composer text picking them produced. */

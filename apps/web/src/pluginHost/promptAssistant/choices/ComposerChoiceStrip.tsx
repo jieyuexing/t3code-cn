@@ -15,10 +15,9 @@ const ADVISOR_BUTTON_CLASS =
   "inline-flex h-7 max-w-[260px] cursor-pointer items-center gap-1 rounded-md border border-dashed border-input bg-popover px-2 text-sm text-foreground outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:border-solid aria-pressed:border-primary/50 aria-pressed:bg-accent aria-pressed:text-accent-foreground aria-pressed:hover:bg-accent/80 sm:h-6 sm:text-xs";
 
 /**
- * One button per option of the reply, above an empty composer, plus dashed toggle buttons for the
- * context advisor. Advisor buttons support multi-select preview in the composer; rule buttons fill
- * once (按推荐 sends). Tab fills the first button (selecting only the first advisor when applicable)
- * and Esc dismisses the strip, both taken before the editor sees them.
+ * Advisor toggles (leading merge button when 2+) before reply option buttons above an empty
+ * composer. Tab fills the first reply option when present, or triggers the first advisor button
+ * (merge toggle when 2+, first item when single); Esc dismisses before the editor sees it.
  */
 export function ComposerChoiceStrip(props: {
   readonly controller: ComposerChoicesController;
@@ -38,6 +37,7 @@ export function ComposerChoiceStrip(props: {
   const gt = useGT();
   const stripRef = useRef<HTMLDivElement>(null);
   const firstChoice = choices[0];
+  const firstRuleChoice = choices.find((choice) => choice.source !== "advisor");
   const advisorChoices = choices.filter(isAdvisorItemChoice);
   const allAdvisorsSelected =
     advisorChoices.length > 0 && selectedAdvisorIndices.length === advisorChoices.length;
@@ -55,8 +55,14 @@ export function ComposerChoiceStrip(props: {
         stripRef.current?.parentElement?.contains(target) === true;
       if (!typing || event.isComposing || event.keyCode === 229) return;
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-      if (event.key === "Tab" && firstChoice !== undefined) {
-        onPick(isAdvisorItemChoice(firstChoice) ? selectFirstAdvisor() : firstChoice.fill);
+      if (event.key === "Tab") {
+        if (firstRuleChoice !== undefined) {
+          onPick(firstRuleChoice.fill);
+        } else if (firstChoice !== undefined) {
+          onPick(isAdvisorMergeChoice(firstChoice) ? toggleAllAdvisors() : selectFirstAdvisor());
+        } else {
+          return;
+        }
       } else if (event.key === "Escape") {
         dismiss();
       } else {
@@ -67,7 +73,7 @@ export function ComposerChoiceStrip(props: {
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [dismiss, firstChoice, onPick, selectFirstAdvisor]);
+  }, [dismiss, firstChoice, firstRuleChoice, onPick, selectFirstAdvisor, toggleAllAdvisors]);
 
   return (
     <div
