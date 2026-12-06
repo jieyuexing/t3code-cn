@@ -1,0 +1,224 @@
+import {
+  scopeProjectRef,
+  scopedProjectKey,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import {
+  effectiveSnoozed,
+  type ThreadSnoozeShell,
+} from "@t3tools/client-runtime/state/thread-settled";
+import {
+  isListedThreadLineage,
+  type EnvironmentId,
+  type ProjectId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import { isQuoteComment } from "@t3tools/shared/composerQuote";
+
+import { resolveThreadStatusPill, type ThreadStatusPill } from "~/components/Sidebar.logic";
+import { useComposerDraftStore, type DraftId } from "~/composerDraftStore";
+import { addQuoteToComposer, type PluginQuote } from "~/pluginHost/composerQuote";
+import type { ReviewCommentContext } from "~/reviewCommentContext";
+
+import type { ExtractedPageQuote, PageQuoteKind } from "./types.cn";
+
+export function formatQuoteKindLabel(kind: PageQuoteKind): string {
+  switch (kind) {
+    case "selection":
+      return "网页选区";
+    case "x-post":
+      return "X 帖子";
+    case "article":
+      return "网页正文";
+    case "fallback":
+      return "仅链接";
+  }
+}
+
+function toPluginQuote(quote: ExtractedPageQuote): PluginQuote {
+  return {
+    title: quote.title,
+    text: quote.text,
+    url: quote.url,
+    source: quote.source,
+  };
+}
+
+/**
+ * 统一通过标准 `quote:` 网页引文（addQuoteToComposer / buildQuoteComment）写入目标草稿，
+ * 写入后立刻读回核验，绝不自动发送。
+ */
+export function deliverQuoteToThread(
+  threadRef: ScopedThreadRef,
+  quote: ExtractedPageQuote,
+  options?: { readonly draftId?: DraftId | undefined },
+): ReviewCommentContext {
+  const store = useComposerDraftStore.getState();
+  const beforeIds = new Set(
+    (store.getComposerDraft(threadRef)?.reviewComments ?? []).map((entry) => entry.id),
+  );
+
+  addQuoteToComposer(threadRef, toPluginQuote(quote));
+
+  const afterStore = useComposerDraftStore.getState();
+  const afterDraft = afterStore.getComposerDraft(threadRef);
+  const inserted =
+    afterDraft?.reviewComments.find((entry) => !beforeIds.has(entry.id)) ??
+    afterDraft?.reviewComments.at(-1) ??
+    null;
+
+  if (!inserted || !isQuoteComment(inserted)) {
+    throw new Error("未能将网页引文写入目标会话草稿。");
+  }
+
+  if (options?.draftId !== undefined) {
+    const draftCheck = afterStore.getComposerDraft(options.draftId);
+    if (!draftCheck?.reviewComments.some((entry) => entry.id === inserted.id)) {
+      throw new Error("新建会话草稿未接收到网页引文。");
+    }
+  }
+
+  return inserted;
+}
+
+export type QuoteTargetShellInput = ThreadSnoozeShell &
+  Pick<
+    EnvironmentThreadShell,
+    | "environmentId"
+    | "id"
+    | "projectId"
+    | "title"
+    | "lineage"
+    | "archivedAt"
+    | "deletedAt"
+    | "settledOverride"
+    | "settledAt"
+    | "pinnedAt"
+    | "createdAt"
+    | "updatedAt"
+    | "latestUserMessageAt"
+    | "hasActionableProposedPlan"
+    | "interactionMode"
+    | "latestRun"
+    | "runtime"
+    | "connectionPhase"
+    | "remoteWorking"
+    | "pendingBackgroundTasks"
+    | "blockedOnThreadWait"
+    | "lastVisitedAt"
+  >;
+
+export interface QuoteTargetProjectInput {
+  readonly environmentId: EnvironmentId;
+  readonly id: ProjectId;
+  readonly title: string;
+}
+
+export type QuoteTargetDeferredReason = "settled" | "snoozed";
+
+export interface QuoteTargetThread {
+  readonly threadRef: ScopedThreadRef;
+  readonly title: string;
+  readonly projectName: string;
+  readonly sortTimestamp: string;
+  readonly pinned: boolean;
+  readonly deferredReason: QuoteTargetDeferredReason | null;
+  readonly statusPill: ThreadStatusPill | null;
+}
+
+function parseMillis(iso: string | null | undefined): number {
+  if (!iso) return 0;
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+function compareTargetThreads(
+  left: QuoteTargetThread,
+  right: QuoteTargetThread,
+  prioritizePinned: boolean,
+): number {
+  if (prioritizePinned && left.pinned !== right.pinned) {
+    return left.pinned ? -1 : 1;
+  }
+  const delta = parseMillis(right.sortTimestamp) - parseMillis(left.sortTimestamp);
+  if (delta !== 0) return delta;
+  return left.title.localeCompare(right.title);
+}
+
+/** 按侧栏口径将可选会话分为活跃（置顶与最近优先）和已处理/稍后处理两组，并按标题或项目名过滤。 */
+export function buildQuoteTargetGroups(input: {
+  readonly shells: ReadonlyArray<QuoteTargetShellInput>;
+  readonly projects: ReadonlyArray<QuoteTargetProjectInput>;
+  readonly currentThreadRef?: ScopedThreadRef | null | undefined;
+  readonly query?: string | undefined;
+  readonly now?: string | undefined;
+}): {
+  readonly active: ReadonlyArray<QuoteTargetThread>;
+  readonly deferred: ReadonlyArray<QuoteTargetThread>;
+} {
+  const now = input.now ?? new Date().toISOString();
+  const normalizedQuery = input.query?.trim().toLowerCase() ?? "";
+  const projectNames = new Map<string, string>();
+  for (const project of input.projects) {
+    projectNames.set(
+      scopedProjectKey(scopeProjectRef(project.environmentId, project.id)),
+      project.title,
+    );
+  }
+
+  const active: QuoteTargetThread[] = [];
+  const deferred: QuoteTargetThread[] = [];
+
+  for (const shell of input.shells) {
+    if (shell.archivedAt !== null || shell.deletedAt !== null) continue;
+    if (!isListedThreadLineage(shell.lineage)) continue;
+    if (
+      input.currentThreadRef &&
+      shell.environmentId === input.currentThreadRef.environmentId &&
+      shell.id === input.currentThreadRef.threadId
+    ) {
+      continue;
+    }
+
+    const projectName =
+      projectNames.get(scopedProjectKey(scopeProjectRef(shell.environmentId, shell.projectId))) ??
+      "未命名项目";
+    const title = shell.title.trim() || "未命名会话";
+
+    if (
+      normalizedQuery.length > 0 &&
+      !title.toLowerCase().includes(normalizedQuery) &&
+      !projectName.toLowerCase().includes(normalizedQuery)
+    ) {
+      continue;
+    }
+
+    const snoozed = effectiveSnoozed(shell, { now });
+    const settled = shell.settledOverride === "settled";
+    const deferredReason: QuoteTargetDeferredReason | null = snoozed
+      ? "snoozed"
+      : settled
+        ? "settled"
+        : null;
+    const sortTimestamp =
+      shell.updatedAt || shell.latestUserMessageAt || shell.settledAt || shell.createdAt;
+    const entry: QuoteTargetThread = {
+      threadRef: scopeThreadRef(shell.environmentId, shell.id),
+      title,
+      projectName,
+      sortTimestamp,
+      pinned: shell.pinnedAt !== null,
+      deferredReason,
+      statusPill: resolveThreadStatusPill({ thread: shell }),
+    };
+
+    if (deferredReason === null) active.push(entry);
+    else deferred.push(entry);
+  }
+
+  active.sort((left, right) => compareTargetThreads(left, right, true));
+  deferred.sort((left, right) => compareTargetThreads(left, right, false));
+
+  return { active, deferred };
+}
