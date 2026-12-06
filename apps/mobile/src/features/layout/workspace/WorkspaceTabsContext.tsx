@@ -4,11 +4,8 @@ import { createContext, use, useMemo, useState, type Dispatch, type ReactNode } 
 
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../../state/preferences";
 import { useAtomCommand } from "../../../state/use-atom-command";
-import {
-  isSharedSlotTab,
-  effectiveHiddenNavigationTabs,
-  resolveSelectedNavigationTab,
-} from "./navigation-tab-order";
+import { resolveSelectedNavigationTab } from "./navigation-tab-order";
+import { effectiveHiddenTabs, sharedSlotPreference } from "../../xPanel/xPanelNavigation.cn";
 import {
   initialWorkspaceTabsState,
   resolveWorkspaceTabOrder,
@@ -65,11 +62,7 @@ function resolveWorkspaceTabsSelection(
 ): WorkspaceTabsState {
   const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
   const order = resolveWorkspaceTabOrder(saved?.navigationTabOrder);
-  const hidden = effectiveHiddenNavigationTabs(
-    saved?.hiddenNavigationTabs,
-    state.selectedTab,
-    saved?.sharedSlotTab,
-  );
+  const hidden = effectiveHiddenTabs(saved, state.selectedTab);
   const selected = resolveSelectedNavigationTab(order, hidden, state.selectedTab);
   return selected && selected !== state.selectedTab
     ? workspaceTabsReducer(state, { type: "select", tab: selected })
@@ -86,6 +79,7 @@ function createWorkspaceTabsModel(selectedTab?: WorkspaceTab) {
     issues: 0,
     workflows: 0,
     usage: 0,
+    x: 0,
     settings: 0,
   };
   return {
@@ -112,8 +106,8 @@ export function WorkspaceTabsProvider(props: {
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const dispatch = (action: WorkspaceTabsAction) => {
     registry.set(model.stored, workspaceTabsReducer(registry.get(model.resolved), action));
-    if (action.type === "select" && isSharedSlotTab(action.tab))
-      void savePreferences({ sharedSlotTab: action.tab });
+    const slot = action.type === "select" ? sharedSlotPreference(action.tab) : null;
+    if (slot) void savePreferences(slot);
   };
   const context = {
     stateAtom: model.resolved,

@@ -5,11 +5,12 @@ import {
   resolveNavigationTabOrder,
   type NavigationTab,
 } from "./navigation-tab-order";
+import { withXPanelTab } from "../../xPanel/xPanelNavigation.cn";
 
 export function resolveWorkspaceTabOrder(saved: readonly unknown[] | undefined) {
-  return navigationCustomizationAvailable()
-    ? resolveNavigationTabOrder(saved)
-    : NAVIGATION_TAB_ORDER;
+  return withXPanelTab(
+    navigationCustomizationAvailable() ? resolveNavigationTabOrder(saved) : NAVIGATION_TAB_ORDER,
+  );
 }
 
 export type WorkspaceTab = NavigationTab;
@@ -19,7 +20,7 @@ export type WorkspaceSearchMode = "resting" | "active" | "expanded";
 
 /** Settings, Chats, pull requests and issues pair a list with a detail column; the others are one page. */
 export function workspaceUsesColumns(tab: WorkspaceTab, settingsOpen = false) {
-  return settingsOpen || (tab !== "usage" && tab !== "workflows");
+  return settingsOpen || (tab !== "usage" && tab !== "workflows" && tab !== "x");
 }
 
 export interface WorkspaceTabState {
@@ -65,6 +66,7 @@ export function initialWorkspaceTabsState(
       issues: emptyTab(),
       workflows: emptyTab(),
       usage: emptyTab(),
+      x: emptyTab(),
       settings: emptyTab(),
     },
   };

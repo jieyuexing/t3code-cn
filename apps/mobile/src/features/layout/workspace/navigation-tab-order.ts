@@ -1,8 +1,9 @@
 import { msg, type Msg } from "gt-react-native";
+import { X_PANEL_TAB_LABELS, type XPanelTab } from "../../xPanel/xPanelTab.cn";
 
 export const NAVIGATION_TAB_ORDER = ["threads", "pullRequests", "issues", "usage"] as const;
 /** Built, but left out of the tab bar while workflows are a soft launch on web. */
-type UnlistedTab = "workflows";
+type UnlistedTab = "workflows" | XPanelTab;
 export type NavigationTab = (typeof NAVIGATION_TAB_ORDER)[number] | UnlistedTab;
 
 const SHARED_SLOT_TABS = ["pullRequests", "issues"] as const;
@@ -42,6 +43,7 @@ export function navigationCustomizationAvailable(
 }
 
 export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string | Msg>> = {
+  ...X_PANEL_TAB_LABELS,
   threads: msg({ context: "navigation tab, list of chat threads" })`Threads`,
   pullRequests: msg({ context: "navigation tab, pull requests" })`Pulls`,
   issues: msg({ context: "navigation tab, issues from an issue tracker" })`Issues`,
@@ -50,7 +52,7 @@ export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string | Msg>
 };
 
 function isNavigationTab(value: unknown): value is NavigationTab {
-  return NAVIGATION_TAB_ORDER.some((tab) => tab === value);
+  return NAVIGATION_TAB_ORDER.some((tab) => tab === value) || value === "x";
 }
 
 /** Complete older preferences without losing their order or retaining removed sections. */

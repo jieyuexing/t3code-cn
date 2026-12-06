@@ -8,24 +8,27 @@ import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Menu } from "../../../components/ui/Menu";
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
-import { isSharedSlotTab, type SharedSlotTab } from "./navigation-tab-order";
+import type { SharedSlotTab } from "./navigation-tab-order";
+import { isXPanelSlotTab, X_PANEL_TAB_LABELS, type XPanelTab } from "../../xPanel/xPanelTab.cn";
+import { sharedSlotMenuHidden } from "../../xPanel/xPanelNavigation.cn";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 
 const TITLES = {
+  ...X_PANEL_TAB_LABELS,
   pullRequests: msg("Pull requests"),
   issues: msg({ context: "screen title, list of issues" })`Issues`,
 } as const;
 
 /** The header title of the tab pull requests and issues share: names the list and switches it. */
-export function SharedSlotTitle(props: { readonly tab: SharedSlotTab }) {
+export function SharedSlotTitle(props: { readonly tab: SharedSlotTab | XPanelTab }) {
   const gt = useGT();
   const messages = useMessages();
   const selectTab = useSelectWorkspaceTab();
   const { scale } = useAndroidControlSizing();
   const preferences = useAtomValue(mobilePreferencesAtom);
-  const hidden = AsyncResult.isSuccess(preferences)
-    ? (preferences.value.hiddenNavigationTabs ?? [])
-    : [];
+  const hidden = sharedSlotMenuHidden(
+    AsyncResult.isSuccess(preferences) ? preferences.value.hiddenNavigationTabs : undefined,
+  );
   const title = (
     <Text
       allowFontScaling={Platform.OS === "ios"}
@@ -37,7 +40,7 @@ export function SharedSlotTitle(props: { readonly tab: SharedSlotTab }) {
       {messages(TITLES[props.tab])}
     </Text>
   );
-  if (hidden.includes(props.tab === "issues" ? "pullRequests" : "issues")) return title;
+  if (Object.keys(TITLES).filter((id) => !hidden.includes(id)).length < 2) return title;
   return (
     <Menu
       actions={Object.entries(TITLES)
@@ -49,7 +52,7 @@ export function SharedSlotTitle(props: { readonly tab: SharedSlotTab }) {
         }))}
       onPressAction={({ nativeEvent }) => {
         const id = nativeEvent.event;
-        if (isSharedSlotTab(id) && id !== props.tab) selectTab(id);
+        if (isXPanelSlotTab(id) && id !== props.tab) selectTab(id);
       }}
     >
       <Pressable

@@ -444,6 +444,7 @@ class T3WorkspaceNavigationView(
       "issues" -> R.drawable.t3_issues
       "workflows" -> R.drawable.t3_workflows
       "usage" -> R.drawable.t3_usage
+      "x" -> R.drawable.t3_x
       else -> R.drawable.t3_settings
     }
   )

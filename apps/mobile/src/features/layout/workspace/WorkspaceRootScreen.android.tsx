@@ -32,8 +32,10 @@ import { AndroidWorkspaceSidebar } from "./AndroidWorkspaceSidebar.android";
 import { workspaceUsesColumns, type WorkspaceTab } from "./workspace-tabs-state";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { useHardwareBack } from "../../../lib/backHandler";
+import { XPanelScreen } from "../../xPanel/XPanelScreen.cn";
+import { withXPanelTab } from "../../xPanel/xPanelNavigation.cn";
 
-const TABS: readonly WorkspaceTab[] = NAVIGATION_TAB_ORDER;
+const TABS: readonly WorkspaceTab[] = withXPanelTab(NAVIGATION_TAB_ORDER);
 
 export function WorkspaceRootScreen() {
   return usePaneRole() === "sidebar" ? <AndroidWorkspaceSidebar /> : <WorkspaceRoot />;
@@ -82,7 +84,7 @@ function WorkspaceRoot() {
   // Tabs are panes of Home, not routes, so Back has nothing to pop and would leave the app.
   // An open search keeps Back for itself.
   useHardwareBack(
-    tab !== "threads" && enabled.includes("threads") && searchResting === true,
+    tab !== "threads" && tab !== "x" && enabled.includes("threads") && searchResting === true,
     () => {
       selectTab("threads");
       return true;
@@ -90,7 +92,9 @@ function WorkspaceRoot() {
   );
 
   const renderPane = (tab: WorkspaceTab) =>
-    tab === "threads" ? (
+    tab === "x" ? (
+      <XPanelScreen />
+    ) : tab === "threads" ? (
       <HomeRouteScreen />
     ) : tab === "usage" || tab === "workflows" ? (
       <WorkspacePageFrame width={workspacePageWidth ?? null}>
