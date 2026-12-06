@@ -5,16 +5,15 @@ import {
   type RailConfig,
   type RailItem,
 } from "@t3tools/contracts";
-import { PencilIcon, PlusIcon, PuzzleIcon, Trash2Icon } from "lucide-react";
+import { PuzzleIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
 import { RAIL_BUILTIN_LABELS, VISIBLE_RAIL_BUILTIN_IDS } from "./railBuiltins";
-import { isPinned, removeItem, togglePin, type WebAppItem } from "./rail.logic";
+import { isPinned, togglePin } from "./rail.logic";
 import { railIconOf } from "./railIcons";
 
 function PinRow(props: {
@@ -23,7 +22,6 @@ function PinRow(props: {
   readonly checked: boolean;
   readonly disabled: boolean;
   readonly onToggle: () => void;
-  readonly actions?: ReactNode;
 }) {
   return (
     <div className="flex h-8 items-center gap-2 rounded-(--control-radius) px-2 hover:bg-accent/60">
@@ -36,7 +34,6 @@ function PinRow(props: {
         {props.icon}
         <span className="min-w-0 flex-1 truncate">{props.label}</span>
       </label>
-      {props.actions}
     </div>
   );
 }
@@ -56,15 +53,13 @@ const SectionTitle = (props: { readonly children: ReactNode }) => (
   <div className="px-2 pt-2 pb-1 font-medium text-muted-foreground text-xs">{props.children}</div>
 );
 
-/** The rail's plus: tick what to pin, and add or edit web apps. */
+/** The rail's plus: tick which built-in or plugin panels to pin. */
 export function RailPinPopover(props: {
   readonly config: RailConfig;
   /** The plugin apps the environment offers right now; empty while plugins are off. */
   readonly views: ReadonlyArray<PluginHostView>;
   readonly canEdit: boolean;
   readonly onChange: (next: RailConfig) => void;
-  readonly onAddWebApp: () => void;
-  readonly onEditWebApp: (app: WebAppItem) => void;
   readonly children: ReactNode;
 }) {
   const { config, canEdit, onChange } = props;
@@ -82,7 +77,6 @@ export function RailPinPopover(props: {
         !props.views.some((view) => view.pluginId === item.pluginId && view.viewId === item.viewId),
     ),
   ];
-  const webApps = config.items.filter((item): item is WebAppItem => item._tag === "web");
 
   return (
     <Popover>
@@ -136,48 +130,6 @@ export function RailPinPopover(props: {
               ))}
             </>
           )}
-          <SectionTitle>Web apps</SectionTitle>
-          {webApps.map((app) => (
-            <PinRow
-              key={app.id}
-              label={app.title}
-              checked={isPinned(config, app)}
-              disabled={!canEdit}
-              onToggle={() => onChange(togglePin(config, app))}
-              actions={
-                <>
-                  <Button
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    aria-label={`Edit ${app.title}`}
-                    disabled={!canEdit}
-                    onClick={() => props.onEditWebApp(app)}
-                  >
-                    <PencilIcon />
-                  </Button>
-                  <Button
-                    size="icon-xs"
-                    variant="ghost-destructive"
-                    aria-label={`Delete ${app.title}`}
-                    disabled={!canEdit}
-                    onClick={() => onChange(removeItem(config, app))}
-                  >
-                    <Trash2Icon />
-                  </Button>
-                </>
-              }
-            />
-          ))}
-          <Button
-            size="sm"
-            variant="ghost"
-            className="mt-1 w-full justify-start"
-            disabled={!canEdit}
-            onClick={props.onAddWebApp}
-          >
-            <PlusIcon />
-            Add web app…
-          </Button>
         </div>
       </PopoverPopup>
     </Popover>

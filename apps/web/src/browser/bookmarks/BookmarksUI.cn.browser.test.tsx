@@ -1,0 +1,349 @@
+import {
+  BUILT_IN_BROWSER_PROFILES,
+  DEFAULT_BROWSER_PROFILE_ID,
+  DEFAULT_PREVIEW_APPEARANCE,
+  DEFAULT_PREVIEW_ZOOM_FACTOR,
+  EnvironmentId,
+  FILL_PREVIEW_VIEWPORT,
+  ThreadId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import { SidebarWebEntries } from "~/components/sidebar/SidebarWebEntries.cn";
+import { SidebarProvider } from "~/components/ui/sidebar";
+import { ToastProvider } from "~/components/ui/toast";
+import "~/index.css";
+import { render } from "../../../test/render";
+import { CompanionPageContext } from "../companion/companionPageContext.cn";
+import { PreviewMoreMenu } from "../companion/MoreMenu.cn";
+import { PreviewEmptyState } from "./BookmarksEmptyState.cn";
+import type { BrowserBookmark } from "./bookmarkLogic.cn";
+import { useBrowserBookmarksStore } from "./bookmarksStore.cn";
+
+const mocks = vi.hoisted(() => ({
+  fetchBrowserBookmarks: vi.fn(),
+  saveBrowserBookmarks: vi.fn(),
+  openBrowserTab: vi.fn(async () => "tab-new"),
+  previewSupported: true,
+  tabUrl: "https://github.com/t3tools/t3code",
+  tabTitle: "t3tools/t3code" as string | null,
+  tabIdle: false,
+  routeTarget: {
+    kind: "server" as const,
+    threadRef: {
+      environmentId: "env-1" as EnvironmentId,
+      threadId: "thread-1" as ThreadId,
+    },
+  } as { kind: "server"; threadRef: ScopedThreadRef } | null,
+}));
+
+const X_BOOKMARK: BrowserBookmark = {
+  id: "cn-x",
+  title: "X",
+  url: "https://x.com/home",
+  hosts: ["x.com", "twitter.com"],
+  pinToSidebar: true,
+};
+
+const GITHUB_BOOKMARK: BrowserBookmark = {
+  id: "gh",
+  title: "GitHub",
+  url: "https://github.com/",
+  hosts: ["github.com"],
+  pinToSidebar: true,
+};
+
+const WORK_BOOKMARK: BrowserBookmark = {
+  id: "work",
+  title: "Work Portal",
+  url: "https://portal.example.com/",
+  hosts: ["portal.example.com"],
+  profileId: "work",
+  pinToSidebar: false,
+};
+
+vi.mock(import("./bookmarksClient.cn"), async (original) => ({
+  ...(await original()),
+  fetchBrowserBookmarks: mocks.fetchBrowserBookmarks,
+  saveBrowserBookmarks: mocks.saveBrowserBookmarks,
+}));
+
+vi.mock(import("~/pluginHost/browserTab"), async (original) => ({
+  ...(await original()),
+  openBrowserTab: mocks.openBrowserTab,
+}));
+
+vi.mock(import("~/browser/browserDefaults"), async (original) => ({
+  ...(await original()),
+  useBrowserDefaults: () => ({
+    viewport: FILL_PREVIEW_VIEWPORT,
+    zoomFactor: DEFAULT_PREVIEW_ZOOM_FACTOR,
+    appearance: DEFAULT_PREVIEW_APPEARANCE,
+    autoShowFloatingPreview: true,
+    profiles: [
+      ...BUILT_IN_BROWSER_PROFILES,
+      { id: "work", name: "Work", kind: "persistent" as const },
+    ],
+    profileId: DEFAULT_BROWSER_PROFILE_ID,
+  }),
+}));
+
+vi.mock(import("~/components/preview/useDiscoveredLocalServers"), async (original) => ({
+  ...(await original()),
+  useDiscoveredLocalServers: () => [],
+}));
+
+vi.mock(import("~/previewStateStore"), async (original) => ({
+  ...(await original()),
+  isPreviewSupportedInRuntime: () => mocks.previewSupported,
+  useThreadPreviewState: (() => ({
+    activeTabId: "tab-1",
+    serverEpoch: null,
+    desktopByTabId: {},
+    sessions: {
+      "tab-1": {
+        tabId: "tab-1",
+        runtime: "desktop",
+        navStatus: mocks.tabIdle
+          ? { _tag: "Idle" }
+          : { _tag: "Success", url: mocks.tabUrl, title: mocks.tabTitle },
+      },
+    },
+  })) as never,
+}));
+
+vi.mock(import("~/hooks/useThreadRouteTarget"), async (original) => ({
+  ...(await original()),
+  useThreadRouteTarget: () => mocks.routeTarget,
+}));
+
+vi.mock(import("~/state/primaryEnvironment"), async (original) => ({
+  ...(await original()),
+  primaryEnvironmentIdAtom: Atom.make("env-1" as EnvironmentId),
+  localEnvironmentIdAtom: Atom.make("env-1" as EnvironmentId),
+}));
+
+vi.mock(import("~/state/session"), async (original) => ({
+  ...(await original()),
+  readPreparedConnection: (() => ({ httpBaseUrl: "http://127.0.0.1:3773" })) as never,
+}));
+
+vi.mock(import("~/state/entities"), async (original) => ({
+  ...(await original()),
+  useEnvironmentSupportsServerBrowser: () => false,
+  useThreadShell: () => null,
+  useProject: () => null,
+}));
+
+vi.mock(import("~/browser/previewRuntime"), async (original) => ({
+  ...(await original()),
+  useDesktopLoadsLoopback: () => false,
+}));
+
+vi.mock(import("~/state/preview"), async (original) => ({
+  ...(await original()),
+  previewEnvironment: { open: {} } as never,
+}));
+
+vi.mock(import("~/state/use-atom-command"), async (original) => ({
+  ...(await original()),
+  useAtomCommand: () => vi.fn(),
+}));
+
+vi.mock(import("~/components/preview/PreviewMoreMenu"), () => ({
+  PreviewMoreMenu: () => <button type="button" aria-label="More options" />,
+}));
+
+const THREAD_REF: ScopedThreadRef = {
+  environmentId: EnvironmentId.make("env-1"),
+  threadId: ThreadId.make("thread-1"),
+};
+
+function setupStore(items: ReadonlyArray<BrowserBookmark>, degraded = false) {
+  let saved = [...items];
+  mocks.fetchBrowserBookmarks.mockImplementation(async () => ({
+    ok: true,
+    payload: { version: 1, items: saved, degraded },
+  }));
+  mocks.saveBrowserBookmarks.mockImplementation(async (_env, next) => {
+    saved = [...next];
+    return {
+      ok: true,
+      payload: { version: 1, items: saved, degraded: false },
+    };
+  });
+}
+
+function resetState() {
+  vi.clearAllMocks();
+  mocks.previewSupported = true;
+  mocks.tabIdle = false;
+  mocks.tabUrl = "https://github.com/t3tools/t3code";
+  mocks.tabTitle = "t3tools/t3code";
+  mocks.routeTarget = { kind: "server", threadRef: THREAD_REF };
+  useBrowserBookmarksStore.getState().resetForTest();
+}
+
+describe("Bookmarks jump page, star button, and sidebar entries", () => {
+  it("renders bookmarks section even when recents and servers are empty, without upstream No preview yet", async () => {
+    resetState();
+    setupStore([X_BOOKMARK, WORK_BOOKMARK], true);
+    const onOpenUrl = vi.fn();
+
+    await using screen = await render(
+      <ToastProvider timeout={0}>
+        <PreviewEmptyState
+          threadRef={THREAD_REF}
+          environmentId={THREAD_REF.environmentId}
+          recentEntries={[]}
+          onRemoveRecent={() => {}}
+          onOpenUrl={onOpenUrl}
+        />
+      </ToastProvider>,
+    );
+
+    await expect.element(page.getByRole("heading", { name: "书签" })).toBeVisible();
+    await expect.element(page.getByText(/书签文件格式异常/)).toBeVisible();
+    expect(screen.container.textContent).not.toContain("No preview yet");
+
+    // Default-profile bookmark opens directly in place via onOpenUrl.
+    await userEvent.click(page.getByRole("button", { name: /^X\b/ }));
+    expect(onOpenUrl).toHaveBeenCalledWith("https://x.com/home");
+    expect(mocks.openBrowserTab).not.toHaveBeenCalled();
+
+    // Non-default profile bookmark opens via openBrowserTab with its profileId.
+    await userEvent.click(page.getByRole("button", { name: "Work Portal portal.example.com" }));
+    expect(mocks.openBrowserTab).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: "https://portal.example.com/",
+        profileId: "work",
+      }),
+    );
+
+    // Add a new bookmark via dialog.
+    await userEvent.click(page.getByRole("button", { name: "添加书签" }));
+    await userEvent.fill(page.getByLabelText("标题"), "GitHub");
+    await userEvent.fill(page.getByLabelText("网址"), "https://github.com");
+    await userEvent.click(page.getByRole("button", { name: "添加" }));
+
+    await expect.element(page.getByText("GitHub")).toBeVisible();
+    expect(mocks.saveBrowserBookmarks).toHaveBeenCalled();
+
+    // Delete the added bookmark.
+    await userEvent.click(page.getByRole("button", { name: "删除 GitHub" }));
+    await expect.element(page.getByText("GitHub")).not.toBeInTheDocument();
+  });
+
+  it("toggles bookmark star in MoreMenu and disables it on idle tabs", async () => {
+    resetState();
+    setupStore([X_BOOKMARK]);
+    mocks.tabIdle = true;
+
+    await using screen = await render(
+      <ToastProvider timeout={0}>
+        <CompanionPageContext value={{ threadRef: THREAD_REF, tabId: "tab-1", open: false }}>
+          <PreviewMoreMenu
+            enabled
+            actions={{
+              hardReload: () => {},
+              setColorScheme: () => {},
+              zoomIn: () => {},
+              zoomOut: () => {},
+              resetZoom: () => {},
+              clearCookies: () => {},
+              clearCache: () => {},
+            }}
+            profileName="Default"
+            findShortcutLabel={null}
+            zoomFactor={1}
+            colorScheme="system"
+            deviceToolbarVisible={false}
+            onToggleDeviceToolbar={() => {}}
+            nativePictureInPicture={false}
+          />
+        </CompanionPageContext>
+      </ToastProvider>,
+    );
+
+    const disabledStar = page.getByRole("button", { name: "打开网页后可收藏" });
+    await expect.element(disabledStar).toBeDisabled();
+
+    mocks.tabIdle = false;
+    await screen.rerender(
+      <ToastProvider timeout={0}>
+        <CompanionPageContext value={{ threadRef: THREAD_REF, tabId: "tab-1", open: false }}>
+          <PreviewMoreMenu
+            enabled
+            actions={{
+              hardReload: () => {},
+              setColorScheme: () => {},
+              zoomIn: () => {},
+              zoomOut: () => {},
+              resetZoom: () => {},
+              clearCookies: () => {},
+              clearCache: () => {},
+            }}
+            profileName="Default"
+            findShortcutLabel={null}
+            zoomFactor={1}
+            colorScheme="system"
+            deviceToolbarVisible={false}
+            onToggleDeviceToolbar={() => {}}
+            nativePictureInPicture={false}
+          />
+        </CompanionPageContext>
+      </ToastProvider>,
+    );
+
+    const starButton = page.getByRole("button", { name: "收藏此页" });
+    await expect.element(starButton).toBeEnabled();
+    await userEvent.click(starButton);
+
+    await expect.element(page.getByRole("button", { name: "取消收藏" })).toBeVisible();
+    await expect.element(page.getByText("已加入书签")).toBeVisible();
+
+    await userEvent.click(page.getByRole("button", { name: "取消收藏" }));
+    await expect.element(page.getByRole("button", { name: "收藏此页" })).toBeVisible();
+    await expect.element(page.getByText("已取消收藏")).toBeVisible();
+  });
+
+  it("renders only pinned sidebar bookmarks with accurate icons (never X logo for non-X sites)", async () => {
+    resetState();
+    setupStore([X_BOOKMARK, GITHUB_BOOKMARK, WORK_BOOKMARK]);
+
+    await using screen = await render(
+      <ToastProvider timeout={0}>
+        <SidebarProvider>
+          <SidebarWebEntries onOpen={() => {}} />
+        </SidebarProvider>
+      </ToastProvider>,
+    );
+
+    const xButton = page.getByRole("button", { name: "Open X in the browser" });
+    const ghButton = page.getByRole("button", { name: "Open GitHub in the browser" });
+    await expect.element(xButton).toBeVisible();
+    await expect.element(ghButton).toBeVisible();
+    expect(
+      page.getByRole("button", { name: "Open Work Portal in the browser" }).elements(),
+    ).toHaveLength(0);
+
+    // X button renders X path; GitHub button renders Globe icon (never X path).
+    const xPath = "M18.901 1.153h3.68";
+    expect(xButton.element().innerHTML).toContain(xPath);
+    expect(ghButton.element().innerHTML).not.toContain(xPath);
+
+    // Non-desktop runtime hides sidebar web entries.
+    mocks.previewSupported = false;
+    await screen.rerender(
+      <ToastProvider timeout={0}>
+        <SidebarProvider>
+          <SidebarWebEntries key="non-desktop" onOpen={() => {}} />
+        </SidebarProvider>
+      </ToastProvider>,
+    );
+    expect(screen.container.querySelectorAll("button")).toHaveLength(0);
+  });
+});

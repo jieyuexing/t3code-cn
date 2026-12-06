@@ -1,8 +1,29 @@
 import type { PreviewSessionSnapshot } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import type { BrowserBookmark } from "~/browser/bookmarks/bookmarkLogic.cn";
 import type { DesktopPreviewOverlay } from "~/previewStateStore";
-import { findEntryTab, loadsOnThisComputer, X_WEB_ENTRY } from "./sidebarWebEntries.logic.cn";
+import {
+  findBookmarkTab,
+  loadsOnThisComputer,
+  selectPinnedSidebarBookmarks,
+} from "./sidebarWebEntries.logic.cn";
+
+const X_BOOKMARK: BrowserBookmark = {
+  id: "cn-x",
+  title: "X",
+  url: "https://x.com/home",
+  hosts: ["x.com", "twitter.com"],
+  pinToSidebar: true,
+};
+
+const DOCS_BOOKMARK: BrowserBookmark = {
+  id: "docs",
+  title: "Docs",
+  url: "https://docs.example.com/",
+  hosts: ["docs.example.com"],
+  pinToSidebar: false,
+};
 
 const session = (url: string | null) =>
   ({
@@ -56,58 +77,67 @@ describe("loadsOnThisComputer", () => {
   });
 });
 
-describe("findEntryTab", () => {
+describe("selectPinnedSidebarBookmarks", () => {
+  it("keeps only bookmarks explicitly pinned to the sidebar", () => {
+    expect(selectPinnedSidebarBookmarks([X_BOOKMARK, DOCS_BOOKMARK])).toEqual([X_BOOKMARK]);
+    expect(selectPinnedSidebarBookmarks([DOCS_BOOKMARK])).toEqual([]);
+  });
+});
+
+describe("findBookmarkTab", () => {
   it("switches to an open X tab wherever the user browsed to", () => {
     expect(
-      findEntryTab(
+      findBookmarkTab(
         preview({ a: "http://localhost:3000/", b: "https://x.com/jack/status/20" }),
-        X_WEB_ENTRY,
+        X_BOOKMARK,
       ),
     ).toBe("b");
-    expect(findEntryTab(preview({ a: "https://mobile.twitter.com/home" }), X_WEB_ENTRY)).toBe("a");
+    expect(findBookmarkTab(preview({ a: "https://mobile.twitter.com/home" }), X_BOOKMARK)).toBe(
+      "a",
+    );
   });
 
   it("prefers the active tab when several show X", () => {
     expect(
-      findEntryTab(
+      findBookmarkTab(
         preview({ a: "https://x.com/home", b: "https://x.com/explore" }, "b"),
-        X_WEB_ENTRY,
+        X_BOOKMARK,
       ),
     ).toBe("b");
   });
 
   it("reads the desktop's live page over a stale snapshot", () => {
     expect(
-      findEntryTab(
+      findBookmarkTab(
         preview({ a: "https://example.com/" }, null, { a: "https://x.com/home" }),
-        X_WEB_ENTRY,
+        X_BOOKMARK,
       ),
     ).toBe("a");
     expect(
-      findEntryTab(
+      findBookmarkTab(
         preview({ a: "https://x.com/home" }, null, { a: "https://example.com/" }),
-        X_WEB_ENTRY,
+        X_BOOKMARK,
       ),
     ).toBeNull();
   });
 
   it("opens a new tab when only look-alike hosts or idle tabs are open", () => {
     expect(
-      findEntryTab(
+      findBookmarkTab(
         preview({
           a: "https://notx.com/",
           b: "https://x.com.evil.example/",
           c: "https://example.com/?next=https://x.com/home",
           d: null,
         }),
-        X_WEB_ENTRY,
+        X_BOOKMARK,
       ),
     ).toBeNull();
   });
 
   it("ignores a desktop page whose tab is no longer open", () => {
     expect(
-      findEntryTab(preview({}, "gone", { gone: "https://x.com/home" }), X_WEB_ENTRY),
+      findBookmarkTab(preview({}, "gone", { gone: "https://x.com/home" }), X_BOOKMARK),
     ).toBeNull();
   });
 });

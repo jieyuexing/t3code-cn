@@ -53,9 +53,11 @@ fork 自有（`apps/mobile/src/features/xPanel/`）：`xPanelTab.cn.ts`（常量
 
 ## 电脑端入口
 
-用户 12-06「在电脑端把 X 面板加进来 预想中应该是左下角那边」，选定只做入口：侧栏左下角工具排（设置、拉取请求、问题、用量同排）多一个 X 图标，点开后在当前会话的自带浏览器开一个 `https://x.com/home` 标签。不另嵌整页面板，不做 X 专用工具。用户又说「我其实一直想围绕这个自带的浏览器做很多功能」，所以入口按通用的「侧栏网页入口」来写，X 是第一项。
+现已收拢至通用内置浏览器统一书签源，详见 [browser-bookmarks.md](browser-bookmarks.md)。
 
-- **做法**：站点表 `SIDEBAR_WEB_ENTRIES` 在 `apps/web/src/components/sidebar/sidebarWebEntries.logic.cn.ts`，每项是应用栏网页应用的 `WebAppItem` 加一组主机名。打开走应用栏和插件 `browser.open` 共用的 `openBrowserTab`（`pluginHost/browserTab.ts`），不调 `openWebApp`：它会把标签记成网页应用，应用栏「浏览器」按钮就不再认这个标签（`rail.logic.ts` 的 `webAppOfTab`）。当前会话已有 x.com 或 twitter.com（含子域）的标签时直接切过去，优先当前标签；页面地址先看桌面实时地址，再看服务端快照。界面在 `SidebarWebEntries.cn.tsx`，上游只有 `SidebarChrome.tsx` 两行接线。
+用户 12-06「在电脑端把 X 面板加进来 预想中应该是左下角那边」，选定只做入口：侧栏左下角工具排（设置、拉取请求、问题、用量同排）从统一书签源读取 `pinToSidebar: true` 的条目（默认书签含 X：`https://x.com/home`，匹配 `x.com`、`twitter.com`），点开后在当前会话的自带浏览器打开或切到已有同域标签。
+
+- **做法**：`SidebarWebEntries.cn.tsx` 与 `sidebarWebEntries.logic.cn.ts` 订阅 `useBrowserBookmarksStore`，不再保留硬编码的 `SIDEBAR_WEB_ENTRIES`；打开走插件 `browser.open` 共用的 `openBrowserTab`（`pluginHost/browserTab.ts`），已有同域标签通过 `findBookmarkTab` 直接切过去（优先当前激活标签，桌面实时地址优先于服务端快照）。上游只有 `SidebarChrome.tsx` 两行接线。
 - **显示条件**：只在桌面版显示（`window.desktopBridge.preview` 存在）。网页端和手机端的自带浏览器都是服务端无头 Chrome 推流，按已定约束不拿它开 x.com，所以不显示。桌面版上有两种情况置灰，鼠标移上去显示原因：路由里既没有会话也没有新会话草稿（提示先打开一个会话；草稿与应用栏一样能开浏览器，所以算有会话）；当前会话属于远端环境且没开回环隧道，它的标签也是远端无头推流。判断与 `previewRuntimeFor` 一致：本机环境、没有服务端浏览器的环境、或桌面走隧道加载的环境，才算在本机打开。
 - **登录态**：标签用浏览器默认 profile（设置里的默认 profile 不会是无痕）。桌面按「环境 + 标签的 profile」分 Electron 分区（`apps/desktop/src/ipc/methods/preview.ts` 的 `resolvePartitionScope`），默认 profile 是 `persist:t3code-preview-<环境哈希>`，自选的非无痕 profile 是带 `profile-` 的 `persist:` 分区，都落盘，按代码应能重启后保持登录（未实测）。同一环境同一 profile 的各会话共用登录；换环境或在设置里换默认 profile 后，新开的 X 标签看起来像掉了登录。
 - **出入**：没有浏览器操作权限（`preview:operate`）时入口不置灰，点了才弹错；桌面本机环境正常都有这项权限。

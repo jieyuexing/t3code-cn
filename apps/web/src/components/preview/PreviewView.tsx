@@ -78,7 +78,7 @@ import { closePreviewSession } from "./closePreviewSession";
 import { openPreviewSession } from "./openPreviewSession";
 import { showPreviewPopup } from "./showPreviewPopup";
 import { PreviewChromeRow } from "./PreviewChromeRow";
-import { PreviewEmptyState } from "./PreviewEmptyState";
+import { PreviewEmptyState } from "~/browser/bookmarks/BookmarksEmptyState.cn";
 import { PreviewMoreMenu, type PreviewMoreMenuActions } from "~/browser/companion/MoreMenu.cn";
 import { commitBrowserViewportChange } from "~/browser/browserViewportActions";
 import { browserResponsiveViewportForToggle, useBrowserDefaults } from "~/browser/browserDefaults";

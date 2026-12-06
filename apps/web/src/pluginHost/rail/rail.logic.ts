@@ -7,21 +7,22 @@ import {
 } from "@t3tools/contracts";
 
 import type { RightPanelSurface, ThreadRightPanelState } from "../../rightPanelStore";
-import { openableUrl } from "../openUrl";
 import { PLUGIN_STATUS_VARIANT_BY_KIND, pluginStatus } from "../pluginStatus";
 import type { VisibleRailBuiltinId } from "./railBuiltins";
 
-export type WebAppItem = Extract<RailItem, { _tag: "web" }>;
 export type PluginAppItem = Extract<RailItem, { _tag: "plugin" }>;
 export type VisibleBuiltinRailItem = Extract<RailItem, { _tag: "builtin" }> & {
   readonly id: VisibleRailBuiltinId;
 };
-export type VisibleRailItem = VisibleBuiltinRailItem | PluginAppItem | WebAppItem;
+export type VisibleRailItem = VisibleBuiltinRailItem | PluginAppItem;
+export type RetiredRailItem =
+  | { readonly _tag: "builtin"; readonly id: "needsYou" }
+  | { readonly _tag: "web" };
 
 const isLegacyRetiredItem = (item: RailItem): boolean =>
-  item._tag === "builtin" && item.id === "needsYou";
+  (item._tag === "builtin" && item.id === "needsYou") || item._tag === "web";
 
-/** The rail as the environment reports it, stripping retired legacy `needsYou` entries. */
+/** The rail as the environment reports it, stripping retired legacy `needsYou` and `web` entries. */
 export const railOf = (snapshot: PluginHostSnapshot | null): RailConfig => {
   const rail = snapshot?.rail;
   if (rail === undefined) return DEFAULT_RAIL_CONFIG;
@@ -41,41 +42,11 @@ const SURFACE_KIND_OF_BUILTIN: Readonly<Record<VisibleRailBuiltinId, RightPanelS
   sideChat: "thread",
 };
 
-/** What tells a browser tab opened for a web app from any other tab of the thread's browser. */
-export interface RailWebContext {
-  readonly webApps: ReadonlyArray<WebAppItem>;
-  /** The tab each web app was opened in during this session, by web app id. */
-  readonly openedTabs: Readonly<Record<string, string>>;
-  /** The page each tab shows now, by tab id. */
-  readonly pageUrls: Readonly<Record<string, string>>;
-}
-
-const sameUrl = (a: string, b: string) => a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
-
-function webAppOfTab(tabId: string | null, context: RailWebContext): string | undefined {
-  if (tabId === null) return undefined;
-  for (const [appId, openedTab] of Object.entries(context.openedTabs)) {
-    if (openedTab === tabId) return appId;
-  }
-  const pageUrl = context.pageUrls[tabId];
-  return pageUrl === undefined
-    ? undefined
-    : context.webApps.find((app) => sameUrl(app.url, pageUrl))?.id;
-}
-
-function surfaceMatchesItem(
-  surface: RightPanelSurface,
-  item: RailItem,
-  context: RailWebContext,
-): boolean {
+function surfaceMatchesItem(surface: RightPanelSurface, item: RailItem): boolean {
   switch (item._tag) {
     case "builtin":
       if (item.id === "needsYou") return false;
-      if (surface.kind !== SURFACE_KIND_OF_BUILTIN[item.id]) return false;
-      return (
-        item.id !== "browser" ||
-        (surface.kind === "preview" && webAppOfTab(surface.resourceId, context) === undefined)
-      );
+      return surface.kind === SURFACE_KIND_OF_BUILTIN[item.id];
     case "plugin":
       return (
         surface.kind === "plugin" &&
@@ -83,7 +54,7 @@ function surfaceMatchesItem(
         surface.viewId === item.viewId
       );
     case "web":
-      return surface.kind === "preview" && webAppOfTab(surface.resourceId, context) === item.id;
+      return false;
   }
 }
 
@@ -95,62 +66,31 @@ export type RailClick =
 type PanelView = Pick<ThreadRightPanelState, "isOpen" | "activeSurfaceId" | "surfaces">;
 
 /** A click on the item showing in the open panel folds the panel; otherwise it goes to a tab of that kind, or opens one. */
-export function resolveRailClick(
-  panel: PanelView,
-  item: RailItem,
-  context: RailWebContext,
-): RailClick {
-  const matches = panel.surfaces.filter((surface) => surfaceMatchesItem(surface, item, context));
+export function resolveRailClick(panel: PanelView, item: RailItem): RailClick {
+  const matches = panel.surfaces.filter((surface) => surfaceMatchesItem(surface, item));
   const showing = matches.find((surface) => surface.id === panel.activeSurfaceId);
   if (showing !== undefined && panel.isOpen) return { _tag: "collapse" };
   const target = showing ?? matches[0];
   return target === undefined ? { _tag: "open" } : { _tag: "activate", surface: target };
 }
 
-export const isRailItemShowing = (panel: PanelView, item: RailItem, context: RailWebContext) =>
+export const isRailItemShowing = (panel: PanelView, item: RailItem) =>
   panel.isOpen &&
   panel.surfaces.some(
-    (surface) => surface.id === panel.activeSurfaceId && surfaceMatchesItem(surface, item, context),
+    (surface) => surface.id === panel.activeSurfaceId && surfaceMatchesItem(surface, item),
   );
 
 export const isPinned = (config: RailConfig, item: RailItem) =>
-  config.items.some(
-    (entry) =>
-      railItemKey(entry) === railItemKey(item) && (entry._tag !== "web" || entry.pinned !== false),
-  );
+  config.items.some((entry) => railItemKey(entry) === railItemKey(item));
 
-/** Pins or unpins; a web app stays in the list unpinned, anything else leaves it. */
+/** Pins or unpins a built-in or plugin app on the rail. */
 export function togglePin(config: RailConfig, item: RailItem): RailConfig {
   const key = railItemKey(item);
-  if (item._tag === "web") {
-    const pinned = !isPinned(config, item);
-    return {
-      ...config,
-      items: config.items.map((entry) =>
-        entry._tag === "web" && railItemKey(entry) === key ? { ...entry, pinned } : entry,
-      ),
-    };
-  }
   return {
     ...config,
     items: isPinned(config, item)
       ? config.items.filter((entry) => railItemKey(entry) !== key)
       : [...config.items, item],
-  };
-}
-
-export const removeItem = (config: RailConfig, item: RailItem): RailConfig => ({
-  ...config,
-  items: config.items.filter((entry) => railItemKey(entry) !== railItemKey(item)),
-});
-
-export function upsertWebApp(config: RailConfig, app: WebAppItem): RailConfig {
-  const exists = config.items.some((entry) => entry._tag === "web" && entry.id === app.id);
-  return {
-    ...config,
-    items: exists
-      ? config.items.map((entry) => (entry._tag === "web" && entry.id === app.id ? app : entry))
-      : [...config.items, app],
   };
 }
 
@@ -167,16 +107,13 @@ export function moveItem(config: RailConfig, fromKey: string, toKey: string): Ra
   return { ...config, items };
 }
 
-/** The rail lists built-in panels, then plugin apps, then web apps, each group in pinned order. */
+/** The rail lists built-in panels, then plugin apps, each group in pinned order. */
 export function groupRailItems(config: RailConfig) {
   return {
     builtin: config.items.filter(
       (item): item is VisibleBuiltinRailItem => item._tag === "builtin" && item.id !== "needsYou",
     ),
     plugin: config.items.filter((item): item is PluginAppItem => item._tag === "plugin"),
-    web: config.items.filter(
-      (item): item is WebAppItem => item._tag === "web" && item.pinned !== false,
-    ),
   };
 }
 
@@ -186,10 +123,10 @@ const GROUP_SEPARATOR = 9;
 /** What the overflow button takes from the rail when it shows. */
 export const RAIL_OVERFLOW_ROW = ITEM_GAP + ITEM_HEIGHT;
 
-/** The height of the details button and the groups of `items`, which come builtin, plugin, web. */
+/** The height of the details button and the groups of `items`, which come builtin, plugin. */
 function railItemsHeight(items: ReadonlyArray<RailItem>): number {
   let height = ITEM_HEIGHT;
-  for (const tag of ["builtin", "plugin", "web"] as const) {
+  for (const tag of ["builtin", "plugin"] as const) {
     const count = items.filter((item) => item._tag === tag).length;
     if (count > 0) height += GROUP_SEPARATOR + count * ITEM_HEIGHT + (count - 1) * ITEM_GAP;
   }
@@ -198,18 +135,16 @@ function railItemsHeight(items: ReadonlyArray<RailItem>): number {
 
 /**
  * Splits `items` into what the rail shows in `available` px and what moves into the overflow menu, from the end.
- * Retired `needsYou` entries are ignored so they neither render nor reserve height.
+ * Retired `needsYou` and `web` entries are ignored so they neither render nor reserve height.
  */
 export function fitRailItems<T extends RailItem>(
   items: ReadonlyArray<T>,
   available: number | null,
 ): {
-  readonly visible: ReadonlyArray<
-    Exclude<T, { readonly _tag: "builtin"; readonly id: "needsYou" }>
-  >;
-  readonly hidden: ReadonlyArray<Exclude<T, { readonly _tag: "builtin"; readonly id: "needsYou" }>>;
+  readonly visible: ReadonlyArray<Exclude<T, RetiredRailItem>>;
+  readonly hidden: ReadonlyArray<Exclude<T, RetiredRailItem>>;
 } {
-  type ActiveItem = Exclude<T, { readonly _tag: "builtin"; readonly id: "needsYou" }>;
+  type ActiveItem = Exclude<T, RetiredRailItem>;
   const activeItems = items.filter((item): item is ActiveItem => !isLegacyRetiredItem(item));
   if (available === null || railItemsHeight(activeItems) <= available) {
     return { visible: activeItems, hidden: [] };
@@ -255,15 +190,6 @@ export function railPluginState(
   return offered
     ? { ready: true }
     : { ready: false, reason: "The plugin no longer offers this app" };
-}
-
-/** The address a web app may open, or `null` for anything but an http(s) page. */
-export function parseWebAppUrl(value: string): string | null {
-  try {
-    return openableUrl(value.trim());
-  } catch {
-    return null;
-  }
 }
 
 /** The first letter of a title, for the glyph of an app without an icon. */

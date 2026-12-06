@@ -1,8 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import type { ComponentType } from "react";
+import { useEffect } from "react";
 
+import type { BrowserBookmark } from "~/browser/bookmarks/bookmarkLogic.cn";
+import { BookmarkSiteIcon } from "~/browser/bookmarks/BookmarkSiteIcon.cn";
+import { useBrowserBookmarksStore } from "~/browser/bookmarks/bookmarksStore.cn";
 import { useDesktopLoadsLoopback } from "~/browser/previewRuntime";
 import { dockFloatingPreviewInPanel } from "~/components/preview/agentOpenedPreviews";
 import { toastManager } from "~/components/ui/toast";
@@ -19,46 +22,31 @@ import { useEnvironmentSupportsServerBrowser } from "~/state/entities";
 import { previewEnvironment } from "~/state/preview";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { useAtomCommand } from "~/state/use-atom-command";
+
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import {
-  findEntryTab,
+  findBookmarkTab,
   loadsOnThisComputer,
-  SIDEBAR_WEB_ENTRIES,
-  X_WEB_ENTRY,
-  type SidebarWebEntry,
+  selectPinnedSidebarBookmarks,
   type SidebarWebEntryState,
 } from "./sidebarWebEntries.logic.cn";
 
-/** The X logo from Simple Icons (CC0), the same mark as the Android X panel. */
-function XLogo() {
-  return (
-    <svg aria-hidden viewBox="0 0 24 24" fill="currentColor" className="size-3.5">
-      <path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z" />
-    </svg>
-  );
-}
-
-const ENTRY_ICONS: Readonly<Record<string, ComponentType>> = {
-  [X_WEB_ENTRY.app.id]: XLogo,
-};
-
 function EntryButton(props: {
-  readonly entry: SidebarWebEntry;
+  readonly bookmark: BrowserBookmark;
   readonly state: SidebarWebEntryState;
   readonly onClick?: () => void;
 }) {
   const gt = useGT();
-  const site = props.entry.app.title;
+  const site = props.bookmark.title;
   const label = gt`Open ${{ site }} in the browser`;
-  const Icon = ENTRY_ICONS[props.entry.app.id] ?? XLogo;
   if (props.state === "ready") {
     return (
       <SidebarMenuItem className="shrink-0">
         <SharedTooltipTrigger
           render={
             <SidebarMenuButton aria-label={label} onClick={props.onClick} size="icon">
-              <Icon />
+              <BookmarkSiteIcon bookmark={props.bookmark} />
             </SidebarMenuButton>
           }
           label={label}
@@ -78,7 +66,7 @@ function EntryButton(props: {
         }
       >
         <SidebarMenuButton aria-label={label} disabled size="icon">
-          <Icon />
+          <BookmarkSiteIcon bookmark={props.bookmark} />
         </SidebarMenuButton>
       </SharedTooltipTrigger>
     </SidebarMenuItem>
@@ -87,9 +75,10 @@ function EntryButton(props: {
 
 function ThreadWebEntries(props: {
   readonly threadRef: ScopedThreadRef;
+  readonly bookmarks: ReadonlyArray<BrowserBookmark>;
   readonly onOpen: () => void;
 }) {
-  const { threadRef } = props;
+  const { threadRef, bookmarks } = props;
   const gt = useGT();
   const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
   const serverBrowser = useEnvironmentSupportsServerBrowser(threadRef.environmentId);
@@ -103,29 +92,39 @@ function ThreadWebEntries(props: {
     ? "ready"
     : "remote";
 
-  const open = (entry: SidebarWebEntry) => {
+  const open = (bookmark: BrowserBookmark) => {
     props.onOpen();
     const hostRef = rightPanelHostRef(threadRef);
-    const tabId = findEntryTab(readThreadPreviewState(hostRef), entry);
+    const tabId = findBookmarkTab(readThreadPreviewState(hostRef), bookmark);
     if (tabId !== null) {
       setActivePreviewTab(hostRef, tabId);
       useRightPanelStore.getState().openBrowser(hostRef, tabId);
       dockFloatingPreviewInPanel(hostRef);
       return;
     }
-    const site = entry.app.title;
-    void openBrowserTab({ threadRef, url: entry.app.url, background: false, openPreview }).catch(
-      (error: unknown) =>
-        toastManager.add({
-          type: "error",
-          title: gt`Could not open ${{ site }}`,
-          description: error instanceof Error ? error.message : undefined,
-        }),
+    const site = bookmark.title;
+    void openBrowserTab({
+      threadRef,
+      url: bookmark.url,
+      ...(bookmark.profileId === undefined ? {} : { profileId: bookmark.profileId }),
+      background: false,
+      openPreview,
+    }).catch((error: unknown) =>
+      toastManager.add({
+        type: "error",
+        title: gt`Could not open ${{ site }}`,
+        description: error instanceof Error ? error.message : undefined,
+      }),
     );
   };
 
-  return SIDEBAR_WEB_ENTRIES.map((entry) => (
-    <EntryButton key={entry.app.id} entry={entry} state={state} onClick={() => open(entry)} />
+  return bookmarks.map((bookmark) => (
+    <EntryButton
+      key={bookmark.id}
+      bookmark={bookmark}
+      state={state}
+      onClick={() => open(bookmark)}
+    />
   ));
 }
 
@@ -140,16 +139,29 @@ function useRouteThreadOrDraftRef(): ScopedThreadRef | null {
 }
 
 /**
- * Web pages in the sidebar's bottom row, opened as a tab of the current thread's browser. Only the
- * desktop app shows them: elsewhere every tab streams from a headless server browser.
+ * Pinned browser bookmarks in the sidebar's bottom row, opened as a tab of the current thread's
+ * browser. Only the desktop app shows them: elsewhere every tab streams from a headless server browser.
  */
 export function SidebarWebEntries(props: { readonly onOpen: () => void }) {
+  const supported = isPreviewSupportedInRuntime();
   const threadRef = useRouteThreadOrDraftRef();
-  if (!isPreviewSupportedInRuntime()) return null;
+  const items = useBrowserBookmarksStore((state) => state.items);
+  const ensureLoaded = useBrowserBookmarksStore((state) => state.ensureLoaded);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads shared browser bookmarks so pinned entries render in the sidebar
+  useEffect(() => {
+    if (!supported) return;
+    void ensureLoaded(threadRef?.environmentId);
+  }, [ensureLoaded, supported, threadRef?.environmentId]);
+
+  if (!supported) return null;
+  const pinned = selectPinnedSidebarBookmarks(items);
+  if (pinned.length === 0) return null;
+
   if (threadRef === null) {
-    return SIDEBAR_WEB_ENTRIES.map((entry) => (
-      <EntryButton key={entry.app.id} entry={entry} state="no-thread" />
+    return pinned.map((bookmark) => (
+      <EntryButton key={bookmark.id} bookmark={bookmark} state="no-thread" />
     ));
   }
-  return <ThreadWebEntries threadRef={threadRef} onOpen={props.onOpen} />;
+  return <ThreadWebEntries threadRef={threadRef} bookmarks={pinned} onOpen={props.onOpen} />;
 }

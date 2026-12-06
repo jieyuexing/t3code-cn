@@ -35,6 +35,7 @@ export const RailItem = Schema.Union([
     viewId: TrimmedNonEmptyString.check(Schema.isMaxLength(32)),
     title: TrimmedNonEmptyString.check(Schema.isMaxLength(60)),
   }),
+  /** Kept only to decode legacy `rail.json`; web shortcuts moved to unified browser bookmarks. */
   Schema.TaggedStruct("web", {
     id: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
     title: TrimmedNonEmptyString.check(Schema.isMaxLength(60)),

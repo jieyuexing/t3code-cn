@@ -29,7 +29,6 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import type { PanelLayoutControlsProps } from "~/components/chat/PanelLayoutControls";
 import { PopoverTrigger } from "~/components/ui/popover";
-import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { observeResize } from "~/lib/observeResize";
@@ -40,16 +39,13 @@ import {
   useRightPanelStore,
   type RightPanelSurface,
 } from "~/rightPanelStore";
-import { previewEnvironment } from "~/state/preview";
 import { primaryServerKeybindingsAtom } from "~/state/server";
-import { useAtomCommand } from "~/state/use-atom-command";
 
 import { openPluginView } from "../launcherViews";
 import { useThreadPlanProgress } from "../threadPlan/useThreadPlan";
 import { RAIL_BUILTIN_LABELS } from "./railBuiltins";
 import { RailOverflowPopover, type RailOverflowRow } from "./RailOverflowPopover";
 import { RailPinPopover } from "./RailPinPopover";
-import { RailWebAppDialog } from "./RailWebAppDialog";
 import { railIconOf } from "./railIcons";
 import {
   RAIL_OVERFLOW_ROW,
@@ -59,15 +55,11 @@ import {
   monogram,
   moveItem,
   railPluginState,
-  removeItem,
   resolveRailClick,
   togglePin,
-  upsertWebApp,
   type PluginAppItem,
-  type WebAppItem,
 } from "./rail.logic";
 import { useRailConfig } from "./useRailConfig";
-import { openWebApp, useRailWebContext } from "./webAppTabs";
 
 export interface RailBuiltinAction {
   readonly available: boolean;
@@ -211,10 +203,8 @@ function PluginAppIcon(props: {
   return railIconOf(props.view.icon, "size-4") ?? <AppGlyph title={props.title} />;
 }
 
-type RailDialog = { readonly app: WebAppItem | null };
-
 /**
- * The narrow bar beside the right panel: thread details, the pinned panels, plugin apps and web apps,
+ * The narrow bar beside the right panel: thread details, the pinned panels, plugin apps,
  * and a plus that pins more. Its pins live on the server, per environment.
  */
 export function AppRail(props: AppRailProps) {
@@ -226,8 +216,6 @@ export function AppRail(props: AppRailProps) {
   const panel = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, threadRef),
   );
-  const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
-  const [dialog, setDialog] = useState<RailDialog | null>(null);
 
   const [nav, setNav] = useState<HTMLElement | null>(null);
   const topRef = useRef<HTMLDivElement>(null);
@@ -249,29 +237,17 @@ export function AppRail(props: AppRailProps) {
   const allGroups = groupRailItems(config);
   const hostEnabled = snapshot?.hostEnabled === true;
   const fit = fitRailItems(
-    [...allGroups.builtin, ...(hostEnabled ? allGroups.plugin : []), ...allGroups.web],
+    [...allGroups.builtin, ...(hostEnabled ? allGroups.plugin : [])],
     available,
   );
   const groups = {
     builtin: allGroups.builtin.filter((item) => fit.visible.includes(item)),
     plugin: allGroups.plugin.filter((item) => fit.visible.includes(item)),
-    web: allGroups.web.filter((item) => fit.visible.includes(item)),
   };
-  const webContext = useRailWebContext(
-    threadRef,
-    config.items.filter((item): item is WebAppItem => item._tag === "web"),
-  );
   const views: ReadonlyArray<PluginHostView> = hostEnabled ? (snapshot?.views ?? []) : [];
 
-  const fail = (title: string, error: unknown) =>
-    toastManager.add({
-      type: "error",
-      title,
-      description: error instanceof Error ? error.message : "The request failed.",
-    });
-
   const click = (item: RailItem, open: () => void) => {
-    const action = resolveRailClick(panel, item, webContext);
+    const action = resolveRailClick(panel, item);
     if (action._tag === "collapse") props.onCollapse();
     else if (action._tag === "activate") props.onActivate(action.surface);
     else open();
@@ -282,28 +258,16 @@ export function AppRail(props: AppRailProps) {
     const view = viewOf(item);
     if (view !== undefined) openPluginView(threadRef, view);
   };
-  const openWeb = (app: WebAppItem) => {
-    void openWebApp(threadRef, app, openPreview).catch((error: unknown) =>
-      fail("Could not open the web app", error),
-    );
-  };
 
   const showMenu = async (event: React.MouseEvent, item: RailItem) => {
     event.preventDefault();
     const api = readLocalApi();
     if (api === undefined || !canEdit) return;
-    const web = item._tag === "web";
-    const action = await api.contextMenu.show(
-      [
-        { id: "unpin", label: "Unpin" },
-        ...(web ? [{ id: "edit", label: "Edit…" }] : []),
-        ...(web ? [{ id: "delete", label: "Delete", destructive: true }] : []),
-      ],
-      { x: event.clientX, y: event.clientY },
-    );
+    const action = await api.contextMenu.show([{ id: "unpin", label: "Unpin" }], {
+      x: event.clientX,
+      y: event.clientY,
+    });
     if (action === "unpin") void save(togglePin(config, item));
-    else if (action === "edit" && item._tag === "web") setDialog({ app: item });
-    else if (action === "delete") void save(removeItem(config, item));
   };
 
   const move = (fromKey: string, toKey: string) => void save(moveItem(config, fromKey, toKey));
@@ -321,7 +285,7 @@ export function AppRail(props: AppRailProps) {
           label={entry.label}
           shortcut={shortcutLabelForCommand(keybindings, command)}
           note={dimmed ? "Unavailable in this thread" : undefined}
-          showing={isRailItemShowing(panel, item, webContext)}
+          showing={isRailItemShowing(panel, item)}
           dimmed={dimmed}
           onClick={() => click(item, () => action?.open())}
           onContextMenu={(event) => void showMenu(event, item)}
@@ -339,7 +303,7 @@ export function AppRail(props: AppRailProps) {
             <RailButton
               label={item.title}
               note={state.ready ? undefined : state.reason}
-              showing={isRailItemShowing(panel, item, webContext)}
+              showing={isRailItemShowing(panel, item)}
               dimmed={!state.ready}
               tone={state.ready ? undefined : state.tone}
               onClick={() => click(item, () => openPlugin(item))}
@@ -351,22 +315,9 @@ export function AppRail(props: AppRailProps) {
         );
       })
     : [];
-  const webItems = groups.web.map((item) => (
-    <SortableRailItem key={railItemKey(item)} id={railItemKey(item)}>
-      <RailButton
-        label={item.title}
-        note={item.url}
-        showing={isRailItemShowing(panel, item, webContext)}
-        onClick={() => click(item, () => openWeb(item))}
-        onContextMenu={(event) => void showMenu(event, item)}
-      >
-        <AppGlyph title={item.title} />
-      </RailButton>
-    </SortableRailItem>
-  ));
 
   const overflowRows = fit.hidden.map((item): RailOverflowRow => {
-    const showing = isRailItemShowing(panel, item, webContext);
+    const showing = isRailItemShowing(panel, item);
     const key = railItemKey(item);
     if (item._tag === "builtin") {
       const { label, icon: Icon } = RAIL_BUILTIN_LABELS[item.id];
@@ -380,30 +331,20 @@ export function AppRail(props: AppRailProps) {
         onSelect: () => click(item, () => action?.open()),
       };
     }
-    if (item._tag === "plugin") {
-      const state = railPluginState(item, snapshot);
-      return {
-        key,
-        label: item.title,
-        icon: <PluginAppIcon view={viewOf(item)} title={item.title} />,
-        showing,
-        unavailable: state.ready ? undefined : state.reason,
-        onSelect: () => click(item, () => openPlugin(item)),
-      };
-    }
+    const state = railPluginState(item, snapshot);
     return {
       key,
       label: item.title,
-      icon: <AppGlyph title={item.title} />,
+      icon: <PluginAppIcon view={viewOf(item)} title={item.title} />,
       showing,
-      onSelect: () => click(item, () => openWeb(item)),
+      unavailable: state.ready ? undefined : state.reason,
+      onSelect: () => click(item, () => openPlugin(item)),
     };
   });
 
   const sections = [
     { key: "builtin", keys: groups.builtin.map(railItemKey), nodes: builtinItems },
     { key: "plugin", keys: groups.plugin.map(railItemKey), nodes: pluginItems },
-    { key: "web", keys: groups.web.map(railItemKey), nodes: webItems },
   ].filter((section) => section.nodes.length > 0);
 
   if (!config.enabled) return null;
@@ -484,23 +425,11 @@ export function AppRail(props: AppRailProps) {
             views={views}
             canEdit={canEdit}
             onChange={(next) => void save(next)}
-            onAddWebApp={() => setDialog({ app: null })}
-            onEditWebApp={(app) => setDialog({ app })}
           >
             <PlusIcon className="size-4" />
           </RailPinPopover>
         </div>
       </div>
-      {dialog === null ? null : (
-        <RailWebAppDialog
-          app={dialog.app}
-          onClose={() => setDialog(null)}
-          onSubmit={(app) => {
-            void save(upsertWebApp(config, app));
-            setDialog(null);
-          }}
-        />
-      )}
     </nav>
   );
 }

@@ -129,7 +129,7 @@ it("opens and closes the details popover from the rail with one click each", asy
   await expect.element(page.getByText("Details body")).toBeVisible();
 });
 
-it("hides legacy needsYou items from the rail and the add popover", async () => {
+it("hides legacy needsYou and web items from the rail and the add popover", async () => {
   useRightPanelStore.setState({ threadPanelVisibilityByThreadKey: {} });
   hostMock.snapshot = {
     hostEnabled: false,
@@ -139,7 +139,11 @@ it("hides legacy needsYou items from the rail and the add popover", async () => 
     services: [],
     rail: {
       enabled: true,
-      items: [...DEFAULT_RAIL_CONFIG.items, { _tag: "builtin", id: "needsYou" }],
+      items: [
+        ...DEFAULT_RAIL_CONFIG.items,
+        { _tag: "builtin", id: "needsYou" },
+        { _tag: "web", id: "legacy-web", title: "Legacy Web", url: "https://legacy.example.com/" },
+      ],
     },
   };
   const anchor = document.createElement("div");
@@ -148,9 +152,13 @@ it("hides legacy needsYou items from the rail and the add popover", async () => 
   await using screen = await render(<Harness anchor={anchor} handle={PopoverCreateHandle()} />);
 
   expect(screen.container.querySelector("[aria-label='Needs you']")).toBeNull();
+  expect(screen.container.querySelector("[aria-label='Legacy Web']")).toBeNull();
   await userEvent.click(page.getByRole("button", { name: "Add apps" }));
   await expect.element(page.getByText("Browser")).toBeVisible();
   expect(page.getByText("Needs you").elements()).toHaveLength(0);
+  expect(page.getByText("Legacy Web").elements()).toHaveLength(0);
+  expect(page.getByText("Web apps").elements()).toHaveLength(0);
+  expect(page.getByText("Add web app…").elements()).toHaveLength(0);
 });
 
 it("moves the apps that do not fit into a More apps menu, and shows no menu when all fit", async () => {
