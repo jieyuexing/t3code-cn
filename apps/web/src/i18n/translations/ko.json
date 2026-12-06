@@ -22179,5 +22179,12 @@
   "8cdbb731c657ec6b": "Sprite mode",
   "96568ccf4c6dae9b": "Thread is not in default interaction mode (e.g. plan mode)",
   "4a259265b35f040f": "Thread send service unavailable",
-  "b0c0ca6863bd5eb9": "Failed to send message to thread"
+  "b0c0ca6863bd5eb9": "Failed to send message to thread",
+  "e6d73b13caa228cc": [["site"], " 브라우저에서 열기"],
+  "40e1d0c07b5e858b": [["site"], "을(를) 사용하려면 먼저 스레드를 여세요"],
+  "f169df7b731d5eed": [
+    ["site"],
+    "은(는) 이 컴퓨터의 브라우저에서만 열립니다. 이 스레드의 브라우저는 서버에서 실행됩니다"
+  ],
+  "1d2296f5d73eb6a7": [["site"], "을(를) 열 수 없습니다"]
 }

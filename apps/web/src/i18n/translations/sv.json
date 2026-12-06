@@ -23193,5 +23193,12 @@
   "8cdbb731c657ec6b": "Sprite mode",
   "96568ccf4c6dae9b": "Thread is not in default interaction mode (e.g. plan mode)",
   "4a259265b35f040f": "Thread send service unavailable",
-  "b0c0ca6863bd5eb9": "Failed to send message to thread"
+  "b0c0ca6863bd5eb9": "Failed to send message to thread",
+  "e6d73b13caa228cc": ["Öppna ", ["site"], " i webbläsaren"],
+  "40e1d0c07b5e858b": ["Öppna en tråd först för att använda ", ["site"]],
+  "f169df7b731d5eed": [
+    ["site"],
+    " öppnas bara i den här datorns webbläsare; trådens webbläsare körs på dess server"
+  ],
+  "1d2296f5d73eb6a7": ["Kunde inte öppna ", ["site"]]
 }

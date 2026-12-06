@@ -23408,5 +23408,12 @@
   "8cdbb731c657ec6b": "Sprite mode",
   "96568ccf4c6dae9b": "Thread is not in default interaction mode (e.g. plan mode)",
   "4a259265b35f040f": "Thread send service unavailable",
-  "b0c0ca6863bd5eb9": "Failed to send message to thread"
+  "b0c0ca6863bd5eb9": "Failed to send message to thread",
+  "e6d73b13caa228cc": [["site"], " im Browser öffnen"],
+  "40e1d0c07b5e858b": ["Öffne zuerst einen Thread, um ", ["site"], " zu verwenden"],
+  "f169df7b731d5eed": [
+    ["site"],
+    " öffnet sich nur im Browser dieses Computers; der Browser dieses Threads läuft auf seinem Server"
+  ],
+  "1d2296f5d73eb6a7": [["site"], " konnte nicht geöffnet werden"]
 }
