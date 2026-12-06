@@ -99,7 +99,7 @@
 
 ## 会话推进小精灵（只观察与自动推进双模式）
 
-- **现行形态**：默认关闭（`sprite.enabled = false`、`mode: "shadow"`），支持 `shadow`（只观察，仅写账本不发消息）与 `auto`（自动发送，闲置后将筛余三合一建议发回原线程）两档。在上下文顾问完成采样并登记进程内内存快照（128 条 LRU `sessionSpriteRegistry.cn.ts`）后，后台 60s 轮询按 `scanIntervalMinutes`（5–60 分钟）与 `idleMinutes`（1–720 分钟）评估闲置线程，所有已评估结果写入 `<stateDir>/cn-session-sprite.jsonl`。`shadow` 默认闲置 5 分钟、每人类回合 1 轮、开启静默时段（22:00–08:00）；设置页切到 `auto` 时对未改动的默认项自动套用推荐值：闲置 180 分钟、每人类回合最多 3 轮、默认关闭静默时段（不避夜间），保留小时全局限流 `maxGlobalPerHour`。
+- **现行形态**：默认关闭（`sprite.enabled = false`、`mode: "shadow"`），支持 `shadow`（只观察，仅写账本不发消息）与 `auto`（自动发送，闲置后将筛余三合一建议发回原线程）两档。在上下文顾问完成采样并登记进程内内存快照（128 条 LRU `sessionSpriteRegistry.cn.ts`）后，后台 60s 轮询按 `scanIntervalMinutes`（5–60 分钟）与 `idleMinutes`（1–720 分钟）评估闲置线程，所有已评估结果写入 `<stateDir>/cn-session-sprite.jsonl`。`shadow` 默认闲置 5 分钟、每人类回合 1 轮、开启静默时段（22:00–08:00）；设置页切到 `auto` 时对未改动的默认项自动套用推荐值：闲置 60 分钟（用户 12-06 嫌 3 小时过长、让协调者定；按近 30 天 4,513 次人工回复统计，88.5% 在回合结束后 60 分钟内，此后每多等 1 小时只多约 3%）、每人类回合最多 3 轮、默认关闭静默时段（不避夜间），保留小时全局限流 `maxGlobalPerHour`。
 - **四道闸门、去重跳过与双模护栏**：
   1. **闸门 1（全局静默与小时限流）**：`quietHoursEnabled` 启用时按本地时钟检查 `quietStartHour`..`quietEndHour`（支持跨午夜）；近 1 小时 `would_advance` 与真实发送 `advanced` 合计达 `maxGlobalPerHour` 时跳过。
   2. **闸门 2（14 项线程硬门、去重与暂态跳过）**：`evaluateThreadEligibility` 将 `already_evaluated_run` 提至第一位检查（同一 `(threadId, runId)` 已有非 `error` 账本记录即拦截），随后检查已删除、已归档、settled、snoozed、运行中、非默认交互模式（`interactionMode !== "default"`，如 `plan` 模式）、子会话/委派、`scheduledTaskId` 或标题含「定时任务」、待确认输入、末条回复已有显式选项、公司/敏感范围（`work/` 工作区或 `blockedTitleKeywords`）、静止时长与本次人类回合推进轮数上限（`maxPerThreadPerHumanTurn`，同时计入 `would_advance` 与 `advanced`；`lastHumanMessageAt` 仅读 `latestUserAuthoredMessageAt`、绝不回退 `latestUserMessageAt`，确保小精灵发出的消息不重置计数）。扫描服务在评估前做 `shell.latestRunId` 过期守卫，并对暂态阻断直接跳过不写账本。

@@ -23335,7 +23335,7 @@
   "e0f6671015d48437": "Enable auto-advance",
   "c6119271909aea38": "Periodically evaluates idle non-company top-level threads and sends safe merged advisor follow-ups back to the thread.",
   "86758faaafb763fe": "Operating mode",
-  "4a4be9bab5d2740c": "Recommended: 180m idle wait, 3 advances per human turn, quiet hours off. Manual scan only records to the ledger and never sends.",
+  "cfebf5b5382f0584": "Recommended: 60m idle wait, 3 advances per human turn, quiet hours off. Manual scan only records to the ledger and never sends.",
   "acd6c9d663d0eee3": "Records candidate drafts to the ledger without sending any messages.",
   "8cdbb731c657ec6b": "Sprite mode",
   "96568ccf4c6dae9b": "Thread is not in default interaction mode (e.g. plan mode)",

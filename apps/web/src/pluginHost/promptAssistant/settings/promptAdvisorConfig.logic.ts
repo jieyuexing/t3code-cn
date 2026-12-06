@@ -50,7 +50,7 @@ export const DEFAULT_SESSION_SPRITE_CONFIG = {
 export const DEFAULT_AUTO_SESSION_SPRITE_CONFIG = {
   ...DEFAULT_SESSION_SPRITE_CONFIG,
   mode: "auto" as SessionSpriteMode,
-  idleMinutes: 180,
+  idleMinutes: 60,
   maxPerThreadPerHumanTurn: 3,
   quietHoursEnabled: false,
 };

@@ -378,7 +378,7 @@ export function SessionSpriteSettingsBlock(props: {
         title={gt`Operating mode`}
         description={
           sprite.mode === "auto"
-            ? gt`Recommended: 180m idle wait, 3 advances per human turn, quiet hours off. Manual scan only records to the ledger and never sends.`
+            ? gt`Recommended: 60m idle wait, 3 advances per human turn, quiet hours off. Manual scan only records to the ledger and never sends.`
             : gt`Records candidate drafts to the ledger without sending any messages.`
         }
         control={

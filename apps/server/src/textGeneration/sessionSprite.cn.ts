@@ -12,7 +12,7 @@ import type { SessionSpriteConfig, SessionSpriteMode } from "./promptAdvisorConf
 export const SESSION_SPRITE_NON_AUTH_HEADER =
   "[自动推进·只读核验｜非用户授权，禁做方向拍板/写操作/推送/公司侧改动]";
 
-export function buildSessionSpriteAutoHeader(idleMinutes = 180): string {
+export function buildSessionSpriteAutoHeader(idleMinutes = 60): string {
   const idleLabel =
     idleMinutes >= 60 && idleMinutes % 60 === 0
       ? `${idleMinutes / 60} 小时`

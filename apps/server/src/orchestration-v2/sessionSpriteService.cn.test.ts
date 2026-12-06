@@ -586,7 +586,7 @@ describe("sessionSpriteService", () => {
             createdBy: "agent",
             creationSource: "server",
           });
-          expect(sentCalls[0]?.text).toContain("[自动推进｜非用户原话，闲置 3 小时后由小精灵发出]");
+          expect(sentCalls[0]?.text).toContain("[自动推进｜非用户原话，闲置 1 小时后由小精灵发出]");
           expect(sentCalls[0]?.text).toContain(
             "请逐条回应以下几点：\n1. 核验空输入分支。\n2. 补一条单元测试并提交推送到个人仓。",
           );

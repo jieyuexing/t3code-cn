@@ -780,7 +780,7 @@ it("switches session sprite to auto-send mode with recommended defaults and upda
   expect(server.saved()[0]?.sprite).toMatchObject({
     enabled: true,
     mode: "auto",
-    idleMinutes: 180,
+    idleMinutes: 60,
     maxPerThreadPerHumanTurn: 3,
     quietHoursEnabled: false,
   });

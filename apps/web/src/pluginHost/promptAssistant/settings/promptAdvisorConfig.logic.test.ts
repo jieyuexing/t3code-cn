@@ -365,7 +365,7 @@ describe("session sprite config, ledger and keywords", () => {
     const switchedAuto = withSpriteMode(DEFAULT_CONFIG, "auto");
     expect(switchedAuto.sprite).toMatchObject({
       mode: "auto",
-      idleMinutes: 180,
+      idleMinutes: 60,
       maxPerThreadPerHumanTurn: 3,
       quietHoursEnabled: false,
     });

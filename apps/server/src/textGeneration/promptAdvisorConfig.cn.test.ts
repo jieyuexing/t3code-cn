@@ -61,7 +61,7 @@ describe("提示词顾问配置：结构与目标解析", () => {
     expect(DEFAULT_AUTO_SESSION_SPRITE_CONFIG).toMatchObject({
       enabled: false,
       mode: "auto",
-      idleMinutes: 180,
+      idleMinutes: 60,
       maxPerThreadPerHumanTurn: 3,
       quietHoursEnabled: false,
     });
