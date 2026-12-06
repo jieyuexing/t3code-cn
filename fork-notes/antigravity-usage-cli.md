@@ -2,6 +2,8 @@
 
 上游 5258（[#43026](https://github.com/pingdotgg/t3code/pull/43026)）删除了直调 Google 内部接口的 `antigravityUsageLimits.ts`。本 fork 通过独立 `.cn` 模块调用 T3 托管的官方 `antigravity` 二进制 `-p /usage --output-format json` 补回 `provider.usageLimits`，让 `Usage → Limits` 池化卡、Thread details 与 `modelpace` 恢复 `gemini` / `3p` 的 5 小时与周窗口，不恢复任何直调 Google 内部接口的代码，也不读取 token 文件内容。
 
+**与上游并存（0.1.14 起）**：上游 [#47750](https://github.com/pingdotgg/t3code/pull/47750) 已用 `agy usage --json`（CLI ≥1.5.22）补回额度（`antigravityUsageLimits.ts` 的 `makeAntigravityUsageProbe`，`AntigravityDriver.ts` 传给 `makeAntigravityProvider` 的 `probeUsage`）。两套探针同时在跑：`.cn` 包装有读数时覆盖快照的 `usageLimits`，没有读数（如 `.cn` 首次读取完成前）时上游读数原样透出。两边 bucket `id`（`gemini-5h` 等）相同，差别在 label（上游直接用 CLI 组名，如 `Gemini Models · 5-hour`）、`.cn` 多写 `modelScope`、刷新节奏（`.cn` 后台 10 分钟；上游在健康检查与回合事件时读，5 分钟节流，失败保留旧读数不设 1 小时过期）。上游探针环境 `antigravityUsageEnvironment` 只靠 `SSH_CONNECTION` 隔离账号，且 fork 把继承的 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` 剥掉，CLI ≥1.5.16 下两个实例的上游读数可能串号（推断，未实机验证）。是否删 `.cn` 待用户定。
+
 ## 口径
 
 - **进程与隔离**：复用 `buildAntigravityAcpSpawnInput`（`antigravityAuthSupport.ts`）生成受控环境变量（保留代理配置、剥离冲突凭据变量、设置 `SSH_CONNECTION`、`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`、`AGY_ACP_FORCE_FILE_STORAGE=1`、`AGY_CLI_DISABLE_AUTO_UPDATE=true`、`BROWSER=""`），并覆盖 `HOME=<profileDirectory>/t3-usage-home`（Windows 同时覆盖 `USERPROFILE`）。参数为 `-p /usage --output-format json --print-timeout 25s --log-file <usage-home>/usage.log`（每次运行前截断该日志），工作目录与临时目录使用 `<runtimeTemp>` 下一次一删的子目录，经 `installation.acquire` 持有二进制租约，硬超时 30 秒并在实例 scope 关闭时强制清理子进程。
@@ -27,6 +29,6 @@
 
 ## 已知局限
 
-- 不改 `packages/shared/src/usageLimits.ts`：`exhaustedUsageWindow` 仅按 `modelIds` 过滤，因此当 `gemini` 组用满（100%）时，T3 内部会连带将该实例上的 Claude/GPT 也判为用满（不影响 `modelpace` 按 `modelScope` / `id` 各自估算）。
+- 不改 `packages/shared/src/usageLimits.ts`：上游 #47750 起 `exhaustedUsageWindow` 对 Antigravity 按窗口 `id` 前缀 `gemini-` / `3p-` 分池判定，`.cn` 保留原 `id`，`gemini` 组用满不再连带判同实例 Claude/GPT 用满。
 - 不读 token 文件内容、`/usage` 输出不含账号邮箱或指纹，因此不填 `credentialFingerprint`，跨机同号不会自动合并。
 - 实测中 `/usage` 刷新 token 会原地覆盖，T3 ACP 会话换新文件刷新 token，极端并发同时写同一 token 文件的概率低，维持接受。
