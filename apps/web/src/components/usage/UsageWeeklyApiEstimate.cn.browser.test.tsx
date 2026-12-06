@@ -55,6 +55,7 @@ function usageStatus(
   return {
     environmentId,
     label: "Local",
+    pinned: false,
     isPending: false,
     canReadDiagnostics: true,
     accessRequests: [],

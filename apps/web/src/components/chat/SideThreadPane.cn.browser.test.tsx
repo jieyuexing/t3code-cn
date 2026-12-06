@@ -38,6 +38,7 @@ vi.mock(import("../../state/session"), async (original) => ({
 }));
 vi.mock("../ThreadRouteView", () => ({
   useOpenThreadFamily: () => undefined,
+  useThreadLoadFailure: () => null,
 }));
 vi.mock("../ChatView", () => ({
   default: (props: Record<string, unknown>) => {

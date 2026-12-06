@@ -192,6 +192,7 @@ function makeEnv(
     label,
     displayUrl: httpBaseUrl,
     relayManaged: false,
+    pinned: false,
     entry: httpBaseUrl.includes("127.0.0.1")
       ? {
           target: new PrimaryConnectionTarget({

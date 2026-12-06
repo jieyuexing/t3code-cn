@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -76,6 +77,7 @@ it.live("a view page is served by the signed asset route with the MCP app CSP", 
 
     const context = yield* Effect.context<
       | AssetSigner.AssetSigner
+      | Digest.Digest
       | FileSystem.FileSystem
       | HttpPlatform.HttpPlatform
       | NativeAppIconResolver.NativeAppIconResolver

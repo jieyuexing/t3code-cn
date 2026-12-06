@@ -470,6 +470,7 @@ describe("HostResources.layer", () => {
             Layer.succeed(HostProcess.Environment, { SystemRoot: "D:\\WinSys" }),
             NativeTelemetryClient.layerTest(),
             layerConfig,
+            layerHostStorage,
             Layer.succeed(
               ChildProcessSpawner.ChildProcessSpawner,
               ChildProcessSpawner.make((command) => {

@@ -86,6 +86,7 @@ function makeEnvironment(
     label,
     displayUrl: httpBaseUrl,
     relayManaged: false,
+    pinned: false,
     entry: options.sshHost
       ? {
           target: new SshConnectionTarget({
