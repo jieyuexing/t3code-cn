@@ -235,7 +235,7 @@ export async function persistComposerAttachmentFile(
   return destination.uri;
 }
 
-export async function ownedComposerImageAttachment(input: {
+async function ownedComposerImageAttachment(input: {
   readonly fileUri: string;
   readonly name: string;
   readonly mimeType: string;

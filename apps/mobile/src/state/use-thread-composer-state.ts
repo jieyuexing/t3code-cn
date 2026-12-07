@@ -1038,7 +1038,6 @@ export function useThreadComposerState(input: {
 
   const {
     onPickDraftMedia,
-    onTakeDraftPhoto,
     onPickDraftFiles,
     onNativePasteImages,
     onNativePasteText,
@@ -1101,7 +1100,6 @@ export function useThreadComposerState(input: {
     interruptibleRunId,
     onChangeDraftMessage,
     onPickDraftMedia,
-    onTakeDraftPhoto,
     onPickDraftFiles,
     onNativePasteImages,
     onAttachPreviewFile: async (loadFile: Parameters<typeof onAttachPreviewFile>[0]) => {

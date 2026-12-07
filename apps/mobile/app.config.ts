@@ -27,8 +27,6 @@ const observeEndpointUrl = repoEnv.T3CODE_RELAY_URL?.trim()
 
 const fromRepoRoot = (relativePath: string) => `../../${relativePath}`;
 const androidAdaptiveForeground = "./assets/android-icon-foreground.png";
-const CAMERA_PERMISSION =
-  "Allow T3 Code to access your camera to scan pairing QR codes and take photos to attach to messages.";
 
 if (
   isIosPersonalTeamBuild &&
@@ -433,7 +431,6 @@ const config: ExpoConfig = {
     [
       "expo-image-picker",
       {
-        cameraPermission: CAMERA_PERMISSION,
         photosPermission: false,
         // `false` makes this plugin add RECORD_AUDIO to blockedPermissions, breaking Android dictation.
         microphonePermission: "Allow T3 Code to use your microphone for voice input.",

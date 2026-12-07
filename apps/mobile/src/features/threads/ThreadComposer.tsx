@@ -883,7 +883,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 disabled={isSubmissionLocked}
                 supportsFiles={props.serverConfig !== null}
                 onPickMedia={props.onPickDraftMedia}
-                onTakePhoto={props.onTakeDraftPhoto}
                 onPickFiles={props.onPickDraftFiles}
               />
               <Animated.View

@@ -26,7 +26,6 @@ import {
   type ComposerDraftInsertion,
 } from "./use-composer-drafts";
 import { startComposerDraftOperation } from "./composerDraftOperations";
-import { createTakeDraftPhoto } from "./composerCameraAction.cn";
 import type { AttachPreviewFile } from "../lib/mediaActionsSource";
 
 export function useComposerAttachmentActions(props: {
@@ -91,7 +90,6 @@ export function useComposerAttachmentActions(props: {
       );
     });
   };
-  const onTakeDraftPhoto = createTakeDraftPhoto({ ...props, withDraftOperation, append, report });
   const onPickDraftFiles = async () => {
     const key = props.draftKey;
     if (!key || props.locked) return;
@@ -210,7 +208,6 @@ export function useComposerAttachmentActions(props: {
   };
   return {
     onPickDraftMedia,
-    onTakeDraftPhoto,
     onPickDraftFiles,
     onNativePasteImages,
     onNativePasteText,
