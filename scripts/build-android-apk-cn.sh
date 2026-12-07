@@ -18,6 +18,8 @@ while [ $# -gt 0 ]; do
 done
 [ -f "$SIGNING_DIR/release.jks" ] && [ -f "$SIGNING_DIR/signing.properties" ] || { echo "签名目录缺 release.jks 或 signing.properties：$SIGNING_DIR" >&2; exit 2; }
 [ -n "$OUT_DIR" ] || { echo "缺 --out-dir" >&2; exit 2; }
+# 只有 main 出的包进顶层：App「从电脑更新」只读顶层 latest.json，试用分支的包放 trial/，互不挤占。
+[ "$(git -C "$ROOT" rev-parse --abbrev-ref HEAD)" = main ] || OUT_DIR="$OUT_DIR/trial"
 mkdir -p "$OUT_DIR"
 prop() { sed -n "s/^$1=//p" "$SIGNING_DIR/signing.properties"; }
 

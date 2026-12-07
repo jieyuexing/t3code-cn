@@ -4,7 +4,7 @@
 
 ## 做法
 
-- **新包从哪来**：`scripts/build-android-apk-cn.sh` 出包后在 `--out-dir` 写 `latest.json`（`{"file":"<本次 APK 文件名>","versionCode":<versionCode>}`，先写临时文件再改名）。versionCode 取自 APK 本身（`aapt dump badging`），与手机上读到的一致。出包目录照旧留最新两个 APK，`latest.json` 总是指向最新的那个。
+- **新包从哪来**：`scripts/build-android-apk-cn.sh` 出包后在 `--out-dir` 写 `latest.json`（`{"file":"<本次 APK 文件名>","versionCode":<versionCode>}`，先写临时文件再改名）。versionCode 取自 APK 本身（`aapt dump badging`），与手机上读到的一致。出包目录照旧留最新两个 APK，`latest.json` 总是指向最新的那个。不在 `main` 分支上出包时（试用分支、分离 HEAD），脚本改出到 `<out-dir>/trial/`，`latest.json` 与留两个都只在 `trial/` 里生效，App 读不到试用包；试用包经同一下载服务的 `/apk/trial/<文件名>` 下载。
 - **主机地址**：不写死在源码里（fork 是公开仓）。App 枚举当前「已连接」的环境，取各自连接的 `httpBaseUrl` 的 origin，依次请求 `<origin>/apk/latest.json`，第一个给出合法清单的就用它。经 T3 Connect relay 连上的环境跳过（relay 不是用户自己的电脑）。这依赖出包目录挂在 T3 服务端同一主机名的 `/apk` 下（M3 上由 `tailscale serve` 转给按需起的静态服务，见总仓 `host/docs/FORKS.md`「手机端自建安卓版」）。
 - **服务没开**：`/apk` 后端没起时 tailscale 回 502；`/apk` 映射被摘掉时请求会落到 T3 服务端，回 HTML 或 404。这些都不是合法清单，一律提示「下载服务没开，请让 Claude 开启 APK 下载服务」。下载途中服务停了（502/503/504/404）也给同样意思的提示，其他下载错误提示检查网络。
 - **版本比较**：清单的 `versionCode` 与本机 `Application.nativeBuildVersion`（安卓上即 versionCode）按数值比；本机读不出时当作可更新。相同或更低显示「已是最新（versionCode）」，不会降级。
