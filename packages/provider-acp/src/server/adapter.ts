@@ -10113,13 +10113,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ) {
                 return false;
               }
-              if (flavor.alwaysSetModel === true || modelOption.currentValue !== requestedModel) {
-                yield* runtime
-                  .setConfigOption(modelOption.id, requestedModel, {
-                    resendCurrentValue: flavor.alwaysSetModel === true,
-                  })
-                  .pipe(Effect.mapError(rejectedModel));
-              }
+              yield* runtime
+                .setConfigOption(modelOption.id, requestedModel, {
+                  resendCurrentValue: flavor.alwaysSetModel === true,
+                })
+                .pipe(Effect.mapError(rejectedModel));
             } else if (
               modelState != null &&
               (isCustomModel ||
@@ -10229,26 +10227,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           for (const selection of configSelections) {
             if (!availableConfigIds.has(selection.id)) continue;
             // Advertised values union models; skip per-model rejections instead of failing session open.
-            const option = (yield* runtime.getConfigOptions).find(
-              (candidate) => candidate.id === selection.id,
-            );
+            const option = configOptions.find((candidate) => candidate.id === selection.id);
             if (
               option !== undefined &&
               option.type === "select" &&
               typeof selection.value === "string"
             ) {
-              if (option.currentValue === selection.value) continue;
               const advertisedValues = option.options.flatMap((entry) =>
                 "value" in entry ? [entry.value] : entry.options.map((choice) => choice.value),
               );
               if (!advertisedValues.includes(selection.value)) continue;
-            } else if (
-              option !== undefined &&
-              option.type === "boolean" &&
-              typeof selection.value === "boolean" &&
-              option.currentValue === selection.value
-            ) {
-              continue;
             }
             yield* runtime.setConfigOption(selection.id, selection.value).pipe(
               Effect.catchTags({
@@ -12256,196 +12244,181 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     { type: "text", text },
                     ...attachmentBlocks,
                   ];
-                  let promptForked = false;
-                  return yield* Effect.gen(function* () {
-                    // The steer prompt carries the turn on, also past a prompt that already settled.
-                    context.turnOutcomeCheck ??= checkPromptOutcome;
-                    const released = context.foregroundIdle;
-                    context.foregroundIdle = yield* Deferred.make<void>();
-                    const wasPromptSettled = context.promptSettled;
-                    context.promptSettled = false;
-                    context.promptSettledStatus = null;
-                    context.backgroundFinalizeGeneration += 1;
-                    context.promptSentAt = yield* Clock.currentTimeMillis;
-                    const previousPromptSettled = yield* Deferred.isDone(context.promptWireSettled);
-                    if (trackSteer && context.steerBoundary !== undefined) {
-                      const existingReply = lastAssistantReply(context);
-                      const decision = context.steerBoundary.onSteerQueued({
-                        previousPromptSettled: previousPromptSettled || wasPromptSettled,
-                        hasPendingSteers: context.pendingPromptSteers.length > 0,
-                        hasAssistantReply:
-                          existingReply !== null &&
-                          existingReply.finalAnswer !== true &&
-                          existingReply.text.trim().length > 0,
-                      });
-                      if (decision === "finalize_prior_reply" && existingReply !== null) {
-                        // Close and mark the finished prior reply before the steer prompt launches
-                        // so an immediate steer chunk cannot merge into the previous segment.
-                        yield* finalizePreSteerReply(context, existingReply);
-                      } else if (decision === "defer") {
-                        pendingSteer = {
-                          messageId: turnInput.message.messageId,
-                          dispatched,
-                          attemptDispatched: null,
-                          pendingEmitted: false,
-                          released: false,
-                        };
-                        context.pendingPromptSteers.push(pendingSteer);
-                      }
-                    }
-                    if (previousPromptSettled) {
-                      context.promptWireSettled = yield* Deferred.make<void, never>();
-                      context.promptDispatched = yield* Deferred.make<void, never>();
-                    }
-                    if (promptInactivityTimeoutMillis !== undefined) {
-                      context.inactivityOutcomeCheck = checkPromptOutcome;
-                      const watchdog = context.inactivityWatchdog;
-                      // Replacing an unsettled prompt does not record provider progress.
-                      if (watchdog === undefined || previousPromptSettled) {
-                        if (watchdog !== undefined) {
-                          yield* Fiber.interrupt(watchdog).pipe(Effect.forkDetach, Effect.asVoid);
-                        }
-                        context.inactivityWatchdog = yield* watchPromptInactivity(
-                          context,
-                          generation,
-                          promptInactivityTimeoutMillis,
-                          context.promptDispatched,
-                        ).pipe(Effect.forkIn(sessionScope));
-                      }
-                    }
-                    const releasedForSteer = context.foregroundIdle;
-                    // Once the open prompt has settled, the steer goes out as a plain prompt.
-                    const steerMeta = previousPromptSettled ? undefined : flavor.steerPromptMeta;
-                    const trackedSteer = pendingSteer;
-                    const runPromptAttempt = Effect.fnUntraced(function* (
-                      payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
-                    ) {
-                      if (trackedSteer === undefined) {
-                        return yield* runtime.prompt(payload, {
-                          dispatched,
-                          released: releasedForSteer,
-                        });
-                      }
-                      const attempt = yield* Deferred.make<void, never>();
-                      trackedSteer.attemptDispatched = attempt;
-                      const forward = yield* Deferred.await(attempt).pipe(
-                        Effect.andThen(Deferred.succeed(dispatched, undefined)),
-                        Effect.forkIn(sessionScope),
-                      );
-                      return yield* runtime
-                        .prompt(payload, { dispatched: attempt, released: releasedForSteer })
-                        .pipe(
-                          Effect.ensuring(
-                            Deferred.isDone(attempt).pipe(
-                              Effect.flatMap((done) =>
-                                done ? Deferred.succeed(dispatched, undefined) : Effect.void,
-                              ),
-                              Effect.andThen(Fiber.interrupt(forward)),
-                            ),
-                          ),
-                        );
+                  // The steer prompt carries the turn on, also past a prompt that already settled.
+                  context.turnOutcomeCheck ??= checkPromptOutcome;
+                  const released = context.foregroundIdle;
+                  context.foregroundIdle = yield* Deferred.make<void>();
+                  const wasPromptSettled = context.promptSettled;
+                  context.promptSettled = false;
+                  context.promptSettledStatus = null;
+                  context.backgroundFinalizeGeneration += 1;
+                  context.promptSentAt = yield* Clock.currentTimeMillis;
+                  const previousPromptSettled = yield* Deferred.isDone(context.promptWireSettled);
+                  if (trackSteer && context.steerBoundary !== undefined) {
+                    const existingReply = lastAssistantReply(context);
+                    const decision = context.steerBoundary.onSteerQueued({
+                      previousPromptSettled: previousPromptSettled || wasPromptSettled,
+                      hasPendingSteers: context.pendingPromptSteers.length > 0,
+                      hasAssistantReply:
+                        existingReply !== null &&
+                        existingReply.finalAnswer !== true &&
+                        existingReply.text.trim().length > 0,
                     });
-                    yield* followPrompt(
-                      context,
-                      (superseded) =>
-                        sendPromptWhenIdle(
-                          context,
-                          () =>
-                            runPromptAttempt({
-                              prompt: steerPrompt,
-                              ...(steerMeta === undefined ? {} : { _meta: steerMeta }),
-                            }).pipe(
-                              // The turn ended before it took the steer, so it starts the next
-                              // prompt, unless Stop or a later steer came first.
-                              Effect.catchIf(
-                                (error) =>
-                                  steerMeta !== undefined &&
-                                  error._tag === "AcpRequestError" &&
-                                  error.code === -32600 &&
-                                  !context.interrupted &&
-                                  !context.finalized &&
-                                  !superseded(),
-                                () => runPromptAttempt({ prompt: steerPrompt }),
-                              ),
-                              Effect.tapError(() =>
-                                trackedSteer !== undefined
-                                  ? runRuntimeCallbackAtGeneration(
-                                      generation,
-                                      Effect.gen(function* () {
-                                        trackedSteer.attemptDispatched = null;
-                                        // Output from an earlier reply may have released this steer
-                                        // while its rejected RPC was in flight: revert it to pending
-                                        // so a retry or failed settlement still accounts for it.
-                                        if (
-                                          context.finalized ||
-                                          superseded() ||
-                                          !trackedSteer.released
-                                        )
-                                          return;
-                                        trackedSteer.released = false;
-                                        trackedSteer.pendingEmitted = false;
-                                        if (!context.pendingPromptSteers.includes(trackedSteer)) {
-                                          context.pendingPromptSteers.push(trackedSteer);
-                                        }
-                                        yield* emitPendingSteer(context, trackedSteer);
-                                      }),
-                                    )
-                                  : Effect.void,
-                              ),
+                    if (decision === "finalize_prior_reply" && existingReply !== null) {
+                      // Close and mark the finished prior reply before the steer prompt launches
+                      // so an immediate steer chunk cannot merge into the previous segment.
+                      yield* finalizePreSteerReply(context, existingReply);
+                    } else if (decision === "defer") {
+                      pendingSteer = {
+                        messageId: turnInput.message.messageId,
+                        dispatched,
+                        attemptDispatched: null,
+                        pendingEmitted: false,
+                        released: false,
+                      };
+                      context.pendingPromptSteers.push(pendingSteer);
+                    }
+                  }
+                  if (previousPromptSettled) {
+                    context.promptWireSettled = yield* Deferred.make<void, never>();
+                    context.promptDispatched = yield* Deferred.make<void, never>();
+                  }
+                  if (promptInactivityTimeoutMillis !== undefined) {
+                    context.inactivityOutcomeCheck = checkPromptOutcome;
+                    const watchdog = context.inactivityWatchdog;
+                    // Replacing an unsettled prompt does not record provider progress.
+                    if (watchdog === undefined || previousPromptSettled) {
+                      if (watchdog !== undefined) {
+                        yield* Fiber.interrupt(watchdog).pipe(Effect.forkDetach, Effect.asVoid);
+                      }
+                      context.inactivityWatchdog = yield* watchPromptInactivity(
+                        context,
+                        generation,
+                        promptInactivityTimeoutMillis,
+                        context.promptDispatched,
+                      ).pipe(Effect.forkIn(sessionScope));
+                    }
+                  }
+                  const releasedForSteer = context.foregroundIdle;
+                  // Once the open prompt has settled, the steer goes out as a plain prompt.
+                  const steerMeta = previousPromptSettled ? undefined : flavor.steerPromptMeta;
+                  const trackedSteer = pendingSteer;
+                  const runPromptAttempt = Effect.fnUntraced(function* (
+                    payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
+                  ) {
+                    if (trackedSteer === undefined) {
+                      return yield* runtime.prompt(payload, {
+                        dispatched,
+                        released: releasedForSteer,
+                      });
+                    }
+                    const attempt = yield* Deferred.make<void, never>();
+                    trackedSteer.attemptDispatched = attempt;
+                    const forward = yield* Deferred.await(attempt).pipe(
+                      Effect.andThen(Deferred.succeed(dispatched, undefined)),
+                      Effect.forkIn(sessionScope),
+                    );
+                    return yield* runtime
+                      .prompt(payload, { dispatched: attempt, released: releasedForSteer })
+                      .pipe(
+                        Effect.ensuring(
+                          Deferred.isDone(attempt).pipe(
+                            Effect.flatMap((done) =>
+                              done ? Deferred.succeed(dispatched, undefined) : Effect.void,
                             ),
-                          superseded,
-                        ).pipe(
-                          Effect.tapError(() =>
-                            trackSteer && context.steerBoundary !== undefined && superseded()
-                              ? runRuntimeCallbackAtGeneration(
-                                  generation,
-                                  Effect.gen(function* () {
-                                    if (context.finalized) return;
-                                    if (trackedSteer !== undefined) {
-                                      const idx = context.pendingPromptSteers.indexOf(trackedSteer);
-                                      if (idx !== -1) context.pendingPromptSteers.splice(idx, 1);
-                                      if (yield* Deferred.isDone(trackedSteer.dispatched)) {
-                                        if (trackedSteer.released) {
-                                          trackedSteer.released = false;
-                                          trackedSteer.pendingEmitted = false;
-                                        }
-                                        yield* emitPendingSteer(context, trackedSteer);
-                                      }
-                                    } else if (yield* Deferred.isDone(dispatched)) {
-                                      yield* emitSteerStatus(
-                                        context,
-                                        turnInput.message.messageId,
-                                        "pending",
-                                      );
-                                    }
-                                  }),
-                                )
-                              : Effect.void,
+                            Effect.andThen(Fiber.interrupt(forward)),
                           ),
                         ),
-                      {
-                        generation,
-                        checkPromptOutcome,
-                        promptParts: null,
-                        appContext: steerAppContext,
-                        compactSession: undefined,
-                      },
-                    ).pipe(Effect.forkIn(sessionScope));
-                    promptForked = true;
-                    yield* Deferred.succeed(released, undefined);
-                    return true;
-                  }).pipe(
-                    Effect.onExit(() => {
-                      if (promptForked) return Effect.void;
-                      if (
-                        appContextOffered !== undefined &&
-                        context.appContextOffered === appContextOffered
-                      ) {
-                        context.appContextOffered = appContextBefore;
-                      }
-                      return Effect.void;
-                    }),
-                  );
+                      );
+                  });
+                  yield* followPrompt(
+                    context,
+                    (superseded) =>
+                      sendPromptWhenIdle(
+                        context,
+                        () =>
+                          runPromptAttempt({
+                            prompt: steerPrompt,
+                            ...(steerMeta === undefined ? {} : { _meta: steerMeta }),
+                          }).pipe(
+                            // The turn ended before it took the steer, so it starts the next
+                            // prompt, unless Stop or a later steer came first.
+                            Effect.catchIf(
+                              (error) =>
+                                steerMeta !== undefined &&
+                                error._tag === "AcpRequestError" &&
+                                error.code === -32600 &&
+                                !context.interrupted &&
+                                !context.finalized &&
+                                !superseded(),
+                              () => runPromptAttempt({ prompt: steerPrompt }),
+                            ),
+                            Effect.tapError(() =>
+                              trackedSteer !== undefined
+                                ? runRuntimeCallbackAtGeneration(
+                                    generation,
+                                    Effect.gen(function* () {
+                                      trackedSteer.attemptDispatched = null;
+                                      // Output from an earlier reply may have released this steer
+                                      // while its rejected RPC was in flight: revert it to pending
+                                      // so a retry or failed settlement still accounts for it.
+                                      if (
+                                        context.finalized ||
+                                        superseded() ||
+                                        !trackedSteer.released
+                                      )
+                                        return;
+                                      trackedSteer.released = false;
+                                      trackedSteer.pendingEmitted = false;
+                                      if (!context.pendingPromptSteers.includes(trackedSteer)) {
+                                        context.pendingPromptSteers.push(trackedSteer);
+                                      }
+                                      yield* emitPendingSteer(context, trackedSteer);
+                                    }),
+                                  )
+                                : Effect.void,
+                            ),
+                          ),
+                        superseded,
+                      ).pipe(
+                        Effect.tapError(() =>
+                          trackSteer && context.steerBoundary !== undefined && superseded()
+                            ? runRuntimeCallbackAtGeneration(
+                                generation,
+                                Effect.gen(function* () {
+                                  if (context.finalized) return;
+                                  if (trackedSteer !== undefined) {
+                                    const idx = context.pendingPromptSteers.indexOf(trackedSteer);
+                                    if (idx !== -1) context.pendingPromptSteers.splice(idx, 1);
+                                    if (yield* Deferred.isDone(trackedSteer.dispatched)) {
+                                      if (trackedSteer.released) {
+                                        trackedSteer.released = false;
+                                        trackedSteer.pendingEmitted = false;
+                                      }
+                                      yield* emitPendingSteer(context, trackedSteer);
+                                    }
+                                  } else if (yield* Deferred.isDone(dispatched)) {
+                                    yield* emitSteerStatus(
+                                      context,
+                                      turnInput.message.messageId,
+                                      "pending",
+                                    );
+                                  }
+                                }),
+                              )
+                            : Effect.void,
+                        ),
+                      ),
+                    {
+                      generation,
+                      checkPromptOutcome,
+                      promptParts: null,
+                      appContext: steerAppContext,
+                      compactSession: undefined,
+                    },
+                  ).pipe(Effect.forkIn(sessionScope));
+                  yield* Deferred.succeed(released, undefined);
+                  return true;
                 }),
               );
               if (!Option.contains(steered, true)) return undefined;
