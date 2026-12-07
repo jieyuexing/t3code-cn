@@ -15,6 +15,7 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { PiSettings } from "../settings.ts";
 import { PI_ARGUMENTS_WITH_VALUES, resolvePiLaunchArgs } from "./mcpInjection.ts";
+import { piRequestSpan } from "./usageRequestSpan.cn.ts";
 
 const PiScanState = Schema.Struct({ sessionId: Schema.mutableKey(Schema.String) });
 const Usage = Schema.Struct({
@@ -37,6 +38,8 @@ const Entry = Schema.Union([
         ...Model,
         role: Schema.Literal("assistant"),
         responseModel: Schema.optional(Schema.NonEmptyString),
+        timestamp: Schema.optional(Schema.Unknown),
+        durationMs: Schema.optional(Schema.Unknown),
         usage: Usage,
       }),
       Schema.Struct({ role: Schema.Literal("toolResult"), usage: Usage }),
@@ -85,6 +88,10 @@ function parseRecord(parsed: unknown, state: typeof PiScanState.Type): readonly 
   const reportedCostUsd =
     typeof cost === "number" && Number.isFinite(cost) && cost > 0 ? cost : null;
   if (totalTokens(totals) === 0 && reportedCostUsd === null) return [];
+  const request =
+    entry.type === "message" && entry.message.role === "assistant"
+      ? piRequestSpan(entry.message, timestampMs)
+      : undefined;
   return [
     {
       provider: "pi",
@@ -97,6 +104,7 @@ function parseRecord(parsed: unknown, state: typeof PiScanState.Type): readonly 
       speed: "standard",
       // Forks preserve IDs/timestamps; short random IDs need timestamp/model to avoid cross-session collisions.
       dedupeKey: JSON.stringify(["pi", entry.id, entry.timestamp, model]),
+      ...(request === undefined ? {} : { request }),
     },
   ];
 }
@@ -109,7 +117,15 @@ export const piUsageFormat: TranscriptUsageFormat<typeof PiScanState.Type> = {
     provider: true,
     model: true,
     usage: true,
-    message: { role: true, provider: true, model: true, responseModel: true, usage: true },
+    message: {
+      role: true,
+      provider: true,
+      model: true,
+      responseModel: true,
+      timestamp: true,
+      durationMs: true,
+      usage: true,
+    },
   },
   usageMarkers: ['"usage"', '"session"'],
   parseLine: (line, state) => {

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import {
+  LEGACY_SCAN_CACHE_FILE_NAMES,
+  SCAN_CACHE_FILE_NAME,
   decodeScanCache,
   makeScanCacheWriter,
   type CachedFile,
@@ -255,15 +257,11 @@ describe("scan cache round trip", () => {
         size: -1,
         position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
       });
-      expect(restored.get("/gone-pi.jsonl")).toEqual(
-        version >= 6
-          ? original.get("/gone-pi.jsonl")
-          : {
-              ...original.get("/gone-pi.jsonl"),
-              size: -1,
-              position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
-            },
-      );
+      expect(restored.get("/gone-pi.jsonl")).toEqual({
+        ...original.get("/gone-pi.jsonl"),
+        size: -1,
+        position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
+      });
     },
   );
 
@@ -367,6 +365,62 @@ describe("scan cache round trip", () => {
     const restored = decodeScanCache(parse(makeScanCacheWriter()(original, {})), TEST_FORMAT_MAP);
     expect(restored).toEqual(original);
   });
+  it("reads v19 rows, keeps warm Claude and Grok entries, and re-parses Pi entries for request spans", () => {
+    const span = { startMs: 1_785_999_990_000, endMs: 1_786_000_000_000 };
+    const original = cacheWith([["/claude.jsonl", 100, [record({ request: span })]]]);
+    original.set("/grok.jsonl", {
+      ...cacheWith([
+        ["/grok.jsonl", 100, [record({ provider: "grok", model: "grok-4.5", modelCalls: 3 })]],
+      ]).get("/grok.jsonl")!,
+      provider: "grok",
+    });
+    original.set("/pi.jsonl", {
+      ...cacheWith([
+        [
+          "/pi.jsonl",
+          100,
+          [record({ provider: "pi", model: "lmstudio/qwen4-35b-a3b", dedupeKey: "pi:1" })],
+        ],
+      ]).get("/pi.jsonl")!,
+      provider: "pi",
+      position: position({ state: { sessionId: "session-pi" } }),
+    });
+    const v19 = { ...parse(makeScanCacheWriter()(original, {})), version: 19 };
+    const restored = decodeScanCache(v19, TEST_FORMAT_MAP);
+    expect(SCAN_CACHE_FILE_NAME).toBe("usage-scan-cache-v20.json");
+    expect(LEGACY_SCAN_CACHE_FILE_NAMES).toContain("usage-scan-cache-v19.json");
+    expect(restored.get("/claude.jsonl")).toEqual(original.get("/claude.jsonl"));
+    expect(restored.get("/grok.jsonl")).toEqual(original.get("/grok.jsonl"));
+    expect(restored.get("/pi.jsonl")).toEqual({
+      ...original.get("/pi.jsonl")!,
+      size: -1,
+      position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
+    });
+
+    const piWithSpan = cacheWith([
+      [
+        "/pi-v20.jsonl",
+        100,
+        [
+          record({
+            provider: "pi",
+            model: "lmstudio/qwen4-35b-a3b",
+            dedupeKey: "pi:2",
+            request: span,
+          }),
+        ],
+      ],
+    ]);
+    piWithSpan.set("/pi-v20.jsonl", {
+      ...piWithSpan.get("/pi-v20.jsonl")!,
+      provider: "pi",
+      position: position({ state: { sessionId: "session-pi" } }),
+    });
+    expect(decodeScanCache(parse(makeScanCacheWriter()(piWithSpan, {})), TEST_FORMAT_MAP)).toEqual(
+      piWithSpan,
+    );
+  });
+
   it("re-parses v17 Claude and Codex entries so they gain request spans", () => {
     const original = cacheWith([["/claude.jsonl", 100, [record()]]]);
     original.set("/codex.jsonl", { ...original.get("/claude.jsonl")!, provider: "codex" });
