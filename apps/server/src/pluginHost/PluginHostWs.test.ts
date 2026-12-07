@@ -132,7 +132,7 @@ import { CHILD } from "./testChild.ts";
 
 // Fixture copied from ws.test.ts (layerUnusedConfigRpcServices, layerConfigSources); diff against it when ws.ts gains a service.
 const layerRpcServices = Layer.mergeAll(
-  Layer.succeed(BuiltInDrivers.SourceControlDrivers, []),
+  Layer.mock(BuiltInDrivers.SourceControlDrivers)({ kinds: [], loaded: () => [] }),
   Layer.mock(DocumentText.DocumentText)({}),
   Layer.mock(ServerSecretStore.ServerSecretStore)({}),
   Layer.mock(WorkspacePaths.WorkspacePaths)({}),
