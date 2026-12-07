@@ -673,7 +673,7 @@ export function IssueDetailPanel({
     );
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col">
+    <div className="relative flex h-full min-h-0 flex-col" data-cn-issue-detail="true">
       <div
         ref={scrollRef}
         onScroll={(event) => {
@@ -688,7 +688,7 @@ export function IssueDetailPanel({
         className={cn(
           "min-h-0 flex-1 overflow-y-auto",
           // Room for the floating composer, so the last comment can scroll clear of it.
-          detail.capabilities.comment && "pb-32",
+          detail.capabilities.comment && canComment && "pb-32",
         )}
         data-pull-request-summary-scroll
       >
@@ -803,7 +803,7 @@ export function IssueDetailPanel({
           )}
 
           <PullRequestMetaLine className="mt-2 min-h-5 text-xs text-muted-foreground">
-            <PullRequestActorLabel actor={detail.author} />
+            {detail.author !== null ? <PullRequestActorLabel actor={detail.author} /> : null}
             <span>
               <T>
                 opened <Var>{formatRelativeTimeLabel(detail.createdAt, undefined, messages)}</Var>
@@ -848,7 +848,7 @@ export function IssueDetailPanel({
                     />
                   ))
                 )}
-                {detail.capabilities.labels ? (
+                {detail.capabilities.labels && canLabel ? (
                   <IssueLabelPicker
                     environmentId={environmentId}
                     reference={reference}
@@ -872,7 +872,7 @@ export function IssueDetailPanel({
                     <PullRequestActorLabel key={actor.login} actor={actor} />
                   ))
                 )}
-                {detail.capabilities.assignees ? (
+                {detail.capabilities.assignees && canAssign ? (
                   <IssueAssigneePicker
                     environmentId={environmentId}
                     reference={reference}
@@ -1013,6 +1013,7 @@ export function IssueDetailPanel({
               item.kind === "comment" ? (
                 <article
                   key={`c:${item.comment.id}`}
+                  data-cn-comment-card="true"
                   className={cn(
                     "flex flex-col gap-2 rounded-lg border border-border/60 p-3",
                     item.comment.internal && "border-warning/32 bg-warning-surface",
@@ -1083,7 +1084,7 @@ export function IssueDetailPanel({
         </PullRequestSection>
       </div>
 
-      {detail.capabilities.comment ? (
+      {detail.capabilities.comment && canComment ? (
         <IssueCommentComposer
           environmentId={environmentId}
           reference={reference}

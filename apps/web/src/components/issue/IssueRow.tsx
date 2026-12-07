@@ -46,6 +46,7 @@ function IssueRowImpl({
   const tracker = issueTrackerPresentation(entry.tracker);
   return (
     <div
+      data-cn-issue-row="true"
       className={cn(
         "flex items-center rounded-md [content-visibility:auto] [contain-intrinsic-block-size:56.5px]",
         // The browser anchors scrolling on the selected row; a write that moves it to the top
@@ -98,7 +99,7 @@ function IssueRowImpl({
           }
           meta={
             <>
-              <PullRequestRowAuthor actor={entry.author} />
+              {entry.author !== null ? <PullRequestRowAuthor actor={entry.author} /> : null}
               {showTracker ? (
                 <span className="inline-flex shrink-0 items-center gap-1">
                   <tracker.Icon aria-hidden className="size-3" />
