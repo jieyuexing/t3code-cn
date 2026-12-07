@@ -3,9 +3,6 @@ export const PROMPT_ADVISOR_PREFIX = "\u001et3cn-advisor:v1:";
 
 export type PromptAdvisorKind = "challenge" | "next" | "angle";
 
-/** `socratic` items are questions put to the user; `direct` ones are drafts in the user's voice. */
-export type PromptAdvisorStyle = "socratic" | "direct";
-
 export interface PromptAdvisorItem {
   readonly kind: PromptAdvisorKind;
   /** The button caption. */
@@ -47,20 +44,5 @@ export function parsePromptAdvisorPayload(
     return Array.isArray(items) ? items.filter(isItem).slice(0, MAX_ITEMS) : [];
   } catch {
     return [];
-  }
-}
-
-/** The payload's output style; anything that does not say `socratic`, older payloads included, is `direct`. */
-export function parsePromptAdvisorStyle(raw: string | null): PromptAdvisorStyle {
-  if (!isPromptAdvisorPayload(raw)) return "direct";
-  try {
-    const parsed: unknown = JSON.parse(raw.slice(PROMPT_ADVISOR_PREFIX.length));
-    return typeof parsed === "object" &&
-      parsed !== null &&
-      (parsed as { style?: unknown }).style === "socratic"
-      ? "socratic"
-      : "direct";
-  } catch {
-    return "direct";
   }
 }

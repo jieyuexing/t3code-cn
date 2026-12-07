@@ -166,23 +166,6 @@ it("keeps a lens switch as a draft until Save, then sends the whole config once"
   await expect.element(debugging).not.toBeChecked();
 });
 
-it("defaults to Socratic questions and switches back to first-person drafts in one click", async () => {
-  const server = serve();
-  await using screen = await open();
-  const socratic = screen.getByRole("switch", {
-    name: "Ask me questions instead of writing my message",
-  });
-  await expect.element(socratic).toBeChecked();
-  await socratic.click();
-  await expect.element(socratic).not.toBeChecked();
-  await save(screen).click();
-  await vi.waitFor(() => expect(server.saved()).toHaveLength(1));
-  expect(server.saved()[0]).toEqual({
-    ...DEFAULT_CONFIG,
-    advisor: { ...DEFAULT_CONFIG.advisor, outputStyle: "direct" },
-  });
-});
-
 it("picks the advisor's model from the measured list and saves it", async () => {
   const server = serve();
   await using screen = await open();

@@ -16,7 +16,6 @@ import {
   loadPromptAdvisorConfig,
   type PromptAdvisorConfig,
   resolveRoleTarget,
-  rolesWithChangedPrompts,
   savePromptAdvisorConfig,
   targetSignature,
 } from "./promptAdvisorConfig.cn.ts";
@@ -109,41 +108,6 @@ describe("提示词顾问配置：结构与目标解析", () => {
     expect(decodePromptAdvisorConfig(legacy)).toEqual(
       Option.some({ ...legacy, sprite: DEFAULT_SESSION_SPRITE_CONFIG }),
     );
-  });
-
-  it("旧配置缺少 advisor.outputStyle 时补成 socratic，其余字段一字不丢；非法取值不通过", () => {
-    const { outputStyle: _omitted, ...legacyAdvisor } = DEFAULT_PROMPT_ADVISOR_CONFIG.advisor;
-    const legacy = {
-      ...DEFAULT_PROMPT_ADVISOR_CONFIG,
-      advisor: {
-        ...legacyAdvisor,
-        runtime: { instanceId: "antigravity_2", model: "gemini-4-carbon", thinking: "high" },
-        customAppendix: "多问迁移风险。",
-      },
-    };
-    expect(DEFAULT_PROMPT_ADVISOR_CONFIG.advisor.outputStyle).toBe("socratic");
-    expect(decodePromptAdvisorConfig(legacy)).toEqual(
-      Option.some({ ...legacy, advisor: { ...legacy.advisor, outputStyle: "socratic" } }),
-    );
-    const direct = withRuntimes({ outputStyle: "direct" });
-    expect(decodePromptAdvisorConfig(direct)).toEqual(Option.some(direct));
-    expect(
-      Option.isNone(
-        decodePromptAdvisorConfig({
-          ...DEFAULT_PROMPT_ADVISOR_CONFIG,
-          advisor: { ...DEFAULT_PROMPT_ADVISOR_CONFIG.advisor, outputStyle: "mouthpiece" },
-        }),
-      ),
-    ).toBe(true);
-  });
-
-  it("切换输出模式算顾问提示词变化，保存时释放顾问温槽", () => {
-    expect(
-      rolesWithChangedPrompts(
-        DEFAULT_PROMPT_ADVISOR_CONFIG,
-        withRuntimes({ outputStyle: "direct" }),
-      ),
-    ).toEqual(["advisor"]);
   });
 
   it("跟随时优化沿用顾问的目标，不跟随时用自己的", () => {

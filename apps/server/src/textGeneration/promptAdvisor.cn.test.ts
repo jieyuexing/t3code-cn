@@ -19,8 +19,6 @@ import type { AntigravityTextGenerationOptions } from "./AntigravityTextGenerati
 import {
   PROMPT_ADVISOR_PREFIX,
   buildPromptAdvisorPrompt,
-  decodePromptAdvisorItems,
-  decodePromptAdvisorStyle,
   makeAntigravityPromptAdvisorSampler,
   sanitizePromptAdvisorOutput,
   selectPromptAdvisorModel,
@@ -85,7 +83,7 @@ describe("上下文顾问：协议与清洗", () => {
   it("编码串带固定前缀，条目原样保留", () => {
     const output = sanitizePromptAdvisorOutput(
       raw(item("challenge", "改动没回归验证", "你确认过回归测试覆盖了这次改动吗？")),
-      { hasExplicitChoices: false, style: "direct" },
+      { hasExplicitChoices: false },
     );
     expect(output?.startsWith("\u001et3cn-advisor:v1:")).toBe(true);
     expect(decode(output)).toEqual([
@@ -94,16 +92,11 @@ describe("上下文顾问：协议与清洗", () => {
   });
 
   it("空数组、非 JSON、全被过滤都返回 null", () => {
-    expect(
-      sanitizePromptAdvisorOutput('{"items":[]}', { hasExplicitChoices: false, style: "direct" }),
-    ).toBeNull();
-    expect(
-      sanitizePromptAdvisorOutput("好的", { hasExplicitChoices: false, style: "direct" }),
-    ).toBeNull();
+    expect(sanitizePromptAdvisorOutput('{"items":[]}', { hasExplicitChoices: false })).toBeNull();
+    expect(sanitizePromptAdvisorOutput("好的", { hasExplicitChoices: false })).toBeNull();
     expect(
       sanitizePromptAdvisorOutput(raw(item("next", "", "跑一遍测试")), {
         hasExplicitChoices: false,
-        style: "direct",
       }),
     ).toBeNull();
   });
@@ -120,7 +113,7 @@ describe("上下文顾问：协议与清洗", () => {
         item("next", "跑测试", "跑一遍完整测试并贴结果"),
         item("next", "跑测试", "跑一遍完整测试并贴结果"),
       ),
-      { hasExplicitChoices: false, style: "direct" },
+      { hasExplicitChoices: false },
     );
     expect(decode(output)).toEqual([item("next", "跑测试", "跑一遍完整测试并贴结果")]);
   });
@@ -133,7 +126,7 @@ describe("上下文顾问：协议与清洗", () => {
         item("angle", "视角三", "换成只改一个文件会怎样？"),
         item("next", "动作四", "再补第四项"),
       ),
-      { hasExplicitChoices: false, style: "direct" },
+      { hasExplicitChoices: false },
     );
     expect(decode(output)?.map((entry) => entry.label)).toEqual(["盲点一", "动作二", "视角三"]);
   });
@@ -145,136 +138,14 @@ describe("上下文顾问：协议与清洗", () => {
         item("angle", "第三条路", "有没有不拆分的第三种做法？"),
         item("challenge", "漏了回滚", "两个方案都没说怎么回滚？"),
       ),
-      { hasExplicitChoices: true, style: "direct" },
+      { hasExplicitChoices: true },
     );
     expect(decode(output)).toEqual([item("angle", "第三条路", "有没有不拆分的第三种做法？")]);
     expect(
       sanitizePromptAdvisorOutput(raw(item("next", "推进", "按乙推进")), {
         hasExplicitChoices: true,
-        style: "direct",
       }),
     ).toBeNull();
-  });
-});
-
-describe("上下文顾问：苏格拉底反问模式（去嘴替）", () => {
-  const socratic = { hasExplicitChoices: false, style: "socratic" } as const;
-  const payloadOf = (encoded: string | null) =>
-    encoded === null
-      ? null
-      : (JSON.parse(encoded.slice(PROMPT_ADVISOR_PREFIX.length)) as {
-          readonly style?: string;
-          readonly items: ReadonlyArray<{ kind: string; label: string; fill: string }>;
-        });
-  const kept = item("challenge", "回滚路径", "这次改动出问题时你打算怎么回滚？");
-
-  it("坏样本①：第一人称祈使句与代发开头一律丢弃，计入 dropped", () => {
-    const reading = readPromptAdvisorOutput(
-      raw(
-        item("next", "跑测试", "请跑一遍完整测试并贴结果？"),
-        item("next", "帮我看", "帮我看看回归测试覆盖了没有？"),
-        item("next", "我要", "我要先确认回滚方案？"),
-        item("next", "给我", "给我列一下影响面？"),
-        item("next", "麻烦", "麻烦再核对一次？"),
-        item("next", "把它", "把断言改回去？"),
-        item("next", "直接", "直接合并吗？"),
-        item("next", "Please", "Please run the full test suite?"),
-        item("next", "Help me", "Help me check the callers?"),
-        item("next", "I want", "I want a rollback plan?"),
-        item("next", "Follow", "Follow the recommendation?"),
-        item("next", "Go ahead", "Go ahead and merge?"),
-        kept,
-      ),
-      socratic,
-    );
-    expect(reading).toMatchObject({ _tag: "Parsed", received: 13, dropped: 12 });
-    expect(reading._tag === "Parsed" && payloadOf(reading.encoded)?.items).toEqual([kept]);
-  });
-
-  it("坏样本②：合并代发前缀「请逐条回应以下几点」与英文同款被拦", () => {
-    const reading = readPromptAdvisorOutput(
-      raw(
-        item("next", "合并", "请逐条回应以下几点：1. 回归测过吗？"),
-        item("next", "合并", "以下请逐条回应以下几点：回归测过吗？"),
-        item("next", "merge", "Please respond to each point: did you test it?"),
-        item("next", "merge", "Could you please respond to each point below?"),
-      ),
-      socratic,
-    );
-    expect(reading).toEqual({ _tag: "Parsed", encoded: null, received: 4, dropped: 4 });
-  });
-
-  it("坏样本③：label 超 12 字符、fill 超 120 字符、fill 不以问号结尾都被拦", () => {
-    const reading = readPromptAdvisorOutput(
-      raw(
-        item("challenge", "回".repeat(13), "这次改动出问题时你打算怎么回滚？"),
-        item("challenge", "太长", `${"长".repeat(120)}？`),
-        item("challenge", "没问号", "你确认过回归测试覆盖了这次改动"),
-        item("challenge", "句号结尾", "回归测试覆盖了这次改动。"),
-        item("challenge", "回".repeat(12), "半角问号也算问句吗?"),
-      ),
-      socratic,
-    );
-    expect(reading).toMatchObject({ _tag: "Parsed", received: 5, dropped: 4 });
-    expect(reading._tag === "Parsed" && payloadOf(reading.encoded)?.items).toEqual([
-      item("challenge", "回".repeat(12), "半角问号也算问句吗?"),
-    ]);
-  });
-
-  it("坏样本④：开头或中间混入「按推荐」「按建议」「按方案」被拦", () => {
-    const reading = readPromptAdvisorOutput(
-      raw(
-        item("next", "按推荐", "按推荐走可以吗？"),
-        item("next", "按建议", "按建议改完再看？"),
-        item("next", "按方案", "按方案乙推进？"),
-        item("challenge", "中间", "你是不是又想直接按推荐？"),
-      ),
-      socratic,
-    );
-    expect(reading).toEqual({ _tag: "Parsed", encoded: null, received: 4, dropped: 4 });
-  });
-
-  it("合格的反问保留，编码串带 style:socratic；direct 带 style:direct 且旧规则不变", () => {
-    const encoded = sanitizePromptAdvisorOutput(raw(kept), socratic);
-    expect(payloadOf(encoded)).toEqual({ style: "socratic", items: [kept] });
-    expect(decodePromptAdvisorItems(encoded)).toEqual([kept]);
-    expect(decodePromptAdvisorStyle(encoded)).toBe("socratic");
-
-    const legacy = item("next", "跑完整测试并贴结果", "跑一遍完整测试并贴结果");
-    const direct = sanitizePromptAdvisorOutput(raw(legacy), {
-      hasExplicitChoices: false,
-      style: "direct",
-    });
-    expect(payloadOf(direct)).toEqual({ style: "direct", items: [legacy] });
-    expect(decodePromptAdvisorStyle(direct)).toBe("direct");
-    expect(decodePromptAdvisorStyle(`${PROMPT_ADVISOR_PREFIX}{"items":[]}`)).toBe("direct");
-    expect(decodePromptAdvisorStyle(null)).toBe("direct");
-  });
-
-  it("socratic 提示词要求向用户本人发问、12 字符标签、问号结尾，且不含代写与杠杆指令", () => {
-    const messages = [
-      { role: "user" as const, text: "帮我改一下登录页" },
-      { role: "assistant" as const, text: "已改完，测试通过。" },
-    ];
-    const prompt = buildPromptAdvisorPrompt(messages, {
-      hasExplicitChoices: false,
-      config: { ...DEFAULT_PROMPT_ADVISOR_CONFIG.advisor, outputStyle: "socratic" },
-    });
-    expect(prompt).toContain("one Socratic question addressed to the user");
-    expect(prompt).toContain("at most 12 characters");
-    expect(prompt).toContain("at most 120 characters");
-    expect(prompt).toMatch(/question mark/);
-    expect(prompt).not.toContain("in the user's voice");
-    expect(prompt).not.toContain("Suggest what the user could say next");
-    expect(prompt).not.toContain("plain-language instruction the coding agent can carry out");
-
-    const direct = buildPromptAdvisorPrompt(messages, {
-      hasExplicitChoices: false,
-      config: { ...DEFAULT_PROMPT_ADVISOR_CONFIG.advisor, outputStyle: "direct" },
-    });
-    expect(direct).toContain("written in the user's voice");
-    expect(direct).toContain("plain-language instruction the coding agent can carry out");
-    expect(direct).not.toContain("Socratic");
   });
 });
 
@@ -364,8 +235,7 @@ describe("上下文顾问：模型与思考档位", () => {
   });
 });
 
-// Passes both output styles, so warm-process tests do not depend on the default style.
-const advisorJson = (label: string) => raw(item("next", label, `要先确认 ${label} 吗？`));
+const advisorJson = (label: string) => raw(item("next", label, `执行 ${label}`));
 
 const makeFixture = Effect.fn("makePromptAdvisorFixture")(function* (options: {
   readonly outputs: ReadonlyArray<string>;
@@ -701,10 +571,7 @@ describe("上下文顾问：四阶段镜片与可替换提示词", () => {
   it("镜片全关时回到原有的无镜片提示词", () => {
     const prompt = buildPromptAdvisorPrompt(messages, {
       hasExplicitChoices: false,
-      config: advisorWith({
-        outputStyle: "direct",
-        lenses: { grilling: false, debugging: false, blastRadius: false },
-      }),
+      config: advisorWith({ lenses: { grilling: false, debugging: false, blastRadius: false } }),
     });
     expect(prompt).not.toContain("First decide which stage");
     expect(prompt).not.toContain("Decision frontier");
@@ -712,10 +579,7 @@ describe("上下文顾问：四阶段镜片与可替换提示词", () => {
   });
 
   it("一键杠杆用自然语言指令，不写斜杠命令或 Skill 名", () => {
-    const prompt = buildPromptAdvisorPrompt(messages, {
-      hasExplicitChoices: false,
-      config: advisorWith({ outputStyle: "direct" }),
-    });
+    const prompt = buildPromptAdvisorPrompt(messages, { hasExplicitChoices: false });
     expect(prompt).toContain("plain-language instruction the coding agent can carry out");
     expect(prompt).toContain("Never write slash commands or skill names");
     expect(prompt).not.toMatch(/\/grill-me|systematic-debugging|blast-radius/);
@@ -742,7 +606,7 @@ describe("上下文顾问：四阶段镜片与可替换提示词", () => {
     for (const hasExplicitChoices of [false, true]) {
       const prompt = buildPromptAdvisorPrompt(messages, {
         hasExplicitChoices,
-        config: advisorWith({ outputStyle: "direct", promptOverride: "只挑最尖锐的一个问题。" }),
+        config: advisorWith({ promptOverride: "只挑最尖锐的一个问题。" }),
       });
       expect(prompt.startsWith("只挑最尖锐的一个问题。")).toBe(true);
       expect(prompt).not.toContain("You are a skeptical peer advisor");
@@ -1251,7 +1115,7 @@ describe("上下文顾问：注册表与进程内配置的端到端", () => {
 });
 
 describe("上下文顾问：区分解析失败与合法空结果", () => {
-  const options = { hasExplicitChoices: false, style: "direct" } as const;
+  const options = { hasExplicitChoices: false };
 
   it("不是约定 JSON 的输出读成 Unparseable，并带最多 240 字符的原文摘录", () => {
     const long = "我觉得可以这样做。".repeat(60);

@@ -745,7 +745,6 @@ const DRAFT_CONFIG: PromptAdvisorConfig = {
     ...DEFAULT_PROMPT_ADVISOR_CONFIG.advisor,
     runtime: { instanceId: null, model: "gemini-4-carbon", thinking: "high" },
     customAppendix: "草稿里才有的补充指令。",
-    outputStyle: "direct",
   },
   refiner: {
     ...DEFAULT_PROMPT_ADVISOR_CONFIG.refiner,
@@ -816,20 +815,6 @@ describe("test runs of an unsaved draft", () => {
           expect(calls.isolated[0]).toMatchObject({ model: "gemini-4-carbon", thinking: "high" });
           expect(calls.isolated[0]?.prompt).toContain("草稿里才有的补充指令。");
           expect(calls).toMatchObject({ sample: 0, runPrompt: 0, retain: 0, release: 0 });
-
-          // The same first-person reply under a socratic draft is dropped by the draft's rules.
-          const socratic = yield* api.request("POST", TEST_RUN_PATH, {
-            role: "advisor",
-            scenario: "debugging",
-            config: {
-              ...DRAFT_CONFIG,
-              advisor: { ...DRAFT_CONFIG.advisor, outputStyle: "socratic" },
-            },
-          });
-          expect(socratic.json).toMatchObject({ draft: true, items: [], dropped: 1 });
-          expect(calls.isolated[1]?.prompt).toContain(
-            "one Socratic question addressed to the user",
-          );
           const saved = (yield* api.request("GET", PROMPT_ADVISOR_CONFIG_PATH)).json as unknown as {
             config: PromptAdvisorConfig;
           };

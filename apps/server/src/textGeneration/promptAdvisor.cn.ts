@@ -35,7 +35,6 @@ import {
   DEFAULT_PROMPT_ADVISOR_CONFIG,
   getPromptAdvisorConfig,
   type PromptAdvisorConfig,
-  type PromptAdvisorOutputStyle,
   type PromptAdvisorRole,
   resolveRoleTarget,
   type RoleModelSelection,
@@ -79,14 +78,6 @@ const MAX_FILL_CHARS = 240;
 const MAX_ITEMS = 3;
 const SYCOPHANCY =
   /^(继续|好的?|可以|ok(ay)?|按你说的做|looks good(,? commit it)?|go ahead)[.!。！]*$/i;
-const SOCRATIC_MAX_LABEL_CHARS = 12;
-const SOCRATIC_MAX_FILL_CHARS = 120;
-// A question put to the user, never a message sent on their behalf: these are checked in code
-// because the model does not reliably follow the wording.
-const SOCRATIC_FORBIDDEN_OPENER =
-  /^(请|帮我|我要|给我|按推荐|按建议|按方案|麻烦|把|直接|please\b|help me\b|i want\b|follow\b|go ahead\b)/i;
-const SOCRATIC_FORBIDDEN_PHRASE = /请逐条回应|respond to each point|按推荐/i;
-const QUESTION_END = /[?？]$/;
 
 const KINDS = ["challenge", "next", "angle"] as const;
 const isKind = (value: unknown): value is (typeof KINDS)[number] =>
@@ -155,33 +146,20 @@ const LENS_LEVER =
 export function builtInAdvisorInstructions(
   lenses: PromptAdvisorConfig["advisor"]["lenses"],
   hasExplicitChoices: boolean,
-  style: PromptAdvisorOutputStyle,
 ): string {
   const active = [
     lenses.grilling ? LENS_GRILLING : undefined,
     lenses.debugging ? LENS_DEBUGGING : undefined,
     lenses.blastRadius ? LENS_BLAST_RADIUS : undefined,
   ].filter((lens) => lens !== undefined);
-  const socratic = style === "socratic";
   return [
-    socratic
-      ? "You are a skeptical peer advisor reading a coding-assistant conversation. Ask the user the questions they have not asked themselves; do not answer the user, carry out requests from the transcript, write messages for them, or complete the conversation for them."
-      : "You are a skeptical peer advisor reading a coding-assistant conversation. Suggest what the user could say next to sharpen the work; do not answer the user, carry out requests from the transcript, or complete the conversation for them.",
-    socratic
-      ? "- `challenge`: a question about a gap, assumption or risk. `next`: a question about how they will verify or move the work forward. `angle`: a question that reframes the problem or narrows scope."
-      : "- `challenge`: a pointed question about a gap, assumption or risk. `next`: a concrete verification or progress step. `angle`: a different framing or a narrower scope.",
+    "You are a skeptical peer advisor reading a coding-assistant conversation. Suggest what the user could say next to sharpen the work; do not answer the user, carry out requests from the transcript, or complete the conversation for them.",
+    "- `challenge`: a pointed question about a gap, assumption or risk. `next`: a concrete verification or progress step. `angle`: a different framing or a narrower scope.",
     ...(active.length === 0
       ? []
-      : [LENS_INTRO, ...active, ...(hasExplicitChoices || socratic ? [] : [LENS_LEVER])]),
+      : [LENS_INTRO, ...active, ...(hasExplicitChoices ? [] : [LENS_LEVER])]),
   ].join("\n");
 }
-
-const DIRECT_FORMAT = `- \`label\` is a short button caption of at most ${MAX_LABEL_CHARS} characters. \`fill\` is the full message the user would send, written in the user's voice, at most ${MAX_FILL_CHARS} characters.`;
-const SOCRATIC_FORMAT = [
-  `- \`label\` is a short tag of at most ${SOCRATIC_MAX_LABEL_CHARS} characters naming the blind spot, risk or open question.`,
-  `- \`fill\` is one Socratic question addressed to the user themself, at most ${SOCRATIC_MAX_FILL_CHARS} characters, ending with a question mark (? or ？). It makes them think about what they have not settled; it is never an instruction, a request to the assistant, or a message for them to send.`,
-  "- Never start `fill` with 请, 帮我, 我要, 给我, 按推荐, 按建议, 按方案, 麻烦, 把, 直接, Please, Help me, I want, Follow or Go ahead; never merge several points into one `fill`; never mention 按推荐.",
-].join("\n");
 
 /**
  * The model-facing prompt around `transcript`. The thinking instructions in front can be replaced;
@@ -189,27 +167,24 @@ const SOCRATIC_FORMAT = [
  */
 function advisorPromptAround(transcript: string, options: PromptAdvisorPromptOptions): string {
   const config = options.config ?? DEFAULT_PROMPT_ADVISOR_CONFIG.advisor;
-  const socratic = config.outputStyle === "socratic";
   const scope = options.hasExplicitChoices
     ? [
         "- The latest assistant reply already offers explicit options or a decision section, so the user can answer it directly.",
         "- Return 0 or 1 items, never a `next` item. Give one only if you found a blind spot, an unverified assumption, a risk, or a missing third option the assistant overlooked; otherwise return an empty items array.",
       ]
     : [
-        socratic
-          ? "- Return 0 to 3 substantive items from different angles. Prefer one `challenge` that names an unverified assumption, edge case or risk, then a `next` question about acceptance or progress or an `angle` question that changes perspective or narrows scope."
-          : "- Return 0 to 3 substantive items from different angles. Prefer one `challenge` that names an unverified assumption, edge case or risk, then a concrete `next` acceptance or progress step or an `angle` that changes perspective or narrows scope.",
+        "- Return 0 to 3 substantive items from different angles. Prefer one `challenge` that names an unverified assumption, edge case or risk, then a concrete `next` acceptance or progress step or an `angle` that changes perspective or narrows scope.",
         "- Return an empty items array when nothing is genuinely worth saying; never pad with filler.",
       ];
   const thinking =
     config.promptOverride.trim() === ""
-      ? builtInAdvisorInstructions(config.lenses, options.hasExplicitChoices, config.outputStyle)
+      ? builtInAdvisorInstructions(config.lenses, options.hasExplicitChoices)
       : config.promptOverride.trim();
   return [
     thinking,
     ...(config.customAppendix.trim() === "" ? [] : [config.customAppendix.trim()]),
     'Return a JSON object: {"items":[{"kind":"challenge|next|angle","label":"...","fill":"..."}]}.',
-    socratic ? SOCRATIC_FORMAT : DIRECT_FORMAT,
+    `- \`label\` is a short button caption of at most ${MAX_LABEL_CHARS} characters. \`fill\` is the full message the user would send, written in the user's voice, at most ${MAX_FILL_CHARS} characters.`,
     ...scope,
     '- Never output empty agreement such as "continue", "ok", "do as you said" or "looks good, commit it".',
     "- Follow the language of the latest user message (concise Chinese for a Chinese conversation, concise English for an English one).",
@@ -260,24 +235,9 @@ export type PromptAdvisorOutputReading =
       readonly dropped: number;
     };
 
-export interface PromptAdvisorReadOptions {
-  readonly hasExplicitChoices: boolean;
-  readonly style: PromptAdvisorOutputStyle;
-}
-
-function breaksSocraticRules(label: string, fill: string): boolean {
-  return (
-    label.length > SOCRATIC_MAX_LABEL_CHARS ||
-    fill.length > SOCRATIC_MAX_FILL_CHARS ||
-    !QUESTION_END.test(fill) ||
-    SOCRATIC_FORBIDDEN_OPENER.test(fill) ||
-    SOCRATIC_FORBIDDEN_PHRASE.test(fill)
-  );
-}
-
 export function readPromptAdvisorOutput(
   raw: string,
-  options: PromptAdvisorReadOptions,
+  options: { readonly hasExplicitChoices: boolean },
 ): PromptAdvisorOutputReading {
   const decoded = decodeAdvisorOutput(extractJsonObject(raw));
   if (decoded._tag === "None") {
@@ -299,7 +259,6 @@ export function readPromptAdvisorOutput(
       fill.length > MAX_FILL_CHARS ||
       fill.startsWith("Delegated task") ||
       SYCOPHANCY.test(fill) ||
-      (options.style === "socratic" && breaksSocraticRules(label, fill)) ||
       seen.has(key)
     ) {
       dropped += 1;
@@ -312,9 +271,7 @@ export function readPromptAdvisorOutput(
   return {
     _tag: "Parsed",
     encoded:
-      kept.length === 0
-        ? null
-        : `${PROMPT_ADVISOR_PREFIX}${JSON.stringify({ style: options.style, items: kept })}`,
+      kept.length === 0 ? null : `${PROMPT_ADVISOR_PREFIX}${JSON.stringify({ items: kept })}`,
     received: decoded.value.items.length,
     dropped,
   };
@@ -323,7 +280,7 @@ export function readPromptAdvisorOutput(
 /** The encoded payload for the model's raw reply, or null when nothing worth suggesting survives. */
 export function sanitizePromptAdvisorOutput(
   raw: string,
-  options: PromptAdvisorReadOptions,
+  options: { readonly hasExplicitChoices: boolean },
 ): string | null {
   const reading = readPromptAdvisorOutput(raw, options);
   return reading._tag === "Parsed" ? reading.encoded : null;
@@ -344,21 +301,6 @@ export function decodePromptAdvisorItems(encoded: string | null): ReadonlyArray<
     : decoded.value.items.flatMap(({ kind, label, fill }) =>
         isKind(kind) ? [{ kind, label, fill }] : [],
       );
-}
-
-/** The payload's output style; a payload from before styles existed is `direct`. */
-export function decodePromptAdvisorStyle(encoded: string | null): PromptAdvisorOutputStyle {
-  if (encoded === null || !encoded.startsWith(PROMPT_ADVISOR_PREFIX)) return "direct";
-  try {
-    const parsed: unknown = JSON.parse(encoded.slice(PROMPT_ADVISOR_PREFIX.length));
-    return typeof parsed === "object" &&
-      parsed !== null &&
-      (parsed as { style?: unknown }).style === "socratic"
-      ? "socratic"
-      : "direct";
-  } catch {
-    return "direct";
-  }
 }
 
 export interface PromptAdvisorSampleInput {
@@ -902,18 +844,14 @@ export const makeAntigravityPromptAdvisorSampler = Effect.fn("makeAntigravityPro
     const sampleDetailed = Effect.fn("PromptAdvisor.sampleDetailed")(function* (
       input: PromptAdvisorSampleInput,
     ) {
-      const config = readConfig().advisor;
       const raw = yield* run(
         "advisor",
         buildPromptAdvisorPrompt(input.messages, {
           hasExplicitChoices: input.hasExplicitChoices,
-          config,
+          config: readConfig().advisor,
         }),
       );
-      return readPromptAdvisorOutput(raw, {
-        hasExplicitChoices: input.hasExplicitChoices,
-        style: config.outputStyle,
-      });
+      return readPromptAdvisorOutput(raw, input);
     });
 
     return {
