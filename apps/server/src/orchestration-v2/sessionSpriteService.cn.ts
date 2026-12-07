@@ -1,4 +1,4 @@
-import { CommandId, MessageId, type ProjectId } from "@t3tools/contracts";
+import { CommandId, MessageId, type ProjectId, type ServerProvider } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -22,6 +22,8 @@ import {
   countRecentWouldAdvance,
   evaluateThreadEligibility,
   formatSpriteDraftMessage,
+  isContextTooLarge,
+  isProviderLowQuota,
   isWithinQuietHours,
   parseSessionSpriteTriage,
   readSessionSpriteLedger,
@@ -49,13 +51,16 @@ const TRANSIENT_BLOCK_REASONS = new Set<SessionSpriteThreadBlockReason>([
 ]);
 
 export interface SessionSpriteServiceDeps {
-  readonly projectionStore: Pick<ProjectionStoreV2Shape, "findThread" | "getThreadShell">;
+  readonly projectionStore: Pick<ProjectionStoreV2Shape, "findThread" | "getThreadShell"> &
+    Partial<Pick<ProjectionStoreV2Shape, "getThreadProviderContext">>;
   readonly ledgerPath: string;
   readonly sendToThread?: (input: ThreadManagementSendInput) => Effect.Effect<unknown, Error>;
   readonly resolveAdvisor?: Effect.Effect<Option.Option<PromptAdvisorRuntime>>;
   readonly readConfig?: () => PromptAdvisorConfig;
   readonly readSnapshots?: () => ReadonlyArray<SessionSpriteAdvisorSnapshot>;
   readonly getProjectRoot?: (projectId: ProjectId) => Effect.Effect<string | undefined>;
+  readonly listScheduledTaskThreadIds?: () => Effect.Effect<ReadonlySet<string>>;
+  readonly listProviders?: () => Effect.Effect<ReadonlyArray<ServerProvider>>;
   readonly now?: Effect.Effect<number>;
 }
 
@@ -153,6 +158,14 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
     return buildResult("no_snapshots");
   }
 
+  const scheduledTaskThreadIds =
+    deps.listScheduledTaskThreadIds === undefined
+      ? new Set<string>()
+      : yield* deps
+          .listScheduledTaskThreadIds()
+          .pipe(Effect.catchCause(() => Effect.succeed(new Set<string>())));
+  let cachedProviders: ReadonlyArray<ServerProvider> | null = null;
+
   const record = Effect.fn("SessionSprite.recordEntry")(function* (
     entry: SessionSpriteLedgerEntry,
   ) {
@@ -200,7 +213,10 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
       interactionMode: thread.interactionMode,
       relationshipToParent: thread.lineage.relationshipToParent,
       delegatedFrom: thread.delegatedFrom,
+      createdBy: thread.createdBy,
+      creationSource: thread.creationSource,
       scheduledTaskId: snapshot.scheduledTaskId,
+      isBoundScheduledTask: scheduledTaskThreadIds.has(snapshot.threadId),
       pendingRequestCount: shell.pendingRuntimeRequest !== null ? 1 : 0,
       hasExplicitChoices: snapshot.hasExplicitChoices,
       worktreePath: thread.worktreePath,
@@ -237,6 +253,75 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
       });
       blockedThread += 1;
       continue;
+    }
+
+    if (deps.projectionStore.getThreadProviderContext !== undefined) {
+      const providerContext = yield* deps.projectionStore
+        .getThreadProviderContext(snapshot.threadId, thread.providerInstanceId)
+        .pipe(Effect.catchCause(() => Effect.succeed(null)));
+      const activeProviderThread =
+        providerContext !== null && thread.activeProviderThreadId != null
+          ? providerContext.providerThreads.find((pt) => pt.id === thread.activeProviderThreadId)
+          : undefined;
+      if (isContextTooLarge(activeProviderThread?.contextUsage, spriteConfig)) {
+        const entryTs = toIso(yield* readNow);
+        yield* record({
+          ts: entryTs,
+          mode,
+          trigger,
+          threadId: snapshot.threadId,
+          threadTitle: thread.title,
+          runId: snapshot.runId,
+          decision: "blocked_thread",
+          blockReason: "context_too_large",
+          keptItems: [],
+          droppedItems: [],
+          draftMessage: null,
+          durationMs: 0,
+        });
+        blockedThread += 1;
+        continue;
+      }
+    }
+
+    if (deps.listProviders !== undefined) {
+      if (cachedProviders === null) {
+        cachedProviders = yield* deps
+          .listProviders()
+          .pipe(Effect.catchCause(() => Effect.succeed([] as ReadonlyArray<ServerProvider>)));
+      }
+      const provider =
+        thread.providerInstanceId == null
+          ? undefined
+          : cachedProviders.find((entry) => entry.instanceId === thread.providerInstanceId);
+      if (isProviderLowQuota(provider, spriteConfig)) {
+        const alreadyLoggedLowQuota = ledgerEntries.some(
+          (entry) =>
+            entry.threadId === snapshot.threadId &&
+            entry.runId === snapshot.runId &&
+            entry.blockReason === "provider_low_quota",
+        );
+        if (alreadyLoggedLowQuota) {
+          continue;
+        }
+        const entryTs = toIso(yield* readNow);
+        yield* record({
+          ts: entryTs,
+          mode,
+          trigger,
+          threadId: snapshot.threadId,
+          threadTitle: thread.title,
+          runId: snapshot.runId,
+          decision: "blocked_thread",
+          blockReason: "provider_low_quota",
+          keptItems: [],
+          droppedItems: [],
+          draftMessage: null,
+          durationMs: 0,
+        });
+        blockedThread += 1;
+        continue;
+      }
     }
 
     const items = decodePromptAdvisorItems(snapshot.encoded);

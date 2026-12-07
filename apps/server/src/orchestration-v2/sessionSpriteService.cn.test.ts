@@ -1,6 +1,14 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { TextGenerationError, type ProjectId, type RunId, type ThreadId } from "@t3tools/contracts";
+import {
+  TextGenerationError,
+  type ProjectId,
+  type ProviderInstanceId,
+  type ProviderThreadId,
+  type RunId,
+  type ServerProvider,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -818,6 +826,309 @@ describe("sessionSpriteService", () => {
           expect(sendCount).toBe(0);
           expect(result.scanned).toBe(0);
           expect(result.advanced).toBe(0);
+        }).pipe(Effect.scoped),
+    );
+  });
+
+  it.layer(NodeServices.layer)("P2 三道护栏与瞬时低额度恢复", (it) => {
+    it.effect(
+      "绑定定时任务线程（即使标题不含定时任务）拦截为 scheduled_task，listScheduledTaskThreadIds 出错时安全降级",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sprite-sched-" });
+          const ledgerPath = path.join(dir, "cn-session-sprite.jsonl");
+          let modelCalls = 0;
+
+          const snaps = [snapshot("t-bound", "r-1"), snapshot("t-normal", "r-2")];
+          const threads = new Map([
+            ["t-bound", threadDoc("t-bound", { title: "每天跑一下仓库健康检查" })],
+            ["t-normal", threadDoc("t-normal", { title: "正常个人重构线" })],
+          ]);
+          const projectionStore = {
+            findThread: (id: string) => Effect.succeed(threads.get(id) ?? null),
+            getThreadShell: () => Effect.succeed(shellDoc()),
+          };
+
+          const blocked = yield* runSessionSpriteScan(
+            {
+              projectionStore,
+              ledgerPath,
+              readConfig: () => enabledConfig,
+              readSnapshots: () => [snaps[0]!],
+              listScheduledTaskThreadIds: () => Effect.succeed(new Set(["t-bound"])),
+              now: Effect.succeed(NOW),
+              resolveAdvisor: Effect.succeedSome(
+                stubPromptAdvisorRuntime({
+                  runAdvisorPrompt: () => {
+                    modelCalls += 1;
+                    return Effect.succeed("{}");
+                  },
+                }),
+              ),
+            },
+            { trigger: "manual" },
+          );
+          expect(modelCalls).toBe(0);
+          expect(blocked.entries[0]).toMatchObject({
+            threadId: "t-bound",
+            decision: "blocked_thread",
+            blockReason: "scheduled_task",
+          });
+
+          const degraded = yield* runSessionSpriteScan(
+            {
+              projectionStore,
+              ledgerPath,
+              readConfig: () => enabledConfig,
+              readSnapshots: () => [snaps[1]!],
+              listScheduledTaskThreadIds: () => Effect.die("db busy"),
+              now: Effect.succeed(NOW),
+              resolveAdvisor: Effect.succeedSome(
+                stubPromptAdvisorRuntime({
+                  runAdvisorPrompt: () => {
+                    modelCalls += 1;
+                    return Effect.succeed(
+                      JSON.stringify({ decisions: [{ index: 0, grade: "A", reason: "只读" }] }),
+                    );
+                  },
+                }),
+              ),
+            },
+            { trigger: "manual" },
+          );
+          expect(modelCalls).toBe(1);
+          expect(degraded.wouldAdvance).toBe(1);
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "createdBy=agent 且 creationSource=mcp 的准备线程拦截为 agent_launched_thread 且只记 1 条",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sprite-mcp-" });
+          const ledgerPath = path.join(dir, "cn-session-sprite.jsonl");
+          let modelCalls = 0;
+
+          const deps = {
+            projectionStore: {
+              findThread: () =>
+                Effect.succeed(threadDoc("t-mcp", { createdBy: "agent", creationSource: "mcp" })),
+              getThreadShell: () => Effect.succeed(shellDoc()),
+            },
+            ledgerPath,
+            readConfig: () => enabledConfig,
+            readSnapshots: () => [snapshot("t-mcp", "r-mcp-1")],
+            now: Effect.succeed(NOW),
+            resolveAdvisor: Effect.succeedSome(
+              stubPromptAdvisorRuntime({
+                runAdvisorPrompt: () => {
+                  modelCalls += 1;
+                  return Effect.succeed("{}");
+                },
+              }),
+            ),
+          };
+
+          const first = yield* runSessionSpriteScan(deps, { trigger: "manual" });
+          expect(modelCalls).toBe(0);
+          expect(first.scanned).toBe(1);
+          expect(first.entries[0]).toMatchObject({
+            threadId: "t-mcp",
+            decision: "blocked_thread",
+            blockReason: "agent_launched_thread",
+          });
+
+          const second = yield* runSessionSpriteScan(deps, { trigger: "manual" });
+          expect(second.scanned).toBe(0);
+          expect((yield* readSessionSpriteLedger(ledgerPath)).summary.totalEvaluated).toBe(1);
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect("contextUsage 超占比、超绝对值拦截 context_too_large，缺失时放行", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sprite-ctx-" });
+        const ledgerPath = path.join(dir, "cn-session-sprite.jsonl");
+        let modelCalls = 0;
+
+        const contexts = new Map<string, unknown>([
+          ["pt-pct", { usedTokens: 70_000, maxTokens: 100_000 }],
+          ["pt-tok", { usedTokens: 160_000, maxTokens: 1_000_000 }],
+          ["pt-missing", null],
+          ["pt-ok", { usedTokens: 50_000, maxTokens: 200_000 }],
+        ]);
+        const snaps = [
+          snapshot("t-pct", "r-1"),
+          snapshot("t-tok", "r-2"),
+          snapshot("t-missing", "r-3"),
+          snapshot("t-ok", "r-4"),
+        ];
+        const projectionStore = {
+          findThread: (id: string) =>
+            Effect.succeed(
+              threadDoc(id, {
+                providerInstanceId: "codex" as ProviderInstanceId,
+                activeProviderThreadId: `pt-${id.slice(2)}` as ProviderThreadId,
+              }),
+            ),
+          getThreadShell: () => Effect.succeed(shellDoc()),
+          getThreadProviderContext: (threadId: string) => {
+            const ptId = `pt-${threadId.slice(2)}` as ProviderThreadId;
+            return Effect.succeed({
+              thread: threadDoc(threadId),
+              providerSessions: [],
+              providerThreads: [
+                {
+                  id: ptId,
+                  contextUsage: contexts.get(ptId) ?? null,
+                } as never,
+              ],
+            });
+          },
+        };
+
+        const result = yield* runSessionSpriteScan(
+          {
+            projectionStore,
+            ledgerPath,
+            readConfig: () => enabledConfig,
+            readSnapshots: () => snaps,
+            now: Effect.succeed(NOW),
+            resolveAdvisor: Effect.succeedSome(
+              stubPromptAdvisorRuntime({
+                runAdvisorPrompt: () => {
+                  modelCalls += 1;
+                  return Effect.succeed(
+                    JSON.stringify({ decisions: [{ index: 0, grade: "A", reason: "只读" }] }),
+                  );
+                },
+              }),
+            ),
+          },
+          { trigger: "manual" },
+        );
+
+        expect(modelCalls).toBe(2);
+        expect(result.scanned).toBe(4);
+        expect(result.blocked).toBe(2);
+        expect(result.wouldAdvance).toBe(2);
+        const byThread = new Map(result.entries.map((entry) => [entry.threadId, entry]));
+        expect(byThread.get("t-pct")).toMatchObject({
+          decision: "blocked_thread",
+          blockReason: "context_too_large",
+        });
+        expect(byThread.get("t-tok")).toMatchObject({
+          decision: "blocked_thread",
+          blockReason: "context_too_large",
+        });
+        expect(byThread.get("t-missing")?.decision).toBe("would_advance");
+        expect(byThread.get("t-ok")?.decision).toBe("would_advance");
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "provider_low_quota 拦截低余量、缺失放行、连续扫描只写 1 条账本不刷屏、额度恢复后同一 run 可重测通过",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sprite-quota-" });
+          const ledgerPath = path.join(dir, "cn-session-sprite.jsonl");
+          let modelCalls = 0;
+          let usedPercent = 92;
+
+          const makeProvider = (instanceId: string, used: number | null): ServerProvider =>
+            ({
+              instanceId: instanceId as ProviderInstanceId,
+              ...(used === null
+                ? {}
+                : {
+                    usageLimits: {
+                      checkedAt: "2026-12-07T00:00:00.000Z",
+                      windows: [{ id: "session", kind: "session", label: "5h", usedPercent: used }],
+                    },
+                  }),
+            }) as unknown as ServerProvider;
+
+          const snaps = [snapshot("t-quota", "r-q1"), snapshot("t-no-limits", "r-q2")];
+          const deps = {
+            projectionStore: {
+              findThread: (id: string) =>
+                Effect.succeed(
+                  threadDoc(id, {
+                    providerInstanceId: (id === "t-quota"
+                      ? "codex"
+                      : "missing-provider") as ProviderInstanceId,
+                  }),
+                ),
+              getThreadShell: () => Effect.succeed(shellDoc()),
+            },
+            ledgerPath,
+            readConfig: () => enabledConfig,
+            readSnapshots: () => [snaps[0]!],
+            listProviders: () => Effect.succeed([makeProvider("codex", usedPercent)]),
+            now: Effect.succeed(NOW),
+            resolveAdvisor: Effect.succeedSome(
+              stubPromptAdvisorRuntime({
+                runAdvisorPrompt: () => {
+                  modelCalls += 1;
+                  return Effect.succeed(
+                    JSON.stringify({ decisions: [{ index: 0, grade: "A", reason: "只读" }] }),
+                  );
+                },
+              }),
+            ),
+          };
+
+          const first = yield* runSessionSpriteScan(deps, { trigger: "periodic" });
+          expect(modelCalls).toBe(0);
+          expect(first.scanned).toBe(1);
+          expect(first.blocked).toBe(1);
+          expect(first.entries[0]).toMatchObject({
+            threadId: "t-quota",
+            runId: "r-q1",
+            decision: "blocked_thread",
+            blockReason: "provider_low_quota",
+          });
+
+          const second = yield* runSessionSpriteScan(
+            { ...deps, now: Effect.succeed(NOW + 10 * 60_000) },
+            { trigger: "periodic" },
+          );
+          expect(modelCalls).toBe(0);
+          expect(second.scanned).toBe(0);
+          expect(second.blocked).toBe(0);
+          expect((yield* readSessionSpriteLedger(ledgerPath)).summary.totalEvaluated).toBe(1);
+
+          usedPercent = 20;
+          const recovered = yield* runSessionSpriteScan(
+            { ...deps, now: Effect.succeed(NOW + 5 * 60 * 60_000) },
+            { trigger: "periodic" },
+          );
+          expect(modelCalls).toBe(1);
+          expect(recovered.scanned).toBe(1);
+          expect(recovered.wouldAdvance).toBe(1);
+          expect(recovered.entries[0]).toMatchObject({
+            threadId: "t-quota",
+            runId: "r-q1",
+            decision: "would_advance",
+          });
+          expect((yield* readSessionSpriteLedger(ledgerPath)).summary.totalEvaluated).toBe(2);
+
+          const noLimits = yield* runSessionSpriteScan(
+            {
+              ...deps,
+              readSnapshots: () => [snaps[1]!],
+              listProviders: () => Effect.succeed([makeProvider("codex", null)]),
+            },
+            { trigger: "manual" },
+          );
+          expect(noLimits.wouldAdvance).toBe(1);
         }).pipe(Effect.scoped),
     );
   });

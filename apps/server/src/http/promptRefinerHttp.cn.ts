@@ -21,6 +21,8 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { threadWorkspaceRoot } from "../project/threadWorkspaceRoot.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import {
   makeSessionSpriteBackgroundLayer,
   runSessionSpriteScan,
@@ -448,6 +450,12 @@ export const promptRefinerRouteLayer = Layer.unwrap(
     const projection = yield* ProjectionStore.ProjectionStoreV2;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const projects = yield* ProjectService.ProjectService;
+    const scheduledTasks = Option.getOrUndefined(
+      yield* Effect.serviceOption(ScheduledTaskService.ScheduledTaskService),
+    );
+    const providerRegistry = Option.getOrUndefined(
+      yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
+    );
     const { stateDir } = yield* ServerConfig.ServerConfig;
     const path = yield* Path.Path;
     const filePath = path.join(stateDir, PROMPT_ADVISOR_CONFIG_FILE);
@@ -464,6 +472,27 @@ export const promptRefinerRouteLayer = Layer.unwrap(
           Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
           Effect.orElseSucceed(() => undefined),
         ),
+      ...(scheduledTasks === undefined
+        ? {}
+        : {
+            listScheduledTaskThreadIds: () =>
+              scheduledTasks.list().pipe(
+                Effect.map(
+                  (result) =>
+                    new Set<string>(
+                      result.tasks
+                        .map((task) => task.threadId)
+                        .filter((threadId): threadId is ThreadId => threadId !== null),
+                    ),
+                ),
+                Effect.catchCause(() => Effect.succeed(new Set<string>())),
+              ),
+          }),
+      ...(providerRegistry === undefined
+        ? {}
+        : {
+            listProviders: () => providerRegistry.getProviders,
+          }),
     };
     return Layer.mergeAll(
       HttpRouter.add("POST", PROMPT_REFINE_PATH, handle(projection)),

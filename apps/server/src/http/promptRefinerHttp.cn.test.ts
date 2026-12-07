@@ -28,6 +28,8 @@ import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import {
   PROMPT_ADVISOR_PREFIX,
   type PromptAdvisorOutputReading,
@@ -83,6 +85,8 @@ const serve = (options: {
   readonly savedConfig?: string;
   readonly findThread?: (threadId: string) => unknown;
   readonly getThreadShell?: (threadId: string) => unknown;
+  readonly scheduledTasks?: ReadonlyArray<{ readonly threadId: string | null }>;
+  readonly providers?: ReadonlyArray<unknown>;
 }) =>
   Effect.gen(function* () {
     const serverConfig = yield* Layer.build(
@@ -94,59 +98,78 @@ const serve = (options: {
     if (options.savedConfig !== undefined) {
       yield* (yield* FileSystem.FileSystem).writeFileString(configFile, options.savedConfig);
     }
-    const services = yield* Layer.build(
-      HttpRouter.serve(promptRefinerRouteLayer, { disableListenLog: true }).pipe(
-        Layer.provideMerge(NodeHttpServer.layerTest),
-        Layer.provide(Layer.succeedContext(serverConfig)),
-        Layer.provide(NodeServices.layer),
-        Layer.provide(
-          Layer.mock(EnvironmentAuth.EnvironmentAuth, {
-            authenticateWebSocketUpgrade: () =>
-              options.authFails === true
-                ? Effect.fail(
-                    new EnvironmentAuth.ServerAuthInvalidCredentialError({ diagnostic: "no" }),
-                  )
-                : Effect.succeed({
-                    ...SESSION,
-                    scopes: options.scopes ?? [AuthOrchestrationOperateScope],
-                  }),
-          }),
-        ),
-        Layer.provide(
-          Layer.mock(ProjectService.ProjectService, {
-            getById: (projectId) =>
-              Effect.succeed(
-                projectId === "p1"
-                  ? Option.some({ workspaceRoot: options.root } as never)
-                  : Option.none(),
-              ),
-          }),
-        ),
-        Layer.provide(
-          Layer.mock(ThreadManagementService.ThreadManagementService, {
-            getThreadShell: (threadId) =>
-              Effect.succeed(
-                threadId === "t1" ? ({ projectId: "p1", worktreePath: null } as never) : null,
-              ),
-          }),
-        ),
-        Layer.provide(
-          Layer.mock(ProjectionStore.ProjectionStoreV2, {
-            findThread: (threadId) =>
-              Effect.succeed((options.findThread?.(threadId) ?? null) as never),
-            getThreadShell: (threadId) =>
-              Effect.succeed((options.getThreadShell?.(threadId) ?? null) as never),
-            getTimelinePage: () =>
-              Effect.succeed({
-                items: [{ item: { type: "user_message", text: "先看下 server.ts" } }],
-                totalItems: 1,
-                hasMore: false,
-                hasEarlier: false,
-              } as never),
-          }),
-        ),
+    const baseRouter = HttpRouter.serve(promptRefinerRouteLayer, { disableListenLog: true }).pipe(
+      Layer.provideMerge(NodeHttpServer.layerTest),
+      Layer.provide(Layer.succeedContext(serverConfig)),
+      Layer.provide(NodeServices.layer),
+      Layer.provide(
+        Layer.mock(EnvironmentAuth.EnvironmentAuth, {
+          authenticateWebSocketUpgrade: () =>
+            options.authFails === true
+              ? Effect.fail(
+                  new EnvironmentAuth.ServerAuthInvalidCredentialError({ diagnostic: "no" }),
+                )
+              : Effect.succeed({
+                  ...SESSION,
+                  scopes: options.scopes ?? [AuthOrchestrationOperateScope],
+                }),
+        }),
+      ),
+      Layer.provide(
+        Layer.mock(ProjectService.ProjectService, {
+          getById: (projectId) =>
+            Effect.succeed(
+              projectId === "p1"
+                ? Option.some({ workspaceRoot: options.root } as never)
+                : Option.none(),
+            ),
+        }),
+      ),
+      Layer.provide(
+        Layer.mock(ThreadManagementService.ThreadManagementService, {
+          getThreadShell: (threadId) =>
+            Effect.succeed(
+              threadId === "t1" ? ({ projectId: "p1", worktreePath: null } as never) : null,
+            ),
+        }),
+      ),
+      Layer.provide(
+        Layer.mock(ProjectionStore.ProjectionStoreV2, {
+          findThread: (threadId) =>
+            Effect.succeed((options.findThread?.(threadId) ?? null) as never),
+          getThreadShell: (threadId) =>
+            Effect.succeed((options.getThreadShell?.(threadId) ?? null) as never),
+          getTimelinePage: () =>
+            Effect.succeed({
+              items: [{ item: { type: "user_message", text: "先看下 server.ts" } }],
+              totalItems: 1,
+              hasMore: false,
+              hasEarlier: false,
+            } as never),
+        }),
       ),
     );
+    const withScheduled =
+      options.scheduledTasks === undefined
+        ? baseRouter
+        : baseRouter.pipe(
+            Layer.provide(
+              Layer.mock(ScheduledTaskService.ScheduledTaskService, {
+                list: () => Effect.succeed({ tasks: options.scheduledTasks as never }),
+              }),
+            ),
+          );
+    const finalRouter =
+      options.providers === undefined
+        ? withScheduled
+        : withScheduled.pipe(
+            Layer.provide(
+              Layer.mock(ProviderRegistry.ProviderRegistry, {
+                getProviders: Effect.succeed(options.providers as never),
+              }),
+            ),
+          );
+    const services = yield* Layer.build(finalRouter);
     const server = Context.get(services, HttpServer.HttpServer);
     const origin = HttpServer.formatAddress(server.address);
     const request = (
@@ -1084,6 +1107,83 @@ describe("session sprite HTTP routes and config compatibility", () => {
         const afterLedger = yield* api.request("GET", SESSION_SPRITE_LEDGER_PATH);
         expect(afterLedger.status).toBe(200);
         expect(afterLedger.json.summary).toMatchObject({ totalEvaluated: 1, wouldAdvance: 1 });
+        resetAdvisorSnapshotsForTest();
+      }),
+    ),
+  );
+
+  it.live("injects optional ScheduledTaskService and ProviderRegistry into sprite scan", () =>
+    withWorkspace((root) =>
+      Effect.gen(function* () {
+        resetAdvisorSnapshotsForTest();
+        const now = yield* Clock.currentTimeMillis;
+        recordAdvisorSnapshot({
+          threadId: "t-sched" as never,
+          runId: "r-sched" as never,
+          encoded: encodedItems({
+            kind: "challenge",
+            label: "查影响面",
+            fill: "请只读核验 diff 之外的调用方。",
+          }),
+          hasExplicitChoices: false,
+          lastReplyExcerpt: "已完成。",
+          sampledAt: now,
+        });
+        recordAdvisorSnapshot({
+          threadId: "t-low" as never,
+          runId: "r-low" as never,
+          encoded: encodedItems({
+            kind: "challenge",
+            label: "查影响面",
+            fill: "请只读核验 diff 之外的调用方。",
+          }),
+          hasExplicitChoices: false,
+          lastReplyExcerpt: "已完成。",
+          sampledAt: now,
+        });
+        const api = yield* serve({
+          root,
+          scheduledTasks: [{ threadId: "t-sched" }],
+          providers: [
+            {
+              instanceId: "codex",
+              usageLimits: {
+                checkedAt: "2026-12-07T00:00:00.000Z",
+                windows: [{ id: "session", kind: "session", label: "5h", usedPercent: 95 }],
+              },
+            },
+          ],
+          findThread: (id) => ({
+            id,
+            projectId: "p1",
+            title: "常规个人会话",
+            providerInstanceId: "codex",
+            worktreePath: root,
+            deletedAt: null,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            snoozedUntil: null,
+            lineage: { relationshipToParent: null },
+          }),
+          getThreadShell: () => ({
+            activeRunId: null,
+            deletedAt: null,
+            pendingRuntimeRequest: null,
+            latestUserAuthoredMessageAt: DateTime.makeUnsafe(now - 60_000),
+            latestUserMessageAt: DateTime.makeUnsafe(now - 60_000),
+          }),
+        });
+
+        const scanned = yield* api.request("POST", SESSION_SPRITE_SCAN_PATH, {
+          bypassQuietHours: true,
+          bypassIdle: true,
+        });
+        expect(scanned.status).toBe(200);
+        expect(scanned.json).toMatchObject({ scanned: 2, blocked: 2, wouldAdvance: 0 });
+        const entries = scanned.json.entries as Array<{ threadId: string; blockReason: string }>;
+        expect(entries.find((e) => e.threadId === "t-sched")?.blockReason).toBe("scheduled_task");
+        expect(entries.find((e) => e.threadId === "t-low")?.blockReason).toBe("provider_low_quota");
         resetAdvisorSnapshotsForTest();
       }),
     ),

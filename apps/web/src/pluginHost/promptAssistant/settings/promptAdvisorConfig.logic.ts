@@ -45,6 +45,9 @@ export const DEFAULT_SESSION_SPRITE_CONFIG = {
     "每周维护",
     "每日同步",
   ],
+  maxContextUsedPercent: 65,
+  maxContextUsedTokens: 150_000,
+  minProviderRemainingPercent: 10,
 };
 
 export const DEFAULT_AUTO_SESSION_SPRITE_CONFIG = {
@@ -72,6 +75,15 @@ const SessionSpriteConfigSchema = Schema.Struct({
   quietEndHour: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 23 })),
   blockedTitleKeywords: Schema.Array(BlockedKeywordSchema).check(
     Schema.isMaxLength(MAX_SPRITE_BLOCKED_KEYWORDS),
+  ),
+  maxContextUsedPercent: Schema.Int.check(Schema.isBetween({ minimum: 20, maximum: 95 })).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(65)),
+  ),
+  maxContextUsedTokens: Schema.Int.check(
+    Schema.isBetween({ minimum: 10_000, maximum: 2_000_000 }),
+  ).pipe(Schema.withDecodingDefaultKey(Effect.succeed(150_000))),
+  minProviderRemainingPercent: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 50 })).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(10)),
   ),
 });
 

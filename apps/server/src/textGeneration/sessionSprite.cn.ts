@@ -1,5 +1,11 @@
-import type { ProviderInteractionMode } from "@t3tools/contracts";
+import type {
+  OrchestrationV2Actor,
+  OrchestrationV2CreationSource,
+  ProviderInteractionMode,
+  ServerProvider,
+} from "@t3tools/contracts";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
+import { remainingPercent } from "@t3tools/shared/usageLimits";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -233,7 +239,10 @@ export interface SessionSpriteThreadCandidate {
   readonly interactionMode?: ProviderInteractionMode | null | undefined;
   readonly relationshipToParent: "fork" | "subagent" | null;
   readonly delegatedFrom?: unknown;
+  readonly createdBy?: OrchestrationV2Actor | null | undefined;
+  readonly creationSource?: OrchestrationV2CreationSource | null | undefined;
   readonly scheduledTaskId?: string | null | undefined;
+  readonly isBoundScheduledTask?: boolean | undefined;
   readonly pendingRequestCount: number;
   readonly hasExplicitChoices: boolean;
   readonly worktreePath: string | null;
@@ -252,6 +261,9 @@ export type SessionSpriteThreadBlockReason =
   | "non_default_interaction_mode"
   | "subagent_or_delegated"
   | "scheduled_task"
+  | "agent_launched_thread"
+  | "context_too_large"
+  | "provider_low_quota"
   | "pending_request"
   | "explicit_choices"
   | "company_or_blocked_scope"
@@ -305,7 +317,8 @@ export function evaluateThreadEligibility(
       (entry) =>
         entry.threadId === candidate.threadId &&
         entry.runId === candidate.runId &&
-        entry.decision !== "error",
+        entry.decision !== "error" &&
+        entry.blockReason !== "provider_low_quota",
     )
   ) {
     return { ok: false, reason: "already_evaluated_run" };
@@ -330,9 +343,13 @@ export function evaluateThreadEligibility(
   }
   if (
     (candidate.scheduledTaskId != null && candidate.scheduledTaskId !== "") ||
+    candidate.isBoundScheduledTask === true ||
     candidate.threadTitle.includes("定时任务")
   ) {
     return { ok: false, reason: "scheduled_task" };
+  }
+  if (candidate.createdBy === "agent" && candidate.creationSource === "mcp") {
+    return { ok: false, reason: "agent_launched_thread" };
   }
   if (candidate.pendingRequestCount > 0) return { ok: false, reason: "pending_request" };
   if (candidate.hasExplicitChoices) return { ok: false, reason: "explicit_choices" };
@@ -352,6 +369,37 @@ export function evaluateThreadEligibility(
     return { ok: false, reason: "thread_turn_cap_reached" };
   }
   return { ok: true };
+}
+
+export interface SessionSpriteContextUsage {
+  readonly usedTokens?: number | null | undefined;
+  readonly maxTokens?: number | null | undefined;
+}
+
+/** Returns true when active provider thread context exceeds configured token or percentage caps. */
+export function isContextTooLarge(
+  contextUsage: SessionSpriteContextUsage | null | undefined,
+  config: Pick<SessionSpriteConfig, "maxContextUsedPercent" | "maxContextUsedTokens">,
+): boolean {
+  if (contextUsage == null) return false;
+  const usedTokens = contextUsage.usedTokens;
+  if (typeof usedTokens !== "number" || !Number.isFinite(usedTokens)) return false;
+  if (usedTokens >= config.maxContextUsedTokens) return true;
+  const maxTokens = contextUsage.maxTokens;
+  if (typeof maxTokens === "number" && Number.isFinite(maxTokens) && maxTokens > 0) {
+    return (usedTokens / maxTokens) * 100 >= config.maxContextUsedPercent;
+  }
+  return false;
+}
+
+/** Returns true when any reported quota window for the provider is at or below the remaining threshold. */
+export function isProviderLowQuota(
+  provider: Pick<ServerProvider, "usageLimits"> | undefined,
+  config: Pick<SessionSpriteConfig, "minProviderRemainingPercent">,
+): boolean {
+  const windows = provider?.usageLimits?.windows;
+  if (windows === undefined || windows.length === 0) return false;
+  return windows.some((window) => remainingPercent(window) <= config.minProviderRemainingPercent);
 }
 
 /** Gate 3: deterministic second-line safety regex overriding model grade A when triggered. */

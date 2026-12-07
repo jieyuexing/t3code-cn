@@ -20,6 +20,8 @@ import {
   evaluateThreadEligibility,
   formatAdvisorMergedBody,
   formatSpriteDraftMessage,
+  isContextTooLarge,
+  isProviderLowQuota,
   isWithinQuietHours,
   matchesAuthOrWriteGuard,
   parseSessionSpriteTriage,
@@ -153,7 +155,9 @@ describe("闸门 2：线程资格硬门", () => {
       [{ relationshipToParent: "subagent" }, "subagent_or_delegated"],
       [{ delegatedFrom: { threadId: "parent" } }, "subagent_or_delegated"],
       [{ scheduledTaskId: "sched-1" }, "scheduled_task"],
+      [{ isBoundScheduledTask: true }, "scheduled_task"],
       [{ threadTitle: "每日定时任务检查" }, "scheduled_task"],
+      [{ createdBy: "agent", creationSource: "mcp" }, "agent_launched_thread"],
       [{ pendingRequestCount: 1 }, "pending_request"],
       [{ hasExplicitChoices: true }, "explicit_choices"],
     ];
@@ -169,6 +173,8 @@ describe("闸门 2：线程资格硬门", () => {
           snoozedUntil: NOW - 1_000,
           relationshipToParent: "fork",
           interactionMode: "default",
+          createdBy: "agent",
+          creationSource: "server",
         }),
         DEFAULT_SESSION_SPRITE_CONFIG,
         [],
@@ -220,6 +226,17 @@ describe("闸门 2：线程资格硬门", () => {
     const errorOnly = [ledgerEntry({ runId: "run-1", decision: "error", blockReason: "timeout" })];
     expect(
       evaluateThreadEligibility(baseCandidate(), DEFAULT_SESSION_SPRITE_CONFIG, errorOnly, NOW),
+    ).toEqual({ ok: true });
+
+    const lowQuotaOnly = [
+      ledgerEntry({
+        runId: "run-1",
+        decision: "blocked_thread",
+        blockReason: "provider_low_quota",
+      }),
+    ];
+    expect(
+      evaluateThreadEligibility(baseCandidate(), DEFAULT_SESSION_SPRITE_CONFIG, lowQuotaOnly, NOW),
     ).toEqual({ ok: true });
 
     const blockedBefore = [
@@ -276,6 +293,66 @@ describe("闸门 2：线程资格硬门", () => {
         NOW,
       ),
     ).toEqual({ ok: true });
+  });
+
+  it("上下文过胖与 Provider 低余量纯判定边界（缺失放行、阈值命中拦截）", () => {
+    expect(isContextTooLarge(null, DEFAULT_SESSION_SPRITE_CONFIG)).toBe(false);
+    expect(isContextTooLarge(undefined, DEFAULT_SESSION_SPRITE_CONFIG)).toBe(false);
+    expect(isContextTooLarge({ maxTokens: 200_000 }, DEFAULT_SESSION_SPRITE_CONFIG)).toBe(false);
+    expect(
+      isContextTooLarge({ usedTokens: 64_000, maxTokens: 100_000 }, DEFAULT_SESSION_SPRITE_CONFIG),
+    ).toBe(false);
+    expect(
+      isContextTooLarge({ usedTokens: 65_000, maxTokens: 100_000 }, DEFAULT_SESSION_SPRITE_CONFIG),
+    ).toBe(true);
+    expect(
+      isContextTooLarge(
+        { usedTokens: 150_000, maxTokens: 1_000_000 },
+        DEFAULT_SESSION_SPRITE_CONFIG,
+      ),
+    ).toBe(true);
+    expect(
+      isContextTooLarge({ usedTokens: 100_000, maxTokens: 0 }, DEFAULT_SESSION_SPRITE_CONFIG),
+    ).toBe(false);
+
+    expect(isProviderLowQuota(undefined, DEFAULT_SESSION_SPRITE_CONFIG)).toBe(false);
+    expect(isProviderLowQuota({ usageLimits: undefined }, DEFAULT_SESSION_SPRITE_CONFIG)).toBe(
+      false,
+    );
+    expect(
+      isProviderLowQuota(
+        { usageLimits: { checkedAt: "2026-12-07T00:00:00.000Z", windows: [] } },
+        DEFAULT_SESSION_SPRITE_CONFIG,
+      ),
+    ).toBe(false);
+    expect(
+      isProviderLowQuota(
+        {
+          usageLimits: {
+            checkedAt: "2026-12-07T00:00:00.000Z",
+            windows: [
+              { id: "session", kind: "session", label: "5h", usedPercent: 89 },
+              { id: "weekly", kind: "weekly", label: "7d", usedPercent: 50 },
+            ],
+          },
+        },
+        DEFAULT_SESSION_SPRITE_CONFIG,
+      ),
+    ).toBe(false);
+    expect(
+      isProviderLowQuota(
+        {
+          usageLimits: {
+            checkedAt: "2026-12-07T00:00:00.000Z",
+            windows: [
+              { id: "session", kind: "session", label: "5h", usedPercent: 20 },
+              { id: "weekly", kind: "weekly", label: "7d", usedPercent: 90 },
+            ],
+          },
+        },
+        DEFAULT_SESSION_SPRITE_CONFIG,
+      ),
+    ).toBe(true);
   });
 });
 
