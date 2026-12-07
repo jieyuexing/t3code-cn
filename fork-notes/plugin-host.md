@@ -117,11 +117,11 @@ t3code-cn 自建的通用插件系统，语义参照 Cordis：插件按清单声
 
 规则：上游文件只做插入、逻辑放 fork 自有目录；行数不设硬上限，只作冲突面参考（用户 11-15：“可以很大程度的放宽改上游文件的上限 我并没有严格要求过”）。
 
-基线是最近一次同步的上游 nightly `v0.1.15-nightly.20261206.5838`（`f07f6bc789`）。下表只计插件宿主与应用栏的行，同一文件里的其他 fork 定制另列在表后。重算方法：
+基线是最近一次同步的上游 nightly `v0.1.15-nightly.20261206.5838`（`f07f6bc789`）。下表只计插件宿主、应用栏、详情卡计划区、网页引文四组的行，同一文件里的其他 fork 定制另列在表后。重算方法（`<基线>` 整表重算时用上面的 tag，同步后只核冲突行时用刚合并的新 nightly）：
 
 ```sh
-git diff --numstat v0.1.15-nightly.20261206.5838 HEAD -- <表内文件>   # 整个文件的增删
-git diff -U0 v0.1.15-nightly.20261206.5838 HEAD -- <文件>            # 逐行挑出插件宿主的部分
+git diff --numstat <基线> HEAD -- <表内文件>   # 整个文件的增删
+git diff -U0 <基线> HEAD -- <文件>            # 逐行挑出插件宿主的部分
 ```
 
 插入行数含改行后的新行，改行按删掉的上游行数计，在“挂的是什么”里写明。合计 **191 行插入（其中 14 行是改行）**：插件宿主 82 行（含 4 行改行）、应用栏 46 行（含 3 行改行）、详情卡计划区 12 行（含 1 行改行）、网页引文 51 行（含 6 行改行，`composerQuote.ts` 等自有文件不计）；另有设置页路由新文件 5 行和生成的路由表 21 行。
@@ -162,7 +162,7 @@ git diff -U0 v0.1.15-nightly.20261206.5838 HEAD -- <文件>            # 逐行�
 | `packages/shared/src/composerContextReferences.ts`                  | 9（含 4 行改行）  | 网页引文：发给 Agent 的投影，引文对 Agent 显示为 `web-quote` 而不是评审评论                                                                                 |
 | `packages/shared/src/composerContextReferences.test.ts`             | 28                | 网页引文：投影成 `web-quote` 的测试，一整条 `it`                                                                                                            |
 | `apps/web/tsconfig.json`                                            | 1                 | `include` 加共用规则文件 `hostRules.ts`（不加则 web 的 composite 工程报 TS6307）                                                                            |
-| `apps/web/src/appInit.tsx`                                          | 2                 | 启动时订阅快照                                                                                                                                              |
+| `apps/web/src/appInit.tsx`                                          | 2                 | 启动时开始清理失效的插件界面（`startPluginSurfacePruning`）                                                                                                 |
 | `apps/web/src/components/settings/SettingsSidebarNav.tsx`           | 2                 | 设置页导航项                                                                                                                                                |
 | `apps/web/src/components/settings/settingsSearch.ts`                | 4                 | 设置搜索                                                                                                                                                    |
 | `apps/web/src/routes/_chat.settings.plugins.tsx`                    | 新文件 5          | 设置页路由                                                                                                                                                  |
@@ -190,7 +190,7 @@ git diff -U0 v0.1.15-nightly.20261206.5838 HEAD -- <文件>            # 逐行�
 2. `routeTree.gen.ts` 不要手合，重新生成。
 3. `agentContextBudget.json` 与上游一致、不再冲突；fork 相对上游的字节增减在 `agentContextBudget.cn.json`，三项都可记（现行：Claude +10、Codex +10、工具清单 +479；`t3_environment_read`、`t3_environment_links` 已与上游一致，机器负载只走上游的 `machine`，工具清单增量只来自插件两工具）。合并后跑 `apps/server` 的 `vp test run src/provider/AgentContextBudget.test.ts`，失败时只改 `.cn.json` 的增量，不改上游快照。
 4. 合并后用 `rg -l pluginHost apps packages` 对照上表，缺一处就补一处。然后在 `apps/server` 跑 `vp test run src/pluginHost src/ws.test.ts src/auth/RpcAuthorization.test.ts src/mcp`，在 `apps/web` 跑 `vp test run src/pluginHost`。
-5. 合并后只重算本轮冲突落到表内文件的那几行：用上面“重算方法”的命令，基线用本表写明的 tag，并在表前注明这些行按哪个 nightly 核过。整表重算只在用户要求或表明显失真时做，做完把基线换成当时的 nightly。
+5. 合并后只重算本轮冲突落到表内文件的那几行：用上面“重算方法”的命令，`<基线>` 用刚合并的 nightly（用旧基线会混进两版之间上游自己的改动），并在表前注明这些行按哪个 nightly 核过。整表重算只在用户要求或表明显失真时做，做完把基线换成当时的 nightly。
 
 ## 未验证
 
