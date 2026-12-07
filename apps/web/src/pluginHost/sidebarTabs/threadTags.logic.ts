@@ -26,19 +26,20 @@ const UNIVERSE_PROJECT_PATTERN = /(?<![a-z0-9])(?:jieyuexing-universe|universe)(
 const AUTO_TAG_RULES: ReadonlyArray<{
   readonly tag: string;
   readonly pattern: RegExp;
-  readonly scope: "title" | "titleAndProject" | "titleProjectAndPr";
+  readonly scope: "title" | "project" | "titleAndProject" | "titleProjectAndPr";
 }> = [
   {
     tag: "ETECH",
     scope: "titleAndProject",
     pattern:
-      /(?<![a-z0-9])(?:gwh|nsnet|etech|telin|tet|tei|gofcat|glgs|osn|ncu|cjp|work|redmine|sharepoint|costman|weblogic|eclipse|jira)(?![a-z0-9])|(?<![a-z0-9])sir#|工时|研发链路/i,
+      /(?<![a-z0-9])(?:nsnet|nsn|gsnet|gscats|etech|telin|tet|tei|gofcat|glgs|osn|ncu|cjp|redmine|sharepoint|costman|weblogic|eclipse|jira)(?![a-z0-9])|(?<![a-z0-9])(?:gwh|sir#)|^\d{4}_work(?![a-z0-9])|工时|研发链路/i,
   },
+  // `work` names the company project; elsewhere in a title it is an ordinary word ("Work Buddy").
+  { tag: "ETECH", scope: "project", pattern: /^work$/i },
   {
     tag: "T3",
     scope: "titleProjectAndPr",
-    pattern:
-      /(?<![a-z0-9])(?:t3code|t3-code|t3-plugins|t3-dispatch|pluginradar)(?![a-z0-9])|t3\s+code/i,
+    pattern: /(?<![a-z0-9])(?:t3|t3code|pluginradar)(?![a-z0-9])|t3\s+code/i,
   },
   {
     tag: "总仓",
@@ -48,18 +49,18 @@ const AUTO_TAG_RULES: ReadonlyArray<{
   {
     tag: "定时",
     scope: "title",
-    pattern: /定时任务|定时会话|每日同步|巡检|(?<![a-z0-9])cron(?![a-z0-9])/i,
+    pattern: /定时|每[天日周月]|巡检|周检|(?<![a-z0-9])cron(?![a-z0-9])/i,
   },
   {
     tag: "开源",
     scope: "titleAndProject",
     pattern:
-      /(?<![a-z0-9])(?:haken|modelpace|inline-brief|fork-guard|pluginradar)(?![a-z0-9])|开源/i,
+      /(?<![a-z0-9])(?:haken|modelpace|inline-brief|page-imagery|fork-guard|pluginradar)(?![a-z0-9])|开源/i,
   },
   {
     tag: "游戏",
     scope: "titleAndProject",
-    pattern: /(?<![a-z0-9])game-planet(?![a-z0-9])|游戏/i,
+    pattern: /(?<![a-z0-9])(?:game-planet|party-play)(?![a-z0-9])|游戏|汴梁|像素/i,
   },
   {
     tag: "写作",
@@ -187,20 +188,21 @@ export function inferAutoThreadTags(
   const prRepos = readPullRequestRepositories(thread);
 
   const titleOnly = title.length > 0 ? [title] : [];
-  const titleAndProject = [
-    ...titleOnly,
-    ...(nonUniverseProjectTitle.length > 0 ? [nonUniverseProjectTitle] : []),
-  ];
+  const projectOnly = nonUniverseProjectTitle.length > 0 ? [nonUniverseProjectTitle] : [];
+  const titleAndProject = [...titleOnly, ...projectOnly];
   const titleProjectAndPr = [...titleAndProject, ...prRepos];
 
   const tags: string[] = [];
   for (const rule of AUTO_TAG_RULES) {
+    if (tags.includes(rule.tag)) continue;
     const candidates =
       rule.scope === "title"
         ? titleOnly
-        : rule.scope === "titleAndProject"
-          ? titleAndProject
-          : titleProjectAndPr;
+        : rule.scope === "project"
+          ? projectOnly
+          : rule.scope === "titleAndProject"
+            ? titleAndProject
+            : titleProjectAndPr;
     if (candidates.some((value) => rule.pattern.test(value))) {
       tags.push(rule.tag);
     }

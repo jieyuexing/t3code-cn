@@ -165,6 +165,15 @@ describe("threadTags.logic", () => {
     expect(inferAutoThreadTags({ title: "博客与 X 运营排期" }, "writing")).toEqual(["写作"]);
 
     expect(inferAutoThreadTags({ title: "随便聊聊" }, "jieyuexing-universe")).toEqual([]);
+
+    const titleTags = (title: string) => inferAutoThreadTags({ title }, "jieyuexing-universe");
+    expect(titleTags("Work Buddy 游戏平台可行性")).toEqual(["游戏"]);
+    expect(titleTags("GwhCtet1Rpspl03 LOT Label Deletion Check")).toEqual(["ETECH"]);
+    expect(titleTags("R1: T3 共享工作台 100x 架构审视")).toEqual(["T3"]);
+    expect(titleTags("P2 t3code-cn 会话推进小精灵护栏")).toEqual(["T3"]);
+    expect(titleTags("日历到期提醒（每天 08:15）")).toEqual(["定时"]);
+    expect(titleTags("1207_page-imagery-skill 并入代码画封面路线")).toEqual(["开源"]);
+    expect(titleTags("Neon 汴梁城像素基座讨论（Ultra 重派）")).toEqual(["游戏"]);
   });
 
   it("resolves effective tags with manual spelling override, cn:untag suppression, and suppression lookup", () => {
