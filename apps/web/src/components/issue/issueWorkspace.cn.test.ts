@@ -2,10 +2,19 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   ISSUE_VIEW_MODE_STORAGE_KEY,
+  extractIssuePriority,
+  extractPriorityCounts,
   extractScopeCounts,
+  extractStatusCounts,
+  filterRowsByFacets,
   filterRowsByScope,
+  isPriorityLabelName,
+  issuePriorityTone,
+  issueStatusTone,
+  nonPriorityLabels,
   partitionIssueGroups,
   readIssueViewMode,
+  resolveEffectiveFacet,
   resolveEffectiveIssueScope,
   shouldShowGroupEnvironmentLabel,
   writeIssueViewMode,
@@ -139,6 +148,98 @@ describe("issueWorkspace.cn", () => {
       expect(resolveEffectiveIssueScope(counts, "GWH")).toBe("GWH");
       expect(resolveEffectiveIssueScope(counts, "MISSING")).toBeNull();
       expect(resolveEffectiveIssueScope([{ scope: "GWH", count: 3 }], "GWH")).toBeNull();
+    });
+  });
+
+  describe("status and priority extraction, tones, and multi-facet filtering", () => {
+    const rows = [
+      {
+        id: "1",
+        scope: "GWH",
+        state: { category: "open", name: "Open" },
+        labels: [{ name: "type:Sub-task" }, { name: "priority:Major" }],
+      },
+      {
+        id: "2",
+        scope: "GWH",
+        state: { category: "open", name: "Reopened" },
+        labels: [{ name: "priority:Critical" }, { name: "type:Bug" }],
+      },
+      {
+        id: "3",
+        scope: "GSCATS",
+        state: { category: "closed", name: "完了" },
+        labels: [{ name: "priority:Minor" }],
+      },
+      {
+        id: "4",
+        scope: "GWH",
+        state: { category: "open", name: "Open" },
+        labels: [{ name: "priority:Blocker" }],
+      },
+      {
+        id: "5",
+        scope: "GSCATS",
+        state: { category: "closed", name: "Resolved" },
+        labels: [{ name: "type:Task" }],
+      },
+    ];
+
+    it("extracts and strips priority:* labels case-insensitively", () => {
+      expect(extractIssuePriority([{ name: "type:Bug" }, { name: "Priority:Critical" }])).toBe(
+        "Critical",
+      );
+      expect(extractIssuePriority([{ name: "priority:  " }])).toBeNull();
+      expect(isPriorityLabelName("PRIORITY:Major")).toBe(true);
+      expect(isPriorityLabelName("type:Bug")).toBe(false);
+      expect(nonPriorityLabels(rows[0]!.labels)).toEqual([{ name: "type:Sub-task" }]);
+    });
+
+    it("maps status and priority tones consistently", () => {
+      expect(issuePriorityTone("Blocker")).toBe("danger");
+      expect(issuePriorityTone("Critical")).toBe("danger");
+      expect(issuePriorityTone("Major")).toBe("warning");
+      expect(issuePriorityTone("Medium")).toBe("info");
+      expect(issuePriorityTone("Minor")).toBe("neutral");
+
+      expect(issueStatusTone({ category: "open", name: "Open" })).toBe("success");
+      expect(issueStatusTone({ category: "open", name: "Reopened" })).toBe("warning");
+      expect(issueStatusTone({ category: "open", name: "In Progress" })).toBe("info");
+      expect(issueStatusTone({ category: "closed", name: "Resolved" })).toBe("neutral");
+      expect(issueStatusTone({ category: "closed", name: "完了" })).toBe("neutral");
+    });
+
+    it("counts statuses with tone and sorts priorities by severity rank", () => {
+      expect(extractStatusCounts(rows)).toEqual([
+        { value: "Open", count: 2, tone: "success" },
+        { value: "Reopened", count: 1, tone: "warning" },
+        { value: "Resolved", count: 1, tone: "neutral" },
+        { value: "完了", count: 1, tone: "neutral" },
+      ]);
+
+      expect(extractPriorityCounts(rows)).toEqual([
+        { value: "Blocker", count: 1, tone: "danger" },
+        { value: "Critical", count: 1, tone: "danger" },
+        { value: "Major", count: 1, tone: "warning" },
+        { value: "Minor", count: 1, tone: "neutral" },
+      ]);
+    });
+
+    it("resolves effective facet and combines scope, status, and priority filters", () => {
+      const statuses = extractStatusCounts(rows);
+      expect(resolveEffectiveFacet(statuses, "Reopened")).toBe("Reopened");
+      expect(resolveEffectiveFacet(statuses, "Unknown")).toBeNull();
+      expect(resolveEffectiveFacet([{ value: "Open", count: 2 }], "Open")).toBeNull();
+
+      expect(
+        filterRowsByFacets(rows, { scope: "GWH", status: "Open", priority: "Major" }).map(
+          (r) => r.id,
+        ),
+      ).toEqual(["1"]);
+      expect(
+        filterRowsByFacets(rows, { scope: "GWH", status: "Reopened" }).map((r) => r.id),
+      ).toEqual(["2"]);
+      expect(filterRowsByFacets(rows, { status: "Reopened", priority: "Minor" })).toEqual([]);
     });
   });
 });

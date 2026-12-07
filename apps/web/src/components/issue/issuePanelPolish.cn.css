@@ -88,6 +88,81 @@
   color: var(--foreground);
 }
 
+/* 语义化 Priority / Type 标签着色（列表与详情共用，低饱和克制） */
+
+[data-cn-issue-polish="true"] [data-slot="badge"][data-cn-label="priority:blocker"],
+[data-cn-issue-polish="true"] [data-slot="badge"][data-cn-label="priority:critical"],
+[data-cn-issue-polish="true"] [data-slot="badge"][data-cn-label="priority:highest"],
+[data-cn-issue-polish="true"] [data-slot="badge"][data-cn-label="type:bug"] {
+  border-color: color-mix(in srgb, var(--destructive) 36%, var(--border));
+  background-color: color-mix(in srgb, var(--destructive) 10%, var(--background));
+  color: var(--destructive);
+}
+
+[data-cn-issue-polish="true"] [data-slot="badge"][data-cn-label="priority:major"],
+[data-cn-issue-polish="true"] [data-slot="badge"][data-cn-label="priority:high"] {
+  border-color: color-mix(in srgb, var(--warning) 42%, var(--border));
+  background-color: color-mix(in srgb, var(--warning) 11%, var(--background));
+  color: var(--warning-foreground, var(--warning));
+}
+
+[data-cn-issue-polish="true"] [data-slot="badge"][data-cn-label="priority:minor"],
+[data-cn-issue-polish="true"] [data-slot="badge"][data-cn-label="priority:low"],
+[data-cn-issue-polish="true"] [data-slot="badge"][data-cn-label="priority:trivial"] {
+  border-color: color-mix(in srgb, var(--border) 82%, transparent);
+  background-color: color-mix(in srgb, var(--muted) 75%, var(--background));
+  color: var(--muted-foreground);
+}
+
+/* 列表行内 Status / Priority 语义徽章（桌面窄栏与 390px 手机端常驻可见） */
+
+[data-cn-issue-polish="true"] [data-cn-issue-pill] {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: var(--radius-sm);
+  background-color: color-mix(in srgb, var(--muted) 70%, var(--background));
+  padding: 0 0.375rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--muted-foreground);
+}
+
+[data-cn-issue-polish="true"] [data-cn-issue-pill][data-tone="success"] {
+  border-color: color-mix(in srgb, var(--success) 35%, var(--border));
+  background-color: color-mix(in srgb, var(--success) 10%, var(--background));
+  color: var(--success-foreground, var(--success));
+}
+
+[data-cn-issue-polish="true"] [data-cn-issue-pill][data-tone="warning"] {
+  border-color: color-mix(in srgb, var(--warning) 42%, var(--border));
+  background-color: color-mix(in srgb, var(--warning) 12%, var(--background));
+  color: var(--warning-foreground, var(--warning));
+}
+
+[data-cn-issue-polish="true"] [data-cn-issue-pill][data-tone="danger"] {
+  border-color: color-mix(in srgb, var(--destructive) 38%, var(--border));
+  background-color: color-mix(in srgb, var(--destructive) 11%, var(--background));
+  color: var(--destructive);
+}
+
+[data-cn-issue-polish="true"] [data-cn-issue-pill][data-tone="info"] {
+  border-color: color-mix(in srgb, var(--info) 38%, var(--border));
+  background-color: color-mix(in srgb, var(--info) 11%, var(--background));
+  color: var(--info-foreground, var(--info));
+}
+
+[data-cn-issue-pill-dot="true"] {
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 9999px;
+  flex-shrink: 0;
+  background-color: currentColor;
+}
+
 [data-cn-issue-polish="true"] [data-cn-issue-detail="true"] [data-pull-request-summary-scroll] {
   line-height: 1.65;
 }
@@ -96,15 +171,87 @@
   border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
 }
 
-/* 工作台模式：顶部项目分片条与折叠未配置来源 */
+/* 工作台模式：顶部项目分片条、状态/优先级快捷条与折叠未配置来源 */
+
+[data-cn-issue-workspace-facets="true"] {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  padding-bottom: 0.75rem;
+}
 
 [data-cn-issue-scope-bar="true"] {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.375rem;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
-  padding-bottom: 0.75rem;
+}
+
+[data-cn-issue-facet-row="true"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.875rem;
+}
+
+[data-cn-issue-facet-group="true"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3125rem;
+}
+
+[data-cn-issue-facet-label="true"] {
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+}
+
+[data-cn-issue-facet-chip="true"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+  min-height: 1.625rem;
+  cursor: pointer;
+  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  border-radius: var(--radius-sm);
+  background-color: color-mix(in srgb, var(--card) 65%, var(--background));
+  padding: 0.125rem 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+[data-cn-issue-facet-chip="true"]:hover {
+  background-color: var(--accent);
+  color: var(--foreground);
+}
+
+[data-cn-issue-facet-chip="true"][data-tone="warning"] {
+  color: var(--warning-foreground, var(--warning));
+}
+
+[data-cn-issue-facet-chip="true"][data-tone="danger"] {
+  color: var(--destructive);
+}
+
+[data-cn-issue-facet-chip="true"][data-tone="success"] {
+  color: var(--success-foreground, var(--success));
+}
+
+[data-cn-issue-facet-chip="true"][data-active="true"] {
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--border));
+  background-color: color-mix(in srgb, var(--primary) 12%, var(--background));
+  color: var(--foreground);
+}
+
+[data-cn-issue-facet-chip="true"]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
 }
 
 [data-cn-issue-scope-tab="true"] {
@@ -297,6 +444,7 @@
 @media (prefers-reduced-motion: reduce) {
   [data-cn-issue-polish="true"] [data-cn-issue-row="true"],
   [data-cn-issue-scope-tab="true"],
+  [data-cn-issue-facet-chip="true"],
   [data-cn-issue-folded-trigger="true"] {
     transition: none;
   }

@@ -10,17 +10,30 @@ import { cn } from "~/lib/utils";
 
 import { issueTrackerPresentation } from "./issuePresentation";
 import {
+  extractIssuePriority,
+  extractPriorityCounts,
   extractScopeCounts,
-  filterRowsByScope,
+  extractStatusCounts,
+  filterRowsByFacets,
+  issuePriorityTone,
+  issueStatusTone,
   partitionIssueGroups,
   readIssueViewMode,
+  resolveEffectiveFacet,
   resolveEffectiveIssueScope,
   writeIssueViewMode,
+  type IssueFacetCount,
   type IssueScopeCount,
   type IssueViewMode,
 } from "./issueWorkspace.cn";
 
-export interface IssueGroupView<Row extends { readonly scope: string }> {
+export interface IssueWorkspaceRowShape {
+  readonly scope: string;
+  readonly state: { readonly category: string; readonly name: string };
+  readonly labels: ReadonlyArray<{ readonly name: string }>;
+}
+
+export interface IssueGroupView<Row extends IssueWorkspaceRowShape> {
   readonly tracker: IssueTrackerSummary;
   readonly rows: ReadonlyArray<Row>;
   readonly errors: ReadonlyArray<{
@@ -38,11 +51,13 @@ const VIEW_MODE_OPTIONS: ReadonlyArray<{ readonly value: IssueViewMode; readonly
   ];
 
 export function useIssueWorkspaceState<
-  Row extends { readonly scope: string },
+  Row extends IssueWorkspaceRowShape,
   Group extends IssueGroupView<Row>,
 >(groups: ReadonlyArray<Group>) {
   const [viewMode, setViewModeState] = useState<IssueViewMode>(readIssueViewMode);
   const [activeScope, setActiveScope] = useState<string | null>(null);
+  const [activeStatus, setActiveStatus] = useState<string | null>(null);
+  const [activePriority, setActivePriority] = useState<string | null>(null);
 
   const setViewMode = (next: IssueViewMode) => {
     setViewModeState(next);
@@ -50,15 +65,39 @@ export function useIssueWorkspaceState<
   };
 
   const { primaryGroups, foldedGroups } = partitionIssueGroups(groups);
-  const scopeCounts = extractScopeCounts(primaryGroups.flatMap((group) => group.rows));
+  const allPrimaryRows = primaryGroups.flatMap((group) => group.rows);
+  const scopeCounts = extractScopeCounts(allPrimaryRows);
   const effectiveScope =
     viewMode === "workspace" ? resolveEffectiveIssueScope(scopeCounts, activeScope) : null;
+  const scopedRows =
+    effectiveScope !== null
+      ? filterRowsByFacets(allPrimaryRows, { scope: effectiveScope })
+      : allPrimaryRows;
+  const statusCounts = extractStatusCounts(scopedRows);
+  const priorityCounts = extractPriorityCounts(scopedRows);
+  const effectiveStatus =
+    viewMode === "workspace" ? resolveEffectiveFacet(statusCounts, activeStatus) : null;
+  const effectivePriority =
+    viewMode === "workspace" ? resolveEffectiveFacet(priorityCounts, activePriority) : null;
+
+  const hasWorkspaceFilter =
+    viewMode === "workspace" &&
+    (effectiveScope !== null || effectiveStatus !== null || effectivePriority !== null);
+  const filteredGroups = hasWorkspaceFilter
+    ? primaryGroups.map((group) => ({
+        ...group,
+        rows: filterRowsByFacets(group.rows, {
+          scope: effectiveScope,
+          status: effectiveStatus,
+          priority: effectivePriority,
+        }),
+      }))
+    : primaryGroups;
+  const nonEmptyFilteredGroups = filteredGroups.filter((group) => group.rows.length > 0);
   const visibleGroups =
-    viewMode === "workspace" && effectiveScope !== null
-      ? primaryGroups
-          .map((group) => ({ ...group, rows: filterRowsByScope(group.rows, effectiveScope) }))
-          .filter((group) => group.rows.length > 0)
-      : primaryGroups;
+    hasWorkspaceFilter && nonEmptyFilteredGroups.length > 0
+      ? nonEmptyFilteredGroups
+      : filteredGroups;
 
   const containerProps =
     viewMode === "workspace"
@@ -70,6 +109,12 @@ export function useIssueWorkspaceState<
     scopes: scopeCounts,
     activeScope: effectiveScope,
     onSelectScope: setActiveScope,
+    statuses: statusCounts,
+    activeStatus: effectiveStatus,
+    onSelectStatus: setActiveStatus,
+    priorities: priorityCounts,
+    activePriority: effectivePriority,
+    onSelectPriority: setActivePriority,
   };
 
   return {
@@ -122,55 +167,154 @@ export function IssueViewModeToggle({
   );
 }
 
+export function IssueRowStatusPriorityBadges({
+  state,
+  labels,
+}: {
+  readonly state: { readonly category: string; readonly name: string };
+  readonly labels: ReadonlyArray<{ readonly name: string }>;
+}) {
+  const statusName = state.name.trim();
+  const statusTone = issueStatusTone(state);
+  const priority = extractIssuePriority(labels);
+  const priorityTone = priority ? issuePriorityTone(priority) : null;
+
+  return (
+    <>
+      {statusName ? (
+        <span data-cn-issue-pill="status" data-tone={statusTone}>
+          {statusName}
+        </span>
+      ) : null}
+      {priority && priorityTone ? (
+        <span data-cn-issue-pill="priority" data-tone={priorityTone}>
+          <span data-cn-issue-pill-dot="true" aria-hidden />
+          {priority}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
 export function IssueScopeTabsBar({
   scopes,
   activeScope,
   onSelectScope,
+  statuses = [],
+  activeStatus = null,
+  onSelectStatus,
+  priorities = [],
+  activePriority = null,
+  onSelectPriority,
   visible = true,
 }: {
   readonly scopes: ReadonlyArray<IssueScopeCount>;
   readonly activeScope: string | null;
   readonly onSelectScope: (scope: string | null) => void;
+  readonly statuses?: ReadonlyArray<IssueFacetCount>;
+  readonly activeStatus?: string | null;
+  readonly onSelectStatus?: (status: string | null) => void;
+  readonly priorities?: ReadonlyArray<IssueFacetCount>;
+  readonly activePriority?: string | null;
+  readonly onSelectPriority?: (priority: string | null) => void;
   readonly visible?: boolean;
 }) {
-  if (!visible || scopes.length <= 1) return null;
+  const showScopes = scopes.length > 1;
+  const showStatuses = statuses.length > 1 && onSelectStatus !== undefined;
+  const showPriorities = priorities.length > 1 && onSelectPriority !== undefined;
+  if (!visible || (!showScopes && !showStatuses && !showPriorities)) return null;
 
   const totalCount = scopes.reduce((sum, item) => sum + item.count, 0);
 
   return (
-    <div role="group" aria-label="按项目筛选" data-cn-issue-scope-bar="true">
-      <button
-        type="button"
-        aria-pressed={activeScope === null}
-        onClick={() => onSelectScope(null)}
-        data-cn-issue-scope-tab="true"
-        data-active={activeScope === null ? "true" : undefined}
-      >
-        <span>全部</span>
-        <span data-cn-issue-scope-count="true">{totalCount}</span>
-      </button>
-      {scopes.map((item) => {
-        const active = activeScope === item.scope;
-        return (
+    <div data-cn-issue-workspace-facets="true">
+      {showScopes ? (
+        <div role="group" aria-label="按项目筛选" data-cn-issue-scope-bar="true">
           <button
-            key={item.scope}
             type="button"
-            aria-pressed={active}
-            onClick={() => onSelectScope(item.scope)}
+            aria-pressed={activeScope === null}
+            onClick={() => onSelectScope(null)}
             data-cn-issue-scope-tab="true"
-            data-active={active ? "true" : undefined}
+            data-active={activeScope === null ? "true" : undefined}
           >
-            <span className="truncate">{item.scope}</span>
-            <span data-cn-issue-scope-count="true">{item.count}</span>
+            <span>全部</span>
+            <span data-cn-issue-scope-count="true">{totalCount}</span>
           </button>
-        );
-      })}
+          {scopes.map((item) => {
+            const active = activeScope === item.scope;
+            return (
+              <button
+                key={item.scope}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onSelectScope(item.scope)}
+                data-cn-issue-scope-tab="true"
+                data-active={active ? "true" : undefined}
+              >
+                <span className="truncate">{item.scope}</span>
+                <span data-cn-issue-scope-count="true">{item.count}</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+      {showStatuses || showPriorities ? (
+        <div data-cn-issue-facet-row="true">
+          {showStatuses ? (
+            <div role="group" aria-label="按状态筛选" data-cn-issue-facet-group="true">
+              <span data-cn-issue-facet-label="true">状态</span>
+              {statuses.map((item) => {
+                const active = activeStatus === item.value;
+                const tone = item.tone ?? issueStatusTone({ category: "open", name: item.value });
+                return (
+                  <button
+                    key={item.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onSelectStatus(active ? null : item.value)}
+                    data-cn-issue-facet-chip="true"
+                    data-tone={tone}
+                    data-active={active ? "true" : undefined}
+                  >
+                    <span>{item.value}</span>
+                    <span data-cn-issue-scope-count="true">{item.count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+          {showPriorities ? (
+            <div role="group" aria-label="按优先级筛选" data-cn-issue-facet-group="true">
+              <span data-cn-issue-facet-label="true">优先级</span>
+              {priorities.map((item) => {
+                const active = activePriority === item.value;
+                const tone = item.tone ?? issuePriorityTone(item.value);
+                return (
+                  <button
+                    key={item.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onSelectPriority(active ? null : item.value)}
+                    data-cn-issue-facet-chip="true"
+                    data-tone={tone}
+                    data-active={active ? "true" : undefined}
+                  >
+                    <span data-cn-issue-pill-dot="true" aria-hidden />
+                    <span>{item.value}</span>
+                    <span data-cn-issue-scope-count="true">{item.count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
 
 export function FoldedUnconfiguredTrackers<
-  Row extends { readonly scope: string },
+  Row extends IssueWorkspaceRowShape,
   Group extends IssueGroupView<Row>,
 >({
   groups,

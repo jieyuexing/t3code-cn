@@ -7,6 +7,139 @@ export interface IssueScopeCount {
   readonly count: number;
 }
 
+export interface IssueFacetCount {
+  readonly value: string;
+  readonly count: number;
+  readonly tone?: IssueSemanticTone;
+}
+
+export type IssueSemanticTone = "danger" | "warning" | "success" | "info" | "neutral";
+
+const PRIORITY_PREFIX = "priority:";
+const PRIORITY_RANK: Readonly<Record<string, number>> = {
+  blocker: 0,
+  critical: 1,
+  highest: 1,
+  high: 2,
+  major: 2,
+  medium: 3,
+  normal: 3,
+  minor: 4,
+  low: 4,
+  trivial: 5,
+  lowest: 5,
+};
+
+export function extractIssuePriority(
+  labels: ReadonlyArray<{ readonly name: string }>,
+): string | null {
+  for (const label of labels) {
+    if (label.name.toLowerCase().startsWith(PRIORITY_PREFIX)) {
+      const value = label.name.slice(PRIORITY_PREFIX.length).trim();
+      if (value.length > 0) return value;
+    }
+  }
+  return null;
+}
+
+export function isPriorityLabelName(name: string): boolean {
+  return name.toLowerCase().startsWith(PRIORITY_PREFIX);
+}
+
+export function nonPriorityLabels<T extends { readonly name: string }>(
+  labels: ReadonlyArray<T>,
+): ReadonlyArray<T> {
+  return labels.filter((label) => !isPriorityLabelName(label.name));
+}
+
+export function issuePriorityTone(priority: string): IssueSemanticTone {
+  const low = priority.trim().toLowerCase();
+  if (low === "blocker" || low === "critical" || low === "highest") return "danger";
+  if (low === "major" || low === "high") return "warning";
+  if (low === "medium" || low === "normal") return "info";
+  return "neutral";
+}
+
+export function issueStatusTone(state: {
+  readonly category: string;
+  readonly name: string;
+}): IssueSemanticTone {
+  const low = state.name.trim().toLowerCase();
+  if (low === "reopened" || low === "blocked") return "warning";
+  if (low === "in progress" || low === "in review") return "info";
+  if (state.category === "closed" || low === "resolved" || low === "closed" || low === "done") {
+    return "neutral";
+  }
+  return "success";
+}
+
+export function extractStatusCounts(
+  rows: ReadonlyArray<{ readonly state: { readonly category: string; readonly name: string } }>,
+): ReadonlyArray<IssueFacetCount> {
+  const counts = new Map<string, { count: number; tone: IssueSemanticTone }>();
+  for (const row of rows) {
+    const name = row.state.name.trim();
+    if (!name) continue;
+    const existing = counts.get(name);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      counts.set(name, { count: 1, tone: issueStatusTone(row.state) });
+    }
+  }
+  return [...counts.entries()]
+    .map(([value, entry]) => ({ value, count: entry.count, tone: entry.tone }))
+    .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
+}
+
+export function extractPriorityCounts(
+  rows: ReadonlyArray<{ readonly labels: ReadonlyArray<{ readonly name: string }> }>,
+): ReadonlyArray<IssueFacetCount> {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const priority = extractIssuePriority(row.labels);
+    if (!priority) continue;
+    counts.set(priority, (counts.get(priority) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([value, count]) => ({ value, count, tone: issuePriorityTone(value) }))
+    .sort((a, b) => {
+      const rankA = PRIORITY_RANK[a.value.toLowerCase()] ?? 99;
+      const rankB = PRIORITY_RANK[b.value.toLowerCase()] ?? 99;
+      return rankA - rankB || b.count - a.count || a.value.localeCompare(b.value);
+    });
+}
+
+export function resolveEffectiveFacet(
+  facets: ReadonlyArray<IssueFacetCount>,
+  active: string | null,
+): string | null {
+  if (active === null || facets.length <= 1) return null;
+  return facets.some((item) => item.value === active) ? active : null;
+}
+
+export function filterRowsByFacets<
+  T extends {
+    readonly scope: string;
+    readonly state: { readonly name: string };
+    readonly labels: ReadonlyArray<{ readonly name: string }>;
+  },
+>(
+  rows: ReadonlyArray<T>,
+  filters: {
+    readonly scope?: string | null;
+    readonly status?: string | null;
+    readonly priority?: string | null;
+  },
+): ReadonlyArray<T> {
+  return rows.filter((row) => {
+    if (filters.scope && row.scope !== filters.scope) return false;
+    if (filters.status && row.state.name.trim() !== filters.status) return false;
+    if (filters.priority && extractIssuePriority(row.labels) !== filters.priority) return false;
+    return true;
+  });
+}
+
 export interface IssueGroupPartitionable {
   readonly tracker: {
     readonly configured: boolean;
