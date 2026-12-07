@@ -49,7 +49,9 @@ const AUTO_TAG_RULES: ReadonlyArray<{
   {
     tag: "定时",
     scope: "title",
-    pattern: /定时|每[天日周月]|巡检|周检|(?<![a-z0-9])cron(?![a-z0-9])/i,
+    // Scheduled-task titles carry their schedule in parentheses; a bare 每日/定时 is often just a topic.
+    pattern:
+      /定时任务|定时会话|每日同步|巡检|周检|日检|[（(](?:每[天日周月]|工作日)|一次性[）)]|(?<![a-z0-9])cron(?![a-z0-9])/i,
   },
   {
     tag: "开源",
