@@ -117,57 +117,60 @@ t3code-cn 自建的通用插件系统，语义参照 Cordis：插件按清单声
 
 规则：上游文件只做插入、逻辑放 fork 自有目录；行数不设硬上限，只作冲突面参考（用户 11-15：“可以很大程度的放宽改上游文件的上限 我并没有严格要求过”）。
 
-基线是最近一次同步的上游 nightly `v0.1.10-nightly.20261114.4709`（`dfd2187ccb`）。下表只计插件宿主与应用栏的行，同一文件里的其他 fork 定制另列在表后。重算方法：
+基线是最近一次同步的上游 nightly `v0.1.15-nightly.20261206.5838`（`f07f6bc789`）。下表只计插件宿主与应用栏的行，同一文件里的其他 fork 定制另列在表后。重算方法：
 
 ```sh
-git diff --numstat v0.1.10-nightly.20261114.4709 HEAD -- <表内文件>   # 整个文件的增删
-git diff -U0 v0.1.10-nightly.20261114.4709 HEAD -- <文件>            # 逐行挑出插件宿主的部分
+git diff --numstat v0.1.15-nightly.20261206.5838 HEAD -- <表内文件>   # 整个文件的增删
+git diff -U0 v0.1.15-nightly.20261206.5838 HEAD -- <文件>            # 逐行挑出插件宿主的部分
 ```
 
-待你定格没有新增上游文件行。插入行数里含改行（一行删一行加）的，在“挂的是什么”里写明。合计 **151 行插入（其中 15 行是改行）**：插件宿主 78 行、应用栏 38 行（含 2 行改行）、详情卡计划区 6 行（其中 1 行改行）、网页引文 29 行（含 6 行改行，另 `PluginServiceCall.ts` 等宿主自有文件不计）；另有预算快照的 1 行数字、设置页路由新文件 5 行和生成的路由表 21 行。此前写的“75＋3”对不上，是漏计了 `McpHttpServer.ts` 把工具集 `export` 出来的改行、`DiffPanel.tsx` 少算 1 行。
+插入行数含改行后的新行，改行按删掉的上游行数计，在“挂的是什么”里写明。合计 **191 行插入（其中 14 行是改行）**：插件宿主 82 行（含 4 行改行）、应用栏 46 行（含 3 行改行）、详情卡计划区 12 行（含 1 行改行）、网页引文 51 行（含 6 行改行，`composerQuote.ts` 等自有文件不计）；另有设置页路由新文件 5 行和生成的路由表 21 行。
 
-| 文件                                                           | 插入              | 挂的是什么                                                                                           |
-| -------------------------------------------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------- |
-| `packages/contracts/src/rpc.ts`                                | 3                 | `pluginHost` 的 WS 方法、RPC 定义、RPC 组                                                            |
-| `packages/contracts/src/clientRpcPermissions.ts`               | 1                 | 受保护方法登记                                                                                       |
-| `packages/contracts/src/index.ts`                              | 1                 | 导出 `pluginHost`                                                                                    |
-| `packages/client-runtime/package.json`                         | 4                 | `pluginHost` 状态的导出                                                                              |
-| `packages/client-runtime/src/rpc/client.ts`                    | 1                 | 客户端 RPC 方法                                                                                      |
-| `packages/client-runtime/src/state/commandPermissions.test.ts` | 1                 | 权限表测试                                                                                           |
-| `apps/server/src/ws.ts`                                        | 4                 | RPC 处理器                                                                                           |
-| `apps/server/src/ws.test.ts`                                   | 2                 | 测试替身                                                                                             |
-| `apps/server/src/server.ts`                                    | 2                 | 运行时层组装                                                                                         |
-| `apps/server/src/binMain.ts`                                   | 3                 | 隐藏命令 `__plugin-host`（子进程入口）                                                               |
-| `apps/server/src/auth/RpcAuthorization.ts`                     | 3                 | 方法鉴权                                                                                             |
-| `apps/server/src/observability/RpcInstrumentation.ts`          | 2                 | 观测表                                                                                               |
-| `apps/server/src/mcp/McpHttpServer.ts`                         | 3（含 1 处改行）  | Agent 工具集（改行是把工具集 `export` 出来）                                                         |
-| `apps/server/src/provider/AgentContextBudget.test.ts`          | 2                 | 预算测试的服务替身（预算比对另有 fork 增量，见「同步上游时」第 3 条）                                |
-| `apps/web/src/rightPanelStore.ts`                              | 11（含 2 处改行） | 面板种类 `plugin` 与打开动作                                                                         |
-| `apps/web/src/components/chat/RightPanelSurfaceContent.tsx`    | 3                 | 面板内容分支                                                                                         |
-| `apps/web/src/components/RightPanelTabs.tsx`                   | 8                 | 标签标题与图标；空状态与 “+” 菜单里的插件视图                                                        |
-| `apps/web/src/closedViewStore.ts`                              | 2                 | 关闭后可重开                                                                                         |
-| `apps/web/src/reopenClosedView.ts`                             | 3                 | 关闭后可重开                                                                                         |
-| `apps/web/src/components/CommandPalette.tsx`                   | 4（含 1 处改行）  | 命令面板「插件」组                                                                                   |
-| `apps/web/src/components/DiffPanel.tsx`                        | 6（含 2 处改行）  | 差异面板读插件要求定位的文件                                                                         |
-| `apps/web/src/components/ChatView.tsx`                         | 38（含 2 处改行） | 应用栏：2 行导入、1 行 hook、33 行元素与各自带面板的打开方式、可用条件，2 处改行是栏可见时置空三图标 |
-| `apps/web/src/components/chat/threadDetailsItems.ts`           | 1                 | 详情卡条目 `plan`                                                                                    |
-| `apps/web/src/components/chat/ThreadDetailsPanel.tsx`          | 4                 | 详情卡顶部挂载 `ThreadPlanSection`                                                                   |
-| `apps/web/src/components/chat/ThreadDetailsCard.tsx`           | 改 1              | 计划步骤列表不计入档位高度                                                                           |
-| `apps/web/src/lib/composerContextRecords.ts`                   | 2                 | 网页引文：评论项标签取标题                                                                           |
-| `apps/web/src/components/composerContextPresentation.tsx`      | 8（含 1 处改行）  | 网页引文：输入框里的类型标签 “Quote”                                                                 |
-| `apps/web/src/components/chat/UserMessageContextChips.tsx`     | 6（含 1 处改行）  | 网页引文：消息里的类型标签 “Quote”                                                                   |
-| `packages/shared/package.json`                                 | 4                 | 导出 `composerQuote`                                                                                 |
-| `packages/shared/src/composerContextReferences.ts`             | 9（含 4 行改行）  | 网页引文：发给 Agent 的投影，引文对 Agent 显示为 `web-quote` 而不是评审评论                          |
-| `apps/web/tsconfig.json`                                       | 1                 | `include` 加共用规则文件 `hostRules.ts`（不加则 web 的 composite 工程报 TS6307）                     |
-| `apps/web/src/appInit.tsx`                                     | 2                 | 启动时订阅快照                                                                                       |
-| `apps/web/src/components/settings/SettingsSidebarNav.tsx`      | 2                 | 设置页导航项                                                                                         |
-| `apps/web/src/components/settings/settingsSearch.ts`           | 4                 | 设置搜索                                                                                             |
-| `apps/web/src/routes/_chat.settings.plugins.tsx`               | 新文件 5          | 设置页路由                                                                                           |
-| `apps/web/src/routeTree.gen.ts`                                | 生成 21           | 路由表                                                                                               |
+| 文件                                                                | 插入              | 挂的是什么                                                                                                                                                  |
+| ------------------------------------------------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/contracts/src/rpc.ts`                                     | 3                 | `pluginHost` 的 WS 方法、RPC 定义、RPC 组                                                                                                                   |
+| `packages/contracts/src/clientRpcPermissions.ts`                    | 1                 | 受保护方法登记                                                                                                                                              |
+| `packages/contracts/src/index.ts`                                   | 1                 | 导出 `pluginHost`                                                                                                                                           |
+| `packages/client-runtime/package.json`                              | 4                 | `pluginHost` 状态的导出                                                                                                                                     |
+| `packages/client-runtime/src/rpc/client.ts`                         | 1                 | 客户端 RPC 方法                                                                                                                                             |
+| `packages/client-runtime/src/state/commandPermissions.test.ts`      | 1                 | 权限表测试                                                                                                                                                  |
+| `apps/server/src/ws.ts`                                             | 4                 | RPC 处理器                                                                                                                                                  |
+| `apps/server/src/ws.test.ts`                                        | 2                 | 测试替身                                                                                                                                                    |
+| `apps/server/integration/wireTransferBenchmark.integration.test.ts` | 2                 | 测试替身                                                                                                                                                    |
+| `apps/server/src/server.ts`                                         | 2                 | 运行时层组装                                                                                                                                                |
+| `apps/server/src/binMain.ts`                                        | 3                 | 隐藏命令 `__plugin-host`（子进程入口）                                                                                                                      |
+| `apps/server/src/auth/RpcAuthorization.ts`                          | 3                 | 方法鉴权                                                                                                                                                    |
+| `apps/server/src/observability/RpcInstrumentation.ts`               | 2                 | 观测表                                                                                                                                                      |
+| `apps/server/src/mcp/McpHttpServer.ts`                              | 2                 | Agent 工具集：导入与挂载各 1 行                                                                                                                             |
+| `apps/server/src/provider/AgentContextBudget.test.ts`               | 2                 | 预算测试的服务替身（预算比对另有 fork 增量，见「同步上游时」第 3 条）                                                                                       |
+| `apps/web/src/rightPanelStore.ts`                                   | 10（含 1 处改行） | 面板种类 `plugin` 与打开动作（改行是 `selectActiveRightPanel` 的返回类型放宽到含 `plugin`）                                                                 |
+| `apps/web/src/components/chat/RightPanelSurfaceContent.tsx`         | 3                 | 面板内容分支                                                                                                                                                |
+| `apps/web/src/components/RightPanelTabs.tsx`                        | 8                 | 标签标题与图标；空状态与 “+” 菜单里的插件视图                                                                                                               |
+| `apps/web/src/closedViewStore.ts`                                   | 2                 | 关闭后可重开                                                                                                                                                |
+| `apps/web/src/reopenClosedView.ts`                                  | 3                 | 关闭后可重开                                                                                                                                                |
+| `apps/web/src/components/CommandPalette.tsx`                        | 7（含 1 处改行）  | 命令面板「插件」组与插件设置项（改行是 `rootGroups` 接上插件组，折成 4 行）                                                                                 |
+| `apps/web/src/components/DiffPanel.tsx`                             | 7（含 2 处改行）  | 差异面板读插件要求定位的文件                                                                                                                                |
+| `apps/web/src/components/ChatView.tsx`                              | 46（含 3 处改行） | 应用栏：5 行导入、1 行 hook、33 行元素与各自带面板的打开方式、可用条件；3 处改行是栏可见时置空两处图标（各 1 行）、给右上角控件套一层左移栏宽的外层（5 行） |
+| `apps/web/src/components/chat/threadDetailsItems.ts`                | 1                 | 详情卡条目 `plan`                                                                                                                                           |
+| `apps/web/src/components/chat/ThreadDetailsPanel.tsx`               | 7                 | 详情卡顶部挂载 `ThreadPlanSection`（导入 1 行、外层块 6 行）                                                                                                |
+| `apps/web/src/components/chat/ThreadDetailsCard.tsx`                | 改 1              | 计划步骤列表不计入档位高度                                                                                                                                  |
+| `apps/web/src/components/chat/TimelineWorkGroupRows.tsx`            | 3                 | 计划进行中时不显示实时步骤摘要（导入、注释、`planIsLive` 各 1 行；摘要本身是 `liveStepDigest-cn`，不计）                                                    |
+| `apps/web/src/lib/composerContextRecords.ts`                        | 2                 | 网页引文：评论项标签取标题                                                                                                                                  |
+| `apps/web/src/components/composerContextPresentation.tsx`           | 4（含 1 处改行）  | 网页引文：输入框里的类型标签 “Quote”                                                                                                                        |
+| `apps/web/src/components/chat/UserMessageContextChips.tsx`          | 4（含 1 处改行）  | 网页引文：消息里的类型标签 “Quote”                                                                                                                          |
+| `packages/shared/package.json`                                      | 4                 | 导出 `composerQuote`                                                                                                                                        |
+| `packages/shared/src/composerContextReferences.ts`                  | 9（含 4 行改行）  | 网页引文：发给 Agent 的投影，引文对 Agent 显示为 `web-quote` 而不是评审评论                                                                                 |
+| `packages/shared/src/composerContextReferences.test.ts`             | 28                | 网页引文：投影成 `web-quote` 的测试，一整条 `it`                                                                                                            |
+| `apps/web/tsconfig.json`                                            | 1                 | `include` 加共用规则文件 `hostRules.ts`（不加则 web 的 composite 工程报 TS6307）                                                                            |
+| `apps/web/src/appInit.tsx`                                          | 2                 | 启动时订阅快照                                                                                                                                              |
+| `apps/web/src/components/settings/SettingsSidebarNav.tsx`           | 2                 | 设置页导航项                                                                                                                                                |
+| `apps/web/src/components/settings/settingsSearch.ts`                | 4                 | 设置搜索                                                                                                                                                    |
+| `apps/web/src/routes/_chat.settings.plugins.tsx`                    | 新文件 5          | 设置页路由                                                                                                                                                  |
+| `apps/web/src/routeTree.gen.ts`                                     | 生成 21           | 路由表                                                                                                                                                      |
 
-整个文件的增删比上表大的几处，多出来的不是插件宿主：`packages/client-runtime/package.json`（+4 `composer-thread-query-cn` 导出）、`apps/server/src/provider/AgentContextBudget.test.ts`（`HostResources`、`PluginHost` 的测试替身与 fork 预算增量）。
+整个文件的增删比上表大的几处，多出来的不是插件宿主：`packages/client-runtime/package.json`（+16，`composer-thread-query-cn`、`composer-choices-cn`、`machine-resources`、`machine-resources-history-cn` 导出）、`packages/shared/package.json`（+8，`usageSpeed`、`usageLimitsApiEstimate.cn` 导出）、`packages/contracts/src/index.ts`（`usageSpeed`、`diskSpace` 导出）、`apps/server/src/server.ts`（cn 路由层与 `HostStorage`）、`apps/server/src/ws.ts` 与 `packages/contracts/src/rpc.ts`（`HostResources` 的入参）、`apps/server/src/provider/AgentContextBudget.test.ts`（fork 预算增量）、`CommandPalette.tsx`（用量项的搜索词 `speed`）、`settingsSearch.ts`（「Copy as plain text」搜索项）、`RightPanelTabs.tsx`（旁路线程标题改走 `sideThreadDisplay.cn`）、`ThreadDetailsPanel.tsx`（`ThreadDetailsSpeed.cn`）、`ChatView.tsx`（`backgroundWorkHolds` 2 行）、`TimelineWorkGroupRows.tsx`（`liveStepDigest-cn`）。`rg -l pluginHost` 另会命中 `Sidebar.tsx`、`sidebar/SidebarThreadRow.tsx`、`Sidebar.search.browser.test.tsx`（左侧栏分桶 `pluginHost/sidebarTabs/`）与 `chat/ChatComposer.tsx`（`pluginHost/promptAssistant/`），不属上面四组，不计入本表。
 
-`ChatView.tsx` 这 38 行里 33 行是把 8 个自带面板的“可用吗、怎么打开”从 `useRightPanelActions` 的返回值接到应用栏上，因为这些条件（终端能不能开、PR 页有没有目标、旁路对话是否提供）只在 `ChatView` 里能算。这是目前最大的单文件冲突面；同步时它冲突了，取上游版本再按此表插回，不要手合。要压到几行，办法是让 `useRightPanelActions` 返回一份现成的 `railBuiltins`，那是改上游 hook，不在这一步做。
+`ChatView.tsx` 这 46 行里 33 行是把 8 个自带面板的“可用吗、怎么打开”从 `useRightPanelActions` 的返回值接到应用栏上，因为这些条件（终端能不能开、PR 页有没有目标、旁路对话是否提供）只在 `ChatView` 里能算。这是目前最大的单文件冲突面；同步时它冲突了，取上游版本再按此表插回，不要手合。要压到几行，办法是让 `useRightPanelActions` 返回一份现成的 `railBuiltins`，那是改上游 hook，不在这一步做。
 
 ## 应用栏「待你定」格（已退役）
 
@@ -187,7 +190,7 @@ git diff -U0 v0.1.10-nightly.20261114.4709 HEAD -- <文件>            # 逐行�
 2. `routeTree.gen.ts` 不要手合，重新生成。
 3. `agentContextBudget.json` 与上游一致、不再冲突；fork 相对上游的字节增减在 `agentContextBudget.cn.json`，三项都可记（现行：Claude +10、Codex +10、工具清单 +479；`t3_environment_read`、`t3_environment_links` 已与上游一致，机器负载只走上游的 `machine`，工具清单增量只来自插件两工具）。合并后跑 `apps/server` 的 `vp test run src/provider/AgentContextBudget.test.ts`，失败时只改 `.cn.json` 的增量，不改上游快照。
 4. 合并后用 `rg -l pluginHost apps packages` 对照上表，缺一处就补一处。然后在 `apps/server` 跑 `vp test run src/pluginHost src/ws.test.ts src/auth/RpcAuthorization.test.ts src/mcp`，在 `apps/web` 跑 `vp test run src/pluginHost`。
-5. 合并后用上面“重算方法”的两条命令重算上表，把基线换成新同步的上游 nightly，行数变了就改表。
+5. 合并后只重算本轮冲突落到表内文件的那几行：用上面“重算方法”的命令，基线用本表写明的 tag，并在表前注明这些行按哪个 nightly 核过。整表重算只在用户要求或表明显失真时做，做完把基线换成当时的 nightly。
 
 ## 未验证
 
