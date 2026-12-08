@@ -1,5 +1,5 @@
 import { ThreadId } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import {
   AUTO_TAG_MARKER_PREFIX,
@@ -22,15 +22,29 @@ import {
   makeAutoMarkerInternalTag,
   makeAutoUntagInternalTag,
   normalizeUserTagInput,
+  setServerAutoTagTitleRules,
   threadHasAnyEffectiveTag,
   threadHasEffectiveTag,
   toggleTagInList,
   withPinnedSidebarTags,
   threadHasUserTag,
+  type ServerAutoTagTitleRule,
   type SidebarTagThreadLike,
 } from "./threadTags.logic";
 
 const NOW = "2026-12-04T10:00:00.000Z";
+
+const NEUTRAL_SERVER_RULES: ReadonlyArray<ServerAutoTagTitleRule> = [
+  {
+    tag: "ETECH",
+    titlePatterns: [
+      "^\\d{4}_(?:[A-Za-z][A-Za-z0-9]*-\\d+\\s+)?(?:demo-ops|acme|batch|work)(?![A-Za-z0-9-])",
+      "(?<![a-z0-9])(?:ACME|DEMO)-\\d+(?![a-z0-9])",
+      "(?<![a-z0-9])(?:acme|alpha-portal|ops-ticketing|legacy-sir)(?![a-z0-9])",
+    ],
+    projectNamePatterns: ["^work$"],
+  },
+];
 
 function makeTagThread(over: Partial<SidebarTagThreadLike> = {}): SidebarTagThreadLike {
   return {
@@ -44,6 +58,10 @@ function makeTagThread(over: Partial<SidebarTagThreadLike> = {}): SidebarTagThre
     ...over,
   };
 }
+
+afterEach(() => {
+  setServerAutoTagTitleRules([]);
+});
 
 describe("threadTags.logic", () => {
   it("detects internal cn: tags, untag prefixes, and case-insensitive ETECH tags", () => {
@@ -133,10 +151,42 @@ describe("threadTags.logic", () => {
     ]);
   });
 
-  it("infers auto tags by priority, ignores jieyuexing-universe projectTitle for 总仓, and respects PR repositories", () => {
-    expect(inferAutoThreadTags({ title: "1204_GWH-564 停用菜单" }, "jieyuexing-universe")).toEqual([
+  it("does not infer ETECH without server rules while keeping local rules and stored ETECH tags intact", () => {
+    expect(inferAutoThreadTags({ title: "1208_batch 某事" }, "jieyuexing-universe", [])).toEqual(
+      [],
+    );
+    expect(inferAutoThreadTags({ title: "1208_ABC-12 work 某事" }, "work", [])).toEqual([]);
+    expect(inferAutoThreadTags({ title: "t3code-cn 分栏融合" }, "jieyuexing-universe", [])).toEqual(
+      ["T3"],
+    );
+    expect(
+      getEffectiveThreadTags(
+        { title: "普通会话", tags: ["ETECH", "cn:auto:etech"] },
+        "universe",
+        [],
+      ),
+    ).toEqual([{ tag: "ETECH", source: "auto" }]);
+  });
+
+  it("infers ETECH from server title/project rules including known bad samples and local rules", () => {
+    setServerAutoTagTitleRules(NEUTRAL_SERVER_RULES);
+
+    expect(inferAutoThreadTags({ title: "1208_batch 某事" }, "jieyuexing-universe")).toEqual([
       "ETECH",
     ]);
+    expect(inferAutoThreadTags({ title: "1208_ABC-12 work 某事" }, "jieyuexing-universe")).toEqual([
+      "ETECH",
+    ]);
+    expect(inferAutoThreadTags({ title: "1204_ACME-564 停用菜单" }, "jieyuexing-universe")).toEqual(
+      ["ETECH"],
+    );
+
+    expect(
+      inferAutoThreadTags({ title: "1208_universe work 是否拆出总仓" }, "jieyuexing-universe"),
+    ).toEqual(["总仓"]);
+    expect(
+      inferAutoThreadTags({ title: "1208_universe Work Buddy 游戏平台" }, "jieyuexing-universe"),
+    ).toEqual(["总仓", "游戏"]);
 
     expect(inferAutoThreadTags({ title: "t3code-cn 分栏融合" }, "jieyuexing-universe")).toEqual([
       "T3",
@@ -165,14 +215,11 @@ describe("threadTags.logic", () => {
     ).toEqual(["T3", "开源"]);
 
     expect(inferAutoThreadTags({ title: "关卡数值调整" }, "game-planet")).toEqual(["游戏"]);
-
     expect(inferAutoThreadTags({ title: "博客与 X 运营排期" }, "writing")).toEqual(["写作"]);
-
     expect(inferAutoThreadTags({ title: "随便聊聊" }, "jieyuexing-universe")).toEqual([]);
 
     const titleTags = (title: string) => inferAutoThreadTags({ title }, "jieyuexing-universe");
     expect(titleTags("Work Buddy 游戏平台可行性")).toEqual(["游戏"]);
-    expect(titleTags("GwhCtet1Rpspl03 LOT Label Deletion Check")).toEqual(["ETECH"]);
     expect(titleTags("R1: T3 共享工作台 100x 架构审视")).toEqual(["T3"]);
     expect(titleTags("P2 t3code-cn 会话推进小精灵护栏")).toEqual(["T3"]);
     expect(titleTags("日历到期提醒（每天 08:15）")).toEqual(["定时"]);
@@ -181,17 +228,13 @@ describe("threadTags.logic", () => {
     expect(titleTags("haken 解析多个固定时间（R2）")).toEqual(["开源"]);
     expect(titleTags("1207_page-imagery-skill 并入代码画封面路线")).toEqual(["开源"]);
     expect(titleTags("Neon 汴梁城像素基座讨论（Ultra 重派）")).toEqual(["游戏"]);
-
-    expect(titleTags("SIR#12 待处理")).toEqual(["ETECH"]);
-    expect(titleTags("sir-intake 排查")).toEqual(["ETECH"]);
-    expect(titleTags("SIR 负责及待转交事项查询")).toEqual(["ETECH"]);
-    expect(titleTags("Siri 语音助手适配")).toEqual([]);
-    expect(titleTags("Sirius 模型测试")).toEqual([]);
   });
 
   it("resolves effective tags with manual spelling override, cn:untag suppression, and suppression lookup", () => {
+    setServerAutoTagTitleRules(NEUTRAL_SERVER_RULES);
+
     const threadWithOverrides = {
-      title: "1204_GWH-564 t3code-cn 巡检",
+      title: "1204_ACME-564 t3code-cn 巡检",
       tags: ["cn:favorite", "t3", "cn:untag:etech", "紧急"],
     };
 
@@ -215,11 +258,13 @@ describe("threadTags.logic", () => {
   });
 
   it("collects sidebar tag counts from effective tags including auto tags while excluding ETECH", () => {
+    setServerAutoTagTitleRules(NEUTRAL_SERVER_RULES);
+
     const threads: SidebarTagThreadLike[] = [
-      makeTagThread({ title: "1204_GWH-564 停用菜单" }),
+      makeTagThread({ title: "1204_ACME-564 停用菜单" }),
       makeTagThread({ title: "t3code-cn 定时任务巡检" }),
       makeTagThread({ title: "总仓台式机配置", settledOverride: "settled" }),
-      makeTagThread({ title: "1204_GWH-100 被屏蔽", tags: ["cn:untag:etech", "总仓"] }),
+      makeTagThread({ title: "1204_ACME-100 被屏蔽", tags: ["cn:untag:etech", "总仓"] }),
     ];
 
     expect(collectSidebarTagCounts(threads, () => "jieyuexing-universe", NOW)).toEqual([
@@ -263,7 +308,9 @@ describe("threadTags.logic", () => {
   });
 
   it("matches a thread against any excluded effective tag, including inferred ETECH", () => {
-    const etechThread = { title: "1204_GWH-564 停用菜单", tags: ["紧急"] };
+    setServerAutoTagTitleRules(NEUTRAL_SERVER_RULES);
+
+    const etechThread = { title: "1204_ACME-564 停用菜单", tags: ["紧急"] };
     expect(threadHasAnyEffectiveTag(etechThread, [])).toBe(false);
     expect(threadHasAnyEffectiveTag(etechThread, ["etech"])).toBe(true);
     expect(threadHasAnyEffectiveTag(etechThread, ["开源", "紧急"])).toBe(true);

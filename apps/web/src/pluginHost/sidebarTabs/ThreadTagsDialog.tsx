@@ -27,6 +27,7 @@ import { Input } from "~/components/ui/input";
 import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 
+import { useServerAutoTagTitleRules } from "./autoTagRulesStore.cn";
 import {
   collectTagSuggestions,
   findStoredAutoTagMarker,
@@ -66,6 +67,7 @@ export function ThreadTagsDialog<T extends ThreadTagDialogThread = ThreadTagDial
 ) {
   const { open, onOpenChange, thread, projectTitle = null, allThreads, projectTitleOf } = props;
   const { setThreadTag } = useThreadTags();
+  const serverAutoTagRules = useServerAutoTagTitleRules();
   const threadKey = thread
     ? scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
     : null;
@@ -92,11 +94,20 @@ export function ThreadTagsDialog<T extends ThreadTagDialogThread = ThreadTagDial
 
   const [pendingKeys, setPendingKeys] = useState<ReadonlySet<string>>(() => new Set());
 
-  const effectiveTags = thread ? getEffectiveThreadTags(thread, projectTitle) : [];
+  const effectiveTags = thread
+    ? getEffectiveThreadTags(thread, projectTitle, serverAutoTagRules)
+    : [];
   const currentTags = effectiveTags.map((item) => item.tag);
-  const autoTags = thread ? inferAutoThreadTags(thread, projectTitle) : [];
-  const suppressedAutoTags = thread ? getSuppressedAutoTagLabels(thread, projectTitle) : [];
-  const suggestions = collectTagSuggestions(allThreads, currentTags, projectTitleOf);
+  const autoTags = thread ? inferAutoThreadTags(thread, projectTitle, serverAutoTagRules) : [];
+  const suppressedAutoTags = thread
+    ? getSuppressedAutoTagLabels(thread, projectTitle, serverAutoTagRules)
+    : [];
+  const suggestions = collectTagSuggestions(
+    allThreads,
+    currentTags,
+    projectTitleOf,
+    serverAutoTagRules,
+  );
 
   const findMatchingAutoTag = (tag: string): string | null => {
     const needle = tag.trim().toLowerCase();
@@ -169,7 +180,7 @@ export function ThreadTagsDialog<T extends ThreadTagDialogThread = ThreadTagDial
       setDraftState((prev) => ({ ...prev, error: parsed.error }));
       return;
     }
-    if (threadHasEffectiveTag(thread, parsed.value, projectTitle)) {
+    if (threadHasEffectiveTag(thread, parsed.value, projectTitle, serverAutoTagRules)) {
       setDraftState((prev) => ({ ...prev, error: "该标签已存在" }));
       return;
     }
@@ -203,7 +214,7 @@ export function ThreadTagsDialog<T extends ThreadTagDialogThread = ThreadTagDial
   const handleToggleSuggestion = async (tag: string) => {
     if (!thread) return;
     setDraftState((prev) => ({ ...prev, error: null }));
-    const active = threadHasEffectiveTag(thread, tag, projectTitle);
+    const active = threadHasEffectiveTag(thread, tag, projectTitle, serverAutoTagRules);
     if (active) {
       await handleRemoveTag(tag);
     } else {
@@ -336,7 +347,9 @@ export function ThreadTagsDialog<T extends ThreadTagDialogThread = ThreadTagDial
             <div className="text-xs font-medium text-muted-foreground">常用与已有标签</div>
             <div data-thread-suggested-tags className="flex flex-wrap items-center gap-1.5">
               {suggestions.map((tag) => {
-                const active = thread ? threadHasEffectiveTag(thread, tag, projectTitle) : false;
+                const active = thread
+                  ? threadHasEffectiveTag(thread, tag, projectTitle, serverAutoTagRules)
+                  : false;
                 const isPending = isTagPending(tag);
                 return (
                   <button

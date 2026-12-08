@@ -29,7 +29,7 @@ import { forkParked } from "../serverActivation.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
-const AUTO_TAGS_FILE = "cn-auto-tags.json";
+export const AUTO_TAGS_FILE = "cn-auto-tags.json";
 const AUTO_TAG_MARKER_PREFIX = "cn:auto:";
 const AUTO_TAG_UNTAG_PREFIX = "cn:untag:";
 
@@ -49,6 +49,19 @@ export interface AutoTagRule {
   readonly absolutePathPrefixes?: ReadonlyArray<string> | undefined;
   readonly mcpTools?: ReadonlyArray<AutoTagMcpToolRule> | undefined;
   readonly commandPatterns?: ReadonlyArray<string> | undefined;
+  readonly titlePatterns?: ReadonlyArray<string> | undefined;
+  readonly projectNamePatterns?: ReadonlyArray<string> | undefined;
+}
+
+export interface AutoTagTitleRule {
+  readonly tag: string;
+  readonly titlePatterns?: ReadonlyArray<string> | undefined;
+  readonly projectNamePatterns?: ReadonlyArray<string> | undefined;
+}
+
+export interface AutoTagTitleRulesDocument {
+  readonly version: 1;
+  readonly rules: ReadonlyArray<AutoTagTitleRule>;
 }
 
 export interface AutoTagsDocument {
@@ -73,6 +86,8 @@ const RawAutoTagRuleSchema = Schema.Struct({
   absolutePathPrefixes: Schema.optional(Schema.Array(Schema.String)),
   mcpTools: Schema.optional(Schema.Array(RawMcpToolRuleSchema)),
   commandPatterns: Schema.optional(Schema.Array(Schema.String)),
+  titlePatterns: Schema.optional(Schema.Array(Schema.String)),
+  projectNamePatterns: Schema.optional(Schema.Array(Schema.String)),
 });
 
 const RawAutoTagsDocumentSchema = Schema.Struct({
@@ -117,6 +132,40 @@ function normalizeAbsolutePrefix(raw: string): string | null {
   return NodePath.resolve(trimmed);
 }
 
+function compileCaseInsensitivePattern(source: string): RegExp | null {
+  if (source.length === 0) return null;
+  try {
+    return new RegExp(source, "i");
+  } catch {
+    return null;
+  }
+}
+
+function normalizeRegexPatterns(raw: ReadonlyArray<string> | undefined): Array<string> | undefined {
+  if (raw === undefined) return undefined;
+  const valid: Array<string> = [];
+  for (const item of raw) {
+    if (item.length === 0 || compileCaseInsensitivePattern(item) === null) continue;
+    valid.push(item);
+  }
+  return valid.length > 0 ? valid : undefined;
+}
+
+export function extractTitleTagRules(doc: AutoTagsDocument): AutoTagTitleRulesDocument {
+  const rules: Array<AutoTagTitleRule> = [];
+  for (const rule of doc.rules) {
+    const titlePatterns = normalizeRegexPatterns(rule.titlePatterns);
+    const projectNamePatterns = normalizeRegexPatterns(rule.projectNamePatterns);
+    if (titlePatterns === undefined && projectNamePatterns === undefined) continue;
+    rules.push({
+      tag: rule.tag,
+      ...(titlePatterns !== undefined ? { titlePatterns } : {}),
+      ...(projectNamePatterns !== undefined ? { projectNamePatterns } : {}),
+    });
+  }
+  return { version: 1, rules };
+}
+
 export function parseAutoTagsDocument(rawJson: string): AutoTagsDocument | null {
   let parsed: unknown;
   try {
@@ -150,6 +199,8 @@ export function parseAutoTagsDocument(rawJson: string): AutoTagsDocument | null 
     const commandPatterns = rawRule.commandPatterns
       ?.map((item) => item.trim().replace(/\s+/gu, " "))
       .filter((item) => item.length > 0);
+    const titlePatterns = normalizeRegexPatterns(rawRule.titlePatterns);
+    const projectNamePatterns = normalizeRegexPatterns(rawRule.projectNamePatterns);
 
     rules.push({
       tag,
@@ -158,6 +209,8 @@ export function parseAutoTagsDocument(rawJson: string): AutoTagsDocument | null 
       ...(absolutePathPrefixes && absolutePathPrefixes.length > 0 ? { absolutePathPrefixes } : {}),
       ...(mcpTools && mcpTools.length > 0 ? { mcpTools } : {}),
       ...(commandPatterns && commandPatterns.length > 0 ? { commandPatterns } : {}),
+      ...(titlePatterns !== undefined ? { titlePatterns } : {}),
+      ...(projectNamePatterns !== undefined ? { projectNamePatterns } : {}),
     });
   }
 
@@ -963,6 +1016,48 @@ export function matchAutoTagRule(
   return false;
 }
 
+const compiledMetadataPatternCache = new WeakMap<
+  AutoTagRule,
+  {
+    readonly titleRegexes: ReadonlyArray<RegExp>;
+    readonly projectNameRegexes: ReadonlyArray<RegExp>;
+  }
+>();
+
+function getCompiledMetadataPatterns(rule: AutoTagRule) {
+  const cached = compiledMetadataPatternCache.get(rule);
+  if (cached !== undefined) return cached;
+  const compiled = {
+    titleRegexes: (rule.titlePatterns ?? [])
+      .map(compileCaseInsensitivePattern)
+      .filter((re): re is RegExp => re !== null),
+    projectNameRegexes: (rule.projectNamePatterns ?? [])
+      .map(compileCaseInsensitivePattern)
+      .filter((re): re is RegExp => re !== null),
+  };
+  compiledMetadataPatternCache.set(rule, compiled);
+  return compiled;
+}
+
+export function matchAutoTagMetadataRule(
+  rule: AutoTagRule,
+  metadata: {
+    readonly title: string;
+    readonly projectTitle: string | null;
+  },
+): boolean {
+  const { titleRegexes, projectNameRegexes } = getCompiledMetadataPatterns(rule);
+  const title = metadata.title.trim();
+  if (title.length > 0 && titleRegexes.some((re) => re.test(title))) {
+    return true;
+  }
+  const projectTitle = metadata.projectTitle?.trim() ?? "";
+  if (projectTitle.length > 0 && projectNameRegexes.some((re) => re.test(projectTitle))) {
+    return true;
+  }
+  return false;
+}
+
 function evaluateThreadTagEligibility(
   tags: ReadonlyArray<string> | undefined,
   tag: string,
@@ -1100,6 +1195,42 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
         satisfiedTagsByThread.delete(event.threadId);
         return;
       }
+
+      if (event.type === "thread.created" || event.type === "thread.metadata-updated") {
+        const doc = deps.loadDocument();
+        if (doc.rules.length === 0) return;
+
+        const activeRules = doc.rules.filter(
+          (rule) =>
+            ((rule.titlePatterns?.length ?? 0) > 0 ||
+              (rule.projectNamePatterns?.length ?? 0) > 0) &&
+            !isRuleSatisfiedEverywhere(event.threadId, rule.tag),
+        );
+        if (activeRules.length === 0) return;
+
+        const thread = yield* projections.findThread(event.threadId);
+        if (thread === null || thread.deletedAt !== null) return;
+
+        const targets = autoTagTargetsForThread(thread);
+        if (rootByEventThread.size >= MAX_CACHE_ENTRIES) rootByEventThread.clear();
+        rootByEventThread.set(event.threadId, targets.length > 1 ? targets[1]! : null);
+
+        const project = yield* projects
+          .getById(thread.projectId)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        const projectTitle = Option.getOrUndefined(project)?.title ?? null;
+
+        for (const rule of activeRules) {
+          if (!matchAutoTagMetadataRule(rule, { title: event.payload.title, projectTitle })) {
+            continue;
+          }
+          for (const targetThreadId of targets) {
+            yield* applyRuleToTarget(targetThreadId, rule.tag, event.id);
+          }
+        }
+        return;
+      }
+
       if (event.type !== "turn-item.updated") return;
 
       const item = event.payload;

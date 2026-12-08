@@ -30,14 +30,6 @@ const AUTO_TAG_RULES: ReadonlyArray<{
   readonly scope: "title" | "project" | "titleAndProject" | "titleProjectAndPr";
 }> = [
   {
-    tag: "ETECH",
-    scope: "titleAndProject",
-    pattern:
-      /(?<![a-z0-9])(?:nsnet|nsn|gsnet|gscats|etech|telin|tet|tei|gofcat|glgs|osn|ncu|cjp|redmine|sharepoint|costman|weblogic|eclipse|jira|sir)(?![a-z0-9])|(?<![a-z0-9])gwh|^\d{4}_work(?![a-z0-9])|工时|研发链路/i,
-  },
-  // `work` names the company project; elsewhere in a title it is an ordinary word ("Work Buddy").
-  { tag: "ETECH", scope: "project", pattern: /^work$/i },
-  {
     tag: "T3",
     scope: "titleProjectAndPr",
     pattern: /(?<![a-z0-9])(?:t3|t3code|pluginradar)(?![a-z0-9])|t3\s+code/i,
@@ -206,10 +198,69 @@ export function findStoredSuppressionTag(thread: ThreadTagSource, tag: string): 
   return null;
 }
 
-/** Infers ordered, deduplicated auto tags from title, non-universe project title, and linked PR repos. */
+export interface ServerAutoTagTitleRule {
+  readonly tag: string;
+  readonly titlePatterns?: ReadonlyArray<string> | undefined;
+  readonly projectNamePatterns?: ReadonlyArray<string> | undefined;
+}
+
+interface CompiledServerAutoTagRule {
+  readonly tag: string;
+  readonly titleRegexes: ReadonlyArray<RegExp>;
+  readonly projectNameRegexes: ReadonlyArray<RegExp>;
+}
+
+const compiledRuleCache = new WeakMap<
+  ReadonlyArray<ServerAutoTagTitleRule>,
+  ReadonlyArray<CompiledServerAutoTagRule>
+>();
+
+let activeServerAutoTagRules: ReadonlyArray<ServerAutoTagTitleRule> = [];
+
+function compilePattern(source: string): RegExp | null {
+  if (source.length === 0) return null;
+  try {
+    return new RegExp(source, "i");
+  } catch {
+    return null;
+  }
+}
+
+function compileServerAutoTagRules(
+  rules: ReadonlyArray<ServerAutoTagTitleRule>,
+): ReadonlyArray<CompiledServerAutoTagRule> {
+  const cached = compiledRuleCache.get(rules);
+  if (cached !== undefined) return cached;
+  const compiled: CompiledServerAutoTagRule[] = [];
+  for (const rule of rules) {
+    const tag = rule.tag.trim();
+    if (tag.length === 0 || isInternalThreadTag(tag)) continue;
+    const titleRegexes = (rule.titlePatterns ?? [])
+      .map(compilePattern)
+      .filter((re): re is RegExp => re !== null);
+    const projectNameRegexes = (rule.projectNamePatterns ?? [])
+      .map(compilePattern)
+      .filter((re): re is RegExp => re !== null);
+    if (titleRegexes.length === 0 && projectNameRegexes.length === 0) continue;
+    compiled.push({ tag, titleRegexes, projectNameRegexes });
+  }
+  compiledRuleCache.set(rules, compiled);
+  return compiled;
+}
+
+export function setServerAutoTagTitleRules(rules: ReadonlyArray<ServerAutoTagTitleRule>): void {
+  activeServerAutoTagRules = rules;
+}
+
+export function getServerAutoTagTitleRules(): ReadonlyArray<ServerAutoTagTitleRule> {
+  return activeServerAutoTagRules;
+}
+
+/** Infers ordered, deduplicated auto tags from server title/project rules plus local rules and PR repos. */
 export function inferAutoThreadTags(
   thread: ThreadTagSource,
   projectTitle?: string | null,
+  serverRules: ReadonlyArray<ServerAutoTagTitleRule> = activeServerAutoTagRules,
 ): ReadonlyArray<string> {
   const title = typeof thread.title === "string" ? thread.title.trim() : "";
   const rawProjectTitle = typeof projectTitle === "string" ? projectTitle.trim() : "";
@@ -226,6 +277,17 @@ export function inferAutoThreadTags(
   const titleProjectAndPr = [...titleAndProject, ...prRepos];
 
   const tags: string[] = [];
+  for (const serverRule of compileServerAutoTagRules(serverRules)) {
+    if (tags.includes(serverRule.tag)) continue;
+    const matchedTitle =
+      title.length > 0 && serverRule.titleRegexes.some((pattern) => pattern.test(title));
+    const matchedProject =
+      nonUniverseProjectTitle.length > 0 &&
+      serverRule.projectNameRegexes.some((pattern) => pattern.test(nonUniverseProjectTitle));
+    if (matchedTitle || matchedProject) {
+      tags.push(serverRule.tag);
+    }
+  }
   for (const rule of AUTO_TAG_RULES) {
     if (tags.includes(rule.tag)) continue;
     const candidates =
@@ -268,11 +330,12 @@ export function threadHasUserTag(thread: ThreadTagSource, tag: string): boolean 
 export function getEffectiveThreadTags(
   thread: ThreadTagSource,
   projectTitle?: string | null,
+  serverRules: ReadonlyArray<ServerAutoTagTitleRule> = activeServerAutoTagRules,
 ): ReadonlyArray<ResolvedThreadTag> {
   const manualTags = getUserThreadTags(thread);
   const suppressed = getSuppressedAutoTagKeys(thread);
   const autoMarkers = getAutoMarkerKeys(thread);
-  const autoTags = inferAutoThreadTags(thread, projectTitle);
+  const autoTags = inferAutoThreadTags(thread, projectTitle, serverRules);
 
   const manualByKey = new Map<string, string>();
   for (const tag of manualTags) {
@@ -314,10 +377,11 @@ export function getEffectiveThreadTags(
 export function getSuppressedAutoTagLabels(
   thread: ThreadTagSource,
   projectTitle?: string | null,
+  serverRules: ReadonlyArray<ServerAutoTagTitleRule> = activeServerAutoTagRules,
 ): ReadonlyArray<string> {
   const suppressed = getSuppressedAutoTagKeys(thread);
   if (suppressed.size === 0) return [];
-  const autoTags = inferAutoThreadTags(thread, projectTitle);
+  const autoTags = inferAutoThreadTags(thread, projectTitle, serverRules);
   const emittedKeys = new Set<string>();
   const result: string[] = [];
 
@@ -341,18 +405,20 @@ export function getSuppressedAutoTagLabels(
 export function getEffectiveThreadTagNames(
   thread: ThreadTagSource,
   projectTitle?: string | null,
+  serverRules: ReadonlyArray<ServerAutoTagTitleRule> = activeServerAutoTagRules,
 ): ReadonlyArray<string> {
-  return getEffectiveThreadTags(thread, projectTitle).map((item) => item.tag);
+  return getEffectiveThreadTags(thread, projectTitle, serverRules).map((item) => item.tag);
 }
 
 export function threadHasEffectiveTag(
   thread: ThreadTagSource,
   tag: string,
   projectTitle?: string | null,
+  serverRules: ReadonlyArray<ServerAutoTagTitleRule> = activeServerAutoTagRules,
 ): boolean {
   const needle = tag.trim().toLowerCase();
   if (needle.length === 0) return false;
-  return getEffectiveThreadTagNames(thread, projectTitle).some(
+  return getEffectiveThreadTagNames(thread, projectTitle, serverRules).some(
     (candidate) => candidate.toLowerCase() === needle,
   );
 }
@@ -376,9 +442,10 @@ export function threadHasAnyEffectiveTag(
   thread: ThreadTagSource,
   tags: ReadonlyArray<string>,
   projectTitle?: string | null,
+  serverRules: ReadonlyArray<ServerAutoTagTitleRule> = activeServerAutoTagRules,
 ): boolean {
   if (tags.length === 0) return false;
-  return getEffectiveThreadTagNames(thread, projectTitle).some((candidate) =>
+  return getEffectiveThreadTagNames(thread, projectTitle, serverRules).some((candidate) =>
     isTagInList(tags, candidate),
   );
 }
@@ -453,6 +520,7 @@ export function collectSidebarTagCounts<T extends SidebarTagThreadLike>(
   projectTitleOf: (thread: T) => string | null | undefined = () => null,
   now: string = new Date().toISOString(),
   includeEtech = false,
+  serverRules: ReadonlyArray<ServerAutoTagTitleRule> = activeServerAutoTagRules,
 ): ReadonlyArray<SidebarTagCount> {
   const byKey = new Map<string, { tag: string; activeCount: number; totalCount: number }>();
 
@@ -462,7 +530,7 @@ export function collectSidebarTagCounts<T extends SidebarTagThreadLike>(
       thread.settledOverride !== "settled" &&
       !effectiveSnoozed(thread as ThreadSnoozeShell, { now });
 
-    for (const tag of getEffectiveThreadTagNames(thread, projectTitleOf(thread))) {
+    for (const tag of getEffectiveThreadTagNames(thread, projectTitleOf(thread), serverRules)) {
       if (!includeEtech && isEtechTag(tag)) continue;
       const key = tag.toLowerCase();
       const existing = byKey.get(key);
@@ -492,6 +560,7 @@ export function collectTagSuggestions<T extends SidebarTagSuggestionThreadLike>(
   threads: ReadonlyArray<T>,
   currentTags: ReadonlyArray<string> = [],
   projectTitleOf?: (thread: T) => string | null | undefined,
+  serverRules: ReadonlyArray<ServerAutoTagTitleRule> = activeServerAutoTagRules,
 ): ReadonlyArray<string> {
   const seen = new Set<string>();
   const suggestions: string[] = [];
@@ -507,7 +576,7 @@ export function collectTagSuggestions<T extends SidebarTagSuggestionThreadLike>(
 
   for (const thread of threads) {
     if (!isVisibleListedThread(thread)) continue;
-    for (const tag of getEffectiveThreadTagNames(thread, projectTitleOf?.(thread))) {
+    for (const tag of getEffectiveThreadTagNames(thread, projectTitleOf?.(thread), serverRules)) {
       pushTag(tag);
     }
   }

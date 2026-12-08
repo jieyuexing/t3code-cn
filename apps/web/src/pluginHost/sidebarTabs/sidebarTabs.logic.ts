@@ -9,7 +9,9 @@ import {
 } from "@t3tools/contracts";
 
 import {
+  getServerAutoTagTitleRules,
   threadHasEffectiveTag,
+  type ServerAutoTagTitleRule,
   type ThreadTagPullRequestLike,
   type ThreadTagSource,
 } from "./threadTags.logic";
@@ -34,8 +36,9 @@ export interface SidebarThreadMatchable extends ThreadTagSource {
 export function isEtechSidebarThread(
   thread: SidebarThreadMatchable,
   projectTitle?: string | null,
+  serverRules: ReadonlyArray<ServerAutoTagTitleRule> = getServerAutoTagTitleRules(),
 ): boolean {
-  return threadHasEffectiveTag(thread, "ETECH", projectTitle);
+  return threadHasEffectiveTag(thread, "ETECH", projectTitle, serverRules);
 }
 
 export interface EtechCountThreadLike extends Omit<ThreadSnoozeShell, "source"> {
@@ -64,6 +67,7 @@ export function countActiveEtechThreads<T extends EtechCountThreadLike>(
   threads: ReadonlyArray<T>,
   projectTitleOf: (thread: T) => string | null | undefined,
   now: string = new Date().toISOString(),
+  serverRules: ReadonlyArray<ServerAutoTagTitleRule> = getServerAutoTagTitleRules(),
 ): number {
   let count = 0;
   for (const thread of threads) {
@@ -71,7 +75,7 @@ export function countActiveEtechThreads<T extends EtechCountThreadLike>(
     if (thread.lineage !== undefined && !isListedThreadLineage(thread.lineage)) continue;
     if (thread.settledOverride === "settled") continue;
     if (effectiveSnoozed(thread as ThreadSnoozeShell, { now })) continue;
-    if (isEtechSidebarThread(thread, projectTitleOf(thread))) count += 1;
+    if (isEtechSidebarThread(thread, projectTitleOf(thread), serverRules)) count += 1;
   }
   return count;
 }

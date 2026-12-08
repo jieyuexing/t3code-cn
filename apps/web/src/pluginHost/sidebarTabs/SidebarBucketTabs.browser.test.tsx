@@ -12,6 +12,7 @@ import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "~/state/env
 import { makeThreadFixture } from "~/test-fixtures";
 import type { Project } from "~/types";
 import { render } from "../../../test/render";
+import { useAutoTagRulesStore } from "./autoTagRulesStore.cn";
 import { SIDEBAR_EXCLUDED_TAGS_KEY } from "./sidebarTabs.logic";
 
 const mocks = vi.hoisted(() => ({
@@ -36,6 +37,20 @@ vi.mock("~/fileContextMenu", () => ({
 }));
 
 const ENV_A = EnvironmentId.make("environment-a");
+
+function installNeutralAutoTagRules(stack: DisposableStack) {
+  useAutoTagRulesStore.getState().setRulesForTest([
+    {
+      tag: "ETECH",
+      titlePatterns: [
+        "^\\d{4}_(?:[A-Za-z][A-Za-z0-9]*-\\d+\\s+)?(?:demo-ops|acme|batch|work)(?![A-Za-z0-9-])",
+        "(?<![a-z0-9])(?:ACME|DEMO)-\\d+(?![a-z0-9])",
+      ],
+      projectNamePatterns: ["^work$"],
+    },
+  ]);
+  stack.defer(() => useAutoTagRulesStore.getState().resetForTest());
+}
 
 function makeProject(id: string, title: string, workspaceRoot: string): Project {
   return {
@@ -71,7 +86,7 @@ function setupSidebarData(includeEtechActive = true) {
             environmentId: ENV_A,
             id: ThreadId.make("t-etech-active"),
             projectId: workProject.id,
-            title: "1204_GWH-564 停用菜单",
+            title: "1204_ACME-564 停用菜单",
           }),
         ]
       : []),
@@ -86,7 +101,7 @@ function setupSidebarData(includeEtechActive = true) {
       environmentId: ENV_A,
       id: ThreadId.make("t-etech-snoozed"),
       projectId: workProject.id,
-      title: "1130_osn 稍后处理",
+      title: "1130_demo-ops 稍后处理",
       snoozedAt: "2026-12-04T00:00:00.000Z",
       snoozedUntil: "2099-01-01T00:00:00.000Z",
     }),
@@ -104,6 +119,7 @@ function setupSidebarData(includeEtechActive = true) {
 
 it("defaults to 全部 with only 全部 and ETECH tabs, no GTD content and no plugin host call", async () => {
   using stack = new DisposableStack();
+  installNeutralAutoTagRules(stack);
   const previousSettings = getClientSettings();
   stack.defer(() => __setClientSettingsForTests(previousSettings));
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
@@ -122,7 +138,7 @@ it("defaults to 全部 with only 全部 and ETECH tabs, no GTD content and no pl
   await expect
     .element(screen.getByRole("tab", { name: "全部" }))
     .toHaveAttribute("aria-selected", "true");
-  await expect.element(screen.getByText("1204_GWH-564 停用菜单")).toBeVisible();
+  await expect.element(screen.getByText("1204_ACME-564 停用菜单")).toBeVisible();
   expect(screen.container.textContent).not.toContain("GTD");
   expect(screen.container.querySelector("[data-sidebar-gtd]")).toBeNull();
   expect(mocks.hostCall).not.toHaveBeenCalled();
@@ -130,6 +146,7 @@ it("defaults to 全部 with only 全部 and ETECH tabs, no GTD content and no pl
 
 it("switches 全部 / ETECH tabs and displays the active ETECH badge", async () => {
   using stack = new DisposableStack();
+  installNeutralAutoTagRules(stack);
   const previousSettings = getClientSettings();
   stack.defer(() => __setClientSettingsForTests(previousSettings));
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
@@ -146,12 +163,12 @@ it("switches 全部 / ETECH tabs and displays the active ETECH badge", async () 
   const etechTab = screen.getByRole("tab", { name: /^ETECH/ });
   await expect.element(allTab).toHaveAttribute("aria-selected", "true");
   await expect.element(etechTab).toHaveTextContent("ETECH1");
-  await expect.element(screen.getByText("1204_GWH-564 停用菜单")).toBeVisible();
+  await expect.element(screen.getByText("1204_ACME-564 停用菜单")).toBeVisible();
   await expect.element(screen.getByText("opencvs CLI 修复")).toBeVisible();
 
   await userEvent.click(etechTab);
   await expect.element(etechTab).toHaveAttribute("aria-selected", "true");
-  await expect.element(screen.getByText("1204_GWH-564 停用菜单")).toBeVisible();
+  await expect.element(screen.getByText("1204_ACME-564 停用菜单")).toBeVisible();
   await expect.element(screen.getByText("opencvs CLI 修复")).not.toBeInTheDocument();
 
   await userEvent.click(allTab);
@@ -161,6 +178,7 @@ it("switches 全部 / ETECH tabs and displays the active ETECH badge", async () 
 
 it("hides the ETECH badge number when there are zero active ETECH threads", async () => {
   using stack = new DisposableStack();
+  installNeutralAutoTagRules(stack);
   const previousSettings = getClientSettings();
   stack.defer(() => __setClientSettingsForTests(previousSettings));
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
@@ -180,6 +198,7 @@ it("hides the ETECH badge number when there are zero active ETECH threads", asyn
 
 it("renders user tag filters, hides cn:favorite, shows #ETECH only in 全部, fuses ETECH-tagged threads, and opens tag dialog for active thread", async () => {
   using stack = new DisposableStack();
+  installNeutralAutoTagRules(stack);
   const previousSettings = getClientSettings();
   stack.defer(() => __setClientSettingsForTests(previousSettings));
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
@@ -281,6 +300,7 @@ it("renders user tag filters, hides cn:favorite, shows #ETECH only in 全部, fu
 
 it("shows auto-inferred tags, excludes universe false positive, filters by tag and intersects in ETECH", async () => {
   using stack = new DisposableStack();
+  installNeutralAutoTagRules(stack);
   const previousSettings = getClientSettings();
   stack.defer(() => __setClientSettingsForTests(previousSettings));
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
@@ -299,14 +319,14 @@ it("shows auto-inferred tags, excludes universe false positive, filters by tag a
       environmentId: ENV_A,
       id: ThreadId.make("t-etech-oss"),
       projectId: universeProject.id,
-      title: "1204_GWH-564 研发链路",
+      title: "1204_ACME-564 协作流程",
     }),
     source: {
       ...makeThreadFixture({
         environmentId: ENV_A,
         id: ThreadId.make("t-etech-oss"),
         projectId: universeProject.id,
-        title: "1204_GWH-564 研发链路",
+        title: "1204_ACME-564 协作流程",
       }).source,
       tags: ["紧急"],
     },
@@ -322,14 +342,14 @@ it("shows auto-inferred tags, excludes universe false positive, filters by tag a
       environmentId: ENV_A,
       id: ThreadId.make("t-suppressed-etech"),
       projectId: universeProject.id,
-      title: "1204_GWH-999 误判排除",
+      title: "1204_ACME-999 误判排除",
     }),
     source: {
       ...makeThreadFixture({
         environmentId: ENV_A,
         id: ThreadId.make("t-suppressed-etech"),
         projectId: universeProject.id,
-        title: "1204_GWH-999 误判排除",
+        title: "1204_ACME-999 误判排除",
       }).source,
       tags: ["cn:untag:etech"],
     },
@@ -377,15 +397,15 @@ it("shows auto-inferred tags, excludes universe false positive, filters by tag a
   const allTab = screen.getByRole("tab", { name: "全部" });
   await expect.element(allTab).toHaveAttribute("aria-selected", "true");
   await expect.element(screen.getByText("t3code-cn 侧栏升级")).toBeVisible();
-  await expect.element(screen.getByText("1204_GWH-564 研发链路")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("1204_ACME-564 协作流程")).not.toBeInTheDocument();
 
   // Clicking ETECH clears selectedTag and enters ETECH bucket; clicking #紧急 filters inside ETECH
   await userEvent.click(etechTab);
-  await expect.element(screen.getByText("1204_GWH-564 研发链路")).toBeVisible();
-  await expect.element(screen.getByText("1204_GWH-999 误判排除")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("1204_ACME-564 协作流程")).toBeVisible();
+  await expect.element(screen.getByText("1204_ACME-999 误判排除")).not.toBeInTheDocument();
   const urgentTagButton = screen.getByRole("button", { name: /#紧急/ });
   await userEvent.click(urgentTagButton);
-  await expect.element(screen.getByText("1204_GWH-564 研发链路")).toBeVisible();
+  await expect.element(screen.getByText("1204_ACME-564 协作流程")).toBeVisible();
 });
 
 function makeTaggedThread(id: string, projectId: ProjectId, title: string, tags: string[]) {
@@ -399,6 +419,7 @@ function altClick(element: Element) {
 
 it("excludes tags with Alt+click or right-click, keeps include and exclude exclusive, shows a clearable summary and persists", async () => {
   using stack = new DisposableStack();
+  installNeutralAutoTagRules(stack);
   const previousSettings = getClientSettings();
   stack.defer(() => __setClientSettingsForTests(previousSettings));
   stack.defer(() => window.localStorage.removeItem(SIDEBAR_EXCLUDED_TAGS_KEY));
@@ -414,8 +435,8 @@ it("excludes tags with Alt+click or right-click, keeps include and exclude exclu
     makeTaggedThread("t-oss-only", ossProject.id, "只有开源", ["开源"]),
     makeTaggedThread("t-personal-only", ossProject.id, "只有个人", ["个人"]),
     makeTaggedThread("t-both", ossProject.id, "开源又个人", ["开源", "个人"]),
-    makeTaggedThread("t-etech", workProject.id, "1204_GWH-564 停用菜单", []),
-    makeTaggedThread("t-etech-oss", workProject.id, "1204_GWH-600 开源审计", ["开源"]),
+    makeTaggedThread("t-etech", workProject.id, "1204_ACME-564 停用菜单", []),
+    makeTaggedThread("t-etech-oss", workProject.id, "1204_ACME-600 开源审计", ["开源"]),
   ]);
   vi.mocked(useThreadRouteTarget).mockReturnValue(null);
   const renderSidebar = () =>
@@ -445,7 +466,7 @@ it("excludes tags with Alt+click or right-click, keeps include and exclude exclu
     await expect.element(screen.getByText("只有开源")).not.toBeInTheDocument();
     await expect.element(screen.getByText("开源又个人")).not.toBeInTheDocument();
     await expect.element(screen.getByText("只有个人")).toBeVisible();
-    await expect.element(screen.getByText("1204_GWH-564 停用菜单")).toBeVisible();
+    await expect.element(screen.getByText("1204_ACME-564 停用菜单")).toBeVisible();
     expect(summaryText(screen.container)).toBe("已排除 1 个标签·清除");
 
     // Include #个人 while #开源 stays excluded
@@ -454,28 +475,28 @@ it("excludes tags with Alt+click or right-click, keeps include and exclude exclu
     await expect.element(personalTag).toHaveAttribute("aria-pressed", "true");
     await expect.element(screen.getByText("只有个人")).toBeVisible();
     await expect.element(screen.getByText("开源又个人")).not.toBeInTheDocument();
-    await expect.element(screen.getByText("1204_GWH-564 停用菜单")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("1204_ACME-564 停用菜单")).not.toBeInTheDocument();
 
     // Excluding the included tag clears the include
     await userEvent.click(personalTag, { button: "right" });
     await expect.element(personalTag).toHaveAttribute("data-excluded", "true");
     await expect.element(personalTag).toHaveAttribute("aria-pressed", "false");
     await expect.element(screen.getByText("只有个人")).not.toBeInTheDocument();
-    await expect.element(screen.getByText("1204_GWH-564 停用菜单")).toBeVisible();
+    await expect.element(screen.getByText("1204_ACME-564 停用菜单")).toBeVisible();
 
     // #ETECH in 全部 includes like any other chip
     const etechTag = screen.getByRole("button", { name: /#ETECH/ });
     await userEvent.click(etechTag);
     await expect.element(etechTag).toHaveAttribute("aria-pressed", "true");
-    await expect.element(screen.getByText("1204_GWH-564 停用菜单")).toBeVisible();
-    await expect.element(screen.getByText("1204_GWH-600 开源审计")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("1204_ACME-564 停用菜单")).toBeVisible();
+    await expect.element(screen.getByText("1204_ACME-600 开源审计")).not.toBeInTheDocument();
     await expect.element(screen.getByText("只有个人")).not.toBeInTheDocument();
 
     // Right-click #ETECH excludes it from 全部; the tab badge keeps counting
     await userEvent.click(etechTag, { button: "right" });
     await expect.element(etechTag).toHaveAttribute("data-excluded", "true");
     await expect.element(etechTag).toHaveAttribute("aria-pressed", "false");
-    await expect.element(screen.getByText("1204_GWH-564 停用菜单")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("1204_ACME-564 停用菜单")).not.toBeInTheDocument();
     expect(summaryText(screen.container)).toBe("已排除 3 个标签·清除");
     const etechTab = screen.getByRole("tab", { name: /^ETECH/ });
     await expect.element(etechTab).toHaveTextContent("ETECH2");
@@ -484,8 +505,8 @@ it("excludes tags with Alt+click or right-click, keeps include and exclude exclu
     // The ETECH tab ignores the ETECH exclusion but still applies the others
     await userEvent.click(etechTab);
     await expect.element(etechTab).toHaveAttribute("aria-selected", "true");
-    await expect.element(screen.getByText("1204_GWH-564 停用菜单")).toBeVisible();
-    await expect.element(screen.getByText("1204_GWH-600 开源审计")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("1204_ACME-564 停用菜单")).toBeVisible();
+    await expect.element(screen.getByText("1204_ACME-600 开源审计")).not.toBeInTheDocument();
     // #个人 has no ETECH thread but stays on the strip so it can be cancelled; #ETECH does not
     await expect
       .element(screen.getByRole("button", { name: /#个人/ }))
@@ -501,7 +522,7 @@ it("excludes tags with Alt+click or right-click, keeps include and exclude exclu
     await using screen = await renderSidebar();
     await expect.element(screen.getByText("只有个人")).not.toBeInTheDocument();
     await expect.element(screen.getByText("只有开源")).not.toBeInTheDocument();
-    await expect.element(screen.getByText("1204_GWH-564 停用菜单")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("1204_ACME-564 停用菜单")).not.toBeInTheDocument();
     expect(summaryText(screen.container)).toBe("已排除 3 个标签·清除");
 
     // A plain click on an excluded tag lifts the exclusion and includes it
@@ -516,7 +537,7 @@ it("excludes tags with Alt+click or right-click, keeps include and exclude exclu
     await userEvent.click(screen.getByRole("button", { name: "清除" }));
     expect(summaryText(screen.container)).toBeNull();
     await expect.element(screen.getByText("开源又个人")).toBeVisible();
-    await expect.element(screen.getByText("1204_GWH-600 开源审计")).toBeVisible();
+    await expect.element(screen.getByText("1204_ACME-600 开源审计")).toBeVisible();
     await expect
       .element(screen.getByRole("button", { name: /#ETECH/ }))
       .not.toHaveAttribute("data-excluded");

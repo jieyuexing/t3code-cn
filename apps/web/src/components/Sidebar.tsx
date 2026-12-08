@@ -318,6 +318,7 @@ import {
 } from "./sidebar/SidebarListMarkers";
 import { SidebarBucketTabs } from "../pluginHost/sidebarTabs/SidebarBucketTabs";
 import { ThreadTagsDialog } from "../pluginHost/sidebarTabs/ThreadTagsDialog";
+import { useServerAutoTagTitleRules } from "../pluginHost/sidebarTabs/autoTagRulesStore.cn";
 import {
   countActiveEtechThreads,
   isEtechSidebarThread,
@@ -1246,6 +1247,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     ExcludedTagsSchema,
   );
   const [tagDialogThreadRef, setTagDialogThreadRef] = useState<ScopedThreadRef | null>(null);
+  const serverAutoTagRules = useServerAutoTagTitleRules();
   const handleSidebarTabChange = (nextTab: SidebarTab) => {
     setSidebarTab(nextTab);
     setSelectedTag(null);
@@ -1269,15 +1271,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectDisplayNameByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null;
   const bucketListedThreads =
     sidebarTab === "etech"
-      ? listedThreads.filter((t) => isEtechSidebarThread(t, projectTitleOf(t)))
+      ? listedThreads.filter((t) => isEtechSidebarThread(t, projectTitleOf(t), serverAutoTagRules))
       : listedThreads;
   const sidebarListedThreads =
     selectedTag === null && appliedExcludedTags.length === 0
       ? bucketListedThreads
       : bucketListedThreads.filter(
           (t) =>
-            (selectedTag === null || threadHasEffectiveTag(t, selectedTag, projectTitleOf(t))) &&
-            !threadHasAnyEffectiveTag(t, appliedExcludedTags, projectTitleOf(t)),
+            (selectedTag === null ||
+              threadHasEffectiveTag(t, selectedTag, projectTitleOf(t), serverAutoTagRules)) &&
+            !threadHasAnyEffectiveTag(
+              t,
+              appliedExcludedTags,
+              projectTitleOf(t),
+              serverAutoTagRules,
+            ),
         );
   const routeRowThreadKey =
     routeThreadRef === null
@@ -1539,16 +1547,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     scopedProjectKeys,
     delegatedUnderParent,
   });
-  const etechActiveCount = countActiveEtechThreads(visibleAllThreads, projectTitleOf, snoozeNow);
+  const etechActiveCount = countActiveEtechThreads(
+    visibleAllThreads,
+    projectTitleOf,
+    snoozeNow,
+    serverAutoTagRules,
+  );
   const visibleBucketThreads =
     sidebarTab === "etech"
-      ? visibleAllThreads.filter((t) => isEtechSidebarThread(t, projectTitleOf(t)))
+      ? visibleAllThreads.filter((t) =>
+          isEtechSidebarThread(t, projectTitleOf(t), serverAutoTagRules),
+        )
       : visibleAllThreads;
   const sidebarTagCounts = collectSidebarTagCounts(
     sidebarTab === "etech" ? visibleBucketThreads : visibleAllThreads,
     projectTitleOf,
     snoozeNow,
     sidebarTab === "all",
+    serverAutoTagRules,
   );
   const activeRouteTagThread =
     routeThreadRef === null

@@ -9,6 +9,7 @@ import { makeThreadFixture } from "~/test-fixtures";
 import type { Thread } from "~/types";
 import { render } from "../../../test/render";
 import { ThreadTagsDialog } from "./ThreadTagsDialog";
+import { useAutoTagRulesStore } from "./autoTagRulesStore.cn";
 
 function withTags(thread: Thread, tags: ReadonlyArray<string>): Thread {
   return { ...thread, source: { ...thread.source, tags } };
@@ -18,6 +19,20 @@ vi.mock("~/state/use-orchestration-command", { spy: true });
 
 const ENV_A = EnvironmentId.make("environment-a");
 const PROJECT_A = ProjectId.make("project-a");
+
+function installNeutralAutoTagRules(stack: DisposableStack) {
+  useAutoTagRulesStore.getState().setRulesForTest([
+    {
+      tag: "ETECH",
+      titlePatterns: [
+        "^\\d{4}_(?:[A-Za-z][A-Za-z0-9]*-\\d+\\s+)?(?:demo-ops|acme|batch|work)(?![A-Za-z0-9-])",
+        "(?<![a-z0-9])(?:ACME|DEMO)-\\d+(?![a-z0-9])",
+      ],
+      projectNamePatterns: ["^work$"],
+    },
+  ]);
+  stack.defer(() => useAutoTagRulesStore.getState().resetForTest());
+}
 
 it("displays current non-internal tags, validates cn: input, adds and toggles tags without closing", async () => {
   const setTagMock = vi.fn().mockResolvedValue({ _tag: "Success", value: { sequence: 1 } });
@@ -124,13 +139,15 @@ it("displays current non-internal tags, validates cn: input, adds and toggles ta
 });
 
 it("shows auto tags with 自动 badge, persists cn:untag:* suppression on removal, and restores via button or suggestion", async () => {
+  using stack = new DisposableStack();
+  installNeutralAutoTagRules(stack);
   const setTagMock = vi.fn();
   const initialThread = withTags(
     makeThreadFixture({
       environmentId: ENV_A,
       id: ThreadId.make("t-auto"),
       projectId: PROJECT_A,
-      title: "1204_GWH-564 t3code-cn 巡检",
+      title: "1204_ACME-564 t3code-cn 巡检",
     }),
     [],
   );

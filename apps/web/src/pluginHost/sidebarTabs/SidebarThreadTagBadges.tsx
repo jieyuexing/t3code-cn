@@ -1,13 +1,15 @@
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { cn } from "~/lib/utils";
 
+import { useServerAutoTagTitleRules } from "./autoTagRulesStore.cn";
 import { getEffectiveThreadTags, isEtechTag, type ThreadTagSource } from "./threadTags.logic";
 
 export function SidebarThreadTagBadges(props: {
   readonly thread: ThreadTagSource;
   readonly projectTitle?: string | null | undefined;
 }) {
-  const tags = getEffectiveThreadTags(props.thread, props.projectTitle);
+  const serverAutoTagRules = useServerAutoTagTitleRules();
+  const tags = getEffectiveThreadTags(props.thread, props.projectTitle, serverAutoTagRules);
   if (tags.length === 0) return null;
   const visible = tags.slice(0, 2);
   const overflow = tags.length - visible.length;
