@@ -58,8 +58,8 @@ const NEUTRAL_TITLE_PATTERNS = [
   "(?<![a-z0-9])(?:acme|alpha-portal|ops-ticketing|legacy-sir)(?![a-z0-9])",
 ];
 
-const NEUTRAL_ETECH_RULE: AutoTagRule = {
-  tag: "ETECH",
+const NEUTRAL_WORK_RULE: AutoTagRule = {
+  tag: "WORK",
   projectRoots: [UNIVERSE_ROOT],
   relativePathPrefixes: ["demo-ops", ".state/demo-ops", "host/packages/tracker", ".local/tmp/acme"],
   mcpTools: [{ server: "mcp-hub", toolPattern: "corp__*" }],
@@ -166,7 +166,7 @@ describe("autoTagReactor.cn pure extraction and matching", () => {
     );
     expect(signals.paths).toContain(`${UNIVERSE_ROOT}/demo-ops/acme/tools/intake_cli.py`);
     expect(
-      matchAutoTagRule(NEUTRAL_ETECH_RULE, signals, {
+      matchAutoTagRule(NEUTRAL_WORK_RULE, signals, {
         workspaceRoot: UNIVERSE_ROOT,
         worktreePath: null,
       }),
@@ -185,7 +185,7 @@ describe("autoTagReactor.cn pure extraction and matching", () => {
     );
     expect(signals.paths).toContain(`${UNIVERSE_ROOT}/demo-ops`);
     expect(
-      matchAutoTagRule(NEUTRAL_ETECH_RULE, signals, {
+      matchAutoTagRule(NEUTRAL_WORK_RULE, signals, {
         workspaceRoot: UNIVERSE_ROOT,
         worktreePath: null,
       }),
@@ -218,7 +218,7 @@ describe("autoTagReactor.cn pure extraction and matching", () => {
         UNIVERSE_ROOT,
       );
       expect(
-        matchAutoTagRule(NEUTRAL_ETECH_RULE, signals, {
+        matchAutoTagRule(NEUTRAL_WORK_RULE, signals, {
           workspaceRoot: UNIVERSE_ROOT,
           worktreePath: null,
         }),
@@ -237,13 +237,13 @@ describe("autoTagReactor.cn pure extraction and matching", () => {
       WORKTREE_ROOT,
     );
     expect(
-      matchAutoTagRule(NEUTRAL_ETECH_RULE, signals, {
+      matchAutoTagRule(NEUTRAL_WORK_RULE, signals, {
         workspaceRoot: UNIVERSE_ROOT,
         worktreePath: WORKTREE_ROOT,
       }),
     ).toBe(true);
     expect(
-      matchAutoTagRule(NEUTRAL_ETECH_RULE, signals, {
+      matchAutoTagRule(NEUTRAL_WORK_RULE, signals, {
         workspaceRoot: "/workspace/personal-app",
         worktreePath: WORKTREE_ROOT,
       }),
@@ -261,7 +261,7 @@ describe("autoTagReactor.cn pure extraction and matching", () => {
       UNIVERSE_ROOT,
     );
     expect(
-      matchAutoTagRule(NEUTRAL_ETECH_RULE, claudeRead, {
+      matchAutoTagRule(NEUTRAL_WORK_RULE, claudeRead, {
         workspaceRoot: UNIVERSE_ROOT,
         worktreePath: null,
       }),
@@ -277,7 +277,7 @@ describe("autoTagReactor.cn pure extraction and matching", () => {
       UNIVERSE_ROOT,
     );
     expect(
-      matchAutoTagRule(NEUTRAL_ETECH_RULE, bodyMentionOnly, {
+      matchAutoTagRule(NEUTRAL_WORK_RULE, bodyMentionOnly, {
         workspaceRoot: UNIVERSE_ROOT,
         worktreePath: null,
       }),
@@ -295,7 +295,7 @@ describe("autoTagReactor.cn pure extraction and matching", () => {
       UNIVERSE_ROOT,
     );
     expect(
-      matchAutoTagRule(NEUTRAL_ETECH_RULE, fileChange, {
+      matchAutoTagRule(NEUTRAL_WORK_RULE, fileChange, {
         workspaceRoot: UNIVERSE_ROOT,
         worktreePath: null,
       }),
@@ -311,7 +311,7 @@ describe("autoTagReactor.cn pure extraction and matching", () => {
       UNIVERSE_ROOT,
     );
     expect(
-      matchAutoTagRule(NEUTRAL_ETECH_RULE, searchPreviewOnly, {
+      matchAutoTagRule(NEUTRAL_WORK_RULE, searchPreviewOnly, {
         workspaceRoot: UNIVERSE_ROOT,
         worktreePath: null,
       }),
@@ -326,7 +326,7 @@ describe("autoTagReactor.cn pure extraction and matching", () => {
       UNIVERSE_ROOT,
     );
     expect(
-      matchAutoTagRule(NEUTRAL_ETECH_RULE, searchResultHit, {
+      matchAutoTagRule(NEUTRAL_WORK_RULE, searchResultHit, {
         workspaceRoot: UNIVERSE_ROOT,
         worktreePath: null,
       }),
@@ -358,7 +358,7 @@ describe("autoTagReactor.cn pure extraction and matching", () => {
       UNIVERSE_ROOT,
     );
     expect(
-      matchAutoTagRule(NEUTRAL_ETECH_RULE, corpMcp, {
+      matchAutoTagRule(NEUTRAL_WORK_RULE, corpMcp, {
         workspaceRoot: UNIVERSE_ROOT,
         worktreePath: null,
       }),
@@ -374,7 +374,7 @@ describe("autoTagReactor.cn pure extraction and matching", () => {
       UNIVERSE_ROOT,
     );
     expect(
-      matchAutoTagRule(NEUTRAL_ETECH_RULE, personalMcp, {
+      matchAutoTagRule(NEUTRAL_WORK_RULE, personalMcp, {
         workspaceRoot: UNIVERSE_ROOT,
         worktreePath: null,
       }),
@@ -392,7 +392,7 @@ describe("autoTagReactor.cn pure extraction and matching", () => {
         "/workspace/personal-app",
       );
       expect(
-        matchAutoTagRule(NEUTRAL_ETECH_RULE, signals, {
+        matchAutoTagRule(NEUTRAL_WORK_RULE, signals, {
           workspaceRoot: "/workspace/personal-app",
           worktreePath: null,
         }),
@@ -408,7 +408,7 @@ describe("autoTagReactor.cn pure extraction and matching", () => {
       "ACME-42 登录排查",
     ]) {
       expect(
-        matchAutoTagMetadataRule(NEUTRAL_ETECH_RULE, { title, projectTitle: "universe" }),
+        matchAutoTagMetadataRule(NEUTRAL_WORK_RULE, { title, projectTitle: "universe" }),
         title,
       ).toBe(true);
     }
@@ -420,19 +420,19 @@ describe("autoTagReactor.cn pure extraction and matching", () => {
       "1208_demo batch 工具",
     ]) {
       expect(
-        matchAutoTagMetadataRule(NEUTRAL_ETECH_RULE, { title, projectTitle: "universe" }),
+        matchAutoTagMetadataRule(NEUTRAL_WORK_RULE, { title, projectTitle: "universe" }),
         title,
       ).toBe(false);
     }
 
     expect(
-      matchAutoTagMetadataRule(NEUTRAL_ETECH_RULE, {
+      matchAutoTagMetadataRule(NEUTRAL_WORK_RULE, {
         title: "日常排查",
         projectTitle: "demo-work",
       }),
     ).toBe(true);
     expect(
-      matchAutoTagMetadataRule(NEUTRAL_ETECH_RULE, {
+      matchAutoTagMetadataRule(NEUTRAL_WORK_RULE, {
         title: "日常排查",
         projectTitle: "demo-work-notes",
       }),
@@ -457,7 +457,7 @@ describe("autoTagReactor.cn pure extraction and matching", () => {
         configPath,
         JSON.stringify({
           version: 1,
-          rules: [{ tag: "ETECH", relativePathPrefixes: ["demo-ops"] }],
+          rules: [{ tag: "WORK", relativePathPrefixes: ["demo-ops"] }],
         }),
         "utf8",
       );
@@ -470,7 +470,7 @@ describe("autoTagReactor.cn pure extraction and matching", () => {
         version: 1,
         rules: [
           {
-            ...NEUTRAL_ETECH_RULE,
+            ...NEUTRAL_WORK_RULE,
             titlePatterns: ["[unclosed", ...NEUTRAL_TITLE_PATTERNS],
           },
         ],
@@ -484,7 +484,7 @@ describe("autoTagReactor.cn pure extraction and matching", () => {
         version: 1,
         rules: [
           {
-            tag: "ETECH",
+            tag: "WORK",
             titlePatterns: NEUTRAL_TITLE_PATTERNS,
             projectNamePatterns: ["^demo-work$"],
           },
@@ -509,7 +509,7 @@ describe("autoTagReactor.cn pure extraction and matching", () => {
       NodeFS.symlinkSync(realWork, linkDir);
 
       const rule: AutoTagRule = {
-        tag: "ETECH",
+        tag: "WORK",
         projectRoots: [realRoot],
         relativePathPrefixes: ["demo-ops"],
       };
@@ -546,7 +546,7 @@ describe("AutoTagReactor behavior", () => {
       const dispatches: Array<DispatchedCommand> = [];
 
       const reactor = yield* makeAutoTagReactorWithDeps({
-        loadDocument: () => ({ version: 1, rules: options.rules ?? [NEUTRAL_ETECH_RULE] }),
+        loadDocument: () => ({ version: 1, rules: options.rules ?? [NEUTRAL_WORK_RULE] }),
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
@@ -607,7 +607,7 @@ describe("AutoTagReactor behavior", () => {
     });
 
   it.effect(
-    "tags thread with ETECH and cn:auto:etech once across streaming updates, using unique commandIds",
+    "tags thread with WORK and cn:auto:work once across streaming updates, using unique commandIds",
     () =>
       Effect.gen(function* () {
         const root = makeThread(ROOT_THREAD_ID);
@@ -630,11 +630,11 @@ describe("AutoTagReactor behavior", () => {
         expect(
           dispatches.map((d) => (d.type === "thread.tag.set" ? [d.threadId, d.tag, d.tagged] : [])),
         ).toEqual([
-          [ROOT_THREAD_ID, "ETECH", true],
-          [ROOT_THREAD_ID, "cn:auto:etech", true],
+          [ROOT_THREAD_ID, "WORK", true],
+          [ROOT_THREAD_ID, "cn:auto:work", true],
         ]);
         expect(new Set(dispatches.map((d) => d.commandId)).size).toBe(2);
-        expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(["ETECH", "cn:auto:etech"]);
+        expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(["WORK", "cn:auto:work"]);
       }),
   );
 
@@ -678,32 +678,32 @@ describe("AutoTagReactor behavior", () => {
           ],
         });
 
-        expect(threadMap.get(createdBatch.id)?.tags).toEqual(["ETECH", "cn:auto:etech"]);
+        expect(threadMap.get(createdBatch.id)?.tags).toEqual(["WORK", "cn:auto:work"]);
         expect(threadMap.get(createdBadSample1.id)?.tags).toBeUndefined();
         expect(threadMap.get(createdBadSample2.id)?.tags).toBeUndefined();
-        expect(threadMap.get(renamedThread.id)?.tags).toEqual(["ETECH", "cn:auto:etech"]);
-        expect(threadMap.get(projectNamedThread.id)?.tags).toEqual(["ETECH", "cn:auto:etech"]);
+        expect(threadMap.get(renamedThread.id)?.tags).toEqual(["WORK", "cn:auto:work"]);
+        expect(threadMap.get(projectNamedThread.id)?.tags).toEqual(["WORK", "cn:auto:work"]);
         expect(dispatches).toHaveLength(6);
 
         // Legacy rule without titlePatterns/projectNamePatterns skips silently
         const legacyResult = yield* runWithHarness({
           threads: [createdBatch],
-          rules: [{ tag: "ETECH", relativePathPrefixes: ["demo-ops"] }],
+          rules: [{ tag: "WORK", relativePathPrefixes: ["demo-ops"] }],
           events: [makeThreadEvent("thread.created", createdBatch)],
         });
         expect(legacyResult.dispatches).toHaveLength(0);
       }),
   );
 
-  it.effect("skips tagging when cn:untag:etech or case-insensitive ETECH is already present", () =>
+  it.effect("skips tagging when cn:untag:work or case-insensitive WORK is already present", () =>
     Effect.gen(function* () {
       const untagged = makeThread(ROOT_THREAD_ID, {
         title: "1208_batch 某事",
-        tags: ["cn:untag:etech"],
+        tags: ["cn:untag:work"],
       });
       const alreadyTagged = makeThread(ThreadId.make("thread-manual"), {
         title: "1208_ABC-12 work 某事",
-        tags: ["etech"],
+        tags: ["work"],
       });
       const { dispatches } = yield* runWithHarness({
         threads: [untagged, alreadyTagged],
@@ -754,16 +754,13 @@ describe("AutoTagReactor behavior", () => {
           threads: [root, subagent],
           events: [makeThreadEvent("thread.created", subagent)],
         });
-        expect(subTitleResult.threadMap.get(SUB_THREAD_ID)?.tags).toEqual([
-          "ETECH",
-          "cn:auto:etech",
-        ]);
+        expect(subTitleResult.threadMap.get(SUB_THREAD_ID)?.tags).toEqual(["WORK", "cn:auto:work"]);
         expect(subTitleResult.threadMap.get(ROOT_THREAD_ID)?.tags).toEqual([
-          "ETECH",
-          "cn:auto:etech",
+          "WORK",
+          "cn:auto:work",
         ]);
 
-        const untaggedRoot = makeThread(ROOT_THREAD_ID, { tags: ["cn:untag:etech"] });
+        const untaggedRoot = makeThread(ROOT_THREAD_ID, { tags: ["cn:untag:work"] });
         const sideChat = makeThread(SUB_THREAD_ID, {
           lineage: {
             parentThreadId: ROOT_THREAD_ID,
@@ -783,17 +780,14 @@ describe("AutoTagReactor behavior", () => {
             }),
           ],
         });
-        expect(sideChatResult.threadMap.get(SUB_THREAD_ID)?.tags).toEqual([
-          "ETECH",
-          "cn:auto:etech",
-        ]);
-        expect(sideChatResult.threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(["cn:untag:etech"]);
+        expect(sideChatResult.threadMap.get(SUB_THREAD_ID)?.tags).toEqual(["WORK", "cn:auto:work"]);
+        expect(sideChatResult.threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(["cn:untag:work"]);
 
         const forkResult = yield* runWithHarness({
           threads: [root, forkThread],
           events: [makeThreadEvent("thread.created", forkThread)],
         });
-        expect(forkResult.threadMap.get(FORK_THREAD_ID)?.tags).toEqual(["ETECH", "cn:auto:etech"]);
+        expect(forkResult.threadMap.get(FORK_THREAD_ID)?.tags).toEqual(["WORK", "cn:auto:work"]);
         expect(forkResult.threadMap.get(ROOT_THREAD_ID)?.tags).toBeUndefined();
       }),
   );
@@ -802,13 +796,13 @@ describe("AutoTagReactor behavior", () => {
     "invalidates per-thread cache on thread.tags-updated so clearing untag lets tagging run again",
     () =>
       Effect.gen(function* () {
-        const root = makeThread(ROOT_THREAD_ID, { tags: ["cn:untag:etech"] });
+        const root = makeThread(ROOT_THREAD_ID, { tags: ["cn:untag:work"] });
         const threadMap = new Map([[root.id, { ...root }]]);
         type DispatchedCommand = Parameters<Orchestrator.OrchestratorV2["Service"]["dispatch"]>[0];
         const dispatches: Array<DispatchedCommand> = [];
 
         const reactor = yield* makeAutoTagReactorWithDeps({
-          loadDocument: () => ({ version: 1, rules: [NEUTRAL_ETECH_RULE] }),
+          loadDocument: () => ({ version: 1, rules: [NEUTRAL_WORK_RULE] }),
         }).pipe(
           Effect.provide(
             Layer.mergeAll(
@@ -854,7 +848,7 @@ describe("AutoTagReactor behavior", () => {
         yield* reactor.handle(makeItemEvent(ROOT_THREAD_ID, hitItem));
         expect(dispatches).toHaveLength(0);
 
-        // Simulate user clearing cn:untag:etech
+        // Simulate user clearing cn:untag:work
         threadMap.set(ROOT_THREAD_ID, { ...root, tags: [] });
         yield* reactor.handle({
           id: EventId.make("evt-tags"),
@@ -866,7 +860,7 @@ describe("AutoTagReactor behavior", () => {
 
         yield* reactor.handle(makeItemEvent(ROOT_THREAD_ID, hitItem));
         expect(dispatches).toHaveLength(2);
-        expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(["ETECH", "cn:auto:etech"]);
+        expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(["WORK", "cn:auto:work"]);
       }),
   );
 });

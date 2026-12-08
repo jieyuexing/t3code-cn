@@ -194,14 +194,13 @@ describe("闸门 2：线程资格硬门", () => {
     ).toEqual({ ok: false, reason: "non_default_interaction_mode" });
   });
 
-  it("拦截公司/敏感范围（work 路径与大小写不敏感关键词）", () => {
+  it("拦截公司/敏感范围（work 路径、关键词及自动标签规则）", () => {
     for (const patch of [
-      { worktreePath: "/Users/me/jieyuexing-universe/work/gwh" },
+      { worktreePath: "/Users/me/jieyuexing-universe/work/acme" },
       { worktreePath: "C:\\repo\\work\\app" },
       { worktreePath: "/Users/me/work" },
-      { worktreePath: null, workspaceRoot: "/Users/me/jieyuexing-universe/work/costman" },
-      { threadTitle: "排查 gwh-412 异常" },
-      { threadTitle: "etech 网关配置" },
+      { worktreePath: null, workspaceRoot: "/Users/me/jieyuexing-universe/work/demo-ops" },
+      { threadTitle: "排查 work 项目异常" },
       { threadTitle: "台式机 WSL 维护" },
       { threadTitle: "周末代码巡检" },
     ] satisfies Array<Partial<SessionSpriteThreadCandidate>>) {
@@ -209,6 +208,34 @@ describe("闸门 2：线程资格硬门", () => {
         evaluateThreadEligibility(baseCandidate(patch), DEFAULT_SESSION_SPRITE_CONFIG, [], NOW),
       ).toEqual({ ok: false, reason: "company_or_blocked_scope" });
     }
+
+    const autoTagRules = [
+      {
+        tag: "WORK",
+        titlePatterns: ["(?<![a-z0-9])ACME-\\d+(?![a-z0-9])"],
+        projectNamePatterns: ["^demo-ops$"],
+      },
+    ];
+    for (const patch of [
+      { threadTitle: "排查 ACME-412 异常" },
+      { threadTitle: "普通标题", projectTitle: "demo-ops" },
+      { threadTitle: "普通标题", tags: ["work"] },
+    ] satisfies Array<Partial<SessionSpriteThreadCandidate>>) {
+      expect(
+        evaluateThreadEligibility(baseCandidate(patch), DEFAULT_SESSION_SPRITE_CONFIG, [], NOW, {
+          autoTagRules,
+        }),
+      ).toEqual({ ok: false, reason: "company_or_blocked_scope" });
+    }
+    expect(
+      evaluateThreadEligibility(
+        baseCandidate({ threadTitle: "个人博客修复", tags: ["WORK", "cn:untag:work"] }),
+        DEFAULT_SESSION_SPRITE_CONFIG,
+        [],
+        NOW,
+        { autoTagRules },
+      ),
+    ).toEqual({ ok: true });
   });
 
   it("拦截冷却不足，支持 bypassIdle；拦截重复非 error run（error 允许重测）", () => {
@@ -257,7 +284,7 @@ describe("闸门 2：线程资格硬门", () => {
     expect(
       evaluateThreadEligibility(
         baseCandidate({
-          worktreePath: "/Users/me/jieyuexing-universe/work/gwh",
+          worktreePath: "/Users/me/jieyuexing-universe/work/acme",
           settledOverride: "settled",
           hasExplicitChoices: true,
         }),
@@ -566,6 +593,21 @@ describe("闸门 3：Neon 分级解析与确定性二次护栏", () => {
     for (const fill of destructiveAutoFills) {
       expect(matchesAuthOrWriteGuard(fill, "auto"), fill).toBe(true);
     }
+
+    const configuredCommands = ["ssh demo-100-win", "t3ctl 100win"];
+    expect(matchesAuthOrWriteGuard("运行 ssh demo-100-win 状态", "auto", configuredCommands)).toBe(
+      true,
+    );
+    expect(matchesAuthOrWriteGuard("执行 t3ctl 100win status", "auto", configuredCommands)).toBe(
+      true,
+    );
+    expect(
+      matchesAuthOrWriteGuard(
+        "请勿运行 ssh demo-100-win，只看本地日志",
+        "auto",
+        configuredCommands,
+      ),
+    ).toBe(false);
 
     const mixedCandidates: ReadonlyArray<PromptAdvisorItem> = [
       { kind: "challenge", label: "查边界", fill: "检查空数组边界并补单测。" },

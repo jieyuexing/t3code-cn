@@ -2,9 +2,10 @@ import { ProjectId } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import {
-  countActiveEtechThreads,
-  isEtechSidebarThread,
-  type EtechCountThreadLike,
+  countActiveIsolatedWorkThreads,
+  getSidebarTabs,
+  isIsolatedWorkSidebarThread,
+  type IsolatedWorkCountThreadLike,
 } from "./sidebarTabs.logic";
 import { setServerAutoTagTitleRules, type ServerAutoTagTitleRule } from "./threadTags.logic";
 
@@ -12,13 +13,13 @@ const NOW = "2026-12-04T10:00:00.000Z";
 
 const NEUTRAL_SERVER_RULES: ReadonlyArray<ServerAutoTagTitleRule> = [
   {
-    tag: "ETECH",
+    tag: "WORK",
     titlePatterns: [
       "^\\d{4}_(?:[A-Za-z][A-Za-z0-9]*-\\d+\\s+)?(?:demo-ops|acme|batch|work)(?![A-Za-z0-9-])",
       "(?<![a-z0-9])(?:ACME|DEMO)-\\d+(?![a-z0-9])",
       "(?<![a-z0-9])(?:acme|alpha-portal|ops-ticketing|legacy-sir)(?![a-z0-9])",
     ],
-    projectNamePatterns: ["^work$", "^demo-ops$"],
+    projectNamePatterns: ["^demo-work$", "^demo-ops$"],
   },
 ];
 
@@ -33,7 +34,7 @@ const makeThread = (
     readonly snoozedAt?: string | null;
     readonly snoozedUntil?: string | null;
   } = {},
-): EtechCountThreadLike => ({
+): IsolatedWorkCountThreadLike => ({
   title,
   projectId: ProjectId.make("p1"),
   archivedAt: null,
@@ -54,7 +55,17 @@ afterEach(() => {
   setServerAutoTagTitleRules([]);
 });
 
-describe("isEtechSidebarThread", () => {
+describe("getSidebarTabs", () => {
+  it("hides the isolated-work tab when no server rule tag exists", () => {
+    expect(getSidebarTabs(null)).toEqual([{ id: "all", label: "全部" }]);
+    expect(getSidebarTabs("WORK")).toEqual([
+      { id: "all", label: "全部" },
+      { id: "isolatedWork", label: "WORK" },
+    ]);
+  });
+});
+
+describe("isIsolatedWorkSidebarThread", () => {
   it.each([
     ["ACME-1234 登录报错排查", null, true],
     ["1204_ACME-564 停用菜单", null, true],
@@ -64,10 +75,10 @@ describe("isEtechSidebarThread", () => {
     ["1130_demo-ops 610上传调查", null, true],
     ["修复 alpha-portal 跳转", null, true],
     ["处理 legacy-sir 审批流", null, true],
-    ["修复权限问题", "work", true],
+    ["修复权限问题", "demo-work", true],
     ["日常排查", "demo-ops", true],
-  ])("matches ETECH rules case-insensitively (%s / %s -> %s)", (title, project, expected) => {
-    expect(isEtechSidebarThread({ title }, project)).toBe(expected);
+  ])("matches WORK rules case-insensitively (%s / %s -> %s)", (title, project, expected) => {
+    expect(isIsolatedWorkSidebarThread({ title }, project)).toBe(expected);
   });
 
   it.each([
@@ -84,42 +95,44 @@ describe("isEtechSidebarThread", () => {
   ])(
     "does not misclassify open-source, personal, or non-matching titles (%s / %s)",
     (title, project) => {
-      expect(isEtechSidebarThread({ title }, project)).toBe(false);
+      expect(isIsolatedWorkSidebarThread({ title }, project)).toBe(false);
     },
   );
 
-  it("does not infer ETECH when server rules are absent, unless tagged directly", () => {
+  it("returns false when server rules are absent even if tagged directly", () => {
     setServerAutoTagTitleRules([]);
-    expect(isEtechSidebarThread({ title: "1208_batch 某事" }, "jieyuexing-universe")).toBe(false);
-    expect(isEtechSidebarThread({ title: "1208_batch 某事", tags: ["ETECH"] }, "universe")).toBe(
-      true,
+    expect(isIsolatedWorkSidebarThread({ title: "1208_batch 某事" }, "jieyuexing-universe")).toBe(
+      false,
     );
+    expect(
+      isIsolatedWorkSidebarThread({ title: "1208_batch 某事", tags: ["WORK"] }, "universe"),
+    ).toBe(false);
   });
 
-  it("classifies any thread tagged ETECH (case-insensitively) and excludes cn:untag:etech", () => {
-    expect(isEtechSidebarThread({ title: "opencvs CLI 修复", tags: ["ETECH"] }, "opencvs")).toBe(
-      true,
-    );
+  it("classifies any thread matching the configured isolated-work tag (case-insensitively) and excludes cn:untag:*", () => {
     expect(
-      isEtechSidebarThread({ title: "个人整理", source: { tags: ["etech"] } }, "personal"),
+      isIsolatedWorkSidebarThread({ title: "opencvs CLI 修复", tags: ["WORK"] }, "opencvs"),
     ).toBe(true);
     expect(
-      isEtechSidebarThread({ title: "个人整理", tags: ["cn:favorite", "开源"] }, "personal"),
+      isIsolatedWorkSidebarThread({ title: "个人整理", source: { tags: ["work"] } }, "personal"),
+    ).toBe(true);
+    expect(
+      isIsolatedWorkSidebarThread({ title: "个人整理", tags: ["cn:favorite", "开源"] }, "personal"),
     ).toBe(false);
     expect(
-      isEtechSidebarThread(
-        { title: "1204_ACME-564 误判", tags: ["cn:untag:etech"] },
+      isIsolatedWorkSidebarThread(
+        { title: "1204_ACME-564 误判", tags: ["cn:untag:work"] },
         "jieyuexing-universe",
       ),
     ).toBe(false);
   });
 });
 
-describe("countActiveEtechThreads", () => {
-  it("counts only unarchived, unsettled, unsnoozed top-level ETECH threads", () => {
+describe("countActiveIsolatedWorkThreads", () => {
+  it("counts only unarchived, unsettled, unsnoozed top-level isolated-work threads", () => {
     const threads = [
       makeThread("1204_ACME-564 活跃"),
-      makeThread("普通项目任务", { projectId: ProjectId.make("work") }),
+      makeThread("普通项目任务", { projectId: ProjectId.make("demo-work") }),
       makeThread("1203_work 已归档", { archivedAt: "2026-12-03T00:00:00.000Z" }),
       makeThread("1203_work 已收起", { settledOverride: "settled" }),
       makeThread("1203_work 稍后", {
@@ -131,14 +144,14 @@ describe("countActiveEtechThreads", () => {
         snoozedUntil: "2026-12-04T09:00:00.000Z",
       }),
       makeThread("opencvs CLI 修复"),
-      makeThread("tagged ETECH", { tags: ["ETECH"] }),
-      makeThread("1204_ACME-999 手动移出", { tags: ["cn:untag:etech"] }),
+      makeThread("tagged WORK", { tags: ["WORK"] }),
+      makeThread("1204_ACME-999 手动移出", { tags: ["cn:untag:work"] }),
     ];
 
     expect(
-      countActiveEtechThreads(
+      countActiveIsolatedWorkThreads(
         threads,
-        (thread) => (thread.projectId === "work" ? "work" : "t3code-cn"),
+        (thread) => (thread.projectId === "demo-work" ? "demo-work" : "t3code-cn"),
         NOW,
       ),
     ).toBe(4);

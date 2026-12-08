@@ -320,15 +320,16 @@ import { SidebarBucketTabs } from "../pluginHost/sidebarTabs/SidebarBucketTabs";
 import { ThreadTagsDialog } from "../pluginHost/sidebarTabs/ThreadTagsDialog";
 import { useServerAutoTagTitleRules } from "../pluginHost/sidebarTabs/autoTagRulesStore.cn";
 import {
-  countActiveEtechThreads,
-  isEtechSidebarThread,
+  countActiveIsolatedWorkThreads,
+  isIsolatedWorkSidebarThread,
   SIDEBAR_EXCLUDED_TAGS_KEY,
   type SidebarTab,
 } from "../pluginHost/sidebarTabs/sidebarTabs.logic";
 import {
   collectSidebarTagCounts,
-  isEtechTag,
+  isIsolatedWorkTag,
   isTagInList,
+  resolveIsolatedWorkTag,
   threadHasAnyEffectiveTag,
   threadHasEffectiveTag,
   toggleTagInList,
@@ -1248,6 +1249,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const [tagDialogThreadRef, setTagDialogThreadRef] = useState<ScopedThreadRef | null>(null);
   const serverAutoTagRules = useServerAutoTagTitleRules();
+  const isolatedWorkTag = resolveIsolatedWorkTag(serverAutoTagRules);
+  const activeSidebarTab: SidebarTab = isolatedWorkTag === null ? "all" : sidebarTab;
   const handleSidebarTabChange = (nextTab: SidebarTab) => {
     setSidebarTab(nextTab);
     setSelectedTag(null);
@@ -1264,14 +1267,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     setExcludedTags(toggleTagInList(excludedTags, tag));
   };
-  // The ETECH tab is defined by its tag, so excluding ETECH never empties it.
+  // The isolated-work tab is defined by its tag, so excluding that tag never empties it.
   const appliedExcludedTags =
-    sidebarTab === "etech" ? excludedTags.filter((tag) => !isEtechTag(tag)) : excludedTags;
+    activeSidebarTab === "isolatedWork" && isolatedWorkTag !== null
+      ? excludedTags.filter((tag) => !isIsolatedWorkTag(tag, isolatedWorkTag))
+      : excludedTags;
   const projectTitleOf = (thread: EnvironmentThreadShell) =>
     projectDisplayNameByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null;
   const bucketListedThreads =
-    sidebarTab === "etech"
-      ? listedThreads.filter((t) => isEtechSidebarThread(t, projectTitleOf(t), serverAutoTagRules))
+    activeSidebarTab === "isolatedWork"
+      ? listedThreads.filter((t) =>
+          isIsolatedWorkSidebarThread(t, projectTitleOf(t), serverAutoTagRules, isolatedWorkTag),
+        )
       : listedThreads;
   const sidebarListedThreads =
     selectedTag === null && appliedExcludedTags.length === 0
@@ -1547,23 +1554,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     scopedProjectKeys,
     delegatedUnderParent,
   });
-  const etechActiveCount = countActiveEtechThreads(
+  const isolatedWorkActiveCount = countActiveIsolatedWorkThreads(
     visibleAllThreads,
     projectTitleOf,
     snoozeNow,
     serverAutoTagRules,
+    isolatedWorkTag,
   );
   const visibleBucketThreads =
-    sidebarTab === "etech"
+    activeSidebarTab === "isolatedWork"
       ? visibleAllThreads.filter((t) =>
-          isEtechSidebarThread(t, projectTitleOf(t), serverAutoTagRules),
+          isIsolatedWorkSidebarThread(t, projectTitleOf(t), serverAutoTagRules, isolatedWorkTag),
         )
       : visibleAllThreads;
   const sidebarTagCounts = collectSidebarTagCounts(
-    sidebarTab === "etech" ? visibleBucketThreads : visibleAllThreads,
+    activeSidebarTab === "isolatedWork" ? visibleBucketThreads : visibleAllThreads,
     projectTitleOf,
     snoozeNow,
-    sidebarTab === "all",
+    activeSidebarTab === "all",
     serverAutoTagRules,
   );
   const activeRouteTagThread =
@@ -3763,9 +3771,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               onClearSearch={clearThreadSearch}
             />
             <SidebarBucketTabs
-              tab={sidebarTab}
+              tab={activeSidebarTab}
               onTabChange={handleSidebarTabChange}
-              etechCount={etechActiveCount}
+              isolatedWorkTag={isolatedWorkTag}
+              isolatedWorkCount={isolatedWorkActiveCount}
               tagCounts={sidebarTagCounts}
               selectedTag={selectedTag}
               onSelectTag={handleSelectSidebarTag}

@@ -4,9 +4,9 @@ import { TagIcon } from "lucide-react";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { cn } from "~/lib/utils";
 
-import { SIDEBAR_TABS, SIDEBAR_TAB_LABELS, type SidebarTab } from "./sidebarTabs.logic";
+import { getSidebarTabs, type SidebarTab } from "./sidebarTabs.logic";
 import {
-  isEtechTag,
+  isIsolatedWorkTag,
   isTagInList,
   withPinnedSidebarTags,
   type SidebarTagCount,
@@ -18,7 +18,8 @@ const EXCLUDED_HINT = "已排除，Alt+点击或右键取消";
 export interface SidebarBucketTabsProps {
   readonly tab: SidebarTab;
   readonly onTabChange: (tab: SidebarTab) => void;
-  readonly etechCount: number;
+  readonly isolatedWorkTag?: string | null;
+  readonly isolatedWorkCount: number;
   readonly tagCounts?: ReadonlyArray<SidebarTagCount>;
   readonly selectedTag?: string | null;
   readonly onSelectTag?: (tag: string | null) => void;
@@ -33,7 +34,8 @@ export function SidebarBucketTabs(props: SidebarBucketTabsProps) {
   const {
     tab,
     onTabChange,
-    etechCount,
+    isolatedWorkTag = null,
+    isolatedWorkCount,
     tagCounts = [],
     selectedTag = null,
     onSelectTag,
@@ -44,9 +46,12 @@ export function SidebarBucketTabs(props: SidebarBucketTabsProps) {
     onOpenActiveThreadTags,
   } = props;
 
-  // Only 全部 offers #ETECH; the ETECH tab is already that filter.
+  const tabs = getSidebarTabs(isolatedWorkTag);
+  // Only 全部 offers the isolated-work tag; the isolated-work tab is already that filter.
   const pinnedExcludedTags =
-    tab === "all" ? excludedTags : excludedTags.filter((tag) => !isEtechTag(tag));
+    tab === "all" || isolatedWorkTag === null
+      ? excludedTags
+      : excludedTags.filter((tag) => !isIsolatedWorkTag(tag, isolatedWorkTag));
   const visibleTagCounts = withPinnedSidebarTags(
     tagCounts,
     selectedTag === null ? pinnedExcludedTags : [selectedTag, ...pinnedExcludedTags],
@@ -61,7 +66,7 @@ export function SidebarBucketTabs(props: SidebarBucketTabsProps) {
           aria-label="侧栏分桶"
           className="flex h-7 min-w-0 flex-1 items-center gap-1"
         >
-          {SIDEBAR_TABS.map((id) => {
+          {tabs.map(({ id, label }) => {
             const selected = tab === id;
             return (
               <button
@@ -77,13 +82,13 @@ export function SidebarBucketTabs(props: SidebarBucketTabsProps) {
                     : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
                 )}
               >
-                <span>{SIDEBAR_TAB_LABELS[id]}</span>
-                {id === "etech" && etechCount > 0 ? (
+                <span>{label}</span>
+                {id === "isolatedWork" && isolatedWorkCount > 0 ? (
                   <span
-                    data-sidebar-etech-count
+                    data-sidebar-isolated-work-count
                     className="rounded-full bg-sidebar-row-hover px-1 text-2xs leading-4 text-sidebar-muted-foreground tabular-nums"
                   >
-                    {etechCount}
+                    {isolatedWorkCount}
                   </span>
                 ) : null}
               </button>

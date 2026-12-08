@@ -36,6 +36,7 @@ import {
   listAdvisorSnapshots,
   type SessionSpriteAdvisorSnapshot,
 } from "../textGeneration/sessionSpriteRegistry.cn.ts";
+import type { AutoTagsDocument } from "./autoTagReactor.cn.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 import type { ThreadManagementSendInput } from "./ThreadManagementService.ts";
 
@@ -59,6 +60,14 @@ export interface SessionSpriteServiceDeps {
   readonly readConfig?: () => PromptAdvisorConfig;
   readonly readSnapshots?: () => ReadonlyArray<SessionSpriteAdvisorSnapshot>;
   readonly getProjectRoot?: (projectId: ProjectId) => Effect.Effect<string | undefined>;
+  readonly getProjectInfo?: (projectId: ProjectId) => Effect.Effect<
+    | {
+        readonly workspaceRoot?: string | undefined;
+        readonly title?: string | undefined;
+      }
+    | undefined
+  >;
+  readonly loadAutoTags?: () => AutoTagsDocument;
   readonly listScheduledTaskThreadIds?: () => Effect.Effect<ReadonlySet<string>>;
   readonly listProviders?: () => Effect.Effect<ReadonlyArray<ServerProvider>>;
   readonly now?: Effect.Effect<number>;
@@ -166,6 +175,9 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
           .pipe(Effect.catchCause(() => Effect.succeed(new Set<string>())));
   let cachedProviders: ReadonlyArray<ServerProvider> | null = null;
 
+  const autoTagRules = deps.loadAutoTags?.().rules ?? [];
+  const blockedCommandPatterns = autoTagRules.flatMap((rule) => rule.commandPatterns ?? []);
+
   const record = Effect.fn("SessionSprite.recordEntry")(function* (
     entry: SessionSpriteLedgerEntry,
   ) {
@@ -189,10 +201,16 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
       continue;
     }
 
-    const workspaceRoot =
-      deps.getProjectRoot === undefined
-        ? undefined
-        : yield* deps.getProjectRoot(thread.projectId).pipe(Effect.orElseSucceed(() => undefined));
+    const projectInfo =
+      deps.getProjectInfo !== undefined
+        ? yield* deps.getProjectInfo(thread.projectId).pipe(Effect.orElseSucceed(() => undefined))
+        : deps.getProjectRoot !== undefined
+          ? {
+              workspaceRoot: yield* deps
+                .getProjectRoot(thread.projectId)
+                .pipe(Effect.orElseSucceed(() => undefined)),
+            }
+          : undefined;
 
     const candidate: SessionSpriteThreadCandidate = {
       threadId: snapshot.threadId,
@@ -220,7 +238,9 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
       pendingRequestCount: shell.pendingRuntimeRequest !== null ? 1 : 0,
       hasExplicitChoices: snapshot.hasExplicitChoices,
       worktreePath: thread.worktreePath,
-      workspaceRoot,
+      workspaceRoot: projectInfo?.workspaceRoot,
+      projectTitle: projectInfo?.title,
+      tags: thread.tags,
       sampledAt: snapshot.sampledAt,
       // Never fall back to latestUserMessageAt: agent/server sends advance it and would reset the turn cap.
       lastHumanMessageAt:
@@ -231,6 +251,7 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
 
     const eligibility = evaluateThreadEligibility(candidate, spriteConfig, ledgerEntries, nowMs, {
       bypassIdle: options.bypassIdle,
+      autoTagRules,
     });
     if (!eligibility.ok) {
       if (TRANSIENT_BLOCK_REASONS.has(eligibility.reason)) {
@@ -395,7 +416,7 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
       continue;
     }
 
-    const triage = parseSessionSpriteTriage(outcome.success, items, mode);
+    const triage = parseSessionSpriteTriage(outcome.success, items, mode, blockedCommandPatterns);
     if (triage._tag === "Unparseable") {
       yield* record({
         ts: toIso(finishedAt),

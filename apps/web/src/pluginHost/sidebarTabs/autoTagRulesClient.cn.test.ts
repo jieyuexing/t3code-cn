@@ -25,7 +25,7 @@ describe("autoTagRulesClient.cn", () => {
         version: 1,
         rules: [
           {
-            tag: "ETECH",
+            tag: "WORK",
             titlePatterns: ["^\\d{4}_batch(?![A-Za-z0-9-])"],
             projectNamePatterns: ["^demo-work$"],
           },
@@ -33,7 +33,7 @@ describe("autoTagRulesClient.cn", () => {
       }),
     ).toEqual([
       {
-        tag: "ETECH",
+        tag: "WORK",
         titlePatterns: ["^\\d{4}_batch(?![A-Za-z0-9-])"],
         projectNamePatterns: ["^demo-work$"],
       },

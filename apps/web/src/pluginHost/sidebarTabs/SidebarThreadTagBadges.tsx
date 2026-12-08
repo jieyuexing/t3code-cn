@@ -2,13 +2,19 @@ import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { cn } from "~/lib/utils";
 
 import { useServerAutoTagTitleRules } from "./autoTagRulesStore.cn";
-import { getEffectiveThreadTags, isEtechTag, type ThreadTagSource } from "./threadTags.logic";
+import {
+  getEffectiveThreadTags,
+  isIsolatedWorkTag,
+  resolveIsolatedWorkTag,
+  type ThreadTagSource,
+} from "./threadTags.logic";
 
 export function SidebarThreadTagBadges(props: {
   readonly thread: ThreadTagSource;
   readonly projectTitle?: string | null | undefined;
 }) {
   const serverAutoTagRules = useServerAutoTagTitleRules();
+  const isolatedWorkTag = resolveIsolatedWorkTag(serverAutoTagRules);
   const tags = getEffectiveThreadTags(props.thread, props.projectTitle, serverAutoTagRules);
   if (tags.length === 0) return null;
   const visible = tags.slice(0, 2);
@@ -30,7 +36,7 @@ export function SidebarThreadTagBadges(props: {
           key={tag}
           className={cn(
             "inline-flex h-4 min-w-0 max-w-18 shrink items-center truncate rounded-sm px-1 text-3xs leading-none",
-            isEtechTag(tag)
+            isIsolatedWorkTag(tag, isolatedWorkTag)
               ? "bg-primary/10 text-primary"
               : "bg-sidebar-row-hover text-sidebar-muted-foreground",
           )}

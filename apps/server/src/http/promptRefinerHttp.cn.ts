@@ -17,6 +17,7 @@ import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 
 import { authenticateMediaRequest } from "../auth/http.ts";
 import * as ServerConfig from "../config.ts";
+import { AUTO_TAGS_FILE, makeAutoTagsLoader } from "../orchestration-v2/autoTagReactor.cn.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -460,16 +461,23 @@ export const promptRefinerRouteLayer = Layer.unwrap(
     const path = yield* Path.Path;
     const filePath = path.join(stateDir, PROMPT_ADVISOR_CONFIG_FILE);
     const ledgerPath = path.join(stateDir, SESSION_SPRITE_LEDGER_FILE);
+    const loadAutoTags = makeAutoTagsLoader(path.join(stateDir, AUTO_TAGS_FILE));
     setPromptAdvisorConfig(yield* loadPromptAdvisorConfig(filePath));
     const writing = yield* Semaphore.make(1);
     const scanLock = yield* Semaphore.make(1);
     const spriteDeps: SessionSpriteServiceDeps = {
       projectionStore: projection,
       ledgerPath,
+      loadAutoTags,
       sendToThread: (input) => threadManagement.sendToThread(input),
-      getProjectRoot: (projectId) =>
+      getProjectInfo: (projectId) =>
         projects.getById(projectId).pipe(
-          Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
+          Effect.map((project) => {
+            const value = Option.getOrUndefined(project);
+            return value === undefined
+              ? undefined
+              : { workspaceRoot: value.workspaceRoot, title: value.title };
+          }),
           Effect.orElseSucceed(() => undefined),
         ),
       ...(scheduledTasks === undefined

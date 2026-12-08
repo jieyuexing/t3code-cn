@@ -23,18 +23,20 @@ const PROJECT_A = ProjectId.make("project-a");
 function installNeutralAutoTagRules(stack: DisposableStack) {
   useAutoTagRulesStore.getState().setRulesForTest([
     {
-      tag: "ETECH",
+      tag: "WORK",
       titlePatterns: [
         "^\\d{4}_(?:[A-Za-z][A-Za-z0-9]*-\\d+\\s+)?(?:demo-ops|acme|batch|work)(?![A-Za-z0-9-])",
         "(?<![a-z0-9])(?:ACME|DEMO)-\\d+(?![a-z0-9])",
       ],
-      projectNamePatterns: ["^work$"],
+      projectNamePatterns: ["^demo-work$"],
     },
   ]);
   stack.defer(() => useAutoTagRulesStore.getState().resetForTest());
 }
 
 it("displays current non-internal tags, validates cn: input, adds and toggles tags without closing", async () => {
+  using stack = new DisposableStack();
+  installNeutralAutoTagRules(stack);
   const setTagMock = vi.fn().mockResolvedValue({ _tag: "Success", value: { sequence: 1 } });
   vi.mocked(useOrchestrationCommand).mockImplementation((command) => {
     if (command === threadEnvironment.setTag) return setTagMock as never;
@@ -117,15 +119,15 @@ it("displays current non-internal tags, validates cn: input, adds and toggles ta
   await expect.element(screen.getByText("#新标签")).toBeVisible();
   await expect.element(input).toHaveValue("");
 
-  // Quick-toggle suggestion adds ETECH and keeps dialog open
-  await userEvent.click(screen.getByRole("button", { name: "ETECH" }));
+  // Quick-toggle suggestion adds WORK and keeps dialog open
+  await userEvent.click(screen.getByRole("button", { name: "WORK" }));
   await vi.waitFor(() => expect(setTagMock).toHaveBeenCalledTimes(2));
   expect(setTagMock).toHaveBeenLastCalledWith({
     environmentId: ENV_A,
-    input: { threadId: initialThread.id, tag: "ETECH", tagged: true },
+    input: { threadId: initialThread.id, tag: "WORK", tagged: true },
   });
   await expect
-    .element(screen.getByRole("button", { name: "ETECH" }))
+    .element(screen.getByRole("button", { name: "WORK" }))
     .toHaveAttribute("aria-pressed", "true");
 
   // Removing via × sends exact stored spelling
@@ -189,33 +191,33 @@ it("shows auto tags with 自动 badge, persists cn:untag:* suppression on remova
 
   await using screen = await render(<Harness />);
 
-  await expect.element(screen.getByText("#ETECH")).toBeVisible();
+  await expect.element(screen.getByText("#WORK")).toBeVisible();
   const currentTagsContainer = document.querySelector("[data-thread-current-tags]");
   expect(currentTagsContainer).not.toBeNull();
-  expect(currentTagsContainer!.textContent).toContain("#ETECH");
+  expect(currentTagsContainer!.textContent).toContain("#WORK");
   expect(currentTagsContainer!.textContent).toContain("#T3");
   expect(currentTagsContainer!.textContent).toContain("#定时");
   expect(currentTagsContainer!.textContent).not.toContain("#总仓");
   expect(currentTagsContainer!.textContent).toContain("自动");
 
-  // Remove auto #ETECH -> stores cn:untag:etech
-  await userEvent.click(screen.getByRole("button", { name: "移除标签 ETECH" }));
+  // Remove auto #WORK -> stores cn:untag:work
+  await userEvent.click(screen.getByRole("button", { name: "移除标签 WORK" }));
   await vi.waitFor(() => expect(setTagMock).toHaveBeenCalledTimes(1));
   expect(setTagMock).toHaveBeenLastCalledWith({
     environmentId: ENV_A,
-    input: { threadId: initialThread.id, tag: "cn:untag:etech", tagged: true },
+    input: { threadId: initialThread.id, tag: "cn:untag:work", tagged: true },
   });
-  await expect.element(screen.getByText("#ETECH")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("#WORK")).not.toBeInTheDocument();
   await expect.element(screen.getByRole("button", { name: "恢复自动标签" })).toBeVisible();
 
-  // Restore via 恢复自动标签 -> clears cn:untag:etech
+  // Restore via 恢复自动标签 -> clears cn:untag:work
   await userEvent.click(screen.getByRole("button", { name: "恢复自动标签" }));
   await vi.waitFor(() => expect(setTagMock).toHaveBeenCalledTimes(2));
   expect(setTagMock).toHaveBeenLastCalledWith({
     environmentId: ENV_A,
-    input: { threadId: initialThread.id, tag: "cn:untag:etech", tagged: false },
+    input: { threadId: initialThread.id, tag: "cn:untag:work", tagged: false },
   });
-  await expect.element(screen.getByText("#ETECH")).toBeVisible();
+  await expect.element(screen.getByText("#WORK")).toBeVisible();
   expect(document.querySelector("[data-thread-suppressed-auto-tags]")).toBeNull();
 
   // Remove auto #T3 and re-enable via suggestion toggle -> only removes cn:untag:t3
@@ -253,6 +255,8 @@ it("shows auto tags with 自动 badge, persists cn:untag:* suppression on remova
 });
 
 it("deletes cn:auto:* marker, writes cn:untag:*, shows recovery row, and restores server auto tags", async () => {
+  using stack = new DisposableStack();
+  installNeutralAutoTagRules(stack);
   const setTagMock = vi.fn();
   const initialThread = withTags(
     makeThreadFixture({
@@ -261,7 +265,7 @@ it("deletes cn:auto:* marker, writes cn:untag:*, shows recovery row, and restore
       projectId: PROJECT_A,
       title: "普通标题排查",
     }),
-    ["ETECH", "cn:auto:etech"],
+    ["WORK", "cn:auto:work"],
   );
 
   function Harness() {
@@ -302,42 +306,42 @@ it("deletes cn:auto:* marker, writes cn:untag:*, shows recovery row, and restore
   await using screen = await render(<Harness />);
 
   const currentTagsContainer = document.querySelector("[data-thread-current-tags]");
-  expect(currentTagsContainer?.textContent).toContain("#ETECH");
+  expect(currentTagsContainer?.textContent).toContain("#WORK");
   expect(currentTagsContainer?.textContent).toContain("自动");
 
-  await userEvent.click(screen.getByRole("button", { name: "移除标签 ETECH" }));
+  await userEvent.click(screen.getByRole("button", { name: "移除标签 WORK" }));
   await vi.waitFor(() => expect(setTagMock).toHaveBeenCalledTimes(3));
   expect(setTagMock).toHaveBeenNthCalledWith(1, {
     environmentId: ENV_A,
-    input: { threadId: initialThread.id, tag: "ETECH", tagged: false },
+    input: { threadId: initialThread.id, tag: "WORK", tagged: false },
   });
   expect(setTagMock).toHaveBeenNthCalledWith(2, {
     environmentId: ENV_A,
-    input: { threadId: initialThread.id, tag: "cn:auto:etech", tagged: false },
+    input: { threadId: initialThread.id, tag: "cn:auto:work", tagged: false },
   });
   expect(setTagMock).toHaveBeenNthCalledWith(3, {
     environmentId: ENV_A,
-    input: { threadId: initialThread.id, tag: "cn:untag:etech", tagged: true },
+    input: { threadId: initialThread.id, tag: "cn:untag:work", tagged: true },
   });
 
-  await expect.element(screen.getByText("#ETECH")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("#WORK")).not.toBeInTheDocument();
   const suppressedRow = document.querySelector("[data-thread-suppressed-auto-tags]");
-  expect(suppressedRow?.textContent).toContain("#ETECH");
+  expect(suppressedRow?.textContent).toContain("#WORK");
   await expect.element(screen.getByRole("button", { name: "恢复自动标签" })).toBeVisible();
 
   await userEvent.click(screen.getByRole("button", { name: "恢复自动标签" }));
   await vi.waitFor(() => expect(setTagMock).toHaveBeenCalledTimes(6));
   expect(setTagMock).toHaveBeenNthCalledWith(4, {
     environmentId: ENV_A,
-    input: { threadId: initialThread.id, tag: "cn:untag:etech", tagged: false },
+    input: { threadId: initialThread.id, tag: "cn:untag:work", tagged: false },
   });
   expect(setTagMock).toHaveBeenNthCalledWith(5, {
     environmentId: ENV_A,
-    input: { threadId: initialThread.id, tag: "ETECH", tagged: true },
+    input: { threadId: initialThread.id, tag: "WORK", tagged: true },
   });
   expect(setTagMock).toHaveBeenNthCalledWith(6, {
     environmentId: ENV_A,
-    input: { threadId: initialThread.id, tag: "cn:auto:etech", tagged: true },
+    input: { threadId: initialThread.id, tag: "cn:auto:work", tagged: true },
   });
-  await expect.element(screen.getByText("#ETECH")).toBeVisible();
+  await expect.element(screen.getByText("#WORK")).toBeVisible();
 });

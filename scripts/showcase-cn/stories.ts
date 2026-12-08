@@ -1343,6 +1343,22 @@ const discussion40786: Story = {
           options?: unknown,
         ) => Promise<unknown>;
       };
+      const { useAutoTagRulesStore } = (await load(
+        "/src/pluginHost/sidebarTabs/autoTagRulesStore.cn.ts",
+      )) as {
+        useAutoTagRulesStore: {
+          getState: () => {
+            setRulesForTest: (
+              rules: ReadonlyArray<{
+                readonly tag: string;
+                readonly titlePatterns?: ReadonlyArray<string>;
+              }>,
+            ) => void;
+          };
+        };
+      };
+      useAutoTagRulesStore.getState().setRulesForTest([{ tag: "Work", titlePatterns: ["^(?!)"] }]);
+
       const { environmentThreadShells, threadEnvironment } = (await load(
         "/src/state/threads.ts",
       )) as {
@@ -1631,6 +1647,22 @@ const sidebarTags: Story = {
       const { pluginHostEnvironment } = (await load("/src/pluginHost/state.ts")) as {
         pluginHostEnvironment: { call: unknown };
       };
+      const { useAutoTagRulesStore } = (await load(
+        "/src/pluginHost/sidebarTabs/autoTagRulesStore.cn.ts",
+      )) as {
+        useAutoTagRulesStore: {
+          getState: () => {
+            setRulesForTest: (
+              rules: ReadonlyArray<{
+                readonly tag: string;
+                readonly titlePatterns?: ReadonlyArray<string>;
+              }>,
+            ) => void;
+          };
+        };
+      };
+      useAutoTagRulesStore.getState().setRulesForTest([{ tag: "Work", titlePatterns: ["^(?!)"] }]);
+
       const { environmentThreadShells, threadEnvironment } = (await load(
         "/src/state/threads.ts",
       )) as {
@@ -1690,7 +1722,6 @@ const sidebarTags: Story = {
 
       const EXACT_TEXT_MAP: Record<string, string> = {
         全部: "All",
-        ETECH: "Work",
         给当前会话打标签: "Manage thread tags",
         请先选中一个未归档会话: "Select an unarchived thread first",
         管理会话标签: "Manage thread tags",
@@ -1705,7 +1736,7 @@ const sidebarTags: Story = {
         "系统会按标题自动打标签；你可以随时增删覆盖，修改会随会话持久保存。":
           "Tags are auto-inferred from titles; add, override, or hide them anytime.",
       };
-      const HIDDEN_SUGGESTIONS = new Set(["ETECH", "总仓", "定时", "开源", "游戏", "写作"]);
+      const HIDDEN_SUGGESTIONS = new Set(["总仓", "定时", "开源", "游戏", "写作"]);
 
       const scrubTagsUi = (root: Node) => {
         if (root instanceof Element || root === document.body) {
@@ -1746,7 +1777,7 @@ const sidebarTags: Story = {
             continue;
           }
           const mapped = EXACT_TEXT_MAP[trimmed];
-          if (mapped && !(inSuggested && trimmed === "ETECH")) {
+          if (mapped) {
             node.nodeValue = val.replace(trimmed, mapped);
             continue;
           }

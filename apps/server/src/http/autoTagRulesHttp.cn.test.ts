@@ -130,7 +130,7 @@ it.live("returns only titlePatterns and projectNamePatterns, stripping server-on
           version: 1,
           rules: [
             {
-              tag: "ETECH",
+              tag: "WORK",
               projectRoots: ["/workspace/universe"],
               relativePathPrefixes: ["demo-ops", ".local/tmp/acme"],
               mcpTools: [{ server: "mcp-hub", toolPattern: "internal__*" }],
@@ -155,7 +155,7 @@ it.live("returns only titlePatterns and projectNamePatterns, stripping server-on
         version: 1,
         rules: [
           {
-            tag: "ETECH",
+            tag: "WORK",
             titlePatterns: [
               "^\\d{4}_(?:[A-Za-z][A-Za-z0-9]*-\\d+\\s+)?(?:acme|batch)(?![A-Za-z0-9-])",
             ],

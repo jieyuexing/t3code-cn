@@ -118,21 +118,21 @@ describe("issueWorkspace.cn", () => {
 
   describe("extractScopeCounts and filterRowsByScope", () => {
     const rows = [
-      { id: "1", scope: "GWH" },
-      { id: "2", scope: "GSCATS" },
-      { id: "3", scope: "GWH" },
-      { id: "4", scope: "OSN" },
-      { id: "5", scope: "GWH" },
-      { id: "6", scope: "NSNET" },
-      { id: "7", scope: "GSCATS" },
+      { id: "1", scope: "ALPHA" },
+      { id: "2", scope: "BETA" },
+      { id: "3", scope: "ALPHA" },
+      { id: "4", scope: "OMEGA" },
+      { id: "5", scope: "ALPHA" },
+      { id: "6", scope: "GAMMA" },
+      { id: "7", scope: "BETA" },
     ];
 
     it("counts scopes sorted by count descending then alphabetically", () => {
       expect(extractScopeCounts(rows)).toEqual([
-        { scope: "GWH", count: 3 },
-        { scope: "GSCATS", count: 2 },
-        { scope: "NSNET", count: 1 },
-        { scope: "OSN", count: 1 },
+        { scope: "ALPHA", count: 3 },
+        { scope: "BETA", count: 2 },
+        { scope: "GAMMA", count: 1 },
+        { scope: "OMEGA", count: 1 },
       ]);
     });
 
@@ -140,14 +140,14 @@ describe("issueWorkspace.cn", () => {
       expect(filterRowsByScope(rows, null)).toEqual(rows);
       expect(filterRowsByScope(rows, undefined)).toEqual(rows);
       expect(filterRowsByScope(rows, "")).toEqual(rows);
-      expect(filterRowsByScope(rows, "GSCATS").map((row) => row.id)).toEqual(["2", "7"]);
+      expect(filterRowsByScope(rows, "BETA").map((row) => row.id)).toEqual(["2", "7"]);
     });
 
     it("resolves effective scope safely against available scopes", () => {
       const counts = extractScopeCounts(rows);
-      expect(resolveEffectiveIssueScope(counts, "GWH")).toBe("GWH");
+      expect(resolveEffectiveIssueScope(counts, "ALPHA")).toBe("ALPHA");
       expect(resolveEffectiveIssueScope(counts, "MISSING")).toBeNull();
-      expect(resolveEffectiveIssueScope([{ scope: "GWH", count: 3 }], "GWH")).toBeNull();
+      expect(resolveEffectiveIssueScope([{ scope: "ALPHA", count: 3 }], "ALPHA")).toBeNull();
     });
   });
 
@@ -155,31 +155,31 @@ describe("issueWorkspace.cn", () => {
     const rows = [
       {
         id: "1",
-        scope: "GWH",
+        scope: "ALPHA",
         state: { category: "open", name: "Open" },
         labels: [{ name: "type:Sub-task" }, { name: "priority:Major" }],
       },
       {
         id: "2",
-        scope: "GWH",
+        scope: "ALPHA",
         state: { category: "open", name: "Reopened" },
         labels: [{ name: "priority:Critical" }, { name: "type:Bug" }],
       },
       {
         id: "3",
-        scope: "GSCATS",
+        scope: "BETA",
         state: { category: "closed", name: "完了" },
         labels: [{ name: "priority:Minor" }],
       },
       {
         id: "4",
-        scope: "GWH",
+        scope: "ALPHA",
         state: { category: "open", name: "Open" },
         labels: [{ name: "priority:Blocker" }],
       },
       {
         id: "5",
-        scope: "GSCATS",
+        scope: "BETA",
         state: { category: "closed", name: "Resolved" },
         labels: [{ name: "type:Task" }],
       },
@@ -232,12 +232,12 @@ describe("issueWorkspace.cn", () => {
       expect(resolveEffectiveFacet([{ value: "Open", count: 2 }], "Open")).toBeNull();
 
       expect(
-        filterRowsByFacets(rows, { scope: "GWH", status: "Open", priority: "Major" }).map(
+        filterRowsByFacets(rows, { scope: "ALPHA", status: "Open", priority: "Major" }).map(
           (r) => r.id,
         ),
       ).toEqual(["1"]);
       expect(
-        filterRowsByFacets(rows, { scope: "GWH", status: "Reopened" }).map((r) => r.id),
+        filterRowsByFacets(rows, { scope: "ALPHA", status: "Reopened" }).map((r) => r.id),
       ).toEqual(["2"]);
       expect(filterRowsByFacets(rows, { status: "Reopened", priority: "Minor" })).toEqual([]);
     });

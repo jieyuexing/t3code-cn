@@ -6,7 +6,6 @@ import {
 import { isListedThreadLineage, type OrchestrationV2AppThreadLineage } from "@t3tools/contracts";
 
 export const DEFAULT_SUGGESTED_TAGS = [
-  "ETECH",
   "T3",
   "总仓",
   "定时",
@@ -119,8 +118,25 @@ export function isInternalThreadTag(tag: string): boolean {
   return tag.startsWith("cn:");
 }
 
-export function isEtechTag(tag: string): boolean {
-  return tag.trim().toLowerCase() === "etech";
+export function isSameThreadTag(left: string, right: string): boolean {
+  return left.trim().toLowerCase() === right.trim().toLowerCase();
+}
+
+export function resolveIsolatedWorkTag(
+  serverRules: ReadonlyArray<ServerAutoTagTitleRule> = activeServerAutoTagRules,
+): string | null {
+  for (const rule of serverRules) {
+    const tag = rule.tag.trim();
+    if (tag.length > 0 && !isInternalThreadTag(tag)) return tag;
+  }
+  return null;
+}
+
+export function isIsolatedWorkTag(
+  tag: string,
+  isolatedWorkTag: string | null = resolveIsolatedWorkTag(),
+): boolean {
+  return isolatedWorkTag !== null && isSameThreadTag(tag, isolatedWorkTag);
 }
 
 export function makeAutoMarkerInternalTag(tag: string): string {
@@ -395,7 +411,13 @@ export function getSuppressedAutoTagLabels(
   for (const key of suppressed) {
     if (emittedKeys.has(key)) continue;
     emittedKeys.add(key);
-    const preset = DEFAULT_SUGGESTED_TAGS.find((candidate) => candidate.toLowerCase() === key);
+    const fromServer = serverRules
+      .find((rule) => rule.tag.trim().toLowerCase() === key)
+      ?.tag.trim();
+    const preset =
+      fromServer && !isInternalThreadTag(fromServer)
+        ? fromServer
+        : DEFAULT_SUGGESTED_TAGS.find((candidate) => candidate.toLowerCase() === key);
     result.push(preset ?? key);
   }
 
@@ -514,15 +536,16 @@ function isVisibleListedThread(thread: {
   return true;
 }
 
-/** Aggregates effective tag counts across unarchived, non-deleted, top-level threads; ETECH only when asked. */
+/** Aggregates effective tag counts across unarchived, non-deleted, top-level threads; isolated work tag only when asked. */
 export function collectSidebarTagCounts<T extends SidebarTagThreadLike>(
   threads: ReadonlyArray<T>,
   projectTitleOf: (thread: T) => string | null | undefined = () => null,
   now: string = new Date().toISOString(),
-  includeEtech = false,
+  includeIsolatedWork = false,
   serverRules: ReadonlyArray<ServerAutoTagTitleRule> = activeServerAutoTagRules,
 ): ReadonlyArray<SidebarTagCount> {
   const byKey = new Map<string, { tag: string; activeCount: number; totalCount: number }>();
+  const isolatedWorkTag = resolveIsolatedWorkTag(serverRules);
 
   for (const thread of threads) {
     if (!isVisibleListedThread(thread)) continue;
@@ -531,7 +554,7 @@ export function collectSidebarTagCounts<T extends SidebarTagThreadLike>(
       !effectiveSnoozed(thread as ThreadSnoozeShell, { now });
 
     for (const tag of getEffectiveThreadTagNames(thread, projectTitleOf(thread), serverRules)) {
-      if (!includeEtech && isEtechTag(tag)) continue;
+      if (!includeIsolatedWork && isIsolatedWorkTag(tag, isolatedWorkTag)) continue;
       const key = tag.toLowerCase();
       const existing = byKey.get(key);
       if (existing) {
@@ -582,6 +605,9 @@ export function collectTagSuggestions<T extends SidebarTagSuggestionThreadLike>(
   }
   for (const tag of currentTags) {
     pushTag(tag);
+  }
+  for (const rule of serverRules) {
+    pushTag(rule.tag);
   }
   for (const tag of DEFAULT_SUGGESTED_TAGS) {
     pushTag(tag);

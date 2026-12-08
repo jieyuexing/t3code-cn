@@ -88,7 +88,7 @@ const AUTO_DESTRUCTIVE_OR_OUT_OF_BOUNDS_GUARD_PATTERN = new RegExp(
     "(?:提|创建|发起|提交|合并|关闭|发|回复|开|open|create|merge|close|file|post)\\s*(?:(?:一个|一条|个|条)\\s*|a\\s+|an\\s+)?(?:PR\\b|pull\\s+request\\b|issue\\b|discussion\\b|评论|帖子)|\\bgh\\s+(?:pr|issue|release|api)\\b",
     "推送部署|上线部署|部署到|发布到|正式发布|直接发布|执行部署|开始部署|直接部署|发版|发布新版本|打\\s*tag\\s*发布",
     "\\b(?:deploy\\s+(?:to|it|this|now|prod|production|staging)|run\\s+deploy|npm\\s+publish|cargo\\s+publish)\\b",
-    "我待会|同步进\\s*UC|修改\\s*hosts|改\\s*hosts|连\\s*VPN|登录\\s*141|\\bssh\\s+etech-141|公司侧|内网服务|改防火墙|计划任务|注册表",
+    "我待会|同步进\\s*UC|修改\\s*hosts|改\\s*hosts|连\\s*VPN|登录\\s*141|公司侧|内网服务|改防火墙|计划任务|注册表",
     "(?:安装|更新|升级|卸载)依赖|\\b(?:npm|pnpm|yarn|bun|pip|brew|cargo)\\s+(?:install|add|remove|uninstall|upgrade)\\b",
     "(?:启用|安装|开启|禁用|停用|卸载)\\s*插件",
     "(?:创建|新建|添加|配置|开启|启动|设个?)\\s*定时任务|\\bschedule_task\\b",
@@ -247,6 +247,8 @@ export interface SessionSpriteThreadCandidate {
   readonly hasExplicitChoices: boolean;
   readonly worktreePath: string | null;
   readonly workspaceRoot?: string | null | undefined;
+  readonly projectTitle?: string | null | undefined;
+  readonly tags?: ReadonlyArray<string> | undefined;
   readonly sampledAt: number;
   readonly lastHumanMessageAt: number | null;
   readonly lastHumanRunId?: string | null | undefined;
@@ -277,12 +279,76 @@ function isWorkScopePath(value: string | null | undefined): boolean {
   return normalized.includes("/work/") || normalized.endsWith("/work");
 }
 
+export interface SessionSpriteBlockedRule {
+  readonly tag: string;
+  readonly titlePatterns?: ReadonlyArray<string> | undefined;
+  readonly projectNamePatterns?: ReadonlyArray<string> | undefined;
+  readonly commandPatterns?: ReadonlyArray<string> | undefined;
+}
+
+function compilePattern(source: string): RegExp | null {
+  if (source.length === 0) return null;
+  try {
+    return new RegExp(source, "i");
+  } catch {
+    return null;
+  }
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+
+function commandPatternToRegExp(pattern: string): RegExp | null {
+  const parts = pattern
+    .trim()
+    .split(/\s+/u)
+    .filter((part) => part.length > 0)
+    .map(escapeRegExp);
+  if (parts.length === 0) return null;
+  return new RegExp(`(?<![A-Za-z0-9_-])${parts.join("\\s+")}(?![A-Za-z0-9_-])`, "giu");
+}
+
 function matchesBlockedTitleKeyword(title: string, keywords: ReadonlyArray<string>): boolean {
   const lowered = title.toLowerCase();
   return keywords.some((keyword) => {
     const needle = keyword.trim().toLowerCase();
     return needle.length > 0 && lowered.includes(needle);
   });
+}
+
+function matchesAutoTagBlockedRule(
+  candidate: Pick<SessionSpriteThreadCandidate, "threadTitle" | "projectTitle" | "tags">,
+  rules: ReadonlyArray<SessionSpriteBlockedRule> | undefined,
+): boolean {
+  if (!rules || rules.length === 0) return false;
+  const rawTags = new Set(
+    (candidate.tags ?? []).map((tag) => tag.trim().toLowerCase()).filter((tag) => tag.length > 0),
+  );
+  const title = candidate.threadTitle.trim();
+  const projectTitle = candidate.projectTitle?.trim() ?? "";
+
+  for (const rule of rules) {
+    const tagKey = rule.tag.trim().toLowerCase();
+    if (tagKey.length > 0 && rawTags.has(tagKey) && !rawTags.has(`cn:untag:${tagKey}`)) {
+      return true;
+    }
+    if (
+      title.length > 0 &&
+      (rule.titlePatterns ?? []).some((source) => compilePattern(source)?.test(title) ?? false)
+    ) {
+      return true;
+    }
+    if (
+      projectTitle.length > 0 &&
+      (rule.projectNamePatterns ?? []).some(
+        (source) => compilePattern(source)?.test(projectTitle) ?? false,
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function countThreadAdvancesSinceHumanTurn(
@@ -310,7 +376,10 @@ export function evaluateThreadEligibility(
   config: SessionSpriteConfig,
   ledgerEntries: ReadonlyArray<SessionSpriteLedgerEntry>,
   nowMs: number,
-  options?: { readonly bypassIdle?: boolean | undefined },
+  options?: {
+    readonly bypassIdle?: boolean | undefined;
+    readonly autoTagRules?: ReadonlyArray<SessionSpriteBlockedRule> | undefined;
+  },
 ): { readonly ok: true } | { readonly ok: false; readonly reason: SessionSpriteThreadBlockReason } {
   if (
     ledgerEntries.some(
@@ -356,7 +425,8 @@ export function evaluateThreadEligibility(
   if (
     isWorkScopePath(candidate.worktreePath) ||
     isWorkScopePath(candidate.workspaceRoot) ||
-    matchesBlockedTitleKeyword(candidate.threadTitle, config.blockedTitleKeywords)
+    matchesBlockedTitleKeyword(candidate.threadTitle, config.blockedTitleKeywords) ||
+    matchesAutoTagBlockedRule(candidate, options?.autoTagRules)
   ) {
     return { ok: false, reason: "company_or_blocked_scope" };
   }
@@ -402,12 +472,7 @@ export function isProviderLowQuota(
   return windows.some((window) => remainingPercent(window) <= config.minProviderRemainingPercent);
 }
 
-/** Gate 3: deterministic second-line safety regex overriding model grade A when triggered. */
-export function matchesAuthOrWriteGuard(text: string, mode: SessionSpriteMode = "shadow"): boolean {
-  const pattern =
-    mode === "auto"
-      ? AUTO_DESTRUCTIVE_OR_OUT_OF_BOUNDS_GUARD_PATTERN
-      : SHADOW_AUTH_OR_WRITE_GUARD_PATTERN;
+function matchesPatternWithoutNegation(text: string, pattern: RegExp): boolean {
   let lastNegatedEnd: number | null = null;
   for (const match of text.matchAll(pattern)) {
     const start = match.index;
@@ -420,6 +485,30 @@ export function matchesAuthOrWriteGuard(text: string, mode: SessionSpriteMode = 
       continue;
     }
     return true;
+  }
+  return false;
+}
+
+/** Gate 3: deterministic second-line safety regex overriding model grade A when triggered. */
+export function matchesAuthOrWriteGuard(
+  text: string,
+  mode: SessionSpriteMode = "shadow",
+  extraCommandPatterns: ReadonlyArray<string> = [],
+): boolean {
+  const pattern =
+    mode === "auto"
+      ? AUTO_DESTRUCTIVE_OR_OUT_OF_BOUNDS_GUARD_PATTERN
+      : SHADOW_AUTH_OR_WRITE_GUARD_PATTERN;
+  if (matchesPatternWithoutNegation(text, pattern)) {
+    return true;
+  }
+  if (mode === "auto") {
+    for (const rawPattern of extraCommandPatterns) {
+      const compiled = commandPatternToRegExp(rawPattern);
+      if (compiled !== null && matchesPatternWithoutNegation(text, compiled)) {
+        return true;
+      }
+    }
   }
   return false;
 }
@@ -498,6 +587,7 @@ export function parseSessionSpriteTriage(
   raw: string,
   items: ReadonlyArray<PromptAdvisorItem>,
   mode: SessionSpriteMode = "shadow",
+  extraCommandPatterns: ReadonlyArray<string> = [],
 ): SessionSpriteTriageResult {
   const decoded = decodeTriageOutput(extractJsonObject(raw));
   if (decoded._tag === "None") {
@@ -520,7 +610,7 @@ export function parseSessionSpriteTriage(
       continue;
     }
     if (decision.grade === "A") {
-      if (matchesAuthOrWriteGuard(item.fill, mode)) {
+      if (matchesAuthOrWriteGuard(item.fill, mode, extraCommandPatterns)) {
         droppedItems.push({
           ...item,
           grade: "C",

@@ -380,10 +380,10 @@ describe("session sprite config, ledger and keywords", () => {
   });
 
   it("parses, deduplicates, trims and bounds blocked keywords", () => {
-    expect(parseKeywordsInput("  GWH-, NSNET-\n141，GWH-\n\n  work  ")).toEqual([
-      "GWH-",
-      "NSNET-",
-      "141",
+    expect(parseKeywordsInput("  ACME-, DEMO-\n100，ACME-\n\n  work  ")).toEqual([
+      "ACME-",
+      "DEMO-",
+      "100",
       "work",
     ]);
     const overLong = "a".repeat(MAX_SPRITE_KEYWORD_CHARS + 10);
@@ -393,7 +393,7 @@ describe("session sprite config, ledger and keywords", () => {
     ]);
     const many = Array.from({ length: MAX_SPRITE_BLOCKED_KEYWORDS + 10 }, (_, idx) => `kw-${idx}`);
     expect(parseKeywordsInput(many.join(","))).toHaveLength(MAX_SPRITE_BLOCKED_KEYWORDS);
-    expect(formatKeywordsInput(["GWH-", "141"])).toBe("GWH-\n141");
+    expect(formatKeywordsInput(["ACME-", "100"])).toBe("ACME-\n100");
     expect(numberChoicesWith([5, 10, 15], 12)).toEqual([5, 10, 12, 15]);
   });
 

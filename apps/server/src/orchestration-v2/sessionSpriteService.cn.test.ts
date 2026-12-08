@@ -107,7 +107,7 @@ describe("sessionSpriteService", () => {
         const threads = new Map<string, ReturnType<typeof threadDoc>>([
           [
             "t-company",
-            threadDoc("t-company", { title: "GWH-101 联调", worktreePath: "/Users/me/work/gwh" }),
+            threadDoc("t-company", { title: "ACME-101 联调", worktreePath: "/Users/me/work/acme" }),
           ],
           ["t-safe", threadDoc("t-safe")],
         ]);
@@ -149,6 +149,96 @@ describe("sessionSpriteService", () => {
         );
         expect(result.entries[1]).toMatchObject({
           threadId: "t-company",
+          decision: "blocked_thread",
+          blockReason: "company_or_blocked_scope",
+        });
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("通过 loadAutoTags 规则拦截匹配标题/项目与危险命令，不依赖硬编码公司词", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sprite-autotag-" });
+        const ledgerPath = path.join(dir, "cn-session-sprite.jsonl");
+        const sentCalls: Array<ThreadManagementSendInput> = [];
+        const autoConfig: PromptAdvisorConfig = {
+          ...DEFAULT_PROMPT_ADVISOR_CONFIG,
+          sprite: { ...DEFAULT_AUTO_SESSION_SPRITE_CONFIG, enabled: true },
+        };
+        const snaps = [
+          snapshot("t-title-rule", "r-1", { sampledAt: NOW - 200 * 60_000 }),
+          snapshot("t-cmd-rule", "r-2", {
+            sampledAt: NOW - 200 * 60_000,
+            encoded: encoded({
+              kind: "next",
+              label: "远程检查",
+              fill: "执行 ssh demo-100-win status 检查进程。",
+            }),
+          }),
+        ];
+        const threads = new Map<string, ReturnType<typeof threadDoc>>([
+          ["t-title-rule", threadDoc("t-title-rule", { title: "ACME-404 线上排查" })],
+          ["t-cmd-rule", threadDoc("t-cmd-rule", { title: "个人工具排查" })],
+        ]);
+
+        const result = yield* runSessionSpriteScan(
+          {
+            projectionStore: {
+              findThread: (id) => Effect.succeed(threads.get(id) ?? null),
+              getThreadShell: (id) =>
+                Effect.succeed(
+                  threads.has(id)
+                    ? shellDoc({
+                        latestRunId: id === "t-title-rule" ? "r-1" : "r-2",
+                        latestUserAuthoredMessageAt: DateTime.makeUnsafe(NOW - 200 * 60_000),
+                      })
+                    : null,
+                ),
+            },
+            ledgerPath,
+            loadAutoTags: () => ({
+              version: 1,
+              rules: [
+                {
+                  tag: "WORK",
+                  titlePatterns: ["(?<![a-z0-9])ACME-\\d+(?![a-z0-9])"],
+                  commandPatterns: ["ssh demo-100-win"],
+                },
+              ],
+            }),
+            getProjectInfo: () =>
+              Effect.succeed({ workspaceRoot: "/Users/me/personal", title: "personal" }),
+            sendToThread: (input) =>
+              Effect.sync(() => {
+                sentCalls.push(input);
+                return {};
+              }),
+            readConfig: () => autoConfig,
+            readSnapshots: () => snaps,
+            now: Effect.succeed(NOW),
+            resolveAdvisor: Effect.succeedSome(
+              stubPromptAdvisorRuntime({
+                runAdvisorPrompt: () =>
+                  Effect.succeed(
+                    JSON.stringify({ decisions: [{ index: 0, grade: "A", reason: "missed" }] }),
+                  ),
+              }),
+            ),
+          },
+          { trigger: "periodic" },
+        );
+
+        expect(sentCalls).toHaveLength(0);
+        expect(result.scanned).toBe(2);
+        expect(result.blocked).toBe(2);
+        expect(result.entries[0]).toMatchObject({
+          threadId: "t-cmd-rule",
+          decision: "blocked_items",
+          blockReason: "no_a_grade_items",
+        });
+        expect(result.entries[1]).toMatchObject({
+          threadId: "t-title-rule",
           decision: "blocked_thread",
           blockReason: "company_or_blocked_scope",
         });
@@ -313,7 +403,7 @@ describe("sessionSpriteService", () => {
           findThread: (id: string) =>
             Effect.succeed(
               id.startsWith("t-work-")
-                ? threadDoc(id, { title: `GWH-${id}`, worktreePath: `/Users/me/work/${id}` })
+                ? threadDoc(id, { title: `WORK-${id}`, worktreePath: `/Users/me/work/${id}` })
                 : threadDoc(id),
             ),
           getThreadShell: () => Effect.succeed(shellDoc()),
