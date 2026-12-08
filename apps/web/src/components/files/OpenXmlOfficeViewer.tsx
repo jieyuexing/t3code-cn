@@ -2,7 +2,7 @@ import { FilePasswordPrompt } from "./FilePasswordPrompt";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import type { OfficePreviewKind } from "@t3tools/shared/filePreview";
 import { msg, T, useGT } from "gt-react";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, useEffect, useRef, useState } from "react";
 import { m } from "~/i18n/messages";
 import {
   FileSurfaceFailure,
@@ -16,6 +16,7 @@ import {
   type OfficeWorkerResult,
 } from "./officePreviewProtocol";
 import { readBoundedDocument } from "./readBoundedDocument";
+import { OfficeZoomControls, OfficeZoomSuspense, useOfficeZoom } from "./office/officeZoom.cn";
 import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
 import { previewErrorText, previewFailureText } from "./previewFailureMessages";
 const WordDocument = lazy(() => import("./office/WordDocument"));
@@ -33,6 +34,7 @@ export default function OfficeViewer(
   const [prepared, setPrepared] = useState<Extract<OfficeWorkerResult, { bytes: ArrayBuffer }>>();
   const submitPassword = useRef<((password: string) => void) | null>(null);
   const [details, setDetails] = useState("");
+  const zoom = useOfficeZoom(props.src);
   const fail = useStableCallback((cause: unknown) =>
     setError(previewErrorText(cause, m(msg("Could not render this Office document.")))),
   );
@@ -140,8 +142,8 @@ export default function OfficeViewer(
         <div className={FILE_SURFACE_SUBHEADER_CLASS}>
           <span className="text-xs text-muted-foreground" aria-live="polite">
             {details}
-            {props.kind !== "xlsx" ? ` · ${gt`Fit to width`}` : ""}
           </span>
+          {props.kind !== "xlsx" ? <OfficeZoomControls zoom={zoom} /> : null}
         </div>
       ) : null}
       {prepared.truncated ? (
@@ -149,7 +151,7 @@ export default function OfficeViewer(
           <T>Preview limited. Save it or open it in another app to read the full document.</T>
         </FileSurfaceNotice>
       ) : null}
-      <Suspense fallback={<FileSurfaceLoading />}>
+      <OfficeZoomSuspense zoom={zoom}>
         {prepared.view ? (
           <Spreadsheet
             bytes={prepared.bytes}
@@ -160,7 +162,7 @@ export default function OfficeViewer(
         ) : (
           <Viewer bytes={prepared.bytes} onDetails={setDetails} onError={fail} />
         )}
-      </Suspense>
+      </OfficeZoomSuspense>
     </div>
   );
 }

@@ -1,6 +1,7 @@
 /* oxlint-disable react/no-array-index-key -- A page keeps its ordinal throughout incremental layout. */
 import { useGT } from "gt-react";
 import { observeResize } from "~/lib/observeResize";
+import { useOfficePagesZoom } from "./officeZoom.cn";
 import {
   useEffect,
   useImperativeHandle,
@@ -80,10 +81,11 @@ export function OfficePages(props: {
     if (!root) return;
     const before = root.scrollTop;
     root.scrollTo({
-      top: row.offsetTop + y * Math.min(1, Math.max(0, width - 48) / page.width) - 24,
+      top: row.offsetTop + y * zoom.scaleOf(page) - 24,
     });
     if (root.scrollTop !== before) programmaticScrollTop.current = root.scrollTop;
   };
+  const zoom = useOfficePagesZoom({ scroller, rows, pages: props.pages, width, scrollToRow });
   useImperativeHandle(
     props.scrollRef,
     () =>
@@ -94,7 +96,7 @@ export function OfficePages(props: {
           row && page ? undefined : { index, y, top: scroller.current?.scrollTop ?? 0 };
         if (row && page) scrollToRow(row, page, y);
       },
-    [props.pages, width],
+    [props.pages, width, zoom],
   );
   return (
     <div
@@ -128,7 +130,7 @@ export function OfficePages(props: {
         }
       }}
     >
-      <div className="flex flex-col items-center gap-4 py-6">
+      <div className="flex w-max min-w-full flex-col items-center gap-4 px-6 py-6">
         {props.pages.slice(0, mounted).map((page, index) => (
           <OfficePage
             key={index}
@@ -146,8 +148,8 @@ export function OfficePages(props: {
               pendingScroll.current = undefined;
               if (scroller.current?.scrollTop === pending.top) scrollToRow(el, page, pending.y);
             }}
-            scale={Math.min(1, Math.max(0, width - 48) / page.width)}
-            rasterScale={Math.min(1, Math.max(0, (settledWidth || width) - 48) / page.width)}
+            scale={zoom.scaleOf(page)}
+            rasterScale={zoom.rasterScaleOf(page, settledWidth || width)}
             {...props}
           />
         ))}
