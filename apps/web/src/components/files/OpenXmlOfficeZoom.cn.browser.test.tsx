@@ -73,7 +73,7 @@ async function deck(titles: readonly string[]) {
   return archive.generateAsync({ type: "blob" });
 }
 
-async function document(paragraphs: readonly string[]) {
+async function document() {
   const { default: JSZip } = await import("jszip");
   const archive = new JSZip();
   const w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -83,7 +83,15 @@ async function document(paragraphs: readonly string[]) {
   );
   archive.file(
     "word/document.xml",
-    `<w:document xmlns:w="${w}"><w:body>${paragraphs.map((text, i) => `<w:p>${i ? '<w:r><w:br w:type="page"/></w:r>' : ""}<w:r><w:t>${text}</w:t></w:r></w:p>`).join("")}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>`,
+    `<w:document xmlns:w="${w}"><w:body>${[
+      '<w:hyperlink w:anchor="target"><w:r><w:t>Jump to the target row</w:t></w:r></w:hyperlink>',
+      '<w:r><w:br w:type="page"/></w:r><w:r><w:t>Beta section</w:t></w:r>',
+      '<w:r><w:br w:type="page"/></w:r><w:r><w:t>Gamma section</w:t></w:r>',
+      ...Array.from({ length: 12 }, (_, i) => `<w:r><w:t>Filler line ${i + 1}</w:t></w:r>`),
+      '<w:bookmarkStart w:id="0" w:name="target"/><w:r><w:t>Target row</w:t></w:r><w:bookmarkEnd w:id="0"/>',
+    ]
+      .map((runs) => `<w:p>${runs}</w:p>`)
+      .join("")}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>`,
   );
   return archive.generateAsync({ type: "blob" });
 }
@@ -153,11 +161,8 @@ it("zooms slides in and out and returns to fit width without losing the current 
   await expect.element(screen.getByText("Slide 3 of 5")).toBeVisible();
 });
 
-it("zooms Word pages and repaints them at the zoomed size", async () => {
-  await using screen = await preview(
-    await document(["Alpha section", "Beta section", "Gamma section"]),
-    "notes.docx",
-  );
+it("zooms Word pages, repaints them at the zoomed size and follows bookmarks to the zoomed place", async () => {
+  await using screen = await preview(await document(), "notes.docx");
   const page = (number: number) =>
     screen.container.querySelector(`[role="group"][aria-label="Page ${number}"]`);
   // The Word engine compiles its WebAssembly in a fresh worker.
@@ -166,11 +171,24 @@ it("zooms Word pages and repaints them at the zoomed size", async () => {
   // A Letter page is 816px wide, so fit width shrinks it to the 752px the panel leaves.
   expect(pageWidth(page(1))).toBeCloseTo(752, 0);
   const fitRaster = canvasWidth(page(1));
+  const scroller = screen.container.querySelector<HTMLElement>("[data-office-pages]")!;
+  // Where the view's top edge sits inside page 3, in unzoomed page pixels.
+  const placeInPage3 = (scale: number) =>
+    (scroller.getBoundingClientRect().top + 24 - page(3)!.getBoundingClientRect().top) / scale;
+  const link = screen.getByRole("link", { name: "Jump to the target row" });
+  await link.click();
+  await vi.waitFor(() => expect(placeInPage3(752 / 816)).toBeGreaterThan(24));
+  const target = placeInPage3(752 / 816);
+  scroller.scrollTo({ top: 0 });
 
   await screen.getByRole("button", { name: "Zoom in" }).click();
-  await expect.element(fit).toHaveTextContent(`${Math.round((752 / 816 + 0.25) * 100)}%`);
-  expect(pageWidth(page(1))).toBeCloseTo(816 * (752 / 816 + 0.25), 0);
+  const zoomed = 752 / 816 + 0.25;
+  await expect.element(fit).toHaveTextContent(`${Math.round(zoomed * 100)}%`);
+  expect(pageWidth(page(1))).toBeCloseTo(816 * zoomed, 0);
   await vi.waitFor(() => expect(canvasWidth(page(1))).toBeGreaterThan(fitRaster));
+  await link.click();
+  await vi.waitFor(() => expect(Math.abs(placeInPage3(zoomed) - target)).toBeLessThan(1));
+  scroller.scrollTo({ top: 0 });
 
   await screen.getByRole("button", { name: "Zoom out" }).click();
   await screen.getByRole("button", { name: "Zoom out" }).click();
