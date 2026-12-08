@@ -67,9 +67,11 @@ function makeFavoriteThread(
     readonly pinnedAt?: string | null;
     readonly settledOverride?: "settled" | "active" | null;
     readonly running?: boolean;
+    readonly waiting?: boolean;
     readonly latestUserMessageAt?: string | null;
   } = {},
 ) {
+  const runtimeStatus = opts.running ? "running" : opts.waiting ? "idle" : null;
   const thread = makeThreadFixture({
     environmentId: EnvironmentId.make("local"),
     id: ThreadId.make(id),
@@ -78,11 +80,11 @@ function makeFavoriteThread(
     pinnedAt: opts.pinnedAt ?? null,
     settledOverride: opts.settledOverride ?? null,
     latestUserMessageAt: opts.latestUserMessageAt ?? "2026-01-01T00:00:00.000Z",
-    ...(opts.running
+    ...(runtimeStatus !== null
       ? {
           runtime: {
-            status: "running",
-            activeRunId: RunId.make(`run-${id}`),
+            status: runtimeStatus,
+            activeRunId: runtimeStatus === "running" ? RunId.make(`run-${id}`) : null,
             providerInstanceId: "codex" as never,
             providerName: "Codex",
             lastError: null,
@@ -152,7 +154,9 @@ describe("SidebarFavoritesShelf", () => {
       const previousSettings = getClientSettings();
       stack.defer(() => __setClientSettingsForTests(previousSettings));
       stack.defer(() => window.localStorage.removeItem(FAVORITES_SHELF_EXPANDED_STORAGE_KEY));
+      stack.defer(() => window.localStorage.removeItem("t3code:sidebar:working-expanded"));
       window.localStorage.removeItem(FAVORITES_SHELF_EXPANDED_STORAGE_KEY);
+      window.localStorage.removeItem("t3code:sidebar:working-expanded");
       __setClientSettingsForTests({
         ...DEFAULT_CLIENT_SETTINGS,
         boringSidebarEnabled: boring,
@@ -192,15 +196,12 @@ describe("SidebarFavoritesShelf", () => {
       await expect.element(toggle).toHaveTextContent("Favorites2");
 
       // Pinned and running favorited threads leave Favorites: pinned stays in Pinned,
-      // running moves to Working (flat) or the project folder (boring).
+      // running moves to Working in both flat and boring modes when Working shelf is enabled.
       await expect.element(screen.getByText("Pinned Favorite").first()).toBeInTheDocument();
-      if (boring) {
-        await expect.element(screen.getByText("Running Favorite").first()).toBeInTheDocument();
-      } else {
-        await expect
-          .element(screen.getByTestId("sidebar-working-shelf-toggle"))
-          .toHaveTextContent("Working1");
-      }
+      await expect
+        .element(screen.getByTestId("sidebar-working-shelf-toggle"))
+        .toHaveTextContent("Working1");
+      await expect.element(screen.getByText("Running Favorite")).not.toBeInTheDocument();
       await expect.element(screen.getByText("Saved Context")).not.toBeInTheDocument();
 
       await userEvent.click(toggle);
@@ -208,6 +209,58 @@ describe("SidebarFavoritesShelf", () => {
       expect(window.localStorage.getItem(FAVORITES_SHELF_EXPANDED_STORAGE_KEY)).toBe("true");
       await expect.element(screen.getByText("Saved Context").first()).toBeInTheDocument();
       await expect.element(screen.getByText("Older Saved").first()).toBeInTheDocument();
+    },
+  );
+
+  it.each([true, false])(
+    "folds running and waiting threads into Working shelf in boring sidebar only when enabled (workingShelf=%s)",
+    async (workingShelfEnabled) => {
+      using stack = new DisposableStack();
+      const previousSettings = getClientSettings();
+      stack.defer(() => __setClientSettingsForTests(previousSettings));
+      stack.defer(() => window.localStorage.removeItem("t3code:sidebar:working-expanded"));
+      window.localStorage.removeItem("t3code:sidebar:working-expanded");
+      __setClientSettingsForTests({
+        ...DEFAULT_CLIENT_SETTINGS,
+        boringSidebarEnabled: true,
+        sidebarWorkingShelfEnabled: workingShelfEnabled,
+      });
+
+      const activeProject = project("alpha");
+      const threads = [
+        makeFavoriteThread(activeProject.id, "t-ready", "Ready In Folder"),
+        makeFavoriteThread(activeProject.id, "t-running", "Running Thread", { running: true }),
+        makeFavoriteThread(activeProject.id, "t-waiting", "Waiting Thread", { waiting: true }),
+      ];
+      setupSidebarMocks(activeProject, threads);
+
+      await using screen = await render(
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>,
+      );
+
+      await expect.element(screen.getByTestId("sidebar-project-folder")).toBeInTheDocument();
+      await expect.element(screen.getByText("Ready In Folder").first()).toBeInTheDocument();
+
+      if (workingShelfEnabled) {
+        const workingToggle = screen.getByTestId("sidebar-working-shelf-toggle");
+        await expect.element(workingToggle).toHaveAttribute("aria-expanded", "false");
+        await expect.element(workingToggle).toHaveTextContent("Working2");
+        await expect.element(screen.getByText("Running Thread")).not.toBeInTheDocument();
+        await expect.element(screen.getByText("Waiting Thread")).not.toBeInTheDocument();
+
+        await userEvent.click(workingToggle);
+        await expect.element(workingToggle).toHaveAttribute("aria-expanded", "true");
+        await expect.element(screen.getByText("Running Thread").first()).toBeInTheDocument();
+        await expect.element(screen.getByText("Waiting Thread").first()).toBeInTheDocument();
+      } else {
+        await expect
+          .element(screen.getByTestId("sidebar-working-shelf-toggle"))
+          .not.toBeInTheDocument();
+        await expect.element(screen.getByText("Running Thread").first()).toBeInTheDocument();
+        await expect.element(screen.getByText("Waiting Thread").first()).toBeInTheDocument();
+      }
     },
   );
 

@@ -1,12 +1,8 @@
-import {
-  hasUnseenCompletion,
-  resolveThreadListStatus,
-} from "@t3tools/client-runtime/state/thread-status";
+import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 
-type FolderThread = Parameters<typeof hasUnseenCompletion>[0] &
-  Parameters<typeof resolveThreadListStatus>[0] & { readonly title: string };
+type FolderThread = Parameters<typeof resolveThreadListStatus>[0] & { readonly title: string };
 
-// Same classification as the closed-folder dot, so order and dot never disagree.
+// Needs-you and failed stay above ready (unseen and seen together), then waiting, then working.
 function folderStatusTier(thread: FolderThread): number {
   switch (resolveThreadListStatus(thread)) {
     case "input":
@@ -17,11 +13,11 @@ function folderStatusTier(thread: FolderThread): number {
     case "failed":
       return 1;
     case "ready":
-      return hasUnseenCompletion(thread) ? 2 : 3;
+      return 2;
     case "waiting":
-      return 4;
+      return 3;
     default:
-      return 5;
+      return 4;
   }
 }
 

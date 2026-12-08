@@ -38,15 +38,43 @@ describe("sortFolderThreadsByStatus", () => {
   const failed = named("failed", { runtime: { ...runtime, status: "failed" as const } });
   const attention = named("attention", { hasPendingUserInput: true });
 
-  it("orders attention, failed, unseen, done, waiting, working", () => {
+  it("orders attention, failed, ready (done and unseen in same tier), waiting, working", () => {
     const sorted = sortFolderThreadsByStatus([working, waiting, done, unseen, failed, attention]);
     expect(sorted.map((thread) => thread.id)).toEqual([
       "attention",
       "failed",
-      "unseen",
       "done",
+      "unseen",
       "waiting",
       "working",
+    ]);
+  });
+
+  it("keeps done and unseen in the same tier sorted by MMDD_ title and incoming order", () => {
+    const sorted = sortFolderThreadsByStatus(
+      [
+        named("unseen-old", {
+          title: "1114_unseen",
+          lastVisitedAt: "2026-03-09T10:04:00.000Z",
+        }),
+        named("done-new", { title: "1115_done" }),
+        named("unseen-same-day-b", {
+          title: "1115_b",
+          lastVisitedAt: "2026-03-09T10:04:00.000Z",
+        }),
+        named("done-same-day-a", { title: "1115_a" }),
+        named("done-undated", {}),
+        named("unseen-undated", { lastVisitedAt: "2026-03-09T10:04:00.000Z" }),
+      ],
+      new Date(2026, 10, 15),
+    );
+    expect(sorted.map((thread) => thread.id)).toEqual([
+      "done-same-day-a",
+      "unseen-same-day-b",
+      "done-new",
+      "unseen-old",
+      "done-undated",
+      "unseen-undated",
     ]);
   });
 
