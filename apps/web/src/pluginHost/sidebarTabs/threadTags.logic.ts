@@ -16,6 +16,7 @@ export const DEFAULT_SUGGESTED_TAGS = [
   "紧急",
 ] as const;
 
+export const AUTO_TAG_MARKER_PREFIX = "cn:auto:";
 export const AUTO_UNTAG_PREFIX = "cn:untag:";
 
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
@@ -32,7 +33,7 @@ const AUTO_TAG_RULES: ReadonlyArray<{
     tag: "ETECH",
     scope: "titleAndProject",
     pattern:
-      /(?<![a-z0-9])(?:nsnet|nsn|gsnet|gscats|etech|telin|tet|tei|gofcat|glgs|osn|ncu|cjp|redmine|sharepoint|costman|weblogic|eclipse|jira)(?![a-z0-9])|(?<![a-z0-9])(?:gwh|sir#)|^\d{4}_work(?![a-z0-9])|工时|研发链路/i,
+      /(?<![a-z0-9])(?:nsnet|nsn|gsnet|gscats|etech|telin|tet|tei|gofcat|glgs|osn|ncu|cjp|redmine|sharepoint|costman|weblogic|eclipse|jira|sir)(?![a-z0-9])|(?<![a-z0-9])gwh|^\d{4}_work(?![a-z0-9])|工时|研发链路/i,
   },
   // `work` names the company project; elsewhere in a title it is an ordinary word ("Work Buddy").
   { tag: "ETECH", scope: "project", pattern: /^work$/i },
@@ -130,6 +131,10 @@ export function isEtechTag(tag: string): boolean {
   return tag.trim().toLowerCase() === "etech";
 }
 
+export function makeAutoMarkerInternalTag(tag: string): string {
+  return `${AUTO_TAG_MARKER_PREFIX}${tag.trim().toLowerCase()}`;
+}
+
 export function makeAutoUntagInternalTag(tag: string): string {
   return `${AUTO_UNTAG_PREFIX}${tag.trim().toLowerCase()}`;
 }
@@ -159,6 +164,32 @@ export function getSuppressedAutoTagKeys(thread: ThreadTagSource): ReadonlySet<s
     if (key.length > 0) suppressed.add(key);
   }
   return suppressed;
+}
+
+function getAutoMarkerKeys(thread: ThreadTagSource): ReadonlySet<string> {
+  const markers = new Set<string>();
+  for (const raw of readRawThreadTags(thread)) {
+    const trimmed = raw.trim();
+    const lower = trimmed.toLowerCase();
+    if (!lower.startsWith(AUTO_TAG_MARKER_PREFIX)) continue;
+    const key = lower.slice(AUTO_TAG_MARKER_PREFIX.length).trim();
+    if (key.length > 0) markers.add(key);
+  }
+  return markers;
+}
+
+/** Finds the exact stored `cn:auto:*` string for removing a server auto-tag marker. */
+export function findStoredAutoTagMarker(thread: ThreadTagSource, tag: string): string | null {
+  const trimmedTarget = tag.trim();
+  if (trimmedTarget.length === 0) return null;
+  const targetInternal = makeAutoMarkerInternalTag(trimmedTarget);
+  for (const candidate of readRawThreadTags(thread)) {
+    const trimmedCandidate = candidate.trim();
+    if (trimmedCandidate.toLowerCase() === targetInternal) {
+      return candidate;
+    }
+  }
+  return null;
 }
 
 /** Finds the exact stored `cn:untag:*` string for removing suppression on an auto tag. */
@@ -240,6 +271,7 @@ export function getEffectiveThreadTags(
 ): ReadonlyArray<ResolvedThreadTag> {
   const manualTags = getUserThreadTags(thread);
   const suppressed = getSuppressedAutoTagKeys(thread);
+  const autoMarkers = getAutoMarkerKeys(thread);
   const autoTags = inferAutoThreadTags(thread, projectTitle);
 
   const manualByKey = new Map<string, string>();
@@ -254,7 +286,10 @@ export function getEffectiveThreadTags(
     const key = autoTag.toLowerCase();
     const manualSpelling = manualByKey.get(key);
     if (manualSpelling !== undefined) {
-      resolved.push({ tag: manualSpelling, source: "manual" });
+      resolved.push({
+        tag: manualSpelling,
+        source: autoMarkers.has(key) && !suppressed.has(key) ? "auto" : "manual",
+      });
       emittedKeys.add(key);
     } else if (!suppressed.has(key)) {
       resolved.push({ tag: autoTag, source: "auto" });
@@ -266,10 +301,41 @@ export function getEffectiveThreadTags(
     const key = manualTag.toLowerCase();
     if (emittedKeys.has(key)) continue;
     emittedKeys.add(key);
-    resolved.push({ tag: manualTag, source: "manual" });
+    resolved.push({
+      tag: manualTag,
+      source: autoMarkers.has(key) && !suppressed.has(key) ? "auto" : "manual",
+    });
   }
 
   return resolved;
+}
+
+/** Lists display labels for all suppressed auto tags, including server-applied `cn:untag:*` keys. */
+export function getSuppressedAutoTagLabels(
+  thread: ThreadTagSource,
+  projectTitle?: string | null,
+): ReadonlyArray<string> {
+  const suppressed = getSuppressedAutoTagKeys(thread);
+  if (suppressed.size === 0) return [];
+  const autoTags = inferAutoThreadTags(thread, projectTitle);
+  const emittedKeys = new Set<string>();
+  const result: string[] = [];
+
+  for (const autoTag of autoTags) {
+    const key = autoTag.toLowerCase();
+    if (!suppressed.has(key) || emittedKeys.has(key)) continue;
+    emittedKeys.add(key);
+    result.push(autoTag);
+  }
+
+  for (const key of suppressed) {
+    if (emittedKeys.has(key)) continue;
+    emittedKeys.add(key);
+    const preset = DEFAULT_SUGGESTED_TAGS.find((candidate) => candidate.toLowerCase() === key);
+    result.push(preset ?? key);
+  }
+
+  return result;
 }
 
 export function getEffectiveThreadTagNames(

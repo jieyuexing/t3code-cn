@@ -2,20 +2,24 @@ import { ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  AUTO_TAG_MARKER_PREFIX,
   AUTO_UNTAG_PREFIX,
   DEFAULT_SUGGESTED_TAGS,
   collectSidebarTagCounts,
   collectTagSuggestions,
+  findStoredAutoTagMarker,
   findStoredMatchingTag,
   findStoredSuppressionTag,
   getEffectiveThreadTagNames,
   getEffectiveThreadTags,
   getSuppressedAutoTagKeys,
+  getSuppressedAutoTagLabels,
   getUserThreadTags,
   inferAutoThreadTags,
   isEtechTag,
   isInternalThreadTag,
   isTagInList,
+  makeAutoMarkerInternalTag,
   makeAutoUntagInternalTag,
   normalizeUserTagInput,
   threadHasAnyEffectiveTag,
@@ -177,6 +181,12 @@ describe("threadTags.logic", () => {
     expect(titleTags("haken 解析多个固定时间（R2）")).toEqual(["开源"]);
     expect(titleTags("1207_page-imagery-skill 并入代码画封面路线")).toEqual(["开源"]);
     expect(titleTags("Neon 汴梁城像素基座讨论（Ultra 重派）")).toEqual(["游戏"]);
+
+    expect(titleTags("SIR#12 待处理")).toEqual(["ETECH"]);
+    expect(titleTags("sir-intake 排查")).toEqual(["ETECH"]);
+    expect(titleTags("SIR 负责及待转交事项查询")).toEqual(["ETECH"]);
+    expect(titleTags("Siri 语音助手适配")).toEqual([]);
+    expect(titleTags("Sirius 模型测试")).toEqual([]);
   });
 
   it("resolves effective tags with manual spelling override, cn:untag suppression, and suppression lookup", () => {
@@ -267,6 +277,29 @@ describe("threadTags.logic", () => {
     expect(withPinnedSidebarTags(counts, ["t3", "开源", "开源"])).toEqual([
       { tag: "开源", activeCount: 0, totalCount: 0 },
       { tag: "T3", activeCount: 2, totalCount: 3 },
+    ]);
+  });
+
+  it("treats server cn:auto:* markers as auto tags and resolves suppressed server auto tag labels", () => {
+    expect(AUTO_TAG_MARKER_PREFIX).toBe("cn:auto:");
+    expect(makeAutoMarkerInternalTag("ETECH")).toBe("cn:auto:etech");
+
+    const serverTagged = {
+      title: "0408_工作排查",
+      tags: ["ETECH", "cn:auto:etech"],
+    };
+    expect(findStoredAutoTagMarker(serverTagged, "ETECH")).toBe("cn:auto:etech");
+    expect(getEffectiveThreadTags(serverTagged, "jieyuexing-universe")).toEqual([
+      { tag: "ETECH", source: "auto" },
+    ]);
+
+    const suppressedServerTag = {
+      title: "0408_工作排查",
+      tags: ["cn:untag:etech"],
+    };
+    expect(getEffectiveThreadTags(suppressedServerTag, "jieyuexing-universe")).toEqual([]);
+    expect(getSuppressedAutoTagLabels(suppressedServerTag, "jieyuexing-universe")).toEqual([
+      "ETECH",
     ]);
   });
 });

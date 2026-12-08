@@ -29,11 +29,13 @@ import { cn } from "~/lib/utils";
 
 import {
   collectTagSuggestions,
+  findStoredAutoTagMarker,
   findStoredMatchingTag,
   findStoredSuppressionTag,
   getEffectiveThreadTags,
-  getSuppressedAutoTagKeys,
+  getSuppressedAutoTagLabels,
   inferAutoThreadTags,
+  makeAutoMarkerInternalTag,
   makeAutoUntagInternalTag,
   normalizeUserTagInput,
   threadHasEffectiveTag,
@@ -93,8 +95,7 @@ export function ThreadTagsDialog<T extends ThreadTagDialogThread = ThreadTagDial
   const effectiveTags = thread ? getEffectiveThreadTags(thread, projectTitle) : [];
   const currentTags = effectiveTags.map((item) => item.tag);
   const autoTags = thread ? inferAutoThreadTags(thread, projectTitle) : [];
-  const suppressedKeys = thread ? getSuppressedAutoTagKeys(thread) : new Set<string>();
-  const suppressedAutoTags = autoTags.filter((tag) => suppressedKeys.has(tag.toLowerCase()));
+  const suppressedAutoTags = thread ? getSuppressedAutoTagLabels(thread, projectTitle) : [];
   const suggestions = collectTagSuggestions(allThreads, currentTags, projectTitleOf);
 
   const findMatchingAutoTag = (tag: string): string | null => {
@@ -104,7 +105,11 @@ export function ThreadTagsDialog<T extends ThreadTagDialogThread = ThreadTagDial
 
   const isTagPending = (tag: string): boolean => {
     const key = tag.trim().toLowerCase();
-    return pendingKeys.has(key) || pendingKeys.has(makeAutoUntagInternalTag(tag));
+    return (
+      pendingKeys.has(key) ||
+      pendingKeys.has(makeAutoMarkerInternalTag(tag)) ||
+      pendingKeys.has(makeAutoUntagInternalTag(tag))
+    );
   };
 
   const removePendingKey = (key: string) => {
@@ -182,7 +187,15 @@ export function ThreadTagsDialog<T extends ThreadTagDialogThread = ThreadTagDial
       const ok = await runTagMutation(storedManual, false);
       if (!ok) return;
     }
-    if (findMatchingAutoTag(tag) !== null && findStoredSuppressionTag(thread, tag) === null) {
+    const storedAutoMarker = findStoredAutoTagMarker(thread, tag);
+    if (storedAutoMarker !== null) {
+      const ok = await runTagMutation(storedAutoMarker, false);
+      if (!ok) return;
+    }
+    if (
+      (findMatchingAutoTag(tag) !== null || storedAutoMarker !== null) &&
+      findStoredSuppressionTag(thread, tag) === null
+    ) {
       await runTagMutation(makeAutoUntagInternalTag(tag), true);
     }
   };
@@ -206,6 +219,17 @@ export function ThreadTagsDialog<T extends ThreadTagDialogThread = ThreadTagDial
         findStoredSuppressionTag(thread, autoTag) ?? makeAutoUntagInternalTag(autoTag);
       const ok = await runTagMutation(storedSuppression, false);
       if (!ok) break;
+      if (
+        findMatchingAutoTag(autoTag) === null &&
+        findStoredMatchingTag(thread, autoTag) === null
+      ) {
+        const addedTag = await runTagMutation(autoTag, true);
+        if (!addedTag) break;
+        if (findStoredAutoTagMarker(thread, autoTag) === null) {
+          const addedMarker = await runTagMutation(makeAutoMarkerInternalTag(autoTag), true);
+          if (!addedMarker) break;
+        }
+      }
     }
   };
 
