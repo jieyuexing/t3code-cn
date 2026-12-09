@@ -4,6 +4,7 @@ import { Bookmark, Pencil, Pin, PinOff, Plus, RefreshCw, Trash2 } from "lucide-r
 import { useEffect, useState, type ComponentProps } from "react";
 
 import { useBrowserDefaults } from "~/browser/browserDefaults";
+import { BookmarkProfileTag } from "~/browser/profiles/BookmarkProfileTag.cn";
 import { PreviewEmptyState as UpstreamPreviewEmptyState } from "~/components/preview/PreviewEmptyState";
 import { useDiscoveredLocalServers } from "~/components/preview/useDiscoveredLocalServers";
 import { Button } from "~/components/ui/button";
@@ -137,6 +138,7 @@ export function PreviewEmptyState(props: UpstreamEmptyStateProps) {
                           <span className="truncate text-sm font-medium text-foreground">
                             {bookmark.title}
                           </span>
+                          <BookmarkProfileTag profileId={bookmark.profileId} />
                           {pinned ? (
                             <Pin
                               aria-label="已固定到侧栏"

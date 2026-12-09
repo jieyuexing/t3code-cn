@@ -1,13 +1,15 @@
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { DEFAULT_BROWSER_PROFILE_ID, type ScopedThreadRef } from "@t3tools/contracts";
 import { Star } from "lucide-react";
 import { useEffect } from "react";
 
+import { useBrowserDefaults } from "~/browser/browserDefaults";
 import { useCompanionPage } from "~/browser/companion/useCompanionPage.cn";
 import { Button } from "~/components/ui/button";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { toastManager } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
+import { useThreadPreviewState } from "~/previewStateStore";
 
 import { findBookmarkForUrl, normalizeBookmarkUrl } from "./bookmarkLogic.cn";
 import { useBrowserBookmarksStore } from "./bookmarksStore.cn";
@@ -26,8 +28,12 @@ export function BookmarkStarButton(props: {
     void ensureLoaded(props.threadRef.environmentId);
   }, [ensureLoaded, props.threadRef.environmentId]);
 
+  const defaultProfileId = useBrowserDefaults().profileId;
+  const tabProfileId = useThreadPreviewState(props.threadRef).sessions[page.tabId ?? ""]?.profileId;
+  const profile = { profileId: tabProfileId ?? DEFAULT_BROWSER_PROFILE_ID, defaultProfileId };
   const normalizedUrl = normalizeBookmarkUrl(page.url);
-  const existing = normalizedUrl === null ? null : findBookmarkForUrl(items, normalizedUrl);
+  const existing =
+    normalizedUrl === null ? null : findBookmarkForUrl(items, normalizedUrl, profile);
   const bookmarked = existing !== null;
   const label = normalizedUrl === null ? "打开网页后可收藏" : bookmarked ? "取消收藏" : "收藏此页";
 
@@ -37,6 +43,7 @@ export function BookmarkStarButton(props: {
       url: normalizedUrl,
       title: page.title,
       preferredEnvironmentId: props.threadRef.environmentId,
+      profile,
     }).then((result) => {
       if (!result.ok) return;
       toastManager.add({

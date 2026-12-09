@@ -157,6 +157,30 @@ describe("bookmarkLogic.cn", () => {
       ),
     ).toBeNull();
   });
+
+  it("keeps same-site bookmarks and tabs of different accounts apart", () => {
+    const second: BrowserBookmark = { ...X_BOOKMARK, id: "x-2", profileId: "profile-x2" };
+    const preview = {
+      activeTabId: "main",
+      sessions: {
+        main: session("https://x.com/home"),
+        alt: {
+          ...session("https://x.com/home"),
+          profileId: "profile-x2",
+        } as PreviewSessionSnapshot,
+      },
+      desktopByTabId: {},
+    };
+    expect(findBookmarkTab(preview, X_BOOKMARK)).toBe("main");
+    expect(findBookmarkTab(preview, second)).toBe("alt");
+    // A bookmark without its own account opens in whatever new tabs default to.
+    expect(findBookmarkTab(preview, X_BOOKMARK, "profile-x2")).toBe("alt");
+    const both = [X_BOOKMARK, second];
+    const account = (profileId: string) => ({ profileId, defaultProfileId: "default" });
+    expect(findBookmarkForUrl(both, "https://x.com/home", account("default"))).toEqual(X_BOOKMARK);
+    expect(findBookmarkForUrl(both, "https://x.com/home", account("profile-x2"))).toEqual(second);
+    expect(findBookmarkForUrl(both, "https://x.com/home", account("profile-x3"))).toBeNull();
+  });
 });
 
 describe("useBrowserBookmarksStore", () => {

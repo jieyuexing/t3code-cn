@@ -1,3 +1,4 @@
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -116,11 +117,28 @@ export function bookmarkMatchesUrl(bookmark: Pick<BrowserBookmark, "url">, url: 
   return bookmarkKey !== null && targetKey !== null && bookmarkKey === targetKey;
 }
 
+/** The account a bookmark opens in: its own, else whatever new tabs default to. */
+export function bookmarkProfileId(
+  bookmark: Pick<BrowserBookmark, "profileId">,
+  defaultProfileId: string = DEFAULT_BROWSER_PROFILE_ID,
+): string {
+  return bookmark.profileId ?? defaultProfileId;
+}
+
+/** With `profile`, only a bookmark for that account counts, so each account keeps its own star. */
 export function findBookmarkForUrl(
   bookmarks: ReadonlyArray<BrowserBookmark>,
   url: string,
+  profile?: { readonly profileId: string; readonly defaultProfileId: string },
 ): BrowserBookmark | null {
-  return bookmarks.find((bookmark) => bookmarkMatchesUrl(bookmark, url)) ?? null;
+  return (
+    bookmarks.find(
+      (bookmark) =>
+        bookmarkMatchesUrl(bookmark, url) &&
+        (profile === undefined ||
+          bookmarkProfileId(bookmark, profile.defaultProfileId) === profile.profileId),
+    ) ?? null
+  );
 }
 
 function hostMatches(hostname: string, host: string): boolean {
@@ -132,6 +150,18 @@ function onBookmarkHosts(url: string, hosts: ReadonlyArray<string>): boolean {
   if (normalized === null) return false;
   const hostname = new URL(normalized).hostname.toLowerCase();
   return hosts.some((host) => hostMatches(hostname, host.toLowerCase()));
+}
+
+/** The first bookmark whose hosts cover the page's host, whichever account it opens in. */
+export function findBookmarkForSite(
+  bookmarks: ReadonlyArray<BrowserBookmark>,
+  url: string,
+): BrowserBookmark | null {
+  return (
+    bookmarks.find((bookmark) =>
+      onBookmarkHosts(url, bookmark.hosts.length > 0 ? bookmark.hosts : hostsForUrl(bookmark.url)),
+    ) ?? null
+  );
 }
 
 /** Matches x.com / twitter.com and their subdomains, never unrelated look-alike domains. */
@@ -160,13 +190,15 @@ export function deriveBookmarkTitle(pageTitle: string | null | undefined, url: s
 }
 
 /**
- * The open tab showing the bookmark's site, the active one first; the desktop's live page wins over
- * the last snapshot.
+ * The open tab showing the bookmark's site in the bookmark's account, the active one first; the
+ * desktop's live page wins over the last snapshot.
  */
 export function findBookmarkTab(
   preview: Pick<ThreadPreviewState, "sessions" | "desktopByTabId" | "activeTabId">,
-  bookmark: Pick<BrowserBookmark, "url" | "hosts">,
+  bookmark: Pick<BrowserBookmark, "url" | "hosts" | "profileId">,
+  defaultProfileId: string = DEFAULT_BROWSER_PROFILE_ID,
 ): string | null {
+  const wantedProfileId = bookmarkProfileId(bookmark, defaultProfileId);
   const targetHosts = bookmark.hosts.length > 0 ? bookmark.hosts : hostsForUrl(bookmark.url);
   if (targetHosts.length === 0) return null;
 
@@ -189,7 +221,8 @@ export function findBookmarkTab(
   return (
     ordered.find((tabId) => {
       const url = pageUrl(tabId);
-      return url !== null && onBookmarkHosts(url, targetHosts);
+      const tabProfileId = preview.sessions[tabId]?.profileId ?? DEFAULT_BROWSER_PROFILE_ID;
+      return url !== null && tabProfileId === wantedProfileId && onBookmarkHosts(url, targetHosts);
     }) ?? null
   );
 }

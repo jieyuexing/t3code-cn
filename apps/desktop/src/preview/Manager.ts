@@ -76,6 +76,7 @@ import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import { flattenBitmapOntoWhite } from "./flattenOntoWhite.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
 import * as BrowserSession from "./BrowserSession.ts";
+import * as BrowserPrivacy from "./BrowserPrivacy.cn.ts";
 import {
   ANNOTATION_CAPTURED_CHANNEL,
   ANNOTATION_SEND_ENABLED_CHANNEL,
@@ -1200,6 +1201,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
                   color: { r: 255, g: 255, b: 255, a: 1 },
                 }),
             );
+            yield* Effect.promise(() => BrowserPrivacy.applyTimezone(wc));
             return [
               control,
               replaceMap(sessions, (copy) => {
@@ -1614,6 +1616,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     };
     // Popups inherit Electron's unrestricted window handler; block nested popups to bound the chain.
     const windowCreated = (window: Electron.BrowserWindow): void => {
+      BrowserPrivacy.preparePopup(window.webContents);
       window.webContents.setIgnoreMenuShortcuts(true);
       window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       window.webContents.on("before-input-event", (_event, input) => {
@@ -2169,6 +2172,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     // A guest can start playing before registration associates it with a visible tab.
     yield* attempt({ operation: "prepareWebview.muteAudio", webContentsId }, () =>
       wc.setAudioMuted(true),
+    ).pipe(Effect.ignore);
+    yield* attempt({ operation: "prepareWebview.privacy", webContentsId }, () =>
+      BrowserPrivacy.prepareGuest(wc),
     ).pipe(Effect.ignore);
     yield* rendererHistory.register(wc, { surface: "preview" });
     wc.on("did-start-navigation", (event) => {

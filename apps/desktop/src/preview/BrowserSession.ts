@@ -20,6 +20,7 @@ import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import { m } from "../i18n/messages.ts";
 import { resolveSpellCheckerLanguages } from "../window/SpellCheckerLanguages.ts";
+import * as BrowserPrivacy from "./BrowserPrivacy.cn.ts";
 
 const PREVIEW_PARTITION_PREFIX = "persist:t3code-preview-";
 /** Ephemeral partitions omit persist: but retain a product prefix so the webview gate recognizes them. */
@@ -928,16 +929,20 @@ ${{ url: truncateForPrompt(url) }}`),
           );
           const clientHints = lowEntropyClientHints(process.versions.chrome, platform);
           // Electron adds client hints to subresources only; sites that compare them across a session reject navigations without them.
+          BrowserPrivacy.registerPreviewSession(browserSession, scope, namespace);
           browserSession.webRequest.onBeforeSendHeaders(
             { urls: ["http://*/*", "https://*/*"] },
-            ({ url, resourceType, requestHeaders }, callback) => {
-              callback(
+            (details, callback) => {
+              const { url, resourceType, requestHeaders } = details;
+              const headers =
                 (resourceType === "mainFrame" || resourceType === "subFrame") &&
-                  !Object.keys(requestHeaders).some((name) => name.toLowerCase() === "sec-ch-ua") &&
-                  isPotentiallyTrustworthy(url)
-                  ? { requestHeaders: { ...requestHeaders, ...clientHints } }
-                  : {},
-              );
+                !Object.keys(requestHeaders).some((name) => name.toLowerCase() === "sec-ch-ua") &&
+                isPotentiallyTrustworthy(url)
+                  ? { ...requestHeaders, ...clientHints }
+                  : requestHeaders;
+              callback({
+                requestHeaders: BrowserPrivacy.requestHeaders(browserSession, details, headers),
+              });
             },
           );
           return browserSession;
