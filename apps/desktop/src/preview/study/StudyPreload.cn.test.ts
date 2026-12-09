@@ -109,6 +109,36 @@ it("lets each word of a sentence open its own card and go back", async () => {
   expect(root?.textContent).toContain("‹ 返回句子");
 });
 
+it("folds the dictionary excerpt when a word has no senses", async () => {
+  const root = await open("greediness", golden("lookup-excerpt-only"));
+  expect(root?.querySelector("details summary")?.textContent).toBe("词典原文");
+  expect(root?.querySelector("details")?.textContent).toContain("noun = greed 1");
+});
+
+it("retries a timed-out translation with the same lookup", async () => {
+  const root = await open("serendipity", golden("lookup-translation-timeout"));
+  expect(root?.textContent).toContain("机缘凑巧");
+  const retry = [...(root?.querySelectorAll("button") ?? [])].find(
+    (node) => node.textContent === "翻译超时",
+  );
+  retry?.click();
+  expect(ipc.toHost.at(-1)?.request).toMatchObject({ op: "lookup", text: "serendipity" });
+  await answerLast(golden("lookup-serendipity"));
+  expect(root?.textContent).toContain("机缘巧合");
+});
+
+it("keeps 加入生词本 open whatever the lookup history did", async () => {
+  for (const name of ["lookup-history-write-failed", "lookup-unknown-word-not-recorded"]) {
+    const text = (await open("serendipity", golden(name)))?.textContent ?? "";
+    expect(text, name).toContain("加入生词本");
+    expect(text, name).not.toContain("已加入");
+  }
+  const failed = (await open("serendipity", golden("lookup-history-write-failed")))?.textContent;
+  expect(failed).toContain("查词历史未写入");
+  const plain = (await open("qwzxv", golden("lookup-unknown-word-not-recorded")))?.textContent;
+  expect(plain).not.toContain("查词历史未写入");
+});
+
 it("stops reading aloud when the card closes", async () => {
   const root = await open("serendipity", golden("lookup-serendipity"));
   const close = root?.querySelector<HTMLButtonElement>("button.icon");

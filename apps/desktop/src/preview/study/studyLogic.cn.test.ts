@@ -67,6 +67,45 @@ describe("lookupView (contract §5)", () => {
     });
   });
 
+  it("keeps the dictionary card when translation times out, fails or runs out of quota", () => {
+    expect(card("lookup-translation-timeout")).toMatchObject({
+      senses: [expect.anything(), expect.anything()],
+      translation: { text: "翻译超时", retry: true },
+    });
+    for (const name of ["lookup-translation-failed", "lookup-translation-quota"]) {
+      expect(card(name).translation, name).toEqual({ text: "翻译服务暂不可用", retry: false });
+    }
+  });
+
+  it("offers the dictionary excerpt when there are no senses", () => {
+    expect(card("lookup-excerpt-only")).toMatchObject({
+      senses: [],
+      excerpt: expect.stringContaining("noun = greed 1"),
+      translation: "贪欲",
+    });
+  });
+
+  it("notes a failed history write without blocking the card, and ignores plain not-recorded", () => {
+    expect(card("lookup-history-write-failed")).toMatchObject({
+      translation: "机缘巧合",
+      vocabHint: "查词历史未写入",
+    });
+    expect(card("lookup-unknown-word-not-recorded").vocabHint).toBeNull();
+  });
+
+  it("reads words whose spelling is also pinyin, and English-only entries", () => {
+    for (const name of ["lookup-run", "lookup-can"]) {
+      expect(
+        card(name).phonetics?.map((item) => item.accent),
+        name,
+      ).toEqual(["uk", "us"]);
+    }
+    expect(card("lookup-petrichor")).toMatchObject({
+      phonetics: [{ accent: "uk" }],
+      senses: [{ pos: "noun", zh: "", en: expect.stringMatching(/^a pleasant smell/u) }],
+    });
+  });
+
   it("maps haken failures and T3-side states to notices", () => {
     expect(lookupView(golden("lookup-unknown-word-no-translation"))).toEqual({
       type: "notice",

@@ -10,6 +10,6 @@
   "dictionary_excerpt": null,
   "recorded": false,
   "unavailable": [{ "part": "dictionary", "code": "dictionary_no_entry" }],
-  "elapsed_ms": 363,
+  "elapsed_ms": 278,
   "schema_version": 1
 }

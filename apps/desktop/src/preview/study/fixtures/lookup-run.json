@@ -1,0 +1,27 @@
+{
+  "kind": "word",
+  "text": "run",
+  "phonetics": [
+    { "accent": "uk", "ipa": "rʌn", "composed": false },
+    { "accent": "us", "ipa": "rən", "composed": false }
+  ],
+  "senses": [
+    { "pos": "intransitive verb", "gloss_zh": "跑", "gloss_en": "move quickly" },
+    { "pos": "intransitive verb", "gloss_zh": "跑步", "gloss_en": "as sport or for exercise" },
+    { "pos": "intransitive verb", "gloss_zh": "参加赛跑", "gloss_en": "compete in race" },
+    { "pos": "intransitive verb", "gloss_zh": "逃跑", "gloss_en": "flee" },
+    { "pos": "intransitive verb", "gloss_zh": "赶紧离开", "gloss_en": "leave" },
+    { "pos": "intransitive verb", "gloss_zh": "运转", "gloss_en": "function" },
+    { "pos": "intransitive verb", "gloss_zh": "进行", "gloss_en": "proceed" },
+    { "pos": "intransitive verb", "gloss_zh": "公交车周日不开", "gloss_en": "provide service" }
+  ],
+  "translation": "跑",
+  "translation_provider": "volcengine",
+  "dictionary": "macOS Dictionary",
+  "headword": "run",
+  "dictionary_excerpt": null,
+  "recorded": false,
+  "unavailable": [],
+  "elapsed_ms": 231,
+  "schema_version": 1
+}

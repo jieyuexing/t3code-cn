@@ -224,6 +224,20 @@ describe.skipIf(LIVE_DATA_DIR === undefined)("browser study route against the re
     }),
   );
 
+  it.live("looks up run, whose spelling is also pinyin", () =>
+    Effect.gen(function* () {
+      const result = yield* post("lookup", {
+        text: "run",
+        context: "I run every morning.",
+        ...page,
+      });
+      expect(result).toMatchObject({
+        status: "ok",
+        data: { kind: "word", phonetics: [{ accent: "uk" }, { accent: "us" }] },
+      });
+    }),
+  );
+
   it.live("translates a sentence", () =>
     Effect.gen(function* () {
       const result = yield* post("lookup", {

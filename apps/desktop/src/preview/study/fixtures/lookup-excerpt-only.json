@@ -1,0 +1,18 @@
+{
+  "kind": "word",
+  "text": "greediness",
+  "phonetics": [
+    { "accent": "uk", "ipa": "ˈɡriːdɪnɪs", "composed": false },
+    { "accent": "us", "ipa": "ˈɡridinəs", "composed": false }
+  ],
+  "senses": [],
+  "translation": "贪欲",
+  "translation_provider": "volcengine",
+  "dictionary": "macOS Dictionary",
+  "headword": "greediness",
+  "dictionary_excerpt": "greediness | BrE ˈɡriːdɪnɪs, AmE ˈɡridinəs | noun = greed 1",
+  "recorded": false,
+  "unavailable": [],
+  "elapsed_ms": 272,
+  "schema_version": 1
+}
