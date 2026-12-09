@@ -1,0 +1,119 @@
+/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import { BookmarkIcon, PlusIcon } from "lucide-react";
+import { useEffect } from "react";
+
+import { addBrowserSurface } from "~/components/preview/addBrowserSurface";
+import { dockFloatingPreviewInPanel } from "~/components/preview/agentOpenedPreviews";
+import { Button } from "~/components/ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { toastManager } from "~/components/ui/toast";
+import { openBrowserTab } from "~/pluginHost/browserTab";
+import { readThreadPreviewState, setActivePreviewTab } from "~/previewStateStore";
+import { useRightPanelStore } from "~/rightPanelStore";
+import { previewEnvironment } from "~/state/preview";
+import { useAtomCommand } from "~/state/use-atom-command";
+
+import { findBookmarkTab, type BrowserBookmark } from "./bookmarkLogic.cn";
+import { BookmarkSiteIcon } from "./BookmarkSiteIcon.cn";
+import { useBrowserBookmarksStore } from "./bookmarksStore.cn";
+
+/**
+ * The browser toolbar's one-click new tab and bookmark list: each bookmark switches to its open
+ * tab or opens one, so X and the rest stay a click away while a page is showing.
+ */
+export function BrowserBookmarksMenu(props: { readonly threadRef: ScopedThreadRef }) {
+  const { threadRef } = props;
+  const items = useBrowserBookmarksStore((state) => state.items);
+  const ensureLoaded = useBrowserBookmarksStore((state) => state.ensureLoaded);
+  const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads shared browser bookmarks for this menu
+  useEffect(() => {
+    void ensureLoaded(threadRef.environmentId);
+  }, [ensureLoaded, threadRef.environmentId]);
+
+  const failed = (description?: string) =>
+    toastManager.add({
+      type: "error",
+      title: "无法打开网页",
+      ...(description ? { description } : {}),
+    });
+
+  const openNewTab = () => {
+    void addBrowserSurface({ threadRef, openPreview }).then((result) => {
+      if (result._tag === "Failure") failed();
+    });
+  };
+
+  const openBookmark = (bookmark: BrowserBookmark) => {
+    const tabId = findBookmarkTab(readThreadPreviewState(threadRef), bookmark);
+    if (tabId !== null) {
+      setActivePreviewTab(threadRef, tabId);
+      useRightPanelStore.getState().openBrowser(threadRef, tabId);
+      dockFloatingPreviewInPanel(threadRef);
+      return;
+    }
+    void openBrowserTab({
+      threadRef,
+      url: bookmark.url,
+      ...(bookmark.profileId === undefined ? {} : { profileId: bookmark.profileId }),
+      background: false,
+      openPreview,
+    }).catch((error: unknown) => failed(error instanceof Error ? error.message : undefined));
+  };
+
+  return (
+    <>
+      <SharedTooltipTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            type="button"
+            aria-label="新建网页标签"
+            data-browser-new-tab
+            onClick={openNewTab}
+          />
+        }
+        label="新建网页标签"
+      >
+        <PlusIcon />
+      </SharedTooltipTrigger>
+      <Menu>
+        <SharedTooltipTrigger
+          render={
+            <MenuTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  type="button"
+                  aria-label="书签"
+                  data-browser-bookmarks-trigger
+                />
+              }
+            />
+          }
+          label="书签"
+        >
+          <BookmarkIcon />
+        </SharedTooltipTrigger>
+        <MenuPopup align="end" sideOffset={6}>
+          {items.length === 0 ? <MenuItem disabled>还没有书签，可在新标签页添加</MenuItem> : null}
+          {items.map((bookmark) => (
+            <MenuItem
+              key={bookmark.id}
+              data-browser-bookmark-item={bookmark.id}
+              onClick={() => openBookmark(bookmark)}
+            >
+              <BookmarkSiteIcon bookmark={bookmark} />
+              <span className="truncate">{bookmark.title}</span>
+            </MenuItem>
+          ))}
+        </MenuPopup>
+      </Menu>
+    </>
+  );
+}

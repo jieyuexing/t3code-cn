@@ -11,7 +11,7 @@
 - **桌面 `<webview>` 读取与降级桥（`readPreviewPageQuote.cn.ts`）**：经 `buildPageQuoteScript()` 将选区检查、`SITE_EXTRACTORS` 与 `genericArticleExtractor` 序列化为自包含 IIFE，查找 `webview[data-preview-tab="<runtimeTabId>"]`（回退 `webview[data-preview-server-tab="<tabId>"]`）并在 3000ms 超时保护下调用 `executeJavaScript(..., false)` 只读求值；若在服务端无头浏览器标签、无 `<webview>`、超时或脚本异常时，优雅降级为 `{ kind: "fallback", title, url, text: url, source: "仅网页链接（未能读取正文）", fallback: true }`。
 - **跨线程标准 `quote:` 投递（`quoteDelivery.cn.ts`）**：所有投递均调用 `apps/web/src/pluginHost/composerQuote.ts` 的 `addQuoteToComposer`（底层生成 `sectionId: "quote:<id>"` 的 `ReviewCommentContext` 写入 `useComposerDraftStore`，并立刻读回核验是否写入成功），只写草稿，绝不自动发送。
 - **工具栏入口与目标会话弹窗（`BrowserQuoteMenu.cn.tsx` + `QuoteTargetDialog.cn.tsx`）**：
-  - 挂在 fork 自有 `apps/web/src/browser/companion/MoreMenu.cn.tsx` 中、书签星标与伴随侧栏开关之间（上游 `PreviewView.tsx`、`PreviewChromeRow.tsx` 零改动）；仅在有效 `http(s)://` URL 时可点击。
+  - 入口已升级为带文字的「AI」按钮（菜单项与预置提示词见 [browser-mode.md](browser-mode.md)），挂在 fork 自有 `apps/web/src/browser/companion/MoreMenu.cn.tsx` 中（上游 `PreviewView.tsx`、`PreviewChromeRow.tsx` 零改动）；仅在有效 `http(s)://` URL 时可点击。
   - 「引用到当前会话」一键提取并写入当前线程草稿，弹轻提示标明来源类型。
   - 「发送到其他会话…」先提取内容并打开弹窗：顶部展示来源标签、提示徽标、标题、URL 与正文前 3 行预览；支持按标题/项目名实时过滤；支持「+ 新建会话」（沿用 `useHandleNewThread` 为当前或所选项目新建草稿线程并写入引文、跳转到新草稿页）；已有会话列表参考侧栏状态分组口径，将未处理活跃会话排前、已处理/稍后处理默认折叠（搜索时自动展开），每行展示状态点、标题、项目名与相对时间；底部默认勾选「投递后切到目标会话」，取消勾选时保留原页并在 toast 提供「前往该会话」按钮。
 

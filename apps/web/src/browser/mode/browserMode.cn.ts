@@ -1,0 +1,262 @@
+/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  AuthPreviewOperateScope,
+  type EnvironmentId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import type { AnyRouter } from "@tanstack/react-router";
+
+import { findBookmarkTab, type BrowserBookmark } from "~/browser/bookmarks/bookmarkLogic.cn";
+import { previewRuntimeFor } from "~/browser/previewRuntime";
+import { addBrowserSurface } from "~/components/preview/addBrowserSurface";
+import { dockFloatingPreviewInPanel } from "~/components/preview/agentOpenedPreviews";
+import {
+  getAppModalReturnThreadTarget,
+  isAppModalPage,
+} from "~/components/sidebar/mainAppLocation";
+import { toastManager } from "~/components/ui/toast";
+import { useComposerDraftStore } from "~/composerDraftStore";
+import {
+  createNewThreadHandler,
+  readLastUsedProjectKey,
+  resolveDefaultProjectRef,
+} from "~/hooks/useHandleNewThread";
+import { getClientSettings } from "~/hooks/useSettings";
+import { openBrowserTab } from "~/pluginHost/browserTab";
+import {
+  isPreviewSupportedInRuntime,
+  previewThreadRefsAtom,
+  readActivePreviewSessions,
+  readThreadPreviewState,
+  setActivePreviewTab,
+} from "~/previewStateStore";
+import {
+  rightPanelHostRef,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "~/rightPanelStore";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { registerCommands, registerMenuAction } from "~/shortcuts/dispatcher";
+import { readProjects, readThreadShell } from "~/state/entities";
+import { previewEnvironment } from "~/state/preview";
+import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
+import { defaultProjectFallbackReadyAtom } from "~/state/projects";
+import { readEnvironmentScope } from "~/state/session";
+import { resolveThreadRouteTarget, type ThreadRouteTarget } from "~/threadRoutes";
+import { useUiStateStore } from "~/uiStateStore";
+
+import { isBrowserModeActive, pickMostRecentThread } from "./browserMode.logic.cn";
+
+export const BROWSER_MODE_COMMAND = "browser.toggle";
+
+let lastBrowserModeTarget: ThreadRouteTarget | null = null;
+
+const openPreview = (input: Parameters<typeof previewEnvironment.open.run>[1]) =>
+  runAtomCommand(appAtomRegistry, previewEnvironment.open, input, { reportFailure: false });
+
+function refOfTarget(target: ThreadRouteTarget): ScopedThreadRef | null {
+  if (target.kind === "server") return target.threadRef;
+  const draft = useComposerDraftStore.getState().getDraftSession(target.draftId);
+  return draft ? { environmentId: draft.environmentId, threadId: draft.threadId } : null;
+}
+
+const isLiveThread = (ref: ScopedThreadRef) => {
+  const shell = readThreadShell(ref);
+  return shell !== null && shell.archivedAt === null && shell.deletedAt === null;
+};
+
+/** The thread browser mode last opened in, else the latest thread that has browser tabs. */
+function recentBrowserTarget(): ThreadRouteTarget | null {
+  const last = lastBrowserModeTarget;
+  if (last !== null) {
+    const ref = refOfTarget(last);
+    if (ref !== null && (last.kind === "draft" || isLiveThread(ref))) return last;
+  }
+  const refs = appAtomRegistry.get(previewThreadRefsAtom);
+  const candidates = Object.keys(readActivePreviewSessions()).flatMap((key) => {
+    const ref = refs.get(key);
+    const shell = ref ? readThreadShell(ref) : null;
+    return ref && shell && isLiveThread(ref) ? [{ ref, updatedAt: shell.updatedAt }] : [];
+  });
+  const best = pickMostRecentThread(candidates);
+  return best ? { kind: "server", threadRef: best.ref } : null;
+}
+
+function defaultProjectRef() {
+  const lastUsedProjectKey = readLastUsedProjectKey();
+  return resolveDefaultProjectRef(
+    readProjects(),
+    useUiStateStore.getState().projectOrder,
+    lastUsedProjectKey,
+    appAtomRegistry.get(defaultProjectFallbackReadyAtom(lastUsedProjectKey)),
+    selectProjectGroupingSettings(getClientSettings()),
+  );
+}
+
+function navigateToTarget(router: AnyRouter, target: ThreadRouteTarget) {
+  return target.kind === "server"
+    ? router.navigate({
+        to: "/$environmentId/$threadId",
+        params: {
+          environmentId: target.threadRef.environmentId,
+          threadId: target.threadRef.threadId,
+        },
+      })
+    : router.navigate({ to: "/draft/$draftId", params: { draftId: target.draftId } });
+}
+
+/** Mirrors the sidebar's rule: only tabs this desktop draws itself can hold browser mode. */
+function browserModeBlockedReason(environmentId: EnvironmentId): string | null {
+  const isPrimary = environmentId === appAtomRegistry.get(primaryEnvironmentIdAtom);
+  if (!isPrimary && previewRuntimeFor(environmentId) !== undefined) {
+    return "这个会话的浏览器在它的服务器上运行，浏览器形态只用本机浏览器。";
+  }
+  if (!readEnvironmentScope(environmentId, AuthPreviewOperateScope)) {
+    return "当前连接没有操作浏览器的权限。";
+  }
+  return null;
+}
+
+const notify = (title: string, description?: string) =>
+  toastManager.add({ type: "info", title, ...(description ? { description } : {}) });
+
+/** Opens the thread's browser (a bookmark's tab when given) and maximizes the panel onto it. */
+async function showBrowser(
+  ref: ScopedThreadRef,
+  bookmark: BrowserBookmark | undefined,
+): Promise<void> {
+  const hostRef = rightPanelHostRef(ref);
+  const panels = useRightPanelStore.getState();
+  const previewState = readThreadPreviewState(hostRef);
+  const existingTab =
+    bookmark === undefined ? previewState.activeTabId : findBookmarkTab(previewState, bookmark);
+  if (existingTab) {
+    setActivePreviewTab(hostRef, existingTab);
+    panels.openBrowser(hostRef, existingTab);
+    panels.setMaximized(hostRef, true);
+    dockFloatingPreviewInPanel(hostRef);
+    return;
+  }
+  // A closed panel opens straight into maximized; an open one switches after the tab exists.
+  const wasOpen = selectThreadRightPanelState(panels.byThreadKey, hostRef).isOpen;
+  if (!wasOpen) panels.setMaximized(hostRef, true);
+  const failed = (description?: string) => {
+    const store = useRightPanelStore.getState();
+    if (!selectThreadRightPanelState(store.byThreadKey, hostRef).isOpen) {
+      store.setMaximized(hostRef, false);
+    }
+    toastManager.add({
+      type: "error",
+      title: "无法打开浏览器",
+      ...(description ? { description } : {}),
+    });
+  };
+  if (bookmark !== undefined) {
+    try {
+      await openBrowserTab({
+        threadRef: ref,
+        url: bookmark.url,
+        ...(bookmark.profileId === undefined ? {} : { profileId: bookmark.profileId }),
+        background: false,
+        openPreview,
+      });
+    } catch (error) {
+      failed(error instanceof Error ? error.message : undefined);
+      return;
+    }
+  } else {
+    const result = await addBrowserSurface({ threadRef: ref, openPreview });
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) failed();
+      else if (!wasOpen) useRightPanelStore.getState().setMaximized(hostRef, false);
+      return;
+    }
+  }
+  useRightPanelStore.getState().setMaximized(hostRef, true);
+}
+
+/**
+ * The sidebar entry, command palette and shortcut all land here. On a thread already in browser
+ * mode it restores the side-by-side layout; elsewhere it picks a thread and maximizes its browser.
+ */
+export async function toggleBrowserMode(
+  router: AnyRouter,
+  options: { readonly bookmark?: BrowserBookmark } = {},
+): Promise<void> {
+  if (!isPreviewSupportedInRuntime()) {
+    notify("浏览器形态只在桌面版可用", "网页端和手机端的浏览器在服务器上运行，不提供整页浏览器。");
+    return;
+  }
+  const routeTarget = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
+  const routeRef = routeTarget ? refOfTarget(routeTarget) : null;
+  if (routeRef !== null && options.bookmark === undefined) {
+    const hostRef = rightPanelHostRef(routeRef);
+    const panels = useRightPanelStore.getState();
+    if (isBrowserModeActive(selectThreadRightPanelState(panels.byThreadKey, hostRef))) {
+      panels.setMaximized(hostRef, false);
+      return;
+    }
+  }
+
+  const blockedNotice = (environmentId: EnvironmentId) => {
+    const blocked = browserModeBlockedReason(environmentId);
+    if (blocked !== null) notify("这里不能用浏览器形态", blocked);
+    return blocked !== null;
+  };
+
+  let target = routeRef === null ? null : routeTarget;
+  if (target === null) {
+    const modalTarget = isAppModalPage(router.state.location.pathname)
+      ? getAppModalReturnThreadTarget()
+      : null;
+    target = modalTarget ?? recentBrowserTarget();
+    if (target !== null) {
+      const candidate = refOfTarget(target);
+      if (candidate !== null && blockedNotice(candidate.environmentId)) return;
+      await navigateToTarget(router, target);
+    } else {
+      const projectRef = defaultProjectRef();
+      if (projectRef === null) {
+        notify("还没有可用的项目", "先添加一个项目，再打开浏览器。");
+        return;
+      }
+      if (blockedNotice(projectRef.environmentId)) return;
+      const created = await createNewThreadHandler(router)(projectRef);
+      if (created === null) return;
+      target = { kind: "draft", draftId: created.draftId };
+    }
+  }
+  const ref = refOfTarget(target);
+  if (ref === null) {
+    notify("找不到要打开浏览器的会话");
+    return;
+  }
+  if (blockedNotice(ref.environmentId)) return;
+  lastBrowserModeTarget = target;
+  await showBrowser(ref, options.bookmark);
+}
+
+/** Leaves browser mode for chat on the left and the page on the right. */
+export function restoreSideBySide(ref: ScopedThreadRef): void {
+  useRightPanelStore.getState().setMaximized(rightPanelHostRef(ref), false);
+}
+
+/** The shortcut, also forwarded by the desktop while a browser page holds focus. */
+export function installBrowserModeCommands(router: AnyRouter): () => void {
+  const disposeCommand = registerCommands({
+    [BROWSER_MODE_COMMAND]: (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) void toggleBrowserMode(router);
+    },
+  });
+  const disposeMenu = registerMenuAction(BROWSER_MODE_COMMAND, () => {
+    void toggleBrowserMode(router);
+  });
+  return () => {
+    disposeCommand();
+    disposeMenu();
+  };
+}

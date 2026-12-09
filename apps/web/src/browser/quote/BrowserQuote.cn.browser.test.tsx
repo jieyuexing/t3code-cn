@@ -19,6 +19,7 @@ import { PreviewMoreMenu } from "~/browser/companion/MoreMenu.cn";
 import { CompanionPageContext } from "~/browser/companion/companionPageContext.cn";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { ToastProvider } from "~/components/ui/toast";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import "~/index.css";
 import { render } from "../../../test/render";
@@ -302,9 +303,7 @@ describe("Browser quote UI & Chromium extractor", () => {
     mocks.tabIdle = true;
     await using screen = await renderMoreMenu();
 
-    await expect
-      .element(page.getByRole("button", { name: "打开网页后可引用到会话" }))
-      .toBeDisabled();
+    await expect.element(page.getByRole("button", { name: "打开网页后可用 AI" })).toBeDisabled();
 
     mocks.tabIdle = false;
     const runtimeTabId = previewRuntimeTabId(CURRENT_THREAD_REF, null, "tab-1");
@@ -338,7 +337,7 @@ describe("Browser quote UI & Chromium extractor", () => {
       </ToastProvider>,
     );
 
-    await userEvent.click(page.getByRole("button", { name: "引用到会话" }));
+    await userEvent.click(page.getByRole("button", { name: "AI：把网页交给会话" }));
     await userEvent.click(page.getByText("引用到当前会话"));
 
     await expect.element(page.getByText("已引用到当前会话（X 帖子）")).toBeVisible();
@@ -357,7 +356,7 @@ describe("Browser quote UI & Chromium extractor", () => {
     await using screen = await renderMoreMenu();
 
     // 1. 打开跨线程投递弹窗
-    await userEvent.click(page.getByRole("button", { name: "引用到会话" }));
+    await userEvent.click(page.getByRole("button", { name: "AI：把网页交给会话" }));
     await userEvent.click(page.getByText("发送到其他会话…"));
 
     await expect.element(page.getByRole("heading", { name: "发送网页引文到会话" })).toBeVisible();
@@ -389,7 +388,7 @@ describe("Browser quote UI & Chromium extractor", () => {
     expect(screen.router?.state.location.pathname).toBe(`/${ENV_ID}/${ACTIVE_THREAD_2}`);
 
     // 2. 默认勾选「投递后切到目标会话」时，选中已有会话后立即跳转并弹出成功提示
-    await userEvent.click(page.getByRole("button", { name: "引用到会话" }));
+    await userEvent.click(page.getByRole("button", { name: "AI：把网页交给会话" }));
     await userEvent.click(page.getByText("发送到其他会话…"));
     await expect.element(page.getByRole("checkbox", { name: "投递后切到目标会话" })).toBeChecked();
     await userEvent.click(page.getByText("Active Alpha Thread"));
@@ -402,7 +401,7 @@ describe("Browser quote UI & Chromium extractor", () => {
     expect(isQuoteComment(alphaDraft!.reviewComments[0]!)).toBe(true);
 
     // 3. 再打开一次弹窗，点击「新建会话」写入草稿并跳转到新草稿页
-    await userEvent.click(page.getByRole("button", { name: "引用到会话" }));
+    await userEvent.click(page.getByRole("button", { name: "AI：把网页交给会话" }));
     await userEvent.click(page.getByText("发送到其他会话…"));
     await userEvent.click(page.getByRole("button", { name: "新建会话" }));
 
@@ -414,5 +413,36 @@ describe("Browser quote UI & Chromium extractor", () => {
     expect(newDraft?.reviewComments).toHaveLength(1);
     expect(isQuoteComment(newDraft!.reviewComments[0]!)).toBe(true);
     expect(newDraft?.reviewComments[0]?.filePath).toBe("https://x.com/alice/status/555666");
+  });
+  it("AI presets quote the page, append the ask after typed text, and restore chat beside the page", async () => {
+    resetFixture();
+    const runtimeTabId = previewRuntimeTabId(CURRENT_THREAD_REF, null, "tab-1");
+    using _webview = mountStubWebview(runtimeTabId);
+    useRightPanelStore.getState().openBrowser(CURRENT_THREAD_REF, "tab-1");
+    useRightPanelStore.getState().setMaximized(CURRENT_THREAD_REF, true);
+    useComposerDraftStore.getState().setPrompt(CURRENT_THREAD_REF, "我自己写的话");
+    await using _screen = await renderMoreMenu();
+
+    await userEvent.click(page.getByRole("button", { name: "AI：把网页交给会话" }));
+    await userEvent.click(page.getByText("总结此页"));
+
+    await expect.element(page.getByText("已写入「总结此页」，确认后再发送")).toBeVisible();
+    const draft = useComposerDraftStore.getState().getComposerDraft(CURRENT_THREAD_REF);
+    expect(draft?.reviewComments).toHaveLength(1);
+    expect(isQuoteComment(draft!.reviewComments[0]!)).toBe(true);
+    // Typed text stays first, the quote's inline chip follows, and the preset ask comes last.
+    expect(draft?.prompt).toMatch(
+      /^我自己写的话 \[Alice \(@alice\): Chromium test tweet\]\(t3-context:\/\/[^)]+\)\n\n请用中文总结/,
+    );
+    const panel = useRightPanelStore.getState().byThreadKey;
+    expect(Object.values(panel).some((state) => state.maximized === true)).toBe(false);
+
+    // 解释选区 needs a selection; a whole-post extract is refused, not silently swapped in.
+    await userEvent.click(page.getByRole("button", { name: "AI：把网页交给会话" }));
+    await userEvent.click(page.getByText("解释选区"));
+    await expect.element(page.getByText("先在网页里划选要解释的文字")).toBeVisible();
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(CURRENT_THREAD_REF)?.reviewComments,
+    ).toHaveLength(1);
   });
 });

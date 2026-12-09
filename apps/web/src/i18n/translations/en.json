@@ -17120,6 +17120,7 @@
   "f2d73578c953931c": "Pull Request: Copy Number",
   "d12fb55031575b0c": "Diff: Toggle",
   "b7b65f4451c1812c": "Preview: Toggle",
+  "c44bd83f196544f5": "Browser: Toggle Full View",
   "66466e3e705b50e2": "Preview: Refresh",
   "4f8c1ef245d85427": "Preview: Zoom In",
   "c7ba21a985fdc9c2": "Preview: Zoom Out",
@@ -23398,12 +23399,5 @@
   "8cdbb731c657ec6b": "Sprite mode",
   "96568ccf4c6dae9b": "Thread is not in default interaction mode (e.g. plan mode)",
   "4a259265b35f040f": "Thread send service unavailable",
-  "b0c0ca6863bd5eb9": "Failed to send message to thread",
-  "e6d73b13caa228cc": ["Open ", ["site"], " in the browser"],
-  "40e1d0c07b5e858b": ["Open a thread first to use ", ["site"]],
-  "f169df7b731d5eed": [
-    ["site"],
-    " opens only in this computer's browser; this thread's browser runs on its server"
-  ],
-  "1d2296f5d73eb6a7": ["Could not open ", ["site"]]
+  "b0c0ca6863bd5eb9": "Failed to send message to thread"
 }

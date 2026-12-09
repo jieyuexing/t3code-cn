@@ -1,132 +1,30 @@
+/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
 import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { useGT } from "gt-react";
-import { useEffect } from "react";
+import { useRouter } from "@tanstack/react-router";
+import { GlobeIcon } from "lucide-react";
+import { useEffect, type MouseEvent } from "react";
 
-import type { BrowserBookmark } from "~/browser/bookmarks/bookmarkLogic.cn";
-import { BookmarkSiteIcon } from "~/browser/bookmarks/BookmarkSiteIcon.cn";
 import { useBrowserBookmarksStore } from "~/browser/bookmarks/bookmarksStore.cn";
+import { isBrowserModeActive } from "~/browser/mode/browserMode.logic.cn";
+import { toggleBrowserMode } from "~/browser/mode/browserMode.cn";
 import { useDesktopLoadsLoopback } from "~/browser/previewRuntime";
-import { dockFloatingPreviewInPanel } from "~/components/preview/agentOpenedPreviews";
-import { toastManager } from "~/components/ui/toast";
 import { useComposerDraftStore } from "~/composerDraftStore";
+import { contextMenuSourceOf } from "~/contextMenuSource";
 import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
-import { openBrowserTab } from "~/pluginHost/browserTab";
+import { readLocalApi } from "~/localApi";
+import { isPreviewSupportedInRuntime } from "~/previewStateStore";
 import {
-  isPreviewSupportedInRuntime,
-  readThreadPreviewState,
-  setActivePreviewTab,
-} from "~/previewStateStore";
-import { rightPanelHostRef, useRightPanelStore } from "~/rightPanelStore";
+  rightPanelHostRef,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "~/rightPanelStore";
 import { useEnvironmentSupportsServerBrowser } from "~/state/entities";
-import { previewEnvironment } from "~/state/preview";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
-import { useAtomCommand } from "~/state/use-atom-command";
 
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
-import {
-  findBookmarkTab,
-  loadsOnThisComputer,
-  selectPinnedSidebarBookmarks,
-  type SidebarWebEntryState,
-} from "./sidebarWebEntries.logic.cn";
-
-function EntryButton(props: {
-  readonly bookmark: BrowserBookmark;
-  readonly state: SidebarWebEntryState;
-  readonly onClick?: () => void;
-}) {
-  const gt = useGT();
-  const site = props.bookmark.title;
-  const label = gt`Open ${{ site }} in the browser`;
-  if (props.state === "ready") {
-    return (
-      <SidebarMenuItem className="shrink-0">
-        <SharedTooltipTrigger
-          render={
-            <SidebarMenuButton aria-label={label} onClick={props.onClick} size="icon">
-              <BookmarkSiteIcon bookmark={props.bookmark} />
-            </SidebarMenuButton>
-          }
-          label={label}
-        />
-      </SidebarMenuItem>
-    );
-  }
-  // A disabled button gets no tooltip, so the reason hangs on a wrapper.
-  return (
-    <SidebarMenuItem className="shrink-0">
-      <SharedTooltipTrigger
-        render={<span className="inline-flex" />}
-        label={
-          props.state === "no-thread"
-            ? gt`Open a thread first to use ${{ site }}`
-            : gt`${{ site }} opens only in this computer's browser; this thread's browser runs on its server`
-        }
-      >
-        <SidebarMenuButton aria-label={label} disabled size="icon">
-          <BookmarkSiteIcon bookmark={props.bookmark} />
-        </SidebarMenuButton>
-      </SharedTooltipTrigger>
-    </SidebarMenuItem>
-  );
-}
-
-function ThreadWebEntries(props: {
-  readonly threadRef: ScopedThreadRef;
-  readonly bookmarks: ReadonlyArray<BrowserBookmark>;
-  readonly onOpen: () => void;
-}) {
-  const { threadRef, bookmarks } = props;
-  const gt = useGT();
-  const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
-  const serverBrowser = useEnvironmentSupportsServerBrowser(threadRef.environmentId);
-  const desktopLoadsLoopback = useDesktopLoadsLoopback(threadRef.environmentId);
-  const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
-  const state = loadsOnThisComputer({
-    isPrimaryEnvironment: threadRef.environmentId === primaryEnvironmentId,
-    serverBrowser,
-    desktopLoadsLoopback,
-  })
-    ? "ready"
-    : "remote";
-
-  const open = (bookmark: BrowserBookmark) => {
-    props.onOpen();
-    const hostRef = rightPanelHostRef(threadRef);
-    const tabId = findBookmarkTab(readThreadPreviewState(hostRef), bookmark);
-    if (tabId !== null) {
-      setActivePreviewTab(hostRef, tabId);
-      useRightPanelStore.getState().openBrowser(hostRef, tabId);
-      dockFloatingPreviewInPanel(hostRef);
-      return;
-    }
-    const site = bookmark.title;
-    void openBrowserTab({
-      threadRef,
-      url: bookmark.url,
-      ...(bookmark.profileId === undefined ? {} : { profileId: bookmark.profileId }),
-      background: false,
-      openPreview,
-    }).catch((error: unknown) =>
-      toastManager.add({
-        type: "error",
-        title: gt`Could not open ${{ site }}`,
-        description: error instanceof Error ? error.message : undefined,
-      }),
-    );
-  };
-
-  return bookmarks.map((bookmark) => (
-    <EntryButton
-      key={bookmark.id}
-      bookmark={bookmark}
-      state={state}
-      onClick={() => open(bookmark)}
-    />
-  ));
-}
+import { loadsOnThisComputer, selectPinnedSidebarBookmarks } from "./sidebarWebEntries.logic.cn";
 
 /** A new-thread draft has its own browser too, as the app rail shows. */
 function useRouteThreadOrDraftRef(): ScopedThreadRef | null {
@@ -138,30 +36,123 @@ function useRouteThreadOrDraftRef(): ScopedThreadRef | null {
   return draft === null ? null : { environmentId: draft.environmentId, threadId: draft.threadId };
 }
 
+function useRemoteThreadBrowser(threadRef: ScopedThreadRef): boolean {
+  const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
+  const serverBrowser = useEnvironmentSupportsServerBrowser(threadRef.environmentId);
+  const desktopLoadsLoopback = useDesktopLoadsLoopback(threadRef.environmentId);
+  return !loadsOnThisComputer({
+    isPrimaryEnvironment: threadRef.environmentId === primaryEnvironmentId,
+    serverBrowser,
+    desktopLoadsLoopback,
+  });
+}
+
+function ThreadBrowserEntry(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly onOpen: () => void;
+}) {
+  const remote = useRemoteThreadBrowser(props.threadRef);
+  return <BrowserEntry threadRef={props.threadRef} remote={remote} onOpen={props.onOpen} />;
+}
+
+function BrowserEntry(props: {
+  readonly threadRef: ScopedThreadRef | null;
+  readonly remote: boolean;
+  readonly onOpen: () => void;
+}) {
+  const router = useRouter();
+  const active = useRightPanelStore((store) =>
+    props.threadRef === null
+      ? false
+      : isBrowserModeActive(
+          selectThreadRightPanelState(store.byThreadKey, rightPanelHostRef(props.threadRef)),
+        ),
+  );
+  const items = useBrowserBookmarksStore((state) => state.items);
+  const pinned = selectPinnedSidebarBookmarks(items);
+
+  const open = () => {
+    props.onOpen();
+    void toggleBrowserMode(router);
+  };
+  const openPinned = (event: MouseEvent) => {
+    const api = readLocalApi();
+    if (!api || pinned.length === 0) return;
+    event.preventDefault();
+    void api.contextMenu
+      .show(
+        pinned.map((bookmark) => ({ id: bookmark.id, label: bookmark.title })),
+        { x: event.clientX, y: event.clientY },
+        contextMenuSourceOf(event),
+      )
+      .then((id) => {
+        const bookmark = pinned.find((entry) => entry.id === id);
+        if (!bookmark) return;
+        props.onOpen();
+        void toggleBrowserMode(router, { bookmark });
+      });
+  };
+
+  if (props.remote) {
+    const reason = "这个会话的浏览器在它的服务器上运行，浏览器形态只用本机浏览器";
+    // A disabled button gets no tooltip, so the reason hangs on a wrapper.
+    return (
+      <SidebarMenuItem className="shrink-0">
+        <SharedTooltipTrigger render={<span className="inline-flex" />} label={reason}>
+          <SidebarMenuButton aria-label="浏览器" disabled size="icon">
+            <GlobeIcon />
+          </SidebarMenuButton>
+        </SharedTooltipTrigger>
+      </SidebarMenuItem>
+    );
+  }
+  const label = active
+    ? "退出浏览器形态（还原为左聊天、右网页）"
+    : pinned.length > 0
+      ? "浏览器（右键打开固定书签）"
+      : "浏览器";
+  return (
+    <SidebarMenuItem className="shrink-0">
+      <SharedTooltipTrigger
+        render={
+          <SidebarMenuButton
+            aria-label={label}
+            aria-pressed={active}
+            data-browser-mode-entry
+            isActive={active}
+            onClick={open}
+            onContextMenu={openPinned}
+            size="icon"
+          >
+            <GlobeIcon />
+          </SidebarMenuButton>
+        }
+        label={label}
+      />
+    </SidebarMenuItem>
+  );
+}
+
 /**
- * Pinned browser bookmarks in the sidebar's bottom row, opened as a tab of the current thread's
- * browser. Only the desktop app shows them: elsewhere every tab streams from a headless server browser.
+ * The sidebar's browser entry: opens the current (or most recent) thread's browser maximized over
+ * the main area, and a second click restores chat beside it. Only the desktop app draws pages here;
+ * elsewhere every tab streams from a headless server browser.
  */
 export function SidebarWebEntries(props: { readonly onOpen: () => void }) {
   const supported = isPreviewSupportedInRuntime();
   const threadRef = useRouteThreadOrDraftRef();
-  const items = useBrowserBookmarksStore((state) => state.items);
   const ensureLoaded = useBrowserBookmarksStore((state) => state.ensureLoaded);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads shared browser bookmarks so pinned entries render in the sidebar
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads shared browser bookmarks for the entry's pinned menu
   useEffect(() => {
     if (!supported) return;
     void ensureLoaded(threadRef?.environmentId);
   }, [ensureLoaded, supported, threadRef?.environmentId]);
 
   if (!supported) return null;
-  const pinned = selectPinnedSidebarBookmarks(items);
-  if (pinned.length === 0) return null;
-
-  if (threadRef === null) {
-    return pinned.map((bookmark) => (
-      <EntryButton key={bookmark.id} bookmark={bookmark} state="no-thread" />
-    ));
-  }
-  return <ThreadWebEntries threadRef={threadRef} bookmarks={pinned} onOpen={props.onOpen} />;
+  return threadRef === null ? (
+    <BrowserEntry threadRef={null} remote={false} onOpen={props.onOpen} />
+  ) : (
+    <ThreadBrowserEntry threadRef={threadRef} onOpen={props.onOpen} />
+  );
 }

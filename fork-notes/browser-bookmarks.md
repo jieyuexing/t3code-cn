@@ -11,7 +11,7 @@
 - **前端统一 store 与纯逻辑**：`apps/web/src/browser/bookmarks/`（`bookmarkLogic.cn.ts`、`bookmarksClient.cn.ts`、`bookmarksStore.cn.ts`）。默认向 `localEnvironmentIdAtom`（主环境或桌面宿主服务）拉取与保存，缺省时回退到当前已连接环境；写操作串行乐观更新，失败时回滚至最后一次服务端确认快照并弹出 `toastManager` 错误提示。
 - **新标签起跳页**：`BookmarksEmptyState.cn.tsx` + `BookmarkDialog.cn.tsx` 包装上游 `PreviewEmptyState`。无论是否存在最近访问或本地服务，顶部始终展示「书签」网格与「添加书签」弹窗（标题、网址、Profile 复用 `useBrowserDefaults()`、可选匹配域名、固定到侧栏开关）；默认 Profile 点击走 `onOpenUrl` 在当前空标签直接加载，非默认 Profile 走 `openBrowserTab`；仅在存在最近访问或本地服务时在下方继续渲染 `UpstreamPreviewEmptyState`，避免出现重复的“No preview yet”。
 - **工具栏星标收藏**：复用伴随层挂载点 `apps/web/src/browser/companion/MoreMenu.cn.tsx`（上游 `PreviewView.tsx` 零新增行），在伴随侧栏按钮左侧加入 `BookmarkStarButton.cn.tsx`。仅当当前标签有有效 `http(s)://` URL 时可点击，按规范化完整页面 URL 判断是否已收藏，点击切换收藏/取消收藏并弹轻提示。
-- **桌面侧栏左下角入口**：`apps/web/src/components/sidebar/SidebarWebEntries.cn.tsx` 与 `sidebarWebEntries.logic.cn.ts` 彻底删除写死的 `SIDEBAR_WEB_ENTRIES` / `X_WEB_ENTRY`，改为订阅统一书签 store 并过滤 `pinToSidebar === true`。仅桌面版渲染，无会话或远端无头浏览器环境置灰并悬停提示；图标按域名匹配 `x.com`/`twitter.com`（含子域）显示 X 标志，其余站点显示 `Globe`；点击时用 `findBookmarkTab` 优先切到当前会话匹配 `hosts` 的已有标签，否则按书签配置的 `profileId` 调用 `openBrowserTab`。
+- **桌面侧栏左下角入口**：已改为固定的「浏览器」入口（浏览器形态），`pinToSidebar: true` 的书签改为出现在该入口的右键菜单里，详见 [browser-mode.md](browser-mode.md)。工具栏另有单击即开的「新建网页标签」按钮和列出全部书签的「书签」下拉（`BrowserBookmarksMenu.cn.tsx`）。
 - **与旧应用栏网页应用的关系**：已删除 `RailWebAppDialog.tsx`、`webAppTabs.ts` 及 `AppRail` / `RailPinPopover` / `rail.logic.ts` 中的网页应用 UI 与操作路径，`builtin: "browser"` 按钮重新匹配所有 `preview` 标签。`packages/contracts/src/pluginHost/rail.ts` 中的 `_tag: "web"` 分支仅保留用于解码旧 `rail.json`，并在 `rail.logic.ts` 的 `isLegacyRetiredItem` 中与 `needsYou` 一同只读过滤丢弃，不渲染也不报错。
 
 ## 上游挂载点

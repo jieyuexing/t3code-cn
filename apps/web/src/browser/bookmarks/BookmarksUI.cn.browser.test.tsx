@@ -14,6 +14,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { SidebarWebEntries } from "~/components/sidebar/SidebarWebEntries.cn";
 import { SidebarProvider } from "~/components/ui/sidebar";
+import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { ToastProvider } from "~/components/ui/toast";
 import "~/index.css";
 import { render } from "../../../test/render";
@@ -27,10 +28,13 @@ const mocks = vi.hoisted(() => ({
   fetchBrowserBookmarks: vi.fn(),
   saveBrowserBookmarks: vi.fn(),
   openBrowserTab: vi.fn(async () => "tab-new"),
+  addBrowserSurface: vi.fn(),
   previewSupported: true,
   tabUrl: "https://github.com/t3tools/t3code",
   tabTitle: "t3tools/t3code" as string | null,
   tabIdle: false,
+  activeSessions: {} as Record<string, unknown>,
+  recentShellLive: true,
   routeTarget: {
     kind: "server" as const,
     threadRef: {
@@ -99,6 +103,15 @@ vi.mock(import("~/components/preview/useDiscoveredLocalServers"), async (origina
 vi.mock(import("~/previewStateStore"), async (original) => ({
   ...(await original()),
   isPreviewSupportedInRuntime: () => mocks.previewSupported,
+  readActivePreviewSessions: (() => mocks.activeSessions) as never,
+  previewThreadRefsAtom: Atom.make(
+    new Map([
+      [
+        "recent-thread-key",
+        { environmentId: "env-1" as EnvironmentId, threadId: "thread-recent" as ThreadId },
+      ],
+    ]),
+  ) as never,
   useThreadPreviewState: (() => ({
     activeTabId: "tab-1",
     serverEpoch: null,
@@ -115,6 +128,16 @@ vi.mock(import("~/previewStateStore"), async (original) => ({
   })) as never,
 }));
 
+vi.mock(import("~/components/preview/addBrowserSurface"), async (original) => ({
+  ...(await original()),
+  addBrowserSurface: mocks.addBrowserSurface,
+}));
+
+vi.mock(import("~/threadRoutes"), async (original) => ({
+  ...(await original()),
+  resolveThreadRouteTarget: (() => mocks.routeTarget) as never,
+}));
+
 vi.mock(import("~/hooks/useThreadRouteTarget"), async (original) => ({
   ...(await original()),
   useThreadRouteTarget: () => mocks.routeTarget,
@@ -129,11 +152,17 @@ vi.mock(import("~/state/primaryEnvironment"), async (original) => ({
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   readPreparedConnection: (() => ({ httpBaseUrl: "http://127.0.0.1:3773" })) as never,
+  readEnvironmentScope: () => true,
 }));
 
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useEnvironmentSupportsServerBrowser: () => false,
+  readProjects: () => [],
+  readThreadShell: ((ref: ScopedThreadRef) =>
+    ref.threadId === "thread-recent" && mocks.recentShellLive
+      ? { archivedAt: null, deletedAt: null, updatedAt: "2026-12-09T00:00:00.000Z" }
+      : null) as never,
   useThreadShell: () => null,
   useProject: () => null,
 }));
@@ -179,15 +208,23 @@ function setupStore(items: ReadonlyArray<BrowserBookmark>, degraded = false) {
 
 function resetState() {
   vi.clearAllMocks();
+  mocks.addBrowserSurface.mockImplementation(
+    async ({ threadRef }: { threadRef: ScopedThreadRef }) => {
+      useRightPanelStore.getState().openBrowser(threadRef, "tab-new");
+      return { _tag: "Success", value: undefined };
+    },
+  );
   mocks.previewSupported = true;
   mocks.tabIdle = false;
   mocks.tabUrl = "https://github.com/t3tools/t3code";
   mocks.tabTitle = "t3tools/t3code";
   mocks.routeTarget = { kind: "server", threadRef: THREAD_REF };
+  mocks.activeSessions = {};
+  mocks.recentShellLive = true;
   useBrowserBookmarksStore.getState().resetForTest();
 }
 
-describe("Bookmarks jump page, star button, and sidebar entries", () => {
+describe("Bookmarks jump page, star button, and sidebar browser entry", () => {
   it("renders bookmarks section even when recents and servers are empty, without upstream No preview yet", async () => {
     resetState();
     setupStore([X_BOOKMARK, WORK_BOOKMARK], true);
@@ -310,9 +347,10 @@ describe("Bookmarks jump page, star button, and sidebar entries", () => {
     await expect.element(page.getByText("已取消收藏")).toBeVisible();
   });
 
-  it("renders only pinned sidebar bookmarks with accurate icons (never X logo for non-X sites)", async () => {
+  it("sidebar browser entry maximizes the thread's browser and a second click restores it", async () => {
     resetState();
     setupStore([X_BOOKMARK, GITHUB_BOOKMARK, WORK_BOOKMARK]);
+    useRightPanelStore.setState({ byThreadKey: {} });
 
     await using screen = await render(
       <ToastProvider timeout={0}>
@@ -322,20 +360,35 @@ describe("Bookmarks jump page, star button, and sidebar entries", () => {
       </ToastProvider>,
     );
 
-    const xButton = page.getByRole("button", { name: "Open X in the browser" });
-    const ghButton = page.getByRole("button", { name: "Open GitHub in the browser" });
-    await expect.element(xButton).toBeVisible();
-    await expect.element(ghButton).toBeVisible();
-    expect(
-      page.getByRole("button", { name: "Open Work Portal in the browser" }).elements(),
-    ).toHaveLength(0);
+    // One fixed entry; pinned bookmarks no longer get their own buttons.
+    const entry = page.getByRole("button", { name: "浏览器（右键打开固定书签）" });
+    await expect.element(entry).toBeVisible();
+    expect(screen.container.querySelectorAll("button")).toHaveLength(1);
 
-    // X button renders X path; GitHub button renders Globe icon (never X path).
-    const xPath = "M18.901 1.153h3.68";
-    expect(xButton.element().innerHTML).toContain(xPath);
-    expect(ghButton.element().innerHTML).not.toContain(xPath);
+    await userEvent.click(entry);
+    await vi.waitFor(() => expect(mocks.addBrowserSurface).toHaveBeenCalledTimes(1));
+    const opened = selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      THREAD_REF,
+    );
+    expect(opened.isOpen).toBe(true);
+    expect(opened.maximized).toBe(true);
+    expect(opened.surfaces.find((surface) => surface.id === opened.activeSurfaceId)?.kind).toBe(
+      "preview",
+    );
 
-    // Non-desktop runtime hides sidebar web entries.
+    const exit = page.getByRole("button", { name: "退出浏览器形态（还原为左聊天、右网页）" });
+    await expect.element(exit).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(exit);
+    const restored = selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      THREAD_REF,
+    );
+    expect(restored.isOpen).toBe(true);
+    expect(restored.maximized).toBeUndefined();
+    expect(mocks.addBrowserSurface).toHaveBeenCalledTimes(1);
+
+    // Non-desktop runtime hides the entry.
     mocks.previewSupported = false;
     await screen.rerender(
       <ToastProvider timeout={0}>
@@ -345,5 +398,43 @@ describe("Bookmarks jump page, star button, and sidebar entries", () => {
       </ToastProvider>,
     );
     expect(screen.container.querySelectorAll("button")).toHaveLength(0);
+  });
+  it("with no thread on the route, goes back to the latest thread with browser tabs, else asks for a project", async () => {
+    resetState();
+    setupStore([X_BOOKMARK]);
+    useRightPanelStore.setState({ byThreadKey: {} });
+    mocks.routeTarget = null;
+    mocks.activeSessions = { "recent-thread-key": {} };
+    const recent = {
+      environmentId: THREAD_REF.environmentId,
+      threadId: ThreadId.make("thread-recent"),
+    };
+
+    await using screen = await render(
+      <ToastProvider timeout={0}>
+        <SidebarProvider>
+          <SidebarWebEntries onOpen={() => {}} />
+        </SidebarProvider>
+      </ToastProvider>,
+      { router: "/pull-requests" },
+    );
+
+    await userEvent.click(page.getByRole("button", { name: "浏览器（右键打开固定书签）" }));
+    await vi.waitFor(() =>
+      expect(mocks.addBrowserSurface).toHaveBeenCalledWith(
+        expect.objectContaining({ threadRef: recent }),
+      ),
+    );
+    expect(screen.router?.state.location.pathname).toBe("/env-1/thread-recent");
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, recent).maximized,
+    ).toBe(true);
+
+    // That thread is gone and nothing else has tabs: with no project there is nowhere to open.
+    mocks.recentShellLive = false;
+    mocks.activeSessions = {};
+    await userEvent.click(page.getByRole("button", { name: "浏览器（右键打开固定书签）" }));
+    await expect.element(page.getByText("还没有可用的项目")).toBeVisible();
+    expect(mocks.addBrowserSurface).toHaveBeenCalledTimes(1);
   });
 });

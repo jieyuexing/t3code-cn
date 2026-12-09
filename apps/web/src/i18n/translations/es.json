@@ -17316,6 +17316,7 @@
   "f2d73578c953931c": "Pull request: copiar número",
   "d12fb55031575b0c": "Diff: alternar",
   "b7b65f4451c1812c": "Vista previa: alternar",
+  "c44bd83f196544f5": "Navegador: alternar vista completa",
   "66466e3e705b50e2": "Vista previa: actualizar",
   "4f8c1ef245d85427": "Vista previa: acercar",
   "c7ba21a985fdc9c2": "Vista previa: alejar",
@@ -23684,12 +23685,5 @@
   "8cdbb731c657ec6b": "Sprite mode",
   "96568ccf4c6dae9b": "Thread is not in default interaction mode (e.g. plan mode)",
   "4a259265b35f040f": "Thread send service unavailable",
-  "b0c0ca6863bd5eb9": "Failed to send message to thread",
-  "e6d73b13caa228cc": ["Abrir ", ["site"], " en el navegador"],
-  "40e1d0c07b5e858b": ["Abre primero un hilo para usar ", ["site"]],
-  "f169df7b731d5eed": [
-    ["site"],
-    " solo se abre en el navegador de este equipo; el navegador de este hilo se ejecuta en su servidor"
-  ],
-  "1d2296f5d73eb6a7": ["No se pudo abrir ", ["site"]]
+  "b0c0ca6863bd5eb9": "Failed to send message to thread"
 }

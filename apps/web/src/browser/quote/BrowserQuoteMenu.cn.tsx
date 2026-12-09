@@ -1,21 +1,60 @@
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { Quote, Send, StickyNote } from "lucide-react";
-import { useState } from "react";
+import {
+  Bot,
+  FileText,
+  HelpCircle,
+  Languages,
+  Layers,
+  ListChecks,
+  MessageSquareText,
+  Send,
+  StickyNote,
+} from "lucide-react";
+import { useState, type ReactNode } from "react";
 
 import { useCompanionPage } from "~/browser/companion/useCompanionPage.cn";
+import { restoreSideBySide } from "~/browser/mode/browserMode.cn";
+import {
+  appendPromptText,
+  BROWSER_AI_PRESETS,
+  isPseudoPanelRef,
+  listQuotableTabs,
+  QUOTE_ALL_TABS_LIMIT,
+  type BrowserAiPreset,
+  type BrowserAiPresetId,
+} from "~/browser/mode/browserMode.logic.cn";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { Button } from "~/components/ui/button";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { toastManager } from "~/components/ui/toast";
-import { useThreadPreviewState } from "~/previewStateStore";
+import { useComposerDraftStore } from "~/composerDraftStore";
+import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
+import {
+  previewNavStatus,
+  readThreadPreviewState,
+  useThreadPreviewState,
+} from "~/previewStateStore";
 
 import { deliverQuoteToThread, formatQuoteKindLabel } from "./quoteDelivery.cn";
 import { QuoteTargetDialog } from "./QuoteTargetDialog.cn";
 import { readPreviewPageQuote } from "./readPreviewPageQuote.cn";
 import { normalizeQuotePageUrl, type ExtractedPageQuote } from "./types.cn";
 
+const PRESET_ICONS: Record<BrowserAiPresetId, ReactNode> = {
+  summarize: <FileText />,
+  translate: <Languages />,
+  explain: <HelpCircle />,
+  todos: <ListChecks />,
+};
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/**
+ * The browser toolbar's AI menu: quote the page (selection first) into a thread's composer, alone
+ * or with a preset ask, and step out of browser mode so chat sits beside the page. Never sends.
+ */
 export function BrowserQuoteMenu(props: {
   readonly threadRef: ScopedThreadRef;
   readonly tabId: string | null | undefined;
@@ -24,72 +63,125 @@ export function BrowserQuoteMenu(props: {
   const previewState = useThreadPreviewState(props.threadRef);
   const [extracting, setExtracting] = useState(false);
   const [dialogQuote, setDialogQuote] = useState<ExtractedPageQuote | null>(null);
+  const hasComposer = !isPseudoPanelRef(props.threadRef);
 
   const normalizedUrl = normalizeQuotePageUrl(page.url);
-  const runtimeTabId =
-    page.tabId !== null
-      ? previewRuntimeTabId(props.threadRef, previewState.serverEpoch, page.tabId)
-      : null;
+
+  const extractTab = (tabId: string | null, url: string, title: string | null) =>
+    readPreviewPageQuote({
+      url,
+      title,
+      runtimeTabId:
+        tabId !== null
+          ? previewRuntimeTabId(props.threadRef, previewState.serverEpoch, tabId)
+          : null,
+      tabId,
+    });
 
   const extractCurrentPage = async () => {
     if (normalizedUrl === null || extracting) return null;
     setExtracting(true);
+    const extracted = await extractTab(page.tabId, normalizedUrl, page.title).catch(() => null);
+    setExtracting(false);
+    return extracted;
+  };
+
+  const toChat = (message: string, description?: string) => {
+    restoreSideBySide(props.threadRef);
+    requestWorkspaceFocus({ area: "composer" });
+    toastManager.add({ type: "success", title: message, ...(description ? { description } : {}) });
+  };
+
+  const deliver = (quote: ExtractedPageQuote) => {
     try {
-      const extracted = await readPreviewPageQuote({
-        url: normalizedUrl,
-        title: page.title,
-        runtimeTabId,
-        tabId: page.tabId,
-      });
-      setExtracting(false);
-      return extracted;
-    } catch {
-      setExtracting(false);
-      return null;
+      deliverQuoteToThread(props.threadRef, quote);
+      return true;
+    } catch (error) {
+      toastManager.add({ type: "error", title: "写入输入框失败", description: errorText(error) });
+      return false;
     }
+  };
+
+  const handleAsk = async (preset: BrowserAiPreset | null) => {
+    const extracted = await extractCurrentPage();
+    if (!extracted) return;
+    if (preset?.needsSelection && extracted.kind !== "selection") {
+      toastManager.add({ type: "info", title: "先在网页里划选要解释的文字" });
+      return;
+    }
+    if (!deliver(extracted)) return;
+    if (preset) {
+      const store = useComposerDraftStore.getState();
+      const current = store.getComposerDraft(props.threadRef)?.prompt ?? "";
+      store.setPrompt(props.threadRef, appendPromptText(current, preset.prompt));
+    }
+    const kindLabel = formatQuoteKindLabel(extracted.kind);
+    toChat(
+      preset ? `已写入「${preset.label}」，确认后再发送` : `已引用到输入框（${kindLabel}）`,
+      extracted.notice ? `${extracted.title} · ${extracted.notice}` : extracted.title,
+    );
   };
 
   const handleQuoteCurrent = async () => {
     const extracted = await extractCurrentPage();
-    if (!extracted) return;
-    try {
-      deliverQuoteToThread(props.threadRef, extracted);
-      const kindLabel = formatQuoteKindLabel(extracted.kind);
-      toastManager.add({
-        type: "success",
-        title: `已引用到当前会话（${kindLabel}）`,
-        description: extracted.notice
-          ? `${extracted.title} · ${extracted.notice}`
-          : extracted.title,
-      });
-    } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: "引用到当前会话失败",
-        description: error instanceof Error ? error.message : String(error),
-      });
+    if (!extracted || !deliver(extracted)) return;
+    toastManager.add({
+      type: "success",
+      title: `已引用到当前会话（${formatQuoteKindLabel(extracted.kind)}）`,
+      description: extracted.notice ? `${extracted.title} · ${extracted.notice}` : extracted.title,
+    });
+  };
+
+  const handleQuoteAllTabs = async () => {
+    if (extracting) return;
+    const state = readThreadPreviewState(props.threadRef);
+    const tabs = listQuotableTabs(
+      Object.entries(state.sessions).map(([tabId, snapshot]) => {
+        const status = previewNavStatus(snapshot, state.desktopByTabId[tabId] ?? null);
+        return {
+          tabId,
+          url: status._tag === "Idle" ? "" : status.url,
+          title: status._tag === "Idle" ? null : (status.title ?? null),
+        };
+      }),
+      state.activeTabId,
+    );
+    if (tabs.length === 0) return;
+    setExtracting(true);
+    const quotes = await Promise.all(
+      tabs.map((tab) => extractTab(tab.tabId, tab.url, tab.title).catch(() => null)),
+    );
+    setExtracting(false);
+    const delivered = quotes.filter((quote) => quote !== null && deliver(quote)).length;
+    if (delivered > 0) {
+      toChat(
+        `已引用 ${delivered} 个标签到输入框`,
+        tabs.length === QUOTE_ALL_TABS_LIMIT
+          ? `最多引用 ${QUOTE_ALL_TABS_LIMIT} 个标签`
+          : undefined,
+      );
     }
   };
 
   const handleOpenOtherDialog = async () => {
     const extracted = await extractCurrentPage();
-    if (!extracted) return;
-    setDialogQuote(extracted);
+    if (extracted) setDialogQuote(extracted);
   };
 
   if (normalizedUrl === null) {
-    const disabledLabel = "打开网页后可引用到会话";
+    const disabledLabel = "打开网页后可用 AI";
     return (
       <SharedTooltipTrigger render={<span className="inline-flex" />} label={disabledLabel}>
         <Button
           variant="ghost"
-          size="icon-xs"
+          size="compact"
           type="button"
           disabled
           aria-label={disabledLabel}
           data-browser-quote-trigger
         >
-          <Quote />
+          <Bot />
+          AI
         </Button>
       </SharedTooltipTrigger>
     );
@@ -104,24 +196,48 @@ export function BrowserQuoteMenu(props: {
               render={
                 <Button
                   variant="ghost"
-                  size="icon-xs"
+                  size="compact"
                   type="button"
                   disabled={extracting}
-                  aria-label="引用到会话"
+                  aria-label="AI：把网页交给会话"
                   data-browser-quote-trigger
                 />
               }
             />
           }
-          label="引用到会话"
+          label="AI：把网页交给会话"
         >
-          <Quote />
+          <Bot />
+          AI
         </SharedTooltipTrigger>
         <MenuPopup align="end" sideOffset={6}>
-          <MenuItem data-browser-quote-current onClick={() => void handleQuoteCurrent()}>
-            <StickyNote />
-            <span>引用到当前会话</span>
-          </MenuItem>
+          {hasComposer ? (
+            <>
+              <MenuItem data-browser-ai-ask onClick={() => void handleAsk(null)}>
+                <MessageSquareText />
+                <span>问 AI（聊天并排）</span>
+              </MenuItem>
+              {BROWSER_AI_PRESETS.map((preset) => (
+                <MenuItem
+                  key={preset.id}
+                  data-browser-ai-preset={preset.id}
+                  onClick={() => void handleAsk(preset)}
+                >
+                  {PRESET_ICONS[preset.id]}
+                  <span>{preset.label}</span>
+                </MenuItem>
+              ))}
+              <MenuSeparator />
+              <MenuItem data-browser-quote-current onClick={() => void handleQuoteCurrent()}>
+                <StickyNote />
+                <span>引用到当前会话</span>
+              </MenuItem>
+              <MenuItem data-browser-quote-all onClick={() => void handleQuoteAllTabs()}>
+                <Layers />
+                <span>引用本会话全部标签（最多 {QUOTE_ALL_TABS_LIMIT} 个）</span>
+              </MenuItem>
+            </>
+          ) : null}
           <MenuItem data-browser-quote-other onClick={() => void handleOpenOtherDialog()}>
             <Send />
             <span>发送到其他会话…</span>

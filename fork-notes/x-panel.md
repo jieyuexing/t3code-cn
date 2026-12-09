@@ -53,23 +53,4 @@ fork 自有（`apps/mobile/src/features/xPanel/`）：`xPanelTab.cn.ts`（常量
 
 ## 电脑端入口
 
-现已收拢至通用内置浏览器统一书签源，详见 [browser-bookmarks.md](browser-bookmarks.md)。
-
-用户 12-06「在电脑端把 X 面板加进来 预想中应该是左下角那边」，选定只做入口：侧栏左下角工具排（设置、拉取请求、问题、用量同排）从统一书签源读取 `pinToSidebar: true` 的条目（默认书签含 X：`https://x.com/home`，匹配 `x.com`、`twitter.com`），点开后在当前会话的自带浏览器打开或切到已有同域标签。
-
-- **做法**：`SidebarWebEntries.cn.tsx` 与 `sidebarWebEntries.logic.cn.ts` 订阅 `useBrowserBookmarksStore`，不再保留硬编码的 `SIDEBAR_WEB_ENTRIES`；打开走插件 `browser.open` 共用的 `openBrowserTab`（`pluginHost/browserTab.ts`），已有同域标签通过 `findBookmarkTab` 直接切过去（优先当前激活标签，桌面实时地址优先于服务端快照）。上游只有 `SidebarChrome.tsx` 两行接线。
-- **显示条件**：只在桌面版显示（`window.desktopBridge.preview` 存在）。网页端和手机端的自带浏览器都是服务端无头 Chrome 推流，按已定约束不拿它开 x.com，所以不显示。桌面版上有两种情况置灰，鼠标移上去显示原因：路由里既没有会话也没有新会话草稿（提示先打开一个会话；草稿与应用栏一样能开浏览器，所以算有会话）；当前会话属于远端环境且没开回环隧道，它的标签也是远端无头推流。判断与 `previewRuntimeFor` 一致：本机环境、没有服务端浏览器的环境、或桌面走隧道加载的环境，才算在本机打开。
-- **登录态**：标签用浏览器默认 profile（设置里的默认 profile 不会是无痕）。桌面按「环境 + 标签的 profile」分 Electron 分区（`apps/desktop/src/ipc/methods/preview.ts` 的 `resolvePartitionScope`），默认 profile 是 `persist:t3code-preview-<环境哈希>`，自选的非无痕 profile 是带 `profile-` 的 `persist:` 分区，都落盘，按代码应能重启后保持登录（未实测）。同一环境同一 profile 的各会话共用登录；换环境或在设置里换默认 profile 后，新开的 X 标签看起来像掉了登录。
-- **出入**：没有浏览器操作权限（`preview:operate`）时入口不置灰，点了才弹错；桌面本机环境正常都有这项权限。
-- **没做**：设置里的「导航入口」开关没有加 X。`OPTIONAL_NAVIGATION_ENTRIES` 在 `packages/client-runtime`，手机端设置页也在用，加了手机会多出一个无效开关。命令面板和快捷键也没加：面板里的「打开用量」是全局跳页，X 要依赖当前会话，要加得改上游 `CommandPalette.tsx` 和 contracts 的快捷键命令表，等用得多了再说。手机端用自己的 X 面板，这次不动。
-- **加第二个站点**：在 `SIDEBAR_WEB_ENTRIES` 里追加一项（`app` 填 id、标题、地址，`hosts` 填要识别的主机名）。图标在 `SidebarWebEntries.cn.tsx` 的 `ENTRY_ICONS` 里按 id 补；没补的暂时显示 X 标志，所以加站点时要一起补。文案已经把站点名当变量，不用新增词条。
-
-### 局限
-
-- 本机环境的标签由服务端交给桌面绘制。桌面在 `DESKTOP_ATTACH_TIMEOUT` 内没接上时，服务端会退回无头浏览器（`ServerBrowser.ts` 里的 `markHeadless`），这时 X 也会走无头。入口不为这种情况另做判断。
-- 判断「已有 X 标签」只看当前会话的标签；别的会话里开着的 X 不会切过去。
-- 没有在真实桌面版点过：入口位置、置灰提示、x.com 能否登录、重启后是否保持登录、已有标签时是否切过去，都要装包后实测。
-
-### 撤回
-
-整笔撤回：`git revert $(git log --format=%h -1 --grep "侧栏左下角加 X 入口")`。或者手工还原：删掉 `SidebarWebEntries.cn.tsx`、`sidebarWebEntries.logic.cn{,.test}.ts`，去掉 `SidebarChrome.tsx` 的两行，再删掉 11 份 `apps/web/src/i18n/translations/*.json` 末尾的 4 个键（`e6d73b13caa228cc`、`40e1d0c07b5e858b`、`f169df7b731d5eed`、`1d2296f5d73eb6a7`）。同步上游时 `SidebarChrome.tsx` 如有冲突，先取上游，再把这两行接回工具排末尾。
+已改为侧栏左下角固定的「浏览器」入口，打开后浏览器占主区（浏览器形态），X 作为默认书签留在起跳页、书签下拉与入口右键菜单里，详见 [browser-mode.md](browser-mode.md)。书签数据源见 [browser-bookmarks.md](browser-bookmarks.md)。

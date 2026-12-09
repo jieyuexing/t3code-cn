@@ -191,6 +191,7 @@ import {
   useRightPanelStore,
 } from "../rightPanelStore";
 import { usePluginPaletteItems } from "../pluginHost/usePluginPalette";
+import { useBrowserModePaletteItem } from "../browser/mode/browserModePalette.cn";
 import { getLatestThreadForProject, sortThreads } from "@t3tools/client-runtime/state/thread-sort";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
@@ -554,6 +555,7 @@ function OpenCommandPaletteDialog(props: {
     useHandleNewThread();
   const paletteRouteTarget = useThreadRouteTarget();
   const plugins = usePluginPaletteItems(activeThread, primaryEnvironmentId);
+  const browserModeItem = useBrowserModePaletteItem();
   const projects = useProjects();
   const referenceThreadRef =
     pathname === "/pull-requests"
@@ -1944,6 +1946,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  if (browserModeItem) actionItems.push(browserModeItem);
   actionItems.push({
     kind: "action",
     value: "action:usage",
