@@ -80,6 +80,7 @@ import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
+import { balanceDelegatedTarget } from "./dispatchBalancer.cn.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -3152,9 +3153,18 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
+      const balancedTarget = isRetryOfAcceptedDelegation
+        ? input.target
+        : yield* balanceDelegatedTarget({
+            target: input.target,
+            taskText: input.task,
+            role: input.role,
+            providers,
+            threadManagement,
+          });
       const target = yield* resolveTargetRechecking({
         parent,
-        target: input.target,
+        target: balancedTarget,
         providers,
         cwd: yield* parentWorkspaceCwd(parent),
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,

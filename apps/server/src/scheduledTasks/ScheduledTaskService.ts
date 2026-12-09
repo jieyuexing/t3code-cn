@@ -51,6 +51,8 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { balanceScheduledModelSelection } from "../mcp/dispatchBalancer.cn.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -521,6 +523,7 @@ export const layer = Layer.effect(
     const mac = yield* Mac.Mac;
     const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+    const providerRegistryOpt = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
     const serviceScope = yield* Effect.scope;
     const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
     const secretRequests = yield* SecretRequests.SecretRequests;
@@ -1246,6 +1249,21 @@ export const layer = Layer.effect(
               }),
             );
 
+        const balancedScheduledModelSelection =
+          active.threadId === null && Option.isSome(providerRegistryOpt)
+            ? yield* providerRegistryOpt.value.getProviders.pipe(
+                Effect.flatMap((providers) =>
+                  balanceScheduledModelSelection({
+                    modelSelection: active.modelSelection,
+                    prompt,
+                    providers,
+                    threadManagement,
+                  }),
+                ),
+                Effect.orElseSucceed(() => active.modelSelection),
+              )
+            : active.modelSelection;
+
         // Capture defects and interrupts too so dispatch failures still reach markCompleted.
         const result =
           active.threadId === null
@@ -1257,7 +1275,7 @@ export const layer = Layer.effect(
                       projectId: active.projectId,
                       title: active.title,
                       titleRenamed: true,
-                      modelSelection: active.modelSelection,
+                      modelSelection: balancedScheduledModelSelection,
                       runtimeMode: active.runtimeMode,
                       interactionMode: active.interactionMode,
                       workspaceStrategy,
