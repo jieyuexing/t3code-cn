@@ -10,11 +10,13 @@ from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
-FPS, OW, OH = 30, 1920, 1080
-MOVE, FADE, RIPPLE = 0.8, 0.3, 0.45
-
 src = Path(sys.argv[1])
 meta = json.loads((src / "beats.json").read_text())
+output_cfg = meta.get("output") or {}
+FPS = 30
+OW = int(output_cfg.get("width", 1920))
+OH = int(output_cfg.get("height", 1080))
+MOVE, FADE, RIPPLE = 0.8, 0.3, 0.45
 beats, k = meta["beats"], meta["scale"]
 frames = [Image.open(src / b["file"]).convert("RGB") for b in beats]
 W, H = frames[0].size
@@ -31,9 +33,9 @@ for i in range(1, len(frames)):
     ratio = changed_ratio(frames[i - 1], frames[i])
     if ratio < MIN_CHANGED:
         sys.exit(f"关键帧 {beats[i]['label']} 与上一帧几乎没有区别（{ratio:.4%}），这一拍没有产生可见变化")
-PY = 160
+PY = int(output_cfg.get("padY", 160))
 SH = H + 2 * PY
-SW = round(SH * 16 / 9)
+SW = round(SH * OW / OH)
 PX = (SW - W) // 2
 R = 36
 
@@ -69,7 +71,7 @@ def camera(beat):
     if not z:
         return FULL
     w = min(z["w"] * k, SW)
-    h = w * 9 / 16
+    h = w * OH / OW
     cx = min(max(PX + (z["x"] + z["w"] / 2) * k, w / 2), SW - w / 2)
     cy = min(max(PY + (z["y"] * k) + h / 2 - 40, h / 2), SH - h / 2)
     return (cx, cy, w)
@@ -188,11 +190,11 @@ def render(now):
         if show_from <= now <= show_to:
             alpha = min(ease((now - show_from) / 0.15), ease((show_to - now) / 0.25))
             draw_badge(d, px, py, seg["badge"], alpha)
-    ch = cw * 9 / 16
+    ch = cw * OH / OW
     return img.transform((OW, OH), Image.EXTENT, (cx - cw / 2, cy - ch / 2, cx + cw / 2, cy + ch / 2), Image.BICUBIC)
 
 
-out = src / "showcase.mp4"
+out = src / output_cfg.get("file", "showcase.mp4")
 ff = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{OW}x{OH}",
                        "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
                        "-preset", "slow", "-movflags", "+faststart", str(out)], stdin=subprocess.PIPE)

@@ -58,6 +58,13 @@ interface Story {
     }>;
   }>;
   readonly open: string;
+  readonly viewport?: { readonly width: number; readonly height: number };
+  readonly output?: {
+    readonly width: number;
+    readonly height: number;
+    readonly padY?: number;
+    readonly file?: string;
+  };
   readonly steps: ReadonlyArray<Step>;
 }
 
@@ -1626,6 +1633,10 @@ async function prepareSidebarShowcase(
     readonly enableThreadGroups?: boolean;
     readonly enableWorkingShelf?: boolean;
     readonly expandWorkingShelf?: boolean;
+    readonly interfaceFontSize?: number;
+    readonly cssRootFontPx?: number;
+    readonly cssSidebarWidthPx?: number;
+    readonly mouseParkingX?: number;
   },
 ) {
   await page.evaluate(
@@ -1635,6 +1646,9 @@ async function prepareSidebarShowcase(
       enableThreadGroups,
       enableWorkingShelf,
       expandWorkingShelf,
+      interfaceFontSize,
+      cssRootFontPx,
+      cssSidebarWidthPx,
     }) => {
       const load = new Function("p", "return import(p)") as (
         path: string,
@@ -1650,11 +1664,27 @@ async function prepareSidebarShowcase(
       }
       await updateClientSettings({
         language: "en",
+        ...(interfaceFontSize !== undefined ? { fontSizeInterface: interfaceFontSize } : {}),
         ...(enableWorkingShelf !== undefined
           ? { boringSidebarEnabled: false, sidebarWorkingShelfEnabled: enableWorkingShelf }
           : {}),
       });
       await whenLocaleReady();
+
+      if (
+        (cssRootFontPx !== undefined || cssSidebarWidthPx !== undefined) &&
+        !document.getElementById("showcase-portrait-scale")
+      ) {
+        const style = document.createElement("style");
+        style.id = "showcase-portrait-scale";
+        style.textContent = [
+          cssRootFontPx !== undefined ? `html{font-size:${cssRootFontPx}px!important}` : "",
+          cssSidebarWidthPx !== undefined
+            ? `[data-slot="sidebar-wrapper"]{--sidebar-width:${cssSidebarWidthPx}px!important}`
+            : "",
+        ].join("\n");
+        document.head.appendChild(style);
+      }
 
       const { appAtomRegistry } = (await load("/src/rpc/atomRegistry.ts")) as {
         appAtomRegistry: {
@@ -1889,7 +1919,10 @@ async function prepareSidebarShowcase(
         .waitFor({ timeout: 10_000 });
     }
   }
-  await page.mouse.move(648, 30);
+  await page.mouse.move(
+    options.mouseParkingX ?? 648,
+    options.mouseParkingX !== undefined ? 480 : 30,
+  );
   await sleep(600);
 }
 
@@ -1994,6 +2027,29 @@ const sidebarTags: Story = {
 
 const sidebarGroupsProjects: Story["projects"] = [
   {
+    name: "indie-lab",
+    files: {
+      "package.json": JSON.stringify({ name: "indie-lab", private: true }, null, 2),
+      "src/water.glsl": "void mainImage(out vec4 fragColor, in vec2 uv) {}\n",
+      "CHANGELOG.md": "# Changelog\n\n## v0.4.0\n- Thread groups and tag filters.\n",
+      "README.md": "# Indie Lab\n\nSide projects and experiments.\n",
+    },
+    threads: [
+      {
+        key: "release",
+        title: "Release v0.4",
+        model: "multi-turn",
+        messages: ["Draft release notes for v0.4.0"],
+      },
+      {
+        key: "spinner",
+        title: "Polish docs",
+        model: "multi-turn",
+        messages: ["Polish the CLI spinner usage examples"],
+      },
+    ],
+  },
+  {
     name: "my-workspace",
     files: {
       "package.json": JSON.stringify(
@@ -2008,20 +2064,8 @@ const sidebarGroupsProjects: Story["projects"] = [
     },
     threads: [
       {
-        key: "rate",
-        title: "Audit rate limits",
-        model: "multi-turn",
-        messages: ["Audit the API rate-limit middleware"],
-      },
-      {
-        key: "oauth",
-        title: "Fix OAuth refresh",
-        model: "multi-turn",
-        messages: ["Fix OAuth token refresh"],
-      },
-      {
         key: "billing",
-        title: "Update billing webhook retries",
+        title: "Billing webhooks",
         model: "todo-list",
         messages: ["Plan webhook retry backoff updates"],
       },
@@ -2032,39 +2076,16 @@ const sidebarGroupsProjects: Story["projects"] = [
         messages: ["Review the nightly sync cron schedule"],
       },
       {
-        key: "clamp",
-        title: "Add clamp helper to math",
+        key: "rate",
+        title: "Rate limits",
         model: "showcase",
-        messages: ["Add a clamp helper beside sum"],
-      },
-    ],
-  },
-  {
-    name: "indie-lab",
-    files: {
-      "package.json": JSON.stringify({ name: "indie-lab", private: true }, null, 2),
-      "src/water.glsl": "void mainImage(out vec4 fragColor, in vec2 uv) {}\n",
-      "CHANGELOG.md": "# Changelog\n\n## v0.4.0\n- Thread groups and tag filters.\n",
-      "README.md": "# Indie Lab\n\nSide projects and experiments.\n",
-    },
-    threads: [
-      {
-        key: "release",
-        title: "Release notes",
-        model: "todo-list",
-        messages: ["Draft release notes for v0.4.0"],
+        messages: ["Audit the API rate-limit middleware"],
       },
       {
-        key: "spinner",
-        title: "Polish CLI docs",
-        model: "multi-turn",
-        messages: ["Polish the CLI spinner usage examples"],
-      },
-      {
-        key: "water",
-        title: "Pixel shader water test",
-        model: "multi-turn",
-        messages: ["Tune the pixel shader water ripple pass"],
+        key: "oauth",
+        title: "Fix OAuth",
+        model: "showcase",
+        messages: ["Fix OAuth token refresh and add a clamp helper"],
       },
     ],
   },
@@ -2075,32 +2096,36 @@ const sidebarGroups: Story = {
   rail: BUILTIN_RAIL,
   pluginData: () => ({}),
   projects: sidebarGroupsProjects,
-  open: "clamp",
+  open: "oauth",
+  viewport: { width: 780, height: 975 },
+  output: { width: 1080, height: 1350, padY: 48, file: "showcase-portrait.mp4" },
   prepare: async ({ page }) =>
     prepareSidebarShowcase(page, {
       enableThreadGroups: true,
       enableWorkingShelf: true,
       expandWorkingShelf: true,
+      interfaceFontSize: 20,
+      cssRootFontPx: 24,
+      cssSidebarWidthPx: 344,
+      mouseParkingX: 740,
       threadTags: {
-        "Audit rate limits": ["work"],
-        "Fix OAuth refresh": ["work"],
-        "Update billing webhook retries": ["work"],
-        "Add clamp helper to math": ["oss"],
-        "Polish CLI docs": ["oss"],
-        "Release notes": ["writing"],
-        "Pixel shader water test": ["game"],
+        "Rate limits": ["work"],
+        "Fix OAuth": ["work"],
+        "Billing webhooks": ["work"],
+        "Polish docs": ["oss"],
+        "Release v0.4": ["writing"],
         "Nightly sync cron": ["cron", "cn:untag:定时"],
       },
       threadGroups: [
         {
           id: "demo-group-auth",
           name: "API hardening",
-          titles: ["Audit rate limits", "Fix OAuth refresh"],
+          titles: ["Rate limits", "Fix OAuth"],
         },
         {
           id: "demo-group-release",
           name: "v0.4.0 Release",
-          titles: ["Release notes", "Polish CLI docs"],
+          titles: ["Release v0.4", "Polish docs"],
         },
       ],
     }),
@@ -2112,13 +2137,11 @@ const sidebarGroups: Story = {
       settle: 600,
       hold: 1.5,
       after: async ({ page }) => {
-        await page
-          .locator('[data-thread-item]:has-text("Fix OAuth refresh")')
-          .waitFor({ timeout: 10_000 });
+        await page.locator('[data-thread-item]:has-text("Fix OAuth")').waitFor({ timeout: 10_000 });
         await page
           .locator('[data-thread-item]:has-text("Nightly sync cron")')
           .waitFor({ state: "detached", timeout: 10_000 });
-        await page.mouse.move(648, 30);
+        await page.mouse.move(740, 480);
       },
     },
     {
@@ -2130,7 +2153,7 @@ const sidebarGroups: Story = {
         await page
           .locator('[data-thread-item]:has-text("Nightly sync cron")')
           .waitFor({ timeout: 10_000 });
-        await page.mouse.move(648, 30);
+        await page.mouse.move(740, 480);
       },
     },
     {
@@ -2150,7 +2173,7 @@ const sidebarGroups: Story = {
         await page
           .locator('[data-thread-item]:has-text("Nightly sync cron")')
           .waitFor({ state: "detached", timeout: 10_000 });
-        await page.mouse.move(648, 30);
+        await page.mouse.move(740, 480);
       },
     },
     {
@@ -2161,7 +2184,7 @@ const sidebarGroups: Story = {
       after: async ({ page }) => {
         await page.keyboard.insertText("Verify clamp edge cases and summarize");
         await page.locator('button[aria-label="Submit message"]').waitFor({ timeout: 5_000 });
-        await page.mouse.move(648, 30);
+        await page.mouse.move(740, 480);
       },
     },
     {
@@ -2172,9 +2195,17 @@ const sidebarGroups: Story = {
       after: async ({ page }) => {
         await page.locator('[data-testid="sidebar-working-header"]').waitFor({ timeout: 10_000 });
         await page
-          .locator('[data-sidebar-parent="shelf:working"]:has-text("Add clamp helper to math")')
+          .locator(
+            '[data-sidebar-parent="shelf:working"][data-sidebar-row="group:working:demo-group-auth"]',
+          )
           .waitFor({ timeout: 10_000 });
-        await page.mouse.move(648, 30);
+        await page
+          .locator('[data-sidebar-parent="group:working:demo-group-auth"]:has-text("Fix OAuth")')
+          .waitFor({ timeout: 10_000 });
+        await page
+          .locator('[data-sidebar-parent="group:working:demo-group-auth"]:has-text("Rate limits")')
+          .waitFor({ timeout: 10_000 });
+        await page.mouse.move(740, 480);
       },
     },
     {
@@ -2186,9 +2217,9 @@ const sidebarGroups: Story = {
           .locator('[data-testid="sidebar-working-header"]')
           .waitFor({ state: "detached", timeout: 25_000 });
         await page
-          .locator('[data-thread-item]:has-text("Add clamp helper to math")')
+          .locator('[data-sidebar-row="group:active:demo-group-auth"]:has-text("API hardening")')
           .waitFor({ timeout: 10_000 });
-        await page.mouse.move(648, 30);
+        await page.mouse.move(740, 480);
       },
     },
   ],

@@ -27,7 +27,7 @@ const home = NodePath.join(checkout, ".t3/showcase");
 const seed = NodePath.join(checkout, ".t3/showcase-seed");
 // 演示项目放在不含用户名的路径下，回放里出现的绝对路径也就不带个人信息。
 const demoRoot = "/Users/Shared/t3-demo";
-const VIEWPORT = { width: 1440, height: 900 };
+const DEFAULT_VIEWPORT = { width: 1440, height: 900 };
 
 const pluginDigest = (manifestPath: string) => {
   const manifest = JSON.parse(NodeFS.readFileSync(manifestPath, "utf8"));
@@ -220,9 +220,10 @@ async function main() {
       await sleep(2000);
     }
     const threads = await seedProjects();
+    const viewport = story.viewport ?? DEFAULT_VIEWPORT;
     const browser = await chromium.launch();
     const context = await browser.newContext({
-      viewport: VIEWPORT,
+      viewport,
       deviceScaleFactor: 2,
       colorScheme: dark ? "dark" : "light",
     });
@@ -303,7 +304,7 @@ async function main() {
       });
       if (step.key) {
         // 鼠标停到标题栏空白处、焦点移走，免得悬停或聚焦提示留在画面里。
-        await page.mouse.move(VIEWPORT.width * 0.45, 30);
+        await page.mouse.move(viewport.width * 0.45, 30);
         await page.keyboard.press(step.key);
         await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       }
@@ -322,7 +323,17 @@ async function main() {
     }
     NodeFS.writeFileSync(
       NodePath.join(outDir, "beats.json"),
-      JSON.stringify({ viewport: VIEWPORT, scale: 2, dark, beats }, null, 2),
+      JSON.stringify(
+        {
+          viewport,
+          scale: 2,
+          dark,
+          ...(story.output ? { output: story.output } : {}),
+          beats,
+        },
+        null,
+        2,
+      ),
     );
     await browser.close();
   } finally {
