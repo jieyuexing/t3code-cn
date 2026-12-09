@@ -1,0 +1,39 @@
+{
+  "mode": "to_en",
+  "options": [
+    {
+      "text": "Thanks for sharing! This idea has saved me a lot of time. I'll try it out and give feedback later.",
+      "tone": "neutral",
+      "note_zh": "中性语气，适合一般性感谢和交流"
+    },
+    {
+      "text": "Great share! This really saved me some time. I'll give it a go and report back.",
+      "tone": "casual",
+      "note_zh": "口语化语气，适合非正式场合的感谢和交流"
+    },
+    {
+      "text": "Thank you for sharing this approach; it has significantly reduced my workload. I will test it and provide feedback subsequently.",
+      "tone": "formal",
+      "note_zh": "正式语气，适合较为严肃或专业的交流"
+    }
+  ],
+  "changes": [],
+  "expressions": [
+    { "en": "save time", "zh": "节省时间" },
+    { "en": "give feedback", "zh": "提供反馈" },
+    { "en": "try it out", "zh": "试试看" },
+    { "en": "report back", "zh": "反馈情况" },
+    { "en": "subsequently", "zh": "随后" }
+  ],
+  "provider": "zhipu_flash4",
+  "attempts": [
+    {
+      "provider": "lms_gemma",
+      "status": "failed",
+      "error": "model transport failed",
+      "elapsed_ms": 2
+    },
+    { "provider": "zhipu_flash4", "status": "ok", "error": "", "elapsed_ms": 9952 }
+  ],
+  "schema_version": 1
+}

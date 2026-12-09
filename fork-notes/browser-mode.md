@@ -36,28 +36,42 @@
   - 对外发送只有 haken 自己的翻译与讲解，受 haken 的 `lookup` 外发开关和审计管；T3 不另发请求。
 - **测试数据**：`apps/desktop/src/preview/study/fixtures/` 是 haken golden 样本的副本（内容不变，经仓库格式化换了缩进）；卡片与空状态测试、服务端解析测试都只用它们。
 
+## 中转英与改地道
+
+用户 12-09「再看看怎么和英语学习深度结合一下」「需要结合中转英和英转中」。接口照 CONTRACT.md 第 7 节（haken `study compose`）。
+
+- **入口**：网页里按 `⌥E`，或 AI 菜单「中转英／改地道（⌥E）」。有选区用选区；没有选区读焦点输入框的整段文字（`input`/`textarea` 里的选区也算选区；`input` 只认 text、search、url、tel，email 等没有选区接口）。中文选区不会自动弹。`⌥E` 在 macOS 是重音死键，只在这一页划词学英语开着时才拦下。
+- **链路**：复用划词的四段。菜单经 `webview.send("cn-study:compose")` 让页面自己读选区或输入框，宿主不碰页面文字。请求为 `op: "compose"`，到服务端 `/api/cn/browser/study/compose`，再调 `haken study compose --json`（95 秒）。stdin 只给 `text`、`source_url`，`mode` 不传（haken 默认 `auto`）。
+- **浮窗**：列出各条说法（语气标签、中文说明）、改动点（删／增）、值得记的表达和生成方。
+  - 「复制」是第一条的主按钮，走主进程 `clipboard`（`cn-study:copy`），不靠页面权限。
+  - 「填入」先恢复原来的选区，或全选那个输入框，再 `document.execCommand("insertText")`，让页面编辑器当作一次普通输入。失败时复制并提示按 ⌘V，成功就关窗。从不改写 `contenteditable` 的 DOM，也从不发送。
+  - 「存表达」调 `haken vocab add`，`--note` 为 `[expr] <出处>`：出处优先取包含该表达的改动说明，其次取包含它的那条说法的语气（haken 原值，如 `casual`；中文标签只用于显示），都没有就写模式（`polish` 或 `to_en`）。
+  - 关窗只认 Esc、点外面和关闭按钮。生成要十几秒，滚动页面不关（划词小窗仍会因滚动关闭）。
+- **隐私闸门**：与划词同一套。页面侧要划词学英语开着，宿主侧要站点没被屏蔽，服务端照样对内网和公司站点回 `skipped`。
+- **撤回条件**（CONTRACT 第 7 节）：装机 14 天内调用少于 10 次，或存入的表达少于 5 条，就撤掉入口。
+
 ## 上游挂载点
 
-| 文件                                                            | 改动                                                 | 增删     |
-| --------------------------------------------------------------- | ---------------------------------------------------- | -------- |
-| `packages/contracts/src/keybindings.ts`                         | `STATIC_KEYBINDING_COMMANDS` 加 `"browser.toggle"`   | +1       |
-| `packages/shared/src/keybindings.ts`                            | 默认快捷键 `mod+alt+o`                               | +1       |
-| `apps/web/src/components/settings/KeybindingsSettings.logic.ts` | 设置页标签 `Browser: Toggle Full View`               | +1       |
-| `apps/web/src/components/ReopenClosedViewShortcut.tsx`          | 网页焦点内转发 `browser.toggle`                      | +1       |
-| `apps/web/src/appInit.tsx`                                      | 导入并调用 `installBrowserModeCommands(router)`      | +2       |
-| `apps/web/src/components/CommandPalette.tsx`                    | 导入、取 `useBrowserModePaletteItem()`、推入动作列表 | +3       |
-| `apps/web/src/i18n/translations/*.json`（11 份）                | 加 `c44bd83f196544f5`，删旧 X 入口 4 键（见撤回）    | 各 +1/-4 |
-| `apps/desktop/src/preview-pick-preload.ts`（划词）              | 导入 `study/StudyPreload.cn.ts`                      | +1       |
-| `apps/desktop/src/preview/Manager.ts`（划词）                   | 按标签挂、卸发音监听 `attachStudyGuest`              | +4       |
-| `apps/web/src/browser/HostedBrowserWebview.tsx`（划词）         | 监听 effect 里 `attachBrowserStudy` 与卸载           | +3       |
-| `apps/desktop/vite.config.ts`（划词）                           | `domTests` 加小窗组件测试                            | +1/-1    |
+| 文件                                                            | 改动                                                              | 增删     |
+| --------------------------------------------------------------- | ----------------------------------------------------------------- | -------- |
+| `packages/contracts/src/keybindings.ts`                         | `STATIC_KEYBINDING_COMMANDS` 加 `"browser.toggle"`                | +1       |
+| `packages/shared/src/keybindings.ts`                            | 默认快捷键 `mod+alt+o`                                            | +1       |
+| `apps/web/src/components/settings/KeybindingsSettings.logic.ts` | 设置页标签 `Browser: Toggle Full View`                            | +1       |
+| `apps/web/src/components/ReopenClosedViewShortcut.tsx`          | 网页焦点内转发 `browser.toggle`                                   | +1       |
+| `apps/web/src/appInit.tsx`                                      | 导入并调用 `installBrowserModeCommands(router)`                   | +2       |
+| `apps/web/src/components/CommandPalette.tsx`                    | 导入、取 `useBrowserModePaletteItem()`、推入动作列表              | +3       |
+| `apps/web/src/i18n/translations/*.json`（11 份）                | 加 `c44bd83f196544f5`，删旧 X 入口 4 键（见撤回）                 | 各 +1/-4 |
+| `apps/desktop/src/preview-pick-preload.ts`（划词）              | 导入 `study/StudyPreload.cn.ts`                                   | +1       |
+| `apps/desktop/src/preview/Manager.ts`（划词）                   | 按标签挂、卸发音监听 `attachStudyGuest`                           | +4       |
+| `apps/web/src/browser/HostedBrowserWebview.tsx`（划词）         | 监听 effect 里 `attachBrowserStudy(webview, runtimeTabId)` 与卸载 | +3       |
+| `apps/desktop/vite.config.ts`（划词）                           | `domTests` 加小窗组件测试                                         | +1/-1    |
 
 ## 撤回
 
 - 整笔：`git revert <本提交>`（提交说明含「浏览器形态」）。
 - 手工：删 `apps/web/src/browser/mode/` 与 `BrowserBookmarksMenu.cn.tsx`，`MoreMenu.cn.tsx` 去掉书签下拉，`BrowserQuoteMenu.cn.tsx` 与 `SidebarWebEntries.cn.tsx` 取本提交的父版本，上表 6 个上游文件删对应行，11 份词表删 `c44bd83f196544f5` 并按父版本补回 `e6d73b13caa228cc`、`40e1d0c07b5e858b`、`f169df7b731d5eed`、`1d2296f5d73eb6a7`。
 
-- 划词学英语（分支 `cn/browser-study`）：删 `apps/desktop/src/preview/study/`、`apps/web/src/browser/study/`、`apps/server/src/http/browserStudyHttp.cn*.ts`，`cnRoutes.cn.ts` 去掉 `browserStudyRouteLayer`，`BrowserQuoteMenu.cn.tsx` 去掉两个开关，上表「划词」4 行删对应行。
+- 划词学英语（分支 `cn/browser-study`）：删 `apps/desktop/src/preview/study/`、`apps/web/src/browser/study/`、`apps/server/src/http/browserStudyHttp.cn*.ts`，`cnRoutes.cn.ts` 去掉 `browserStudyRouteLayer`，`BrowserQuoteMenu.cn.tsx` 去掉两个开关和「中转英／改地道」，上表「划词」4 行删对应行。只撤中转英：删 `openCompose` 及其后的浮窗代码、`composeView`、`/compose` 路由和菜单项。
 
 ## 同步上游时
 
@@ -75,6 +89,7 @@
 - Agent 侧的「只读干净正文＋选区」工具没做：`preview_snapshot` 拿不到选区，`preview_evaluate` 不能在用户控制的标签里跑；补它要新 MCP 工具（模型可见文案须跑 evals）、`packages/contracts` 自动化协议、服务端与桌面两条执行路径。
 - 划词学英语 **Electron 真机未验**：小窗只在 jsdom 组件测试里画过（golden 回包）；x.com 的严格 CSP、SPA 换页、顶层弹层压不压得住站点浮层、`say` 发音、从 Finder 启动的打包版能否找到 haken，都要真机看。
 - 发音只有 macOS；划词只看主框架，iframe 里的文字（如嵌入推文）不弹。
+- 中转英 **Electron 真机未验**：`⌥E` 拦下后死键状态会不会残留、x.com 回帖框（富文本编辑器）对 `insertText` 的反应、`contenteditable` 读整段文字，都只在 jsdom 里用 `textarea` 测过（jsdom 没有 `isContentEditable`、`innerText`）。AI 菜单项没有浏览器测试。
 - 「发消息时自动带上当前页」不做，属待定项（与「当前在读不自动上报」旧决定冲突）。
 
 ## 多账号与隐私

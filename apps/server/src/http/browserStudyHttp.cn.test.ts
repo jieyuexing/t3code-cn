@@ -66,6 +66,12 @@ describe("runHakenStudy", () => {
 
       const invalid = yield* run(golden("lookup-invalid-input", 7));
       expect(invalid).toMatchObject({ status: "error", code: "study_invalid_input" });
+
+      const composed = yield* run(golden("compose-to-en", 0));
+      expect(composed).toMatchObject({ status: "ok", data: { mode: "to_en" } });
+
+      const taskOff = yield* run(golden("compose-task-off", 8));
+      expect(taskOff).toMatchObject({ status: "error", code: "compose_task_off" });
     }),
   );
 
@@ -200,6 +206,70 @@ const serveLive = (env: NodeJS.ProcessEnv) =>
       );
   });
 
+describe("browser study route with a stub haken", () => {
+  // Records what the route hands haken, then answers with a golden sample.
+  const recordDir = NodeFS.mkdtempSync(NodePath.join(stubDir, "record-"));
+  const recorder = stub(
+    "recorder",
+    [
+      `printf '%s\\n' "$@" > '${recordDir}/args'`,
+      // `vocab add` takes no stdin, so only `study` commands wait for it.
+      `[ "$1" = study ] && cat > '${recordDir}/stdin'`,
+      `cat '${NodePath.join(GOLDEN_DIR, "compose-polish.json")}'`,
+    ].join("\n"),
+  );
+  const recorded = (name: "args" | "stdin") =>
+    NodeFS.readFileSync(NodePath.join(recordDir, name), "utf8");
+  const post = (path: string, body: unknown) =>
+    Effect.flatMap(serveLive({ [HAKEN_BIN_ENV]: recorder }), (call) => call(path, body)).pipe(
+      Effect.scoped,
+    );
+
+  it.live("composes with contract keys only, and skips company pages", () =>
+    Effect.gen(function* () {
+      const result = yield* post("compose", {
+        text: "I am very agree with you.",
+        pageUrl: "https://x.com/someone/status/1",
+        pageTitle: "Post on X",
+      });
+      expect(result).toMatchObject({ status: "ok", data: { mode: "polish" } });
+      expect(recorded("args").split("\n")).toEqual(["study", "compose", "--json", ""]);
+      expect(JSON.parse(recorded("stdin"))).toEqual({
+        text: "I am very agree with you.",
+        source_url: "https://x.com/someone/status/1",
+      });
+
+      const skipped = yield* post("compose", {
+        text: "谢谢分享",
+        pageUrl: "https://jira.example.com/browse/X-1",
+      });
+      expect(skipped).toEqual({ status: "skipped", reason: "company" });
+    }),
+  );
+
+  it.live("keeps the expression's note in the vocabulary book", () =>
+    Effect.gen(function* () {
+      const result = yield* post("vocab", {
+        word: "strongly agree",
+        translation: "强烈同意",
+        note: "[expr] 修正语法错误",
+        pageUrl: "https://x.com/someone/status/1",
+      });
+      expect(result.status).toBe("ok");
+      const args = recorded("args").trim().split("\n");
+      expect(args.slice(0, 3)).toEqual(["vocab", "add", "--json"]);
+      expect(args.slice(args.indexOf("--note"), args.indexOf("--note") + 2)).toEqual([
+        "--note",
+        "[expr] 修正语法错误",
+      ]);
+      expect(args.slice(args.indexOf("--source"), args.indexOf("--source") + 2)).toEqual([
+        "--source",
+        "x.com",
+      ]);
+    }),
+  );
+});
+
 describe.skipIf(LIVE_DATA_DIR === undefined)("browser study route against the real haken", () => {
   const env = { ...process.env, HAKEN_DATA_DIR: LIVE_DATA_DIR };
   const page = { pageUrl: "https://www.example.com/article", pageTitle: "Example article" };
@@ -268,6 +338,43 @@ describe.skipIf(LIVE_DATA_DIR === undefined)("browser study route against the re
         word: "serendipity",
         translation: "机缘巧合",
         ...page,
+      });
+      expect(result).toMatchObject({ status: "ok", data: { added: expect.any(Boolean) } });
+    }),
+  );
+
+  const reply = { pageUrl: "https://x.com/someone/status/1", pageTitle: "Post on X" };
+
+  it.live("turns a Chinese reply into English", () =>
+    Effect.gen(function* () {
+      const result = yield* post("compose", {
+        text: "谢谢分享，这个办法帮我省了不少时间，回头试试再来反馈。",
+        ...reply,
+      });
+      expect(result).toMatchObject({
+        status: "ok",
+        data: { mode: "to_en", changes: [], schema_version: 1 },
+      });
+    }),
+  );
+
+  it.live("polishes an English reply", () =>
+    Effect.gen(function* () {
+      const result = yield* post("compose", {
+        text: "I am very agree with your opinion, but we should discuss about it more.",
+        ...reply,
+      });
+      expect(result).toMatchObject({ status: "ok", data: { mode: "polish", schema_version: 1 } });
+    }),
+  );
+
+  it.live("keeps an expression with its note", () =>
+    Effect.gen(function* () {
+      const result = yield* post("vocab", {
+        word: "report back",
+        translation: "反馈情况",
+        note: "[expr] 口语",
+        ...reply,
       });
       expect(result).toMatchObject({ status: "ok", data: { added: expect.any(Boolean) } });
     }),

@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { StudyOutcome } from "./StudyProtocol.cn.ts";
 import {
+  composeView,
   explainView,
   isMainlyEnglish,
   lookupView,
@@ -179,5 +180,90 @@ describe("selection helpers", () => {
       { text: "take", word: true },
       { text: "off", word: true },
     ]);
+  });
+});
+
+describe("composeView", () => {
+  // Model output differs on every run, so golden samples are checked for shape only (golden/README.md).
+  const result = (outcome: StudyOutcome) => {
+    const view = composeView(outcome);
+    if (view.type !== "result") throw new Error("not a result");
+    return view.result;
+  };
+  const raw = (outcome: StudyOutcome) => {
+    if (outcome.status !== "ok") throw new Error("not ok");
+    return outcome.data as {
+      options: Array<{ text: string; tone: string }>;
+      changes: Array<unknown>;
+      expressions: Array<unknown>;
+      provider: string;
+    };
+  };
+
+  it("reads both golden answers into options, changes and expressions", () => {
+    for (const [name, mode] of [
+      ["compose-to-en", "to_en"],
+      ["compose-polish", "polish"],
+    ] as const) {
+      const sample = golden(name);
+      const data = raw(sample);
+      const view = result(sample);
+      expect(view.mode, name).toBe(mode);
+      expect(
+        view.options.map((option) => [option.text, option.tone]),
+        name,
+      ).toEqual(data.options.map((option) => [option.text, option.tone]));
+      expect(
+        view.options.every((option) => /^[口中正简]/u.test(option.toneLabel)),
+        name,
+      ).toBe(true);
+      expect(view.changes, name).toHaveLength(data.changes.length);
+      expect(view.expressions, name).toHaveLength(data.expressions.length);
+      expect(view.provider, name).toBe(data.provider);
+    }
+    expect(result(golden("compose-to-en")).changes).toEqual([]);
+    expect(result(golden("compose-polish")).changes.length).toBeGreaterThan(0);
+  });
+
+  it("notes where each expression came from: a change, else an option's tone, else the mode", () => {
+    const view = result({
+      status: "ok",
+      data: {
+        mode: "polish",
+        options: [{ text: "I strongly agree, but let's dig deeper.", tone: "casual" }],
+        changes: [{ from: "very agree", to: "strongly agree", why_zh: "very 不能修饰动词" }],
+        expressions: [
+          { en: "strongly agree", zh: "强烈同意" },
+          { en: "Dig deeper", zh: "深挖" },
+          { en: "on the same page", zh: "看法一致" },
+        ],
+      },
+    });
+    expect(view.expressions.map((item) => item.note)).toEqual([
+      "[expr] very 不能修饰动词",
+      "[expr] casual",
+      "[expr] polish",
+    ]);
+  });
+
+  it("explains each failure, retrying only the ones that may pass next time", () => {
+    expect(composeView(golden("compose-task-off"))).toEqual({
+      type: "notice",
+      notice: { text: "haken 没有绑定讲解模型", retry: false },
+    });
+    expect(composeView(golden("compose-invalid-input"))).toMatchObject({
+      notice: { retry: false },
+    });
+    expect(composeView({ status: "skipped", reason: "company" })).toMatchObject({
+      notice: { text: "内网和公司页面不使用", retry: false },
+    });
+    for (const code of ["compose_timeout", "compose_failed", "haken_timeout"]) {
+      expect(composeView({ status: "error", code, message: "" }), code).toMatchObject({
+        notice: { retry: true },
+      });
+    }
+    expect(composeView({ status: "ok", data: { mode: "to_en", options: [] } })).toMatchObject({
+      notice: { retry: true },
+    });
   });
 });

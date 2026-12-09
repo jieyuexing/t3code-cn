@@ -1,0 +1,37 @@
+{
+  "mode": "polish",
+  "options": [
+    {
+      "text": "I strongly agree with your opinion, but I believe we should discuss it more thoroughly.",
+      "tone": "formal",
+      "note_zh": "正式语气，适用于正式场合，表达强烈同意和深入讨论的建议。"
+    },
+    {
+      "text": "I agree with your point, but let's delve deeper into it.",
+      "tone": "concise",
+      "note_zh": "简洁语气，适用于快速表达同意和深入探讨的意愿。"
+    }
+  ],
+  "changes": [
+    {
+      "from": "I am very agree with your opinion",
+      "to": "I strongly agree with your opinion",
+      "why_zh": "修正语法错误，'very agree' 应改为 'strongly agree'"
+    }
+  ],
+  "expressions": [
+    { "en": "strongly agree", "zh": "强烈同意" },
+    { "en": "delve deeper", "zh": "深入探究" }
+  ],
+  "provider": "zhipu_flash4",
+  "attempts": [
+    {
+      "provider": "lms_gemma",
+      "status": "failed",
+      "error": "model transport failed",
+      "elapsed_ms": 8
+    },
+    { "provider": "zhipu_flash4", "status": "ok", "error": "", "elapsed_ms": 15232 }
+  ],
+  "schema_version": 1
+}

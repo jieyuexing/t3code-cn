@@ -19,6 +19,7 @@ import { studyEnabledFor, studyPageHost, useBrowserStudyStore } from "./browserS
 const STUDY_REQUEST_HOST_CHANNEL = "cn-study:request";
 const STUDY_RESPONSE_CHANNEL = "cn-study:response";
 const STUDY_CONFIG_CHANNEL = "cn-study:config";
+const STUDY_COMPOSE_CHANNEL = "cn-study:compose";
 
 export type StudyOutcome =
   | { readonly status: "ok"; readonly data: Record<string, unknown> }
@@ -62,7 +63,7 @@ const NOT_CONNECTED: StudyOutcome = {
 
 /** Study always asks this machine's own server: haken lives here, and page text stays local. */
 async function callStudy(
-  path: "status" | "lookup" | "explain" | "vocab",
+  path: "status" | GuestRequest["op"],
   body?: Record<string, unknown>,
 ): Promise<unknown> {
   const environmentId = appAtomRegistry.get(localEnvironmentIdAtom);
@@ -106,7 +107,7 @@ export async function refreshHakenStatus(): Promise<void> {
   }
 }
 
-const liveWebviews = new Set<StudyWebview>();
+const liveWebviews = new Map<StudyWebview, string>();
 
 function pushConfig(webview: StudyWebview) {
   try {
@@ -119,28 +120,33 @@ function pushConfig(webview: StudyWebview) {
 }
 
 useBrowserStudyStore.subscribe(() => {
-  for (const webview of liveWebviews) pushConfig(webview);
+  for (const webview of liveWebviews.keys()) pushConfig(webview);
 });
+
+const GUEST_OPS = ["lookup", "explain", "vocab", "compose"] as const;
 
 interface GuestRequest {
   readonly id: number;
-  readonly op: "lookup" | "explain" | "vocab";
+  readonly op: (typeof GUEST_OPS)[number];
   readonly text: string;
   readonly context?: string;
   readonly translation?: string | null;
+  readonly note?: string;
 }
 
 function parseGuestRequest(raw: unknown): GuestRequest | null {
   if (typeof raw !== "object" || raw === null) return null;
   const value = raw as Record<string, unknown>;
   if (typeof value.id !== "number" || typeof value.text !== "string") return null;
-  if (value.op !== "lookup" && value.op !== "explain" && value.op !== "vocab") return null;
+  const op = GUEST_OPS.find((candidate) => candidate === value.op);
+  if (op === undefined) return null;
   return {
     id: value.id,
-    op: value.op,
+    op,
     text: value.text,
     ...(typeof value.context === "string" ? { context: value.context } : {}),
     ...(typeof value.translation === "string" ? { translation: value.translation } : {}),
+    ...(typeof value.note === "string" ? { note: value.note } : {}),
   };
 }
 
@@ -152,11 +158,16 @@ async function answerStudyRequest(
     return { status: "skipped", reason: "disabled" };
   }
   const body =
-    request.op === "lookup"
+    request.op === "lookup" || request.op === "compose"
       ? { text: request.text, context: request.context, pageUrl: page.url, pageTitle: page.title }
       : request.op === "explain"
         ? { text: request.text, context: request.context }
-        : { word: request.text, translation: request.translation ?? null, pageUrl: page.url };
+        : {
+            word: request.text,
+            translation: request.translation ?? null,
+            note: request.note,
+            pageUrl: page.url,
+          };
   const outcome = asOutcome(await callStudy(request.op, body));
   if (
     outcome.status === "error" &&
@@ -167,10 +178,25 @@ async function answerStudyRequest(
   return outcome;
 }
 
+/** The AI menu's 中转英／改地道: the tab's page reads its own selection or focused field, as ⌥E does. */
+export function requestBrowserCompose(runtimeTabId: string): boolean {
+  for (const [webview, tabId] of liveWebviews) {
+    if (tabId !== runtimeTabId) continue;
+    try {
+      webview.focus();
+      webview.send(STUDY_COMPOSE_CHANNEL);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 /** Relays one guest's study requests to the local server; returns the detach. */
-export function attachBrowserStudy(element: HTMLElement): () => void {
+export function attachBrowserStudy(element: HTMLElement, runtimeTabId: string): () => void {
   const webview = element as StudyWebview;
-  liveWebviews.add(webview);
+  liveWebviews.set(webview, runtimeTabId);
   if (useBrowserStudyStore.getState().hakenStatus === null) void refreshHakenStatus();
   // A first answer can come before the login-shell PATH reaches the server, so ask again until yes.
   const onDomReady = () => {

@@ -4,7 +4,9 @@ import * as NodePath from "node:path";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import {
+  STUDY_COMPOSE_CHANNEL,
   STUDY_CONFIG_CHANNEL,
+  STUDY_COPY_CHANNEL,
   STUDY_REQUEST_HOST_CHANNEL,
   STUDY_RESPONSE_CHANNEL,
   STUDY_SPEAK_CHANNEL,
@@ -64,7 +66,143 @@ afterEach(() => {
   document.documentElement
     .querySelectorAll("[data-t3code-cn-study]")
     .forEach((node) => node.remove());
+  document.body.replaceChildren();
+  window.getSelection()?.removeAllRanges();
   ipc.toHost.length = 0;
+  ipc.toMain.length = 0;
+});
+
+/** The AI menu's trigger; ⌥E runs the same path but only for trusted key events. */
+const compose = () => {
+  using attachShadow = vi.spyOn(Element.prototype, "attachShadow");
+  ipc.listeners.get(STUDY_COMPOSE_CHANNEL)?.({}, undefined);
+  return attachShadow.mock.results[0]?.value as ShadowRoot | undefined;
+};
+
+const replyBox = (value: string) => {
+  const field = document.createElement("textarea");
+  field.value = value;
+  document.body.append(field);
+  field.focus();
+  return field;
+};
+
+const buttonNamed = (root: ShadowRoot | undefined, label: string) =>
+  [...(root?.querySelectorAll("button") ?? [])].filter((node) => node.textContent === label);
+
+// Model output differs on every run, so expected text is read from the same golden sample.
+const composed = (name: "compose-to-en" | "compose-polish") => {
+  const outcome = golden(name);
+  if (outcome.status !== "ok") throw new Error(`${name} is not an answer`);
+  const data = outcome.data as {
+    options: Array<{ text: string }>;
+    changes: Array<{ from: string; to: string }>;
+    expressions: Array<{ en: string; zh: string }>;
+  };
+  return { outcome, ...data };
+};
+
+it("rewrites the focused reply box only when asked, and never types into it by itself", async () => {
+  ipc.listeners.get(STUDY_CONFIG_CHANNEL)?.({}, { enabled: true });
+  const field = replyBox("谢谢分享，回头试试再来反馈。");
+  const toEn = composed("compose-to-en");
+  const root = compose();
+  expect(ipc.toHost.at(-1)?.request).toEqual({
+    id: expect.any(Number),
+    op: "compose",
+    text: "谢谢分享，回头试试再来反馈。",
+  });
+  expect(root?.textContent).toContain("生成中…");
+  await answerLast(toEn.outcome);
+  expect(root?.querySelector(".title")?.textContent).toBe("中转英");
+  for (const option of toEn.options) expect(root?.textContent).toContain(option.text);
+  expect(field.value).toBe("谢谢分享，回头试试再来反馈。");
+
+  const copies = buttonNamed(root, "复制");
+  expect(copies).toHaveLength(toEn.options.length);
+  expect(copies.map((node) => node.className)).toEqual(
+    toEn.options.map((_option, index) => (index === 0 ? "primary" : "")),
+  );
+  copies.at(-1)?.click();
+  expect(ipc.toMain.at(-1)).toEqual({
+    channel: STUDY_COPY_CHANNEL,
+    payload: { text: toEn.options.at(-1)?.text },
+  });
+  expect(copies.at(-1)?.textContent).toBe("已复制");
+
+  window.dispatchEvent(new Event("scroll"));
+  expect(document.querySelector("[data-t3code-cn-study]")).not.toBeNull();
+});
+
+it("fills by typing over the original text, and falls back to ⌘V when the page refuses", async () => {
+  ipc.listeners.get(STUDY_CONFIG_CHANNEL)?.({}, { enabled: true });
+  const field = replyBox("谢谢分享！");
+  const toEn = composed("compose-to-en");
+  const execCommand = vi.fn((_command: string, _ui?: boolean, _value?: string): boolean => {
+    throw new Error("the page's editor threw");
+  });
+  Object.defineProperty(document, "execCommand", { value: execCommand, configurable: true });
+  const root = compose();
+  await answerLast(toEn.outcome);
+
+  buttonNamed(root, "填入")[0]?.click();
+  expect(execCommand).toHaveBeenLastCalledWith("insertText", false, toEn.options[0]?.text);
+  expect([field.selectionStart, field.selectionEnd]).toEqual([0, field.value.length]);
+  expect(root?.textContent).toContain("填入失败，已复制，请按 ⌘V");
+  expect(ipc.toMain.at(-1)).toEqual({
+    channel: STUDY_COPY_CHANNEL,
+    payload: { text: toEn.options[0]?.text },
+  });
+  expect(field.value).toBe("谢谢分享！");
+
+  execCommand.mockReturnValue(false);
+  buttonNamed(root, "填入")[0]?.click();
+  expect(root?.textContent?.match(/请按 ⌘V/gu)).toHaveLength(2);
+
+  execCommand.mockReturnValue(true);
+  buttonNamed(root, "填入")[0]?.click();
+  expect(document.querySelector("[data-t3code-cn-study]")).toBeNull();
+});
+
+it("rewrites only the selected part of a field, and saves an expression with its note", async () => {
+  ipc.listeners.get(STUDY_CONFIG_CHANNEL)?.({}, { enabled: true });
+  const field = replyBox("Hi all. I am very agree with your opinion.");
+  field.setSelectionRange(8, field.value.length);
+  const polish = composed("compose-polish");
+  const root = compose();
+  expect(ipc.toHost.at(-1)?.request.text).toBe("I am very agree with your opinion.");
+  await answerLast(polish.outcome);
+  expect(root?.querySelector(".title")?.textContent).toBe("改地道");
+  expect([...(root?.querySelectorAll("del") ?? [])].map((node) => node.textContent)).toEqual(
+    polish.changes.map((change) => change.from),
+  );
+  expect([...(root?.querySelectorAll("ins") ?? [])].map((node) => node.textContent)).toEqual(
+    polish.changes.map((change) => change.to),
+  );
+
+  const saves = buttonNamed(root, "存表达");
+  expect(saves).toHaveLength(polish.expressions.length);
+  saves[0]?.click();
+  expect(ipc.toHost.at(-1)?.request).toMatchObject({
+    op: "vocab",
+    text: polish.expressions[0]?.en,
+    translation: polish.expressions[0]?.zh,
+    note: expect.stringMatching(/^\[expr\] \S/u),
+  });
+  await answerLast({ status: "ok", data: { added: true } });
+  expect(buttonNamed(root, "已存")).toHaveLength(1);
+});
+
+it("asks for text before calling haken, and stays off where study is off", () => {
+  ipc.listeners.get(STUDY_CONFIG_CHANNEL)?.({}, { enabled: true });
+  const root = compose();
+  expect(root?.textContent).toContain("先选中文字，或点进要写的输入框");
+  expect(ipc.toHost).toHaveLength(0);
+
+  ipc.listeners.get(STUDY_CONFIG_CHANNEL)?.({}, { enabled: false });
+  replyBox("谢谢分享！");
+  expect(compose()).toBeUndefined();
+  expect(ipc.toHost).toHaveLength(0);
 });
 
 it("asks the host with text and context only, then draws the word card", async () => {

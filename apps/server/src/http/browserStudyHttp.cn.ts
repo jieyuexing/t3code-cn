@@ -27,6 +27,7 @@ export const HAKEN_STUDY_COMMANDS = {
   lookup: { args: ["study", "lookup", "--json"], timeoutMs: 8_000 },
   explain: { args: ["study", "explain", "--json"], timeoutMs: 95_000 },
   vocab: { args: ["vocab", "add", "--json"], timeoutMs: 5_000 },
+  compose: { args: ["study", "compose", "--json"], timeoutMs: 95_000 },
 } as const;
 const COMPANY_RULE_TAG = "ETECH";
 const HAKEN_OUTDATED_MESSAGE = "haken 版本过旧，请更新";
@@ -208,20 +209,20 @@ export const probeHaken = Effect.fn("BrowserStudyHttp.probeHaken")(function* (
   ) satisfies HakenStatus;
 });
 
-/** Both stdin shapes deny unknown fields, so only contract keys are written. */
+/** Every stdin shape denies unknown fields, so only contract keys are written. */
 function studyStdin(
   text: string,
   rawContext: string | undefined,
-  lookup?: { readonly pageUrl: string; readonly record: boolean },
+  page?: { readonly pageUrl: string; readonly record?: boolean },
 ): string {
   const context = rawContext?.slice(0, MAX_TEXT_CHARS);
   return JSON.stringify({
     text,
     ...(context !== undefined ? { context } : {}),
-    ...(lookup !== undefined && lookup.pageUrl.length <= MAX_SOURCE_URL_CHARS
-      ? { source_url: lookup.pageUrl }
+    ...(page !== undefined && page.pageUrl.length <= MAX_SOURCE_URL_CHARS
+      ? { source_url: page.pageUrl }
       : {}),
-    ...(lookup !== undefined ? { record: lookup.record } : {}),
+    ...(page?.record !== undefined ? { record: page.record } : {}),
   });
 }
 
@@ -238,6 +239,7 @@ const ExplainRequest = Schema.Struct({
 const VocabRequest = Schema.Struct({
   word: Schema.String,
   translation: Schema.optional(Schema.NullOr(Schema.String)),
+  note: Schema.optional(Schema.String),
   pageUrl: Schema.optional(Schema.String),
 });
 
@@ -295,26 +297,28 @@ const routes = (
     );
   });
 
-  const lookup = Effect.fn("BrowserStudyHttp.lookup")(function* () {
-    yield* authenticateMediaRequest(AuthOrchestrationOperateScope);
-    const body = Option.flatMap(yield* readBody(), decodeLookup);
-    if (Option.isNone(body)) return badRequest();
-    const text = validText(body.value.text);
-    if (text === null) return badRequest();
-    const blocked = studySiteBlock(
-      body.value.pageUrl,
-      body.value.pageTitle,
-      companyPatternsOf(options.loadRules()),
-    );
-    if (blocked !== null) return respond({ status: "skipped", reason: blocked });
-    return respond(
-      yield* run(
-        "lookup",
-        [],
-        studyStdin(text, body.value.context, { pageUrl: body.value.pageUrl, record: true }),
-      ),
-    );
-  });
+  /** Lookup and compose send page text out, so both answer only on ordinary pages. */
+  const onPage = (command: "lookup" | "compose", name: string) =>
+    Effect.fn(name)(function* () {
+      yield* authenticateMediaRequest(AuthOrchestrationOperateScope);
+      const body = Option.flatMap(yield* readBody(), decodeLookup);
+      if (Option.isNone(body)) return badRequest();
+      const text = validText(body.value.text);
+      if (text === null) return badRequest();
+      const blocked = studySiteBlock(
+        body.value.pageUrl,
+        body.value.pageTitle,
+        companyPatternsOf(options.loadRules()),
+      );
+      if (blocked !== null) return respond({ status: "skipped", reason: blocked });
+      const page =
+        command === "lookup"
+          ? { pageUrl: body.value.pageUrl, record: true }
+          : { pageUrl: body.value.pageUrl };
+      return respond(yield* run(command, [], studyStdin(text, body.value.context, page)));
+    });
+  const lookup = onPage("lookup", "BrowserStudyHttp.lookup");
+  const compose = onPage("compose", "BrowserStudyHttp.compose");
 
   const explain = Effect.fn("BrowserStudyHttp.explain")(function* () {
     yield* authenticateMediaRequest(AuthOrchestrationOperateScope);
@@ -332,6 +336,7 @@ const routes = (
     const word = validText(body.value.word);
     if (word === null) return badRequest();
     const translation = body.value.translation?.trim();
+    const note = body.value.note?.trim();
     const host = body.value.pageUrl === undefined ? null : URL.parse(body.value.pageUrl)?.hostname;
     return respond(
       yield* run("vocab", [
@@ -340,6 +345,7 @@ const routes = (
         "--language",
         "en",
         ...(translation ? ["--translation", translation] : []),
+        ...(note ? ["--note", note] : []),
         ...(host ? ["--source", host] : []),
       ]),
     );
@@ -350,6 +356,7 @@ const routes = (
     HttpRouter.add("POST", `${BROWSER_STUDY_PATH}/lookup`, Effect.interruptible(lookup())),
     HttpRouter.add("POST", `${BROWSER_STUDY_PATH}/explain`, Effect.interruptible(explain())),
     HttpRouter.add("POST", `${BROWSER_STUDY_PATH}/vocab`, Effect.interruptible(vocab())),
+    HttpRouter.add("POST", `${BROWSER_STUDY_PATH}/compose`, Effect.interruptible(compose())),
   );
 };
 

@@ -208,3 +208,92 @@ export function markdownBlocks(markdown: string): ReadonlyArray<MarkdownBlock> {
   }
   return blocks;
 }
+
+/** haken's `compose` input limit; longer text gets a notice instead of a request. */
+export const MAX_COMPOSE_CHARS = 2000;
+
+const TONE_LABELS: Readonly<Record<string, string>> = {
+  casual: "口语",
+  neutral: "中性",
+  formal: "正式",
+  concise: "简洁",
+};
+
+export interface ComposeResult {
+  readonly mode: "to_en" | "polish";
+  /** `tone` is haken's value (kept in vocabulary notes); `toneLabel` is what the card shows. */
+  readonly options: ReadonlyArray<{
+    readonly text: string;
+    readonly tone: string;
+    readonly toneLabel: string;
+    readonly note: string | null;
+  }>;
+  readonly changes: ReadonlyArray<{
+    readonly from: string;
+    readonly to: string;
+    readonly why: string | null;
+  }>;
+  /** `note` is what 存表达 keeps: `[expr]` and the change, tone or mode the expression came from. */
+  readonly expressions: ReadonlyArray<{
+    readonly en: string;
+    readonly zh: string | null;
+    readonly note: string;
+  }>;
+  readonly provider: string | null;
+}
+
+export type ComposeView =
+  | { readonly type: "result"; readonly result: ComposeResult }
+  | { readonly type: "notice"; readonly notice: StudyNotice };
+
+const COMPOSE_FAILED: StudyNotice = { text: "生成失败，点此重试", retry: true };
+const COMPOSE_NOTICES: Readonly<Record<string, StudyNotice>> = {
+  compose_quota: { text: "模型额度用完，稍后再试", retry: false },
+  compose_task_off: { text: "haken 没有绑定讲解模型", retry: false },
+  compose_denied: { text: "haken 未开启讲解外发", retry: false },
+  compose_timeout: { text: "生成超时，点此重试", retry: true },
+  compose_failed: COMPOSE_FAILED,
+  study_invalid_input: { text: `文字为空或超过 ${MAX_COMPOSE_CHARS} 字`, retry: false },
+  haken_missing: { text: "本机未装 haken，不可用", retry: false },
+  haken_outdated: { text: "haken 版本过旧，请更新", retry: false },
+  haken_timeout: { text: "生成超时，点此重试", retry: true },
+};
+const SKIPPED_NOTICE: StudyNotice = { text: "内网和公司页面不使用", retry: false };
+
+const contains = (haystack: string, needle: string) =>
+  haystack.toLowerCase().includes(needle.toLowerCase());
+
+export function composeView(outcome: StudyOutcome): ComposeView {
+  if (outcome.status === "skipped") return { type: "notice", notice: SKIPPED_NOTICE };
+  if (outcome.status === "ok") {
+    const mode = outcome.data.mode === "polish" ? "polish" : "to_en";
+    const options = list(outcome.data.options).flatMap((option) => {
+      const text = str(option.text);
+      const tone = str(option.tone) ?? "";
+      return text === null
+        ? []
+        : [{ text, tone, toneLabel: TONE_LABELS[tone] ?? tone, note: str(option.note_zh) }];
+    });
+    const changes = list(outcome.data.changes).flatMap((change) => {
+      const from = str(change.from);
+      const to = str(change.to);
+      return from === null || to === null ? [] : [{ from, to, why: str(change.why_zh) }];
+    });
+    const expressions = list(outcome.data.expressions).flatMap((expression) => {
+      const en = str(expression.en);
+      if (en === null) return [];
+      const change = changes.find((candidate) => contains(candidate.to, en));
+      const option = options.find((candidate) => contains(candidate.text, en));
+      const origin = change?.why ?? (option?.tone || mode);
+      return [{ en, zh: str(expression.zh), note: `[expr] ${origin}` }];
+    });
+    if (options.length > 0) {
+      return {
+        type: "result",
+        result: { mode, options, changes, expressions, provider: str(outcome.data.provider) },
+      };
+    }
+  }
+  const code = outcome.status === "error" ? outcome.code : "";
+  return { type: "notice", notice: COMPOSE_NOTICES[code] ?? COMPOSE_FAILED };
+}

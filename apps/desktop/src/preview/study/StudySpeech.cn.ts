@@ -1,7 +1,14 @@
 // @effect-diagnostics nodeBuiltinImport:off - Reads text aloud through macOS `say` from a guest IPC listener, outside any Effect runtime.
 import * as NodeChildProcess from "node:child_process";
+import { clipboard } from "electron";
 
-import { MAX_SPEAK_CHARS, STUDY_SPEAK_CHANNEL, type StudyAccent } from "./StudyProtocol.cn.ts";
+import {
+  MAX_COPY_CHARS,
+  MAX_SPEAK_CHARS,
+  STUDY_COPY_CHANNEL,
+  STUDY_SPEAK_CHANNEL,
+  type StudyAccent,
+} from "./StudyProtocol.cn.ts";
 
 const VOICES: Readonly<Record<StudyAccent, string>> = { uk: "Daniel", us: "Samantha" };
 
@@ -14,7 +21,10 @@ function parseSpeakRequest(raw: unknown): { readonly text: string; readonly voic
   return { text: trimmed, voice: VOICES[accent] };
 }
 
-/** Guest pages are muted while hidden, so the study card reads aloud through `say` here; elsewhere it is a no-op. */
+/**
+ * Guest pages are muted while hidden, so the study card reads aloud through `say` here (a no-op off
+ * macOS), and copies through the system clipboard, which needs no page permission.
+ */
 export function attachStudyGuest(wc: Electron.WebContents): () => void {
   let speaking: NodeChildProcess.ChildProcess | null = null;
   const stop = () => {
@@ -33,9 +43,18 @@ export function attachStudyGuest(wc: Electron.WebContents): () => void {
       () => {},
     );
   };
+  const copy = (event: Electron.IpcMainEvent, raw: unknown) => {
+    if (event.senderFrame !== wc.mainFrame || typeof raw !== "object" || raw === null) return;
+    const { text } = raw as { text?: unknown };
+    if (typeof text === "string" && text.length > 0 && text.length <= MAX_COPY_CHARS) {
+      clipboard.writeText(text);
+    }
+  };
   wc.ipc.on(STUDY_SPEAK_CHANNEL, speak);
+  wc.ipc.on(STUDY_COPY_CHANNEL, copy);
   return () => {
     wc.ipc.off(STUDY_SPEAK_CHANNEL, speak);
+    wc.ipc.off(STUDY_COPY_CHANNEL, copy);
     stop();
   };
 }

@@ -223,7 +223,7 @@ export function HostedBrowserWebview(props: {
     webview.addEventListener("render-process-gone", recoverGuest);
     webview.addEventListener("focus", dismissHostPopups);
     webview.addEventListener("ipc-message", guestPointerDown);
-    const detachStudy = attachBrowserStudy(webview);
+    const detachStudy = attachBrowserStudy(webview, runtimeTabId);
     register();
     return () => {
       disposed = true;

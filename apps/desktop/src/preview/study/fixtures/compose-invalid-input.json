@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "error": "compose text must contain 1 to 2000 characters",
+  "error_code": "study_invalid_input"
+}

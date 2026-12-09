@@ -2,7 +2,9 @@
 import { ipcRenderer } from "electron";
 
 import {
+  STUDY_COMPOSE_CHANNEL,
   STUDY_CONFIG_CHANNEL,
+  STUDY_COPY_CHANNEL,
   STUDY_REQUEST_HOST_CHANNEL,
   STUDY_RESPONSE_CHANNEL,
   STUDY_SPEAK_CHANNEL,
@@ -11,12 +13,15 @@ import {
   type StudyOutcome,
 } from "./StudyProtocol.cn.ts";
 import {
+  composeView,
   explainView,
   isMainlyEnglish,
+  MAX_COMPOSE_CHARS,
   lookupView,
   markdownBlocks,
   sentenceAround,
   splitSentence,
+  type ComposeView,
   type StudyCard,
   type StudyNotice,
   type StudyView,
@@ -51,6 +56,13 @@ details summary { cursor: pointer; color: #6e7781; }
 .explain h4 { margin: 6px 0 2px; font-size: 13px; }
 .explain p, .explain li { margin: 2px 0; }
 .explain ul { margin: 2px 0; padding-left: 18px; }
+.option { margin-top: 8px; }
+.option-text { overflow-wrap: anywhere; user-select: text; }
+.tone { display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: 4px; font-size: 11px; background: rgba(9,105,218,.12); color: #0969da; }
+button.primary { background: #0969da; color: #ffffff; }
+button.primary:hover { background: #0860ca; }
+.change del { color: #cf222e; }
+.change ins { color: #1a7f37; text-decoration: none; }
 @media (prefers-color-scheme: dark) {
   .card { color: #e6edf3; background: #1c2128; border-color: rgba(255,255,255,.14); }
   .muted, .pos, details summary { color: #8d96a0; }
@@ -58,6 +70,10 @@ details summary { cursor: pointer; color: #6e7781; }
   button { background: rgba(255,255,255,.08); }
   button:hover { background: rgba(255,255,255,.16); }
   button.word { text-decoration-color: rgba(255,255,255,.4); }
+  .tone { color: #4493f8; background: rgba(56,139,253,.18); }
+  button.primary { background: #1f6feb; color: #ffffff; }
+  .change del { color: #ff7b72; }
+  .change ins { color: #3fb950; }
 }`;
 
 const ICON_PATHS = {
@@ -78,17 +94,38 @@ interface Entry {
   view: StudyView;
 }
 
+/** Where 填入 puts text back: the selected part of a field, or the whole field. */
+type ComposeTarget =
+  | {
+      readonly kind: "field";
+      readonly element: HTMLInputElement | HTMLTextAreaElement;
+      readonly start: number;
+      readonly end: number;
+    }
+  | { readonly kind: "editable"; readonly element: HTMLElement; readonly range: Range | null };
+
+interface ComposeEntry {
+  readonly text: string;
+  readonly target: ComposeTarget | null;
+  view: ComposeView | null;
+}
+
 let popup: {
   readonly host: HTMLElement;
   readonly card: HTMLElement;
   readonly anchor: DOMRect;
   readonly stack: Array<Entry>;
+  readonly compose: ComposeEntry | null;
 } | null = null;
 
 const request = (
   op: StudyOp,
   text: string,
-  extras: { readonly context?: string | undefined; readonly translation?: string | null } = {},
+  extras: {
+    readonly context?: string | undefined;
+    readonly translation?: string | null;
+    readonly note?: string;
+  } = {},
 ) =>
   new Promise<StudyOutcome>((resolve) => {
     const id = nextRequestId++;
@@ -102,6 +139,10 @@ ipcRenderer.on(STUDY_CONFIG_CHANNEL, (_event, config: unknown) => {
     config !== null &&
     (config as { enabled?: unknown }).enabled === true;
   if (!enabled) closePopup();
+});
+
+ipcRenderer.on(STUDY_COMPOSE_CHANNEL, () => {
+  if (enabled) openCompose();
 });
 
 ipcRenderer.on(STUDY_RESPONSE_CHANNEL, (_event, response: unknown) => {
@@ -280,6 +321,10 @@ function renderCard(card: StudyCard, entry: Entry, retry: () => void): Array<HTM
 
 function render() {
   if (!popup) return;
+  if (popup.compose !== null) {
+    renderCompose(popup.card, popup.compose);
+    return;
+  }
   const { card, stack } = popup;
   const entry = stack.at(-1);
   if (!entry) return;
@@ -340,13 +385,7 @@ function openWord(word: string, sentence: string) {
   void lookupInto(entry);
 }
 
-export async function openLookup(text: string, context: string | undefined, anchor: DOMRect) {
-  closePopup();
-  const entry: Entry = { text, context, view: { type: "hidden" } };
-  const token = generation;
-  const view = lookupView(await request("lookup", text, { context }));
-  if (token !== generation || view.type === "hidden") return;
-  entry.view = view;
+function mountPopup(anchor: DOMRect, stack: Array<Entry>, compose: ComposeEntry | null) {
   const host = el("div");
   host.setAttribute("data-t3code-cn-study", "");
   host.popover = "manual";
@@ -361,8 +400,230 @@ export async function openLookup(text: string, context: string | undefined, anch
   shadow.append(card);
   document.documentElement.append(host);
   host.showPopover();
-  popup = { host, card, anchor, stack: [entry] };
+  popup = { host, card, anchor, stack, compose };
   render();
+}
+
+export async function openLookup(text: string, context: string | undefined, anchor: DOMRect) {
+  closePopup();
+  const entry: Entry = { text, context, view: { type: "hidden" } };
+  const token = generation;
+  const view = lookupView(await request("lookup", text, { context }));
+  if (token !== generation || view.type === "hidden") return;
+  entry.view = view;
+  mountPopup(anchor, [entry], null);
+}
+
+const copyText = (text: string) => ipcRenderer.send(STUDY_COPY_CHANNEL, { text });
+
+const isTextField = (node: Element | null): node is HTMLInputElement | HTMLTextAreaElement =>
+  node instanceof HTMLTextAreaElement ||
+  (node instanceof HTMLInputElement && /^(?:text|search|url|tel)$/u.test(node.type));
+
+const editableRoot = (node: Element | null): HTMLElement | null =>
+  node instanceof HTMLElement && node.isContentEditable
+    ? (node.closest<HTMLElement>("[contenteditable]:not([contenteditable='false'])") ?? node)
+    : null;
+
+/** The selection first; without one, the focused field's whole text. */
+function composeSource(): {
+  readonly text: string;
+  readonly target: ComposeTarget | null;
+  readonly anchor: DOMRect;
+} | null {
+  const active = document.activeElement;
+  if (isTextField(active)) {
+    const start = active.selectionStart ?? 0;
+    const end = active.selectionEnd ?? 0;
+    const whole = start === end;
+    return {
+      text: whole ? active.value : active.value.slice(start, end),
+      target: {
+        kind: "field",
+        element: active,
+        start: whole ? 0 : start,
+        end: whole ? active.value.length : end,
+      },
+      anchor: active.getBoundingClientRect(),
+    };
+  }
+  const selection = window.getSelection();
+  const range =
+    selection && !selection.isCollapsed && selection.rangeCount > 0
+      ? selection.getRangeAt(0)
+      : null;
+  const editable = editableRoot(active);
+  if (editable !== null) {
+    const inside = range !== null && editable.contains(range.commonAncestorContainer);
+    return {
+      text: inside ? range.toString() : editable.innerText,
+      target: { kind: "editable", element: editable, range: inside ? range.cloneRange() : null },
+      anchor: (inside ? range : editable).getBoundingClientRect(),
+    };
+  }
+  return range === null
+    ? null
+    : { text: range.toString(), target: null, anchor: range.getBoundingClientRect() };
+}
+
+/** Restores the text the request came from and types over it; the page's editor sees a normal edit. */
+function fillTarget(target: ComposeTarget, text: string): boolean {
+  try {
+    return typeOver(target, text);
+  } catch {
+    return false;
+  }
+}
+
+function typeOver(target: ComposeTarget, text: string): boolean {
+  if (!target.element.isConnected) return false;
+  // A scroll would close the card before a failure could say to press ⌘V.
+  target.element.focus({ preventScroll: true });
+  if (target.kind === "field") {
+    const { element } = target;
+    element.setSelectionRange(target.start, Math.min(target.end, element.value.length));
+  } else {
+    const selection = window.getSelection();
+    if (!selection) return false;
+    if (target.range === null) selection.selectAllChildren(target.element);
+    else {
+      selection.removeAllRanges();
+      selection.addRange(target.range);
+    }
+  }
+  return document.execCommand("insertText", false, text);
+}
+
+function renderComposeResult(
+  compose: ComposeEntry,
+  view: Extract<ComposeView, { type: "result" }>,
+) {
+  const { result } = view;
+  const nodes: Array<HTMLElement> = [];
+  for (const [index, option] of result.options.entries()) {
+    const box = el("div", "option");
+    const meta = el("div", "muted");
+    if (option.toneLabel) meta.append(el("span", "tone", option.toneLabel));
+    if (option.note) meta.append(option.note);
+    box.append(el("div", "option-text", option.text), meta);
+    const actions = el("div", "actions");
+    const copy = button(
+      "复制",
+      () => {
+        copyText(option.text);
+        copy.textContent = "已复制";
+      },
+      index === 0 ? "primary" : undefined,
+    );
+    actions.append(copy);
+    const target = compose.target;
+    if (target !== null) {
+      const fill = button("填入", () => {
+        if (fillTarget(target, option.text)) {
+          closePopup();
+          return;
+        }
+        copyText(option.text);
+        fill.replaceWith(el("span", "muted", "填入失败，已复制，请按 ⌘V"));
+      });
+      actions.append(fill);
+    }
+    actions.append(speakButton(option.text, "us", "朗读"));
+    box.append(actions);
+    nodes.push(box);
+  }
+  if (result.changes.length > 0) {
+    const section = el("div", "section");
+    section.append(el("div", "muted", "改动"));
+    for (const change of result.changes) {
+      const line = el("div", "row change");
+      line.append(el("del", undefined, change.from), " → ", el("ins", undefined, change.to));
+      if (change.why) line.append(el("div", "muted", change.why));
+      section.append(line);
+    }
+    nodes.push(section);
+  }
+  if (result.expressions.length > 0) {
+    const section = el("div", "section");
+    section.append(el("div", "muted", "值得记的表达"));
+    for (const expression of result.expressions) {
+      const line = el("div", "actions");
+      line.append(el("span", undefined, [expression.en, expression.zh].filter(Boolean).join("  ")));
+      const save = button("存表达", () => {
+        save.disabled = true;
+        save.textContent = "保存中…";
+        void request("vocab", expression.en, {
+          translation: expression.zh,
+          note: expression.note,
+        }).then((outcome) => {
+          save.textContent = outcome.status === "ok" ? "已存" : "保存失败";
+          save.disabled = outcome.status === "ok";
+        });
+      });
+      line.append(save);
+      section.append(line);
+    }
+    nodes.push(section);
+  }
+  if (result.provider) nodes.push(el("div", "row muted", `由 ${result.provider} 生成`));
+  return nodes;
+}
+
+function renderCompose(card: HTMLElement, compose: ComposeEntry) {
+  const view = compose.view;
+  const head = el("div", "head");
+  const title =
+    view?.type === "result"
+      ? view.result.mode === "polish"
+        ? "改地道"
+        : "中转英"
+      : "中转英／改地道";
+  const close = button("", closePopup, "icon");
+  close.title = "关闭（Esc）";
+  close.append(icon(ICON_PATHS.close));
+  head.append(el("div", "title", title), close);
+  const source = el("div", "row muted", compose.text);
+  const body =
+    view === null
+      ? [el("div", "row muted", "生成中…（约 10–20 秒）")]
+      : view.type === "notice"
+        ? [renderNotice(view.notice, () => void composeInto(compose))]
+        : renderComposeResult(compose, view);
+  card.replaceChildren(head, source, ...body);
+  place();
+}
+
+async function composeInto(compose: ComposeEntry) {
+  const token = generation;
+  compose.view = null;
+  render();
+  const view = composeView(await request("compose", compose.text));
+  if (token !== generation) return;
+  compose.view = view;
+  render();
+}
+
+/** ⌥E and the AI menu: rewrite the selection or the focused field. Never sends anything. */
+function openCompose() {
+  closePopup();
+  const source = composeSource();
+  const text = source?.text.trim() ?? "";
+  const compose: ComposeEntry = {
+    text,
+    target: source?.target ?? null,
+    view:
+      text.length === 0
+        ? { type: "notice", notice: { text: "先选中文字，或点进要写的输入框", retry: false } }
+        : text.length > MAX_COMPOSE_CHARS
+          ? {
+              type: "notice",
+              notice: { text: `超过 ${MAX_COMPOSE_CHARS} 字，请选短一点`, retry: false },
+            }
+          : null,
+  };
+  const anchor = source?.anchor ?? new DOMRect(window.innerWidth / 2 - CARD_WIDTH / 2, GAP, 0, 0);
+  mountPopup(anchor, [], compose);
+  if (compose.view === null) void composeInto(compose);
 }
 
 function readSelection() {
@@ -416,14 +677,29 @@ window.addEventListener(
 window.addEventListener(
   "keydown",
   (event) => {
-    if (event.isTrusted && event.key === "Escape" && popup !== null) closePopup();
+    if (!event.isTrusted) return;
+    if (event.key === "Escape" && popup !== null) closePopup();
+    // ⌥E types a dead key on macOS, so it is only taken while study is on for this page.
+    if (
+      enabled &&
+      event.code === "KeyE" &&
+      event.altKey &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.shiftKey
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      openCompose();
+    }
   },
   true,
 );
 window.addEventListener(
   "scroll",
   (event) => {
-    if (popup !== null && !insidePopup(event)) closePopup();
+    // A rewrite takes seconds; scrolling meanwhile must not throw the answer away.
+    if (popup !== null && popup.compose === null && !insidePopup(event)) closePopup();
   },
   { capture: true, passive: true },
 );

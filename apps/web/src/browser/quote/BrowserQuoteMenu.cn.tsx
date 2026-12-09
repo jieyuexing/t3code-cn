@@ -9,6 +9,7 @@ import {
   Layers,
   ListChecks,
   MessageSquareText,
+  PenLine,
   Send,
   StickyNote,
   VolumeX,
@@ -27,9 +28,10 @@ import {
   type BrowserAiPresetId,
 } from "~/browser/mode/browserMode.logic.cn";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
-import { refreshHakenStatus } from "~/browser/study/browserStudy.cn";
+import { refreshHakenStatus, requestBrowserCompose } from "~/browser/study/browserStudy.cn";
 import {
   hakenStatusNote,
+  studyEnabledFor,
   studyPageHost,
   useBrowserStudyStore,
 } from "~/browser/study/browserStudyStore.cn";
@@ -181,6 +183,14 @@ export function BrowserQuoteMenu(props: {
     }
   };
 
+  const handleCompose = () => {
+    if (page.tabId === null) return;
+    const runtimeTabId = previewRuntimeTabId(props.threadRef, previewState.serverEpoch, page.tabId);
+    if (!requestBrowserCompose(runtimeTabId)) {
+      toastManager.add({ type: "info", title: "网页还没加载好，稍后再试" });
+    }
+  };
+
   const handleOpenOtherDialog = async () => {
     const extracted = await extractCurrentPage();
     if (extracted) setDialogQuote(extracted);
@@ -265,6 +275,14 @@ export function BrowserQuoteMenu(props: {
             <span>发送到其他会话…</span>
           </MenuItem>
           <MenuSeparator />
+          <MenuItem
+            data-browser-compose
+            disabled={page.tabId === null || !studyEnabledFor(study, page.url)}
+            onClick={handleCompose}
+          >
+            <PenLine />
+            <span>中转英／改地道（⌥E）</span>
+          </MenuItem>
           <MenuCheckboxItem
             data-browser-study-toggle
             checked={study.enabled && hakenNote === null}
