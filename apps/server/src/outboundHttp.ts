@@ -96,25 +96,25 @@ export function refreshOutboundFetchDispatcher(): void {
 
 /**
  * For callers that keep their own dispatcher (peer name lookup): `build` reads the proxy choice
- * when called, so rebuild after a refresh swapped the global dispatcher. Retired ones are not
+ * when called, so rebuild after a refresh swapped the global dispatcher. The retired one is not
  * closed: undici 8 lets a later destroy() leave a closing dispatcher's stuck requests hanging.
- * They finish in-flight work and drop idle sockets on keep-alive timeout; `close` destroys all.
+ * It keeps its in-flight work until the next swap or `close`, which destroy it.
  */
 export function followOutboundProxy(build: () => Undici.Dispatcher) {
   let generation = dispatcherGeneration;
   let dispatcher = build();
-  const retired: Undici.Dispatcher[] = [];
+  let retired: Undici.Dispatcher | undefined;
   return {
     current: () => {
       if (generation !== dispatcherGeneration) {
-        retired.push(dispatcher);
+        void retired?.destroy();
+        retired = dispatcher;
         generation = dispatcherGeneration;
         dispatcher = build();
       }
       return dispatcher;
     },
-    close: () =>
-      Promise.all([...retired, dispatcher].map((each) => each.destroy())).then(() => undefined),
+    close: () => Promise.all([retired?.destroy(), dispatcher.destroy()]).then(() => undefined),
   };
 }
 

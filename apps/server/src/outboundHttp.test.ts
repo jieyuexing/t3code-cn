@@ -48,6 +48,9 @@ const server = NodeHttp2.createSecureServer(
 const target = NodeHttp.createServer((_request, response) => response.end("direct"));
 const ipv6Target = NodeHttp.createServer((_request, response) => response.end("direct"));
 const proxy = NodeHttp.createServer((_request, response) => response.end("proxied"));
+// Never answers; resolves the latest waiter once a request has arrived.
+let onStuckRequest = () => {};
+const stuck = NodeHttp.createServer(() => onStuckRequest());
 // Records each CONNECT authority it is asked for, then refuses the tunnel.
 const tunnelledAuthorities: Array<string> = [];
 proxy.on("connect", (request, clientSocket: NodeNet.Socket) => {
@@ -58,6 +61,7 @@ let origin = "";
 let targetOrigin = "";
 let proxyOrigin = "";
 let ipv6TargetOrigin = "";
+let stuckOrigin = "";
 const defaultCaCertificates = NodeTls.getCACertificates("default");
 const defaultDispatcher = Undici.getGlobalDispatcher();
 const defaultAttemptTimeout = NodeNet.getDefaultAutoSelectFamilyAttemptTimeout();
@@ -69,6 +73,7 @@ beforeAll(async () => {
   targetOrigin = await listenOnLoopback(target);
   proxyOrigin = await listenOnLoopback(proxy);
   ipv6TargetOrigin = await listenOnLoopback(ipv6Target, "::1");
+  stuckOrigin = await listenOnLoopback(stuck);
 });
 
 afterEach(() => {
@@ -80,7 +85,7 @@ afterEach(() => {
 afterAll(async () => {
   NodeTls.setDefaultCACertificates(defaultCaCertificates);
   await new Promise<void>((resolve) => server.close(() => resolve()));
-  for (const httpServer of [target, proxy, ipv6Target]) {
+  for (const httpServer of [target, proxy, ipv6Target, stuck]) {
     httpServer.closeAllConnections();
     await new Promise<void>((resolve) => httpServer.close(() => resolve()));
   }
@@ -218,6 +223,33 @@ describe("refreshOutboundFetchDispatcher", () => {
     refreshOutboundFetchDispatcher();
     expect(followed.current()).not.toBeInstanceOf(Undici.EnvHttpProxyAgent);
     await followed.close();
+  });
+
+  it("aborts stuck requests on retired dispatchers at the next swap and on close", async () => {
+    configureOutboundFetch();
+    const followed = followOutboundProxy(() => makeHttp1Dispatcher(loadUndici()));
+    const stuckRequest = async () => {
+      const arrived = new Promise<void>((resolve) => (onStuckRequest = resolve));
+      const request = Undici.request(stuckOrigin, { dispatcher: followed.current() });
+      await arrived;
+      return { request };
+    };
+    const swapProxy = (value: string | undefined) => {
+      vi.stubEnv("HTTPS_PROXY", value);
+      refreshOutboundFetchDispatcher();
+      followed.current();
+    };
+
+    const first = await stuckRequest();
+    swapProxy(proxyOrigin);
+    const second = await stuckRequest();
+    swapProxy(undefined);
+    await expect(first.request).rejects.toBeInstanceOf(Undici.errors.ClientDestroyedError);
+
+    await Promise.all([
+      expect(second.request).rejects.toBeInstanceOf(Undici.errors.ClientDestroyedError),
+      followed.close(),
+    ]);
   });
 });
 describe("ignoreMacosTypeOfServiceEinval", () => {
