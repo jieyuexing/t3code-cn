@@ -81,6 +81,10 @@ import {
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
 import { balanceDelegatedTarget } from "./dispatchBalancer.cn.ts";
+import {
+  recordEnvironmentDelegationFailure,
+  selectBalancedEnvironment,
+} from "./environmentBalancer.cn.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -3153,6 +3157,54 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
+      const autoEnvironmentId =
+        isRetryOfAcceptedDelegation || input.target?.environmentId !== undefined
+          ? null
+          : yield* selectBalancedEnvironment({
+              scope,
+              projectId: parent.thread.projectId,
+              parentTags: parent.thread.tags,
+              taskText: input.task,
+              role: input.role,
+              isolation: input.isolation,
+            });
+      if (autoEnvironmentId !== null) {
+        const remoteAttempt = yield* remoteDelegation
+          .delegate(scope, {
+            ...input,
+            ...(title === undefined ? {} : { title }),
+            target: { ...input.target, environmentId: autoEnvironmentId },
+          })
+          .pipe(
+            Effect.asSome,
+            Effect.catch((remoteError) =>
+              Effect.gen(function* () {
+                const nowMs = yield* Clock.currentTimeMillis;
+                recordEnvironmentDelegationFailure(
+                  autoEnvironmentId,
+                  parent.thread.projectId,
+                  nowMs,
+                );
+                yield* Effect.logWarning(
+                  "cn.environmentBalancer remote delegation failed; falling back to local",
+                  {
+                    environmentId: autoEnvironmentId,
+                    projectId: parent.thread.projectId,
+                    code: remoteError.code,
+                    message: remoteError.message,
+                  },
+                );
+                return Option.none<{ readonly taskId: NodeId }>();
+              }),
+            ),
+          );
+        if (Option.isSome(remoteAttempt)) {
+          const { taskId } = remoteAttempt.value;
+          return yield* input.mode === "wait"
+            ? awaitTask(scope, taskId, taskId, input.timeoutMs)
+            : readTask(scope, taskId, false, true);
+        }
+      }
       const balancedTarget = isRetryOfAcceptedDelegation
         ? input.target
         : yield* balanceDelegatedTarget({
