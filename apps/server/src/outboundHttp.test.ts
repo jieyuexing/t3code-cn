@@ -12,8 +12,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, vi } from
 import {
   builtinFetchUsesHttp2,
   configureOutboundFetch,
+  followOutboundProxy,
   ignoreMacosTypeOfServiceEinval,
   installHttp1FetchDispatcher,
+  loadUndici,
+  makeHttp1Dispatcher,
   refreshOutboundFetchDispatcher,
 } from "./outboundHttp.ts";
 
@@ -197,6 +200,24 @@ describe("refreshOutboundFetchDispatcher", () => {
     vi.stubEnv("NO_PROXY", "t3-proxy-test.invalid");
     refreshOutboundFetchDispatcher();
     expect(Undici.getGlobalDispatcher()).not.toBe(installed);
+  });
+
+  it("rebuilds a dispatcher kept outside the global one when the proxy variables change", async () => {
+    configureOutboundFetch();
+    vi.stubEnv("HTTPS_PROXY", proxyOrigin);
+    refreshOutboundFetchDispatcher();
+    const followed = followOutboundProxy(() => makeHttp1Dispatcher(loadUndici()));
+    const proxied = followed.current();
+    expect(proxied).toBeInstanceOf(Undici.EnvHttpProxyAgent);
+
+    vi.stubEnv("PATH", "/unrelated");
+    refreshOutboundFetchDispatcher();
+    expect(followed.current()).toBe(proxied);
+
+    vi.stubEnv("HTTPS_PROXY", undefined);
+    refreshOutboundFetchDispatcher();
+    expect(followed.current()).not.toBeInstanceOf(Undici.EnvHttpProxyAgent);
+    await followed.close();
   });
 });
 describe("ignoreMacosTypeOfServiceEinval", () => {

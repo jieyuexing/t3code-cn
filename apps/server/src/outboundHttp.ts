@@ -27,6 +27,7 @@ const proxyEnvironmentKey = () =>
     ),
   );
 let installedProxyEnvironmentKey: string | undefined;
+let dispatcherGeneration = 0;
 
 /**
  * A dispatcher on HTTP/1.1 that uses the proxy settings of --use-env-proxy / NODE_USE_ENV_PROXY
@@ -55,6 +56,7 @@ export function makeHttp1Dispatcher(
 function setHttp1FetchDispatcher(usesEnvProxy: boolean): void {
   const undici = loadUndici();
   installedProxyEnvironmentKey = proxyEnvironmentKey();
+  dispatcherGeneration += 1;
   undici.setGlobalDispatcher(
     usesEnvProxy
       ? makeHttp1Dispatcher(undici, {}, { noProxy: noProxyWithLoopback() })
@@ -90,6 +92,26 @@ export function configureOutboundFetch(): void {
 export function refreshOutboundFetchDispatcher(): void {
   if (proxyEnvironmentKey() === installedProxyEnvironmentKey) return;
   setHttp1FetchDispatcher(hasProxyEnvironment());
+}
+
+/**
+ * For callers that keep their own dispatcher (peer name lookup): `build` reads the proxy choice
+ * when called, so rebuild after a refresh swapped the global dispatcher and retire the old one.
+ */
+export function followOutboundProxy(build: () => Undici.Dispatcher) {
+  let generation = dispatcherGeneration;
+  let dispatcher = build();
+  return {
+    current: () => {
+      if (generation !== dispatcherGeneration) {
+        void dispatcher.close().catch(() => undefined);
+        generation = dispatcherGeneration;
+        dispatcher = build();
+      }
+      return dispatcher;
+    },
+    close: () => dispatcher.destroy(),
+  };
 }
 
 // @types/node does not declare setTypeOfService yet.
