@@ -5,7 +5,7 @@ export const STUDY_REQUEST_HOST_CHANNEL = "cn-study:request";
 export const STUDY_RESPONSE_CHANNEL = "cn-study:response";
 /** Hosting <webview> → guest: whether this page may pop the study card. */
 export const STUDY_CONFIG_CHANNEL = "cn-study:config";
-/** Guest → main (`send`): read text aloud; the guest itself is muted while hidden. */
+/** Guest → main (`send`): `{text, accent}` reads aloud, `{stop: true}` stops; the guest is muted while hidden. */
 export const STUDY_SPEAK_CHANNEL = "cn-study:speak";
 
 export type StudyOp = "lookup" | "explain" | "vocab";

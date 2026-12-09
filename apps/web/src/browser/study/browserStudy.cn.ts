@@ -100,9 +100,10 @@ const asOutcome = (json: unknown): StudyOutcome => {
 export async function refreshHakenStatus(): Promise<void> {
   const json = await callStudy("status");
   if (typeof json !== "object" || json === null) return;
-  useBrowserStudyStore
-    .getState()
-    .setHakenAvailable((json as { available?: unknown }).available === true);
+  const status = (json as { status?: unknown }).status;
+  if (status === "ok" || status === "haken_missing" || status === "haken_outdated") {
+    useBrowserStudyStore.getState().setHakenStatus(status);
+  }
 }
 
 const liveWebviews = new Set<StudyWebview>();
@@ -157,8 +158,11 @@ async function answerStudyRequest(
         ? { text: request.text, context: request.context }
         : { word: request.text, translation: request.translation ?? null, pageUrl: page.url };
   const outcome = asOutcome(await callStudy(request.op, body));
-  if (outcome.status === "error" && outcome.code === "haken_missing") {
-    useBrowserStudyStore.getState().setHakenAvailable(false);
+  if (
+    outcome.status === "error" &&
+    (outcome.code === "haken_missing" || outcome.code === "haken_outdated")
+  ) {
+    useBrowserStudyStore.getState().setHakenStatus(outcome.code);
   }
   return outcome;
 }
@@ -167,11 +171,11 @@ async function answerStudyRequest(
 export function attachBrowserStudy(element: HTMLElement): () => void {
   const webview = element as StudyWebview;
   liveWebviews.add(webview);
-  if (useBrowserStudyStore.getState().hakenAvailable === null) void refreshHakenStatus();
+  if (useBrowserStudyStore.getState().hakenStatus === null) void refreshHakenStatus();
   // A first answer can come before the login-shell PATH reaches the server, so ask again until yes.
   const onDomReady = () => {
     pushConfig(webview);
-    if (useBrowserStudyStore.getState().hakenAvailable !== true) void refreshHakenStatus();
+    if (useBrowserStudyStore.getState().hakenStatus !== "ok") void refreshHakenStatus();
   };
   const onMessage = (event: Event) => {
     const { channel, args } = event as Event & { channel?: string; args?: ReadonlyArray<unknown> };

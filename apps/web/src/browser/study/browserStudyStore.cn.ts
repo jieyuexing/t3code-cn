@@ -1,16 +1,25 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
+export type HakenStatus = "ok" | "haken_missing" | "haken_outdated";
+
+/** The AI menu note for a haken that cannot serve lookups, or null when it can (or is unknown). */
+export function hakenStatusNote(status: HakenStatus | null): string | null {
+  if (status === "haken_missing") return "本机未装 haken";
+  if (status === "haken_outdated") return "haken 版本过旧，请更新";
+  return null;
+}
+
 const BROWSER_STUDY_STORAGE_KEY = "t3code-cn:browser-study:v1";
 
 interface BrowserStudyState {
   readonly enabled: boolean;
   readonly blockedHosts: ReadonlyArray<string>;
-  /** Whether the local server finds haken; `null` until asked. Not persisted. */
-  readonly hakenAvailable: boolean | null;
+  /** What the local server says about haken; `null` until asked. Not persisted. */
+  readonly hakenStatus: HakenStatus | null;
   readonly setEnabled: (enabled: boolean) => void;
   readonly setHostBlocked: (host: string, blocked: boolean) => void;
-  readonly setHakenAvailable: (available: boolean) => void;
+  readonly setHakenStatus: (status: HakenStatus) => void;
 }
 
 export const useBrowserStudyStore = create<BrowserStudyState>()(
@@ -18,7 +27,7 @@ export const useBrowserStudyStore = create<BrowserStudyState>()(
     (set) => ({
       enabled: true,
       blockedHosts: [],
-      hakenAvailable: null,
+      hakenStatus: null,
       setEnabled: (enabled) => set({ enabled }),
       setHostBlocked: (host, blocked) =>
         set((state) => ({
@@ -26,7 +35,7 @@ export const useBrowserStudyStore = create<BrowserStudyState>()(
             ? [...state.blockedHosts.filter((item) => item !== host), host]
             : state.blockedHosts.filter((item) => item !== host),
         })),
-      setHakenAvailable: (hakenAvailable) => set({ hakenAvailable }),
+      setHakenStatus: (hakenStatus) => set({ hakenStatus }),
     }),
     {
       name: BROWSER_STUDY_STORAGE_KEY,
@@ -45,13 +54,13 @@ export function studyPageHost(url: string): string | null {
 
 /** The page-level gate; the server still skips intranet and company sites on its own. */
 export function studyEnabledFor(
-  state: Pick<BrowserStudyState, "enabled" | "blockedHosts" | "hakenAvailable">,
+  state: Pick<BrowserStudyState, "enabled" | "blockedHosts" | "hakenStatus">,
   url: string,
 ): boolean {
   const host = studyPageHost(url);
   return (
     state.enabled &&
-    state.hakenAvailable !== false &&
+    hakenStatusNote(state.hakenStatus) === null &&
     host !== null &&
     !state.blockedHosts.includes(host)
   );

@@ -28,7 +28,11 @@ import {
 } from "~/browser/mode/browserMode.logic.cn";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { refreshHakenStatus } from "~/browser/study/browserStudy.cn";
-import { studyPageHost, useBrowserStudyStore } from "~/browser/study/browserStudyStore.cn";
+import {
+  hakenStatusNote,
+  studyPageHost,
+  useBrowserStudyStore,
+} from "~/browser/study/browserStudyStore.cn";
 import { Button } from "~/components/ui/button";
 import {
   Menu,
@@ -79,7 +83,7 @@ export function BrowserQuoteMenu(props: {
   const normalizedUrl = normalizeQuotePageUrl(page.url);
   const study = useBrowserStudyStore();
   const studyHost = studyPageHost(page.url);
-  const hakenMissing = study.hakenAvailable === false;
+  const hakenNote = hakenStatusNote(study.hakenStatus);
 
   const extractTab = (tabId: string | null, url: string, title: string | null) =>
     readPreviewPageQuote({
@@ -263,20 +267,20 @@ export function BrowserQuoteMenu(props: {
           <MenuSeparator />
           <MenuCheckboxItem
             data-browser-study-toggle
-            checked={study.enabled && !hakenMissing}
-            disabled={hakenMissing}
+            checked={study.enabled && hakenNote === null}
+            disabled={hakenNote !== null}
             onCheckedChange={(checked) => study.setEnabled(checked)}
           >
             <span className="inline-flex items-center gap-2">
               <BookOpenText className="size-4" />
-              {hakenMissing ? "划词学英语（本机未装 haken）" : "划词学英语"}
+              {hakenNote === null ? "划词学英语" : `划词学英语（${hakenNote}）`}
             </span>
           </MenuCheckboxItem>
           {studyHost !== null ? (
             <MenuCheckboxItem
               data-browser-study-site
               checked={study.blockedHosts.includes(studyHost)}
-              disabled={!study.enabled || hakenMissing}
+              disabled={!study.enabled || hakenNote !== null}
               onCheckedChange={(checked) => study.setHostBlocked(studyHost, checked)}
             >
               <span className="inline-flex min-w-0 items-center gap-2">

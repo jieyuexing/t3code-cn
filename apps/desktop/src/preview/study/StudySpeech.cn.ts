@@ -22,9 +22,11 @@ export function attachStudyGuest(wc: Electron.WebContents): () => void {
     speaking = null;
   };
   const speak = (event: Electron.IpcMainEvent, raw: unknown) => {
-    const request = parseSpeakRequest(raw);
-    if (event.senderFrame !== wc.mainFrame || request === null) return;
+    if (event.senderFrame !== wc.mainFrame) return;
+    // A new reading or a closed card ends the one in progress.
     stop();
+    const request = parseSpeakRequest(raw);
+    if (request === null) return;
     speaking = NodeChildProcess.execFile(
       "say",
       ["-v", request.voice, "--", request.text],

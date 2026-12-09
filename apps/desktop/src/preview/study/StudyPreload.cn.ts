@@ -159,8 +159,10 @@ const speakButton = (text: string, accent: StudyAccent, label: string) => {
 
 function closePopup() {
   generation += 1;
-  popup?.host.remove();
+  if (popup === null) return;
+  popup.host.remove();
   popup = null;
+  ipcRenderer.send(STUDY_SPEAK_CHANNEL, { stop: true });
 }
 
 function place() {

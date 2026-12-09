@@ -7,6 +7,7 @@ import {
   STUDY_CONFIG_CHANNEL,
   STUDY_REQUEST_HOST_CHANNEL,
   STUDY_RESPONSE_CHANNEL,
+  STUDY_SPEAK_CHANNEL,
   type StudyOutcome,
   type StudyRequest,
 } from "./StudyProtocol.cn.ts";
@@ -15,6 +16,7 @@ import { openLookup } from "./StudyPreload.cn.ts";
 const ipc = vi.hoisted(() => ({
   listeners: new Map<string, (event: unknown, payload: unknown) => void>(),
   toHost: [] as Array<{ readonly channel: string; readonly request: StudyRequest }>,
+  toMain: [] as Array<{ readonly channel: string; readonly payload: unknown }>,
 }));
 
 vi.mock("electron", () => ({
@@ -23,7 +25,7 @@ vi.mock("electron", () => ({
       ipc.listeners.set(channel, listener);
     },
     sendToHost: (channel: string, request: StudyRequest) => ipc.toHost.push({ channel, request }),
-    send: () => {},
+    send: (channel: string, payload: unknown) => ipc.toMain.push({ channel, payload }),
   },
 }));
 
@@ -107,7 +109,18 @@ it("lets each word of a sentence open its own card and go back", async () => {
   expect(root?.textContent).toContain("‹ 返回句子");
 });
 
-it("draws no card when haken is missing or the server skips the page", async () => {
+it("stops reading aloud when the card closes", async () => {
+  const root = await open("serendipity", golden("lookup-serendipity"));
+  const close = root?.querySelector<HTMLButtonElement>("button.icon");
+  close?.click();
+  expect(document.querySelector("[data-t3code-cn-study]")).toBeNull();
+  expect(ipc.toMain.at(-1)).toEqual({ channel: STUDY_SPEAK_CHANNEL, payload: { stop: true } });
+});
+
+it("draws no card when haken is missing, outdated, or the server skips the page", async () => {
+  expect(
+    await open("serendipity", { status: "error", code: "haken_outdated", message: "" }),
+  ).toBeNull();
   expect(
     await open("serendipity", { status: "error", code: "haken_missing", message: "" }),
   ).toBeNull();

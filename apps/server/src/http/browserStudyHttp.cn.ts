@@ -29,6 +29,7 @@ export const HAKEN_STUDY_COMMANDS = {
   vocab: { args: ["vocab", "add", "--json"], timeoutMs: 5_000 },
 } as const;
 const COMPANY_RULE_TAG = "ETECH";
+const HAKEN_OUTDATED_MESSAGE = "haken 版本过旧，请更新";
 const MAX_TEXT_CHARS = 4000;
 const MAX_SOURCE_URL_CHARS = 2000;
 const MAX_BODY_BYTES = 32 * 1024;
@@ -97,14 +98,19 @@ export function studySiteBlock(
 
 function resolveHakenBinary(env: NodeJS.ProcessEnv = process.env): string | null {
   const override = env[HAKEN_BIN_ENV]?.trim();
+  // The login-shell PATH reaches the server only when reading it succeeds; haken installs to ~/.local/bin.
+  const usual = env.HOME ? [NodePath.join(env.HOME, ".local", "bin", "haken")] : [];
   const candidates =
     override !== undefined && override.length > 0
       ? [override]
-      : (env.PATH ?? "")
-          .split(NodePath.delimiter)
-          .flatMap((dir) =>
-            dir.length > 0 ? [NodePath.join(dir, "haken"), NodePath.join(dir, "haken.exe")] : [],
-          );
+      : [
+          ...usual,
+          ...(env.PATH ?? "")
+            .split(NodePath.delimiter)
+            .flatMap((dir) =>
+              dir.length > 0 ? [NodePath.join(dir, "haken"), NodePath.join(dir, "haken.exe")] : [],
+            ),
+        ];
   for (const candidate of candidates) {
     try {
       NodeFS.accessSync(candidate, NodeFS.constants.X_OK);
@@ -168,8 +174,38 @@ export const runHakenStudy = Effect.fn("BrowserStudyHttp.runHaken")(function* (
       ? failure("haken_missing", "本机未装 haken，查词不可用")
       : failure("haken_bad_output", "读取 haken 输出失败");
   }
-  if (result.success.timedOut) return failure("haken_timeout", "haken 超时未返回");
-  return parseHakenOutput(result.success.stdout, result.success.code);
+  const { stdout, stderr, code, timedOut } = result.success;
+  if (timedOut) return failure("haken_timeout", "haken 超时未返回");
+  // haken's own failures print JSON to stdout; clap's usage errors exit 2 with nothing there.
+  if (stdout.trim() === "" && (code === 2 || /unrecognized subcommand/iu.test(stderr))) {
+    return failure("haken_outdated", HAKEN_OUTDATED_MESSAGE);
+  }
+  return parseHakenOutput(stdout, code);
+});
+
+export type HakenStatus = "ok" | "haken_missing" | "haken_outdated";
+
+/** Old haken builds lack `study`; clap then exits non-zero on `study --help`. A slow probe counts as ok. */
+export const probeHaken = Effect.fn("BrowserStudyHttp.probeHaken")(function* (
+  runner: ProcessRunner.ProcessRunner["Service"],
+  env?: NodeJS.ProcessEnv,
+) {
+  const binary = resolveHakenBinary(env);
+  if (binary === null) return "haken_missing" satisfies HakenStatus;
+  const result = yield* Effect.result(
+    runner.run({
+      command: binary,
+      args: ["study", "--help"],
+      ...(env !== undefined ? { env } : {}),
+      timeout: HAKEN_STUDY_COMMANDS.vocab.timeoutMs,
+      timeoutBehavior: "timedOutResult",
+      maxOutputBytes: MAX_OUTPUT_BYTES,
+    }),
+  );
+  if (result._tag === "Failure") return "haken_missing" satisfies HakenStatus;
+  return (
+    result.success.timedOut || result.success.code === 0 ? "ok" : "haken_outdated"
+  ) satisfies HakenStatus;
 });
 
 /** Both stdin shapes deny unknown fields, so only contract keys are written. */
@@ -252,8 +288,9 @@ const routes = (
 
   const status = Effect.fn("BrowserStudyHttp.status")(function* () {
     yield* authenticateMediaRequest(AuthOrchestrationOperateScope);
+    const hakenStatus = yield* probeHaken(runner, options.env);
     return HttpServerResponse.jsonUnsafe(
-      { available: resolveHakenBinary(options.env) !== null },
+      { status: hakenStatus, available: hakenStatus === "ok" },
       { headers: NO_STORE },
     );
   });

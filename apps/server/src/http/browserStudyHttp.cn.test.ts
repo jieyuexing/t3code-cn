@@ -20,6 +20,7 @@ import {
   HAKEN_BIN_ENV,
   HAKEN_STUDY_COMMANDS,
   makeBrowserStudyRouteLayer,
+  probeHaken,
   runHakenStudy,
   studySiteBlock,
 } from "./browserStudyHttp.cn.ts";
@@ -81,6 +82,46 @@ describe("runHakenStudy", () => {
 
       const wrongVersion = yield* run(stub("v2", `echo '{"schema_version":2,"kind":"word"}'`));
       expect(wrongVersion).toMatchObject({ status: "error", code: "haken_bad_output" });
+
+      const outdated = yield* run(stub("old", OLD_HAKEN));
+      expect(outdated).toMatchObject({ status: "error", code: "haken_outdated" });
+    }),
+  );
+});
+
+// What clap prints when a haken build predates the `study` subcommand.
+const OLD_HAKEN = `echo "error: unrecognized subcommand 'study'" >&2\nexit 2`;
+
+describe("probeHaken", () => {
+  const probe = (env: NodeJS.ProcessEnv) =>
+    Effect.gen(function* () {
+      return yield* probeHaken(yield* ProcessRunner.ProcessRunner, env);
+    }).pipe(Effect.provide(ProcessRunner.layer.pipe(Layer.provide(NodeServices.layer))));
+
+  it.live("tells a usable haken from a missing or outdated one", () =>
+    Effect.gen(function* () {
+      expect(yield* probe({ [HAKEN_BIN_ENV]: stub("new", "echo usage") })).toBe("ok");
+      expect(yield* probe({ [HAKEN_BIN_ENV]: stub("old-probe", OLD_HAKEN) })).toBe(
+        "haken_outdated",
+      );
+      expect(yield* probe({ PATH: "", HOME: NodePath.join(stubDir, "nobody") })).toBe(
+        "haken_missing",
+      );
+    }),
+  );
+
+  it.live("finds ~/.local/bin/haken when the login-shell PATH never arrived", () =>
+    Effect.gen(function* () {
+      const home = NodePath.join(stubDir, "home");
+      NodeFS.mkdirSync(NodePath.join(home, ".local", "bin"), { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(home, ".local", "bin", "haken"),
+        "#!/bin/sh\necho usage\n",
+        {
+          mode: 0o755,
+        },
+      );
+      expect(yield* probe({ PATH: "/usr/bin:/bin", HOME: home })).toBe("ok");
     }),
   );
 });

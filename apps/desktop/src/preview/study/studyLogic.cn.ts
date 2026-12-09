@@ -98,6 +98,7 @@ export function lookupView(outcome: StudyOutcome): StudyView {
   if (outcome.status === "error") {
     switch (outcome.code) {
       case "haken_missing":
+      case "haken_outdated":
         return { type: "hidden" };
       case "study_no_result":
         return { type: "notice", notice: { text: "没查到这个词", retry: false } };
@@ -162,6 +163,7 @@ const EXPLAIN_NOTICES: Readonly<Record<string, StudyNotice>> = {
   explain_timeout: { text: "讲解超时", retry: true },
   explain_failed: { text: "讲解失败", retry: true },
   haken_missing: { text: "本机未装 haken，讲解不可用", retry: false },
+  haken_outdated: { text: "haken 版本过旧，请更新", retry: false },
   haken_timeout: { text: "讲解超时，点此重试", retry: true },
 };
 
