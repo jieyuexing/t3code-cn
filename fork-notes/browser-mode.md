@@ -67,7 +67,7 @@
   - 在某账号的标签里点星标，存下的书签绑定这个账号。
   - 起跳页和书签下拉里，非默认账号的书签显示账号名（`BookmarkProfileTag.cn.tsx`），同一站点可以并列多个账号。
 - **无痕**：上游内置的 `incognito` 档，同一环境下所有无痕标签共用一个内存分区，菜单和胶囊提示里写明。桌面端发现某个无痕分区的最后一个 webContents（标签或弹窗）销毁时，清空它的存储和缓存（`BrowserPrivacy.cn.ts` 的 `prepareGuest`）。
-- **隐私档位**：按账号设置，存在客户端设置 `browserPrivacyCn`（契约 `packages/contracts/src/browserPrivacy.cn.ts`）。设置页「浏览」里的「账号隐私」行（`BrowserPrivacySetting.cn.tsx`）可以逐个账号切换档位。桌面主进程在 `getClientSettings`、`setClientSettings` 两个 IPC 里同步这份设置，webview 要等设置载入后才挂载，所以首屏前已经生效。
+- **隐私档位**：按账号设置，存在客户端设置 `browserPrivacyCn`（契约 `packages/contracts/src/browserPrivacy.cn.ts`）。设置页「浏览」里的「账号隐私」行（`BrowserPrivacySetting.cn.tsx`）可以逐个账号切换档位。桌面主进程在 `getClientSettings`、`setClientSettings` 两个 IPC 里同步这份设置，web 端启动时读客户端设置即触发同步；首个 webview 加载前是否一定已同步，读代码推断成立，真机未验。
   - **标准**（默认）：
     - 每个请求加 `Sec-GPC: 1` 和 `DNT: 1`。这一步合并进 `BrowserSession.ts` 已有的 `onBeforeSendHeaders`，因为同一 session 只保留最后注册的那个监听，`sec-ch-ua` 注入照旧。
     - 每个预览 webContents 和弹窗设 `setWebRTCIPHandlingPolicy("default_public_interface_only")`。
@@ -99,7 +99,7 @@
 ### 撤回与同步上游
 
 - **撤回**：
-  - 整笔 `git revert <本提交>`（提交说明含「多账号与隐私」）。
+  - 撤 `a5952e95f2` 和 `c1603b9daa` 两笔（合并时若已 squash 则撤那一笔）。只撤后一笔会把已删掉的时区伪装带回来。
   - 也可以手工撤：删掉 `apps/web/src/browser/profiles/`、`apps/desktop/src/preview/BrowserPrivacy.cn.*`、`packages/contracts/src/browserPrivacy.cn.ts`，上表各文件取父版本，书签相关 `.cn` 文件取父版本。
   - 已写进客户端设置的 `browserPrivacyCn` 键，在旧版本里会被忽略。
 - **同步上游**：
