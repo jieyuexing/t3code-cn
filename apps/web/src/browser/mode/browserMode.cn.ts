@@ -1,4 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import {
@@ -53,6 +54,60 @@ import { isBrowserModeActive, pickMostRecentThread } from "./browserMode.logic.c
 export const BROWSER_MODE_COMMAND = "browser.toggle";
 
 let lastBrowserModeTarget: ThreadRouteTarget | null = null;
+/**
+ * The panel host browser mode maximized, kept across restarts like the maximized flag itself.
+ * A panel the user maximized by hand is never recorded, so it keeps upstream's behavior.
+ */
+const BROWSER_MODE_HOST_KEY = "t3code-cn:browser-mode-host";
+
+function readBrowserModeHost(): ScopedThreadRef | null {
+  try {
+    const key = window.localStorage.getItem(BROWSER_MODE_HOST_KEY);
+    return key === null ? null : parseScopedThreadKey(key);
+  } catch {
+    return null;
+  }
+}
+
+let browserModeHost: ScopedThreadRef | null = null;
+
+function setBrowserModeHost(hostRef: ScopedThreadRef | null): void {
+  browserModeHost = hostRef;
+  try {
+    if (hostRef === null) window.localStorage.removeItem(BROWSER_MODE_HOST_KEY);
+    else window.localStorage.setItem(BROWSER_MODE_HOST_KEY, scopedThreadKey(hostRef));
+  } catch {
+    // Without storage the flag lasts until the next thread switch or restart.
+  }
+}
+
+function maximizeForBrowserMode(hostRef: ScopedThreadRef): void {
+  useRightPanelStore.getState().setMaximized(hostRef, true);
+  setBrowserModeHost(hostRef);
+}
+
+function routeRefOf(router: AnyRouter): ScopedThreadRef | null {
+  const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
+  return target ? refOfTarget(target) : null;
+}
+
+/** Browser mode is a one-off view: once the route shows another thread, its panel is restored. */
+function leaveBrowserModeOnThreadSwitch(router: AnyRouter): void {
+  const host = browserModeHost;
+  if (host === null) return;
+  const routeRef = routeRefOf(router);
+  if (routeRef === null) return;
+  if (scopedThreadKey(rightPanelHostRef(routeRef)) === scopedThreadKey(host)) return;
+  setBrowserModeHost(null);
+  useRightPanelStore.getState().setMaximized(host, false);
+}
+
+function forgetRestoredBrowserMode(): void {
+  const host = browserModeHost;
+  if (host === null) return;
+  const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, host);
+  if (state.maximized !== true) setBrowserModeHost(null);
+}
 
 const openPreview = (input: Parameters<typeof previewEnvironment.open.run>[1]) =>
   runAtomCommand(appAtomRegistry, previewEnvironment.open, input, { reportFailure: false });
@@ -138,13 +193,13 @@ async function showBrowser(
   if (existingTab) {
     setActivePreviewTab(hostRef, existingTab);
     panels.openBrowser(hostRef, existingTab);
-    panels.setMaximized(hostRef, true);
+    maximizeForBrowserMode(hostRef);
     dockFloatingPreviewInPanel(hostRef);
     return;
   }
   // A closed panel opens straight into maximized; an open one switches after the tab exists.
   const wasOpen = selectThreadRightPanelState(panels.byThreadKey, hostRef).isOpen;
-  if (!wasOpen) panels.setMaximized(hostRef, true);
+  if (!wasOpen) maximizeForBrowserMode(hostRef);
   const failed = (description?: string) => {
     const store = useRightPanelStore.getState();
     if (!selectThreadRightPanelState(store.byThreadKey, hostRef).isOpen) {
@@ -177,7 +232,7 @@ async function showBrowser(
       return;
     }
   }
-  useRightPanelStore.getState().setMaximized(hostRef, true);
+  maximizeForBrowserMode(hostRef);
 }
 
 /**
@@ -258,8 +313,13 @@ export function installBrowserModeCommands(router: AnyRouter): () => void {
   const disposeMenu = registerMenuAction(BROWSER_MODE_COMMAND, () => {
     void toggleBrowserMode(router);
   });
+  browserModeHost = readBrowserModeHost();
+  const disposeRoute = router.subscribe("onResolved", () => leaveBrowserModeOnThreadSwitch(router));
+  const disposePanels = useRightPanelStore.subscribe(forgetRestoredBrowserMode);
   return () => {
     disposeCommand();
     disposeMenu();
+    disposeRoute();
+    disposePanels();
   };
 }
