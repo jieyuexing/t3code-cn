@@ -10,22 +10,27 @@ vi.mock("electron", () => ({
 import { resolvePartitionScope } from "../ipc/methods/preview.ts";
 import * as BrowserPrivacy from "./BrowserPrivacy.cn.ts";
 
-const fakeSession = () => ({
-  isPersistent: () => true,
+const fakeSession = (persistent = true) => ({
+  isPersistent: () => persistent,
+  clearStorageData: vi.fn(() => Promise.resolve()),
+  clearCache: vi.fn(() => Promise.resolve()),
   webRequest: { onHeadersReceived: vi.fn() },
 });
 
-const fakeGuest = (browserSession: ReturnType<typeof fakeSession>) => ({
-  session: browserSession,
-  isDestroyed: () => false,
-  debugger: {
-    isAttached: () => true,
-    sendCommand: vi.fn((_method: string, _params: object) => Promise.resolve()),
-  },
-});
+const fakeGuest = (browserSession: ReturnType<typeof fakeSession>, url = "") => {
+  const destroyed: Array<() => void> = [];
+  return {
+    session: browserSession,
+    isDestroyed: () => false,
+    getURL: () => url,
+    setWebRTCIPHandlingPolicy: vi.fn(),
+    once: (_event: "destroyed", listener: () => void) => destroyed.push(listener),
+    destroy: () => destroyed.forEach((listener) => listener()),
+  };
+};
 
 const register = (profileId: string) => {
-  const browserSession = fakeSession();
+  const browserSession = fakeSession(profileId !== INCOGNITO_BROWSER_PROFILE_ID);
   const { scope, namespace } = resolvePartitionScope("environment-1", profileId);
   BrowserPrivacy.registerPreviewSession(browserSession as never, scope, namespace);
   return browserSession;
@@ -132,31 +137,54 @@ describe("BrowserPrivacy", () => {
     assert.isFalse(BrowserPrivacy.blocksThirdPartyCookies(exempt, "profile-x2", request));
   });
 
-  it("keeps one timezone per strict profile across its tabs and resets it when turned off", async () => {
-    const x1Session = register("profile-x1");
-    const x2Session = register("profile-x2");
-    const tabs = [fakeGuest(x1Session), fakeGuest(x1Session), fakeGuest(x2Session)];
-    liveWebContents.splice(0, liveWebContents.length, ...tabs);
-    const timezoneSent = (tab: (typeof tabs)[number]) =>
-      tab.debugger.sendCommand.mock.calls.at(-1)?.[1];
+  it("wires a strict session's request and response hooks to the page's account", () => {
+    const incognito = register(INCOGNITO_BROWSER_PROFILE_ID);
+    const tab = fakeGuest(incognito, "https://news.example.com/story");
+    const details = {
+      url: "https://ads.example/pixel",
+      resourceType: "subFrame",
+      webContents: tab as never,
+    };
+    assert.deepStrictEqual(
+      BrowserPrivacy.requestHeaders(incognito as never, details, {
+        Cookie: "id=1",
+        "sec-ch-ua": '"Chromium";v="152"',
+      }),
+      { "sec-ch-ua": '"Chromium";v="152"', "Sec-GPC": "1", DNT: "1" },
+    );
+    const [, onHeadersReceived] = incognito.webRequest.onHeadersReceived.mock.calls[0] ?? [];
+    let response: unknown;
+    onHeadersReceived(
+      { ...details, responseHeaders: { "Set-Cookie": ["id=1"], Vary: ["Origin"] } },
+      (next: unknown) => {
+        response = next;
+      },
+    );
+    assert.deepStrictEqual(response, { responseHeaders: { Vary: ["Origin"] } });
+  });
 
-    BrowserPrivacy.updateSettings({
-      "profile-x1": { level: "strict", timezone: "America/New_York" },
-      "profile-x2": { level: "standard", timezone: "Asia/Tokyo" },
-    });
-    assert.deepStrictEqual(timezoneSent(tabs[0]!), { timezoneId: "America/New_York" });
-    assert.deepStrictEqual(timezoneSent(tabs[1]!), { timezoneId: "America/New_York" });
-    // A standard profile keeps the system zone even when a zone is stored for later.
-    assert.deepStrictEqual(timezoneSent(tabs[2]!), { timezoneId: "" });
-
-    const replayed = fakeGuest(x1Session);
-    await BrowserPrivacy.applyTimezone(replayed as never);
-    assert.deepStrictEqual(replayed.debugger.sendCommand.mock.calls, [
-      ["Emulation.setTimezoneOverride", { timezoneId: "America/New_York" }],
+  it("hides local IPs from WebRTC and wipes incognito only when its last page closes", () => {
+    const incognito = register(INCOGNITO_BROWSER_PROFILE_ID);
+    const first = fakeGuest(incognito);
+    const second = fakeGuest(incognito);
+    BrowserPrivacy.prepareGuest(first as never);
+    BrowserPrivacy.prepareGuest(second as never);
+    assert.deepStrictEqual(first.setWebRTCIPHandlingPolicy.mock.calls, [
+      ["default_public_interface_only"],
     ]);
+    liveWebContents.splice(0, liveWebContents.length, first, second);
+    first.destroy();
+    assert.strictEqual(incognito.clearStorageData.mock.calls.length, 0);
+    liveWebContents.splice(0, liveWebContents.length, second);
+    second.destroy();
+    assert.strictEqual(incognito.clearStorageData.mock.calls.length, 1);
+    assert.strictEqual(incognito.clearCache.mock.calls.length, 1);
 
-    BrowserPrivacy.updateSettings(undefined);
-    assert.deepStrictEqual(timezoneSent(tabs[0]!), { timezoneId: "" });
+    const persistent = register("profile-x1");
+    const kept = fakeGuest(persistent);
+    BrowserPrivacy.prepareGuest(kept as never);
     liveWebContents.splice(0);
+    kept.destroy();
+    assert.strictEqual(persistent.clearStorageData.mock.calls.length, 0);
   });
 });

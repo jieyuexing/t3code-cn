@@ -9,7 +9,7 @@ import {
   resolveBrowserProfiles,
 } from "@t3tools/contracts";
 
-import { getClientSettings, updateClientSettings } from "~/hooks/useSettings";
+import { persistClientSettingsUpdate } from "~/hooks/useSettings";
 import { randomUUID } from "~/lib/utils";
 
 /** The default profile is account 1 of every site, so the first extra one is "X 账号 2". */
@@ -39,30 +39,29 @@ export function accountBaseName(url: string, bookmarkTitle: string | null): stri
   return pageHostname(url)?.replace(/^www\./, "") ?? "网页";
 }
 
-/** Returns null at the profile cap, as the settings page does. */
+/** Returns null at the profile cap, checked against the settings the write is applied to. */
 export async function createBrowserAccount(base: string): Promise<BrowserProfile | null> {
-  const current = getClientSettings().browserProfiles;
-  if (current.length >= BROWSER_PROFILE_MAX_COUNT) return null;
-  const name = nextAccountName(
-    base,
-    resolveBrowserProfiles(current).map((profile) => profile.name),
-  );
-  const profile: BrowserProfile = { id: `profile-${randomUUID()}`, name, kind: "persistent" };
-  await updateClientSettings({ browserProfiles: [...current, profile] });
-  return profile;
+  const profile: BrowserProfile = { id: `profile-${randomUUID()}`, name: base, kind: "persistent" };
+  const persisted = await persistClientSettingsUpdate((current) => {
+    if (current.browserProfiles.length >= BROWSER_PROFILE_MAX_COUNT) return current;
+    const name = nextAccountName(
+      base,
+      resolveBrowserProfiles(current.browserProfiles).map((existing) => existing.name),
+    );
+    return { ...current, browserProfiles: [...current.browserProfiles, { ...profile, name }] };
+  });
+  return persisted.browserProfiles.find((existing) => existing.id === profile.id) ?? null;
 }
 
-/** An `undefined` field in the patch removes it, so a zone can go back to the system one. */
 export function withProfilePrivacy(
   settings: BrowserPrivacySettings,
   profileId: string,
-  patch: { readonly [K in keyof BrowserProfilePrivacy]?: BrowserProfilePrivacy[K] | undefined },
+  patch: Partial<BrowserProfilePrivacy>,
 ): BrowserPrivacySettings {
-  const merged = { ...resolveBrowserProfilePrivacy(settings, profileId), ...patch };
-  const next = Object.fromEntries(
-    Object.entries(merged).filter(([, value]) => value !== undefined),
-  ) as BrowserProfilePrivacy;
-  return { ...settings, [profileId]: next };
+  return {
+    ...settings,
+    [profileId]: { ...resolveBrowserProfilePrivacy(settings, profileId), ...patch },
+  };
 }
 
 export function isCookieExempt(privacy: BrowserProfilePrivacy, hostname: string): boolean {
@@ -83,8 +82,11 @@ export function withCookieExemption(
   return withProfilePrivacy(settings, profileId, { cookieExemptSites });
 }
 
-export function updateBrowserPrivacy(
+export async function updateBrowserPrivacy(
   update: (settings: BrowserPrivacySettings) => BrowserPrivacySettings,
 ): Promise<void> {
-  return updateClientSettings({ browserPrivacyCn: update(getClientSettings().browserPrivacyCn) });
+  await persistClientSettingsUpdate((current) => ({
+    ...current,
+    browserPrivacyCn: update(current.browserPrivacyCn),
+  }));
 }

@@ -1,5 +1,4 @@
 import {
-  browserProfileTimezone,
   type BrowserPrivacySettings,
   DEFAULT_BROWSER_PROFILE_ID,
   resolveBrowserProfilePrivacy,
@@ -12,7 +11,6 @@ import type { BrowserSessionPartitionNamespace } from "./BrowserSession.ts";
 
 let privacySettings: BrowserPrivacySettings = {};
 const profileBySession = new WeakMap<Session, string>();
-const popupDebuggers = new WeakSet<WebContents>();
 
 /** Profile partitions frame `[environmentId, profileId]` as JSON; bare scopes are the default profile. */
 export function profileIdForScope(
@@ -160,47 +158,9 @@ export function requestHeaders(
   );
 }
 
-const timezoneFor = (browserSession: Session) =>
-  browserProfileTimezone(resolveBrowserProfilePrivacy(privacySettings, profileOf(browserSession)));
-
-const sendTimezone = (target: WebContents, timezoneId: string | null) =>
-  target.debugger
-    .sendCommand("Emulation.setTimezoneOverride", { timezoneId: timezoneId ?? "" })
-    .then(
-      () => undefined,
-      () => undefined,
-    );
-
-/** Replayed by the preview manager whenever it (re)attaches its debugger to a guest. */
-export function applyTimezone(target: WebContents): Promise<void> {
-  const timezoneId = timezoneFor(target.session);
-  return timezoneId === null ? Promise.resolve() : sendTimezone(target, timezoneId);
-}
-
-/** Popups (OAuth windows) have no manager debugger, so a timezone needs one of their own. */
-const ensurePopupTimezone = (popup: WebContents) => {
-  const timezoneId = timezoneFor(popup.session);
-  if (timezoneId === null && !popupDebuggers.has(popup)) return;
-  if (!popup.debugger.isAttached()) {
-    try {
-      popup.debugger.attach("1.3");
-      popupDebuggers.add(popup);
-    } catch {
-      return;
-    }
-  }
-  void sendTimezone(popup, timezoneId);
-};
-
-const isPreviewGuest = (target: WebContents) => profileBySession.has(target.session);
-
+/** The renderer hydrates settings through the client-settings IPC before any webview mounts. */
 export function updateSettings(next: BrowserPrivacySettings | undefined): void {
   privacySettings = next ?? {};
-  for (const target of allWebContents.getAllWebContents()) {
-    if (target.isDestroyed() || !isPreviewGuest(target)) continue;
-    if (popupDebuggers.has(target)) ensurePopupTimezone(target);
-    else if (target.debugger.isAttached()) void sendTimezone(target, timezoneFor(target.session));
-  }
 }
 
 /** Ephemeral (incognito) partitions are shared by every incognito tab; the last one out wipes it. */
@@ -222,9 +182,4 @@ const clearWhenLastGuestCloses = (guest: WebContents) => {
 export function prepareGuest(guest: WebContents): void {
   guest.setWebRTCIPHandlingPolicy("default_public_interface_only");
   clearWhenLastGuestCloses(guest);
-}
-
-export function preparePopup(popup: WebContents): void {
-  prepareGuest(popup);
-  ensurePopupTimezone(popup);
 }

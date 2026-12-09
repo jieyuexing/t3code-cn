@@ -100,7 +100,10 @@ export function BrowserProfileMenu(props: {
     <>
       {otherProfiles.map((profile) => (
         <MenuItem key={profile.id} onClick={() => void open(profile.id, replace)}>
-          <span className="min-w-0 truncate">{browserProfileLabel(profiles, profile.id)}</span>
+          <span className="min-w-0 truncate">
+            {browserProfileLabel(profiles, profile.id)}
+            {profile.id === INCOGNITO_BROWSER_PROFILE_ID ? "（所有无痕标签共用）" : ""}
+          </span>
         </MenuItem>
       ))}
       <MenuSeparator />
@@ -171,11 +174,6 @@ export function BrowserProfileMenu(props: {
               <MenuSubTrigger>换账号重开（替换此标签）</MenuSubTrigger>
               <MenuSubPopup>{profileItems(true)}</MenuSubPopup>
             </MenuSub>
-            {incognito ? null : (
-              <MenuItem onClick={() => void open(INCOGNITO_BROWSER_PROFILE_ID, false)}>
-                在无痕标签打开此页
-              </MenuItem>
-            )}
           </>
         ) : null}
         {strict && hostname !== null ? (

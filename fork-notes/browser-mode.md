@@ -58,7 +58,7 @@
 
 - **账号菜单**（`apps/web/src/browser/profiles/BrowserProfileMenu.cn.tsx`，替换 `PreviewView.tsx` 地址栏左侧的上游配置档 Badge）：
   - 非默认账号显示醒目的名称胶囊，无痕标签用警示色；默认账号只显示一个小人图标。
-  - 菜单项：「用另一个账号打开此页」（在当前标签右边新开）；「换账号重开（替换此标签）」（新开后关掉原标签）；「在无痕标签打开此页」。
+  - 菜单项：「用另一个账号打开此页」（在当前标签右边新开）；「换账号重开（替换此标签）」（新开后关掉原标签）。两个子菜单都列出其他账号和无痕。
   - 两个子菜单末尾都有「新建账号并打开」，名字取站点书签标题或主机名，例如「X 账号 2」（默认账号算 1 号）。
   - 实现不走 `addBrowserSurface({ duplicateFrom })`，因为它的源标签配置档会覆盖传入的配置档；直接调 `openPreviewSession` 后自己挪标签位置（`profileActions.cn.ts`）。
 - **标签头**：`RightPanelTabs.tsx` 在浏览器标签标题后挂 `BrowserTabProfileBadge.cn.tsx`，非默认账号显示名称小胶囊。
@@ -74,22 +74,25 @@
   - **严格**（无痕默认用这一档）：
     - 在标准基础上拦第三方 Cookie：按 eTLD+1 判定是否同站（`tldts`，包含 `github.io` 这类私有后缀；IP 和 `localhost` 各算一个站），删掉请求里的 `Cookie` 头和响应里的 `Set-Cookie` 头。
     - 地址栏账号菜单里「在 某站 允许第三方 Cookie」可以按站点一键豁免：存的是主机名，桌面端按同站匹配。
-    - 可选「时区伪装」：设置页给这个账号选一个 IANA 时区，默认跟随系统。经上游已挂的调试器发 `Emulation.setTimezoneOverride`，挂在 `initializeControlSession`，调试器重连时会重放。弹窗由 fork 单独挂调试器。改设置后，已开标签立即生效。
-- **不做按账号换 UA 和语言**：Electron 44 实测，CDP 的 UA 和语言覆盖到不了 SharedWorker 和 Service Worker，语言连专用 Worker 都到不了。做了等于制造页面和 Worker 之间的不一致，反而更容易被识别。证据和评估见总仓 `.local/tmp/t3code-cn/1209-browser-profiles/RECORD.md`。
+- **指纹伪装（UA、语言、时区）一项都不做**：Electron 44.10.1 探针实测：
+  - CDP 的 UA 和语言覆盖到不了 SharedWorker 和 Service Worker，语言连专用 Worker 都到不了；
+  - 时区覆盖能到各类 Worker，但到不了跨站 iframe（独立进程）。验证码恰好跑在跨站 iframe 里，主页面报纽约、iframe 报上海，比不伪装更显眼；
+  - 要补 iframe 就得在共享调试器上开 `Target.setAutoAttach`，和上游 `DesktopBrowserHost` 的 CDP 中继冲突（中继转发全部调试器事件，断开时会关掉 auto-attach）。
+  - 做了等于制造页面内部的不一致，反而更容易被识别。证据和评估见总仓 `.local/tmp/t3code-cn/1209-browser-profiles/RECORD.md`。设置页「账号隐私」的说明里写明不伪装 UA、语言和时区。
 
 ### 上游挂载点
 
-| 文件                                                        | 改动                                                                          | 增删   |
-| ----------------------------------------------------------- | ----------------------------------------------------------------------------- | ------ |
-| `packages/contracts/src/index.ts`                           | 导出 `browserPrivacy.cn.ts`                                                   | +1     |
-| `packages/contracts/src/settings.ts`                        | `ClientSettingsSchema` 和 `ClientSettingsPatch` 加 `browserPrivacyCn`         | +4     |
-| `apps/desktop/src/preview/BrowserSession.ts`                | 登记分区（挂 `onHeadersReceived`）；`onBeforeSendHeaders` 合并隐私请求头      | +12/-7 |
-| `apps/desktop/src/preview/BrowserSession.test.ts`           | 桩补 `onHeadersReceived`；断言补 GPC/DNT                                      | +20/-8 |
-| `apps/desktop/src/preview/Manager.ts`                       | 导入；`initializeControlSession` 重放时区；弹窗与 `prepareWebview` 调隐私准备 | +6     |
-| `apps/desktop/src/ipc/methods/clientSettings.ts`            | get/set 时同步隐私设置                                                        | +6/-1  |
-| `apps/web/src/components/preview/PreviewView.tsx`           | 地址栏 Badge 换成账号菜单                                                     | +7/-10 |
-| `apps/web/src/components/RightPanelTabs.tsx`                | 浏览器标签挂账号胶囊                                                          | +8     |
-| `apps/web/src/components/settings/IntegrationsSettings.tsx` | 「浏览」组插入「账号隐私」行                                                  | +2     |
+| 文件                                                        | 改动                                                                     | 增删   |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------ | ------ |
+| `packages/contracts/src/index.ts`                           | 导出 `browserPrivacy.cn.ts`                                              | +1     |
+| `packages/contracts/src/settings.ts`                        | `ClientSettingsSchema` 和 `ClientSettingsPatch` 加 `browserPrivacyCn`    | +4     |
+| `apps/desktop/src/preview/BrowserSession.ts`                | 登记分区（挂 `onHeadersReceived`）；`onBeforeSendHeaders` 合并隐私请求头 | +12/-7 |
+| `apps/desktop/src/preview/BrowserSession.test.ts`           | 桩补 `onHeadersReceived`；断言补 GPC/DNT                                 | +20/-8 |
+| `apps/desktop/src/preview/Manager.ts`                       | 导入；弹窗与 `prepareWebview` 调隐私准备                                 | +5     |
+| `apps/desktop/src/ipc/methods/clientSettings.ts`            | get/set 时同步隐私设置                                                   | +6/-1  |
+| `apps/web/src/components/preview/PreviewView.tsx`           | 地址栏 Badge 换成账号菜单；起跳页传入当前账号                            | +8/-10 |
+| `apps/web/src/components/RightPanelTabs.tsx`                | 浏览器标签挂账号胶囊                                                     | +8     |
+| `apps/web/src/components/settings/IntegrationsSettings.tsx` | 「浏览」组插入「账号隐私」行                                             | +2     |
 
 没动 desktop preload 和 `MoreMenu.cn.tsx`。
 
@@ -106,15 +109,14 @@
 
 ### 未覆盖与局限
 
-- **Electron 真机未验**：账号菜单、标签胶囊、无痕清空、Cookie 拦截、时区，在打包后的 App 里都还没点过。单测只覆盖纯函数和桩；分区隔离、剥 Cookie 头、WebRTC 策略、各类 Worker 的覆盖范围，是用一次性 Electron 44.10.1 探针实测的，不是 App 内实测。
+- **Electron 真机未验**：账号菜单、标签胶囊、无痕清空、Cookie 拦截，在打包后的 App 里都还没点过。单测只覆盖纯函数和桩；分区隔离、剥 Cookie 头、WebRTC 策略、各类 Worker 和跨站 iframe 的覆盖范围，是用一次性 Electron 44.10.1 探针实测的，不是 App 内实测。
 - **下载和 Passkey 不随账号隔离**：下载走同一个 `will-download` 处理和下载目录；Touch ID Passkey 走 App 级钥匙串访问组。
 - **第三方 Cookie 拦不到的地方**：
   - 第三方 iframe 里 JS 读写的 `document.cookie`；
   - Service Worker 发出、没有所属页面的请求（判不了顶层站点，一律放行）；
   - `ws://`、`wss://` 握手（过滤器只含 http 和 https）。
-- **时区会露出真实值的情况**：
-  - 上游 `ensureControlSession` 失败（只记 debug 日志）的标签；
-  - 被推送单独唤起、所在进程里没有同账号标签的 Service Worker（推断）。
+- **WebRTC 策略没有关闭开关**：两档都只暴露公网接口，局域网 WebRTC 调试页（P2P 直连、本机 TURN）可能连不上。
+- **指纹本身不隔离**：Canvas、WebGL、字体、屏幕等指纹各账号相同；出口 IP 也相同，要换 IP 只能靠代理或 VPN。
 - **服务端推流的标签**（远端环境的无头浏览器）不吃这些隐私设置，菜单里不显示档位和豁免项。
 - **无痕清空的触发条件**：无痕 webview 卸载时就会触发，App 重载或标签崩溃恢复也算。按网站保存的位置、剪贴板、摄像头授权留在内存里，到 App 重启才清。
 - **历史记录没有补 `profileId`**：上游历史按项目、按网址合并，带上账号要改记录合并规则、旧数据迁移、六个写入点和起跳页的打开路径，改动面大，没做。从历史点开不会切回原来的账号；无痕访问本来就不进历史。

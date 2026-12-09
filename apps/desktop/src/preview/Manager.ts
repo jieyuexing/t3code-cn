@@ -1201,7 +1201,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
                   color: { r: 255, g: 255, b: 255, a: 1 },
                 }),
             );
-            yield* Effect.promise(() => BrowserPrivacy.applyTimezone(wc));
             return [
               control,
               replaceMap(sessions, (copy) => {
@@ -1616,7 +1615,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     };
     // Popups inherit Electron's unrestricted window handler; block nested popups to bound the chain.
     const windowCreated = (window: Electron.BrowserWindow): void => {
-      BrowserPrivacy.preparePopup(window.webContents);
+      BrowserPrivacy.prepareGuest(window.webContents);
       window.webContents.setIgnoreMenuShortcuts(true);
       window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       window.webContents.on("before-input-event", (_event, input) => {

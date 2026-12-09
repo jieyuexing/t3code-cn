@@ -1123,6 +1123,7 @@ export function PreviewView({
             recentEntries={recentHistoryEntries}
             onRemoveRecent={(url) => removeUrlForThread(threadRef, url)}
             onOpenUrl={(next) => void handleOpenServerUrl(next)}
+            profileId={snapshot?.profileId}
           />
         ) : null}
         {snapshot && desktopOverlay ? (

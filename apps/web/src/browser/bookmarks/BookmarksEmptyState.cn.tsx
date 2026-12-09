@@ -16,11 +16,14 @@ import { previewEnvironment } from "~/state/preview";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { BookmarkDialog } from "./BookmarkDialog.cn";
-import { bookmarkDisplayHost, type BrowserBookmark } from "./bookmarkLogic.cn";
+import { bookmarkDisplayHost, bookmarkProfileId, type BrowserBookmark } from "./bookmarkLogic.cn";
 import { BookmarkSiteIcon } from "./BookmarkSiteIcon.cn";
 import { useBrowserBookmarksStore } from "./bookmarksStore.cn";
 
-type UpstreamEmptyStateProps = ComponentProps<typeof UpstreamPreviewEmptyState>;
+type UpstreamEmptyStateProps = ComponentProps<typeof UpstreamPreviewEmptyState> & {
+  /** The blank tab's account; a bookmark for another account opens in a tab of its own. */
+  readonly profileId?: string | undefined;
+};
 
 export function PreviewEmptyState(props: UpstreamEmptyStateProps) {
   const { threadRef, environmentId, configuredUrls, recentEntries, onOpenUrl } = props;
@@ -56,11 +59,12 @@ export function PreviewEmptyState(props: UpstreamEmptyStateProps) {
   const hasUpstreamContent = servers.length > 0 || recents.length > 0;
 
   const openBookmark = (bookmark: BrowserBookmark) => {
-    if (bookmark.profileId && bookmark.profileId !== defaults.profileId) {
+    const profileId = bookmarkProfileId(bookmark, defaults.profileId);
+    if (profileId !== (props.profileId ?? defaults.profileId)) {
       void openBrowserTab({
         threadRef,
         url: bookmark.url,
-        profileId: bookmark.profileId,
+        profileId,
         background: false,
         openPreview,
       }).catch((cause: unknown) => {

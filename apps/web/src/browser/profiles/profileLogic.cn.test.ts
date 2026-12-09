@@ -16,11 +16,9 @@ describe("profileLogic.cn", () => {
     expect(accountBaseName("https://x.com/home", "X")).toBe("X");
   });
 
-  it("starts from each profile's default level and can clear a timezone", () => {
-    const strict = withProfilePrivacy({}, "incognito", { timezone: "Asia/Tokyo" });
-    expect(strict).toEqual({ incognito: { level: "strict", timezone: "Asia/Tokyo" } });
-    expect(withProfilePrivacy(strict, "incognito", { timezone: undefined })).toEqual({
-      incognito: { level: "strict" },
+  it("starts from each profile's default level", () => {
+    expect(withProfilePrivacy({}, "incognito", { cookieExemptSites: ["a.example"] })).toEqual({
+      incognito: { level: "strict", cookieExemptSites: ["a.example"] },
     });
     expect(withProfilePrivacy({}, "profile-a", { level: "strict" })).toEqual({
       "profile-a": { level: "strict" },
