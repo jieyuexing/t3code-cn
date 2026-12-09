@@ -378,6 +378,8 @@ export function publishPrepared({
   assertUnchanged();
   let state = remoteState();
   checkRemoteState(state, prepared, tag);
+  if (!state.release && !SHA.test(state.releaseHead ?? ""))
+    throw new Error("Release repository HEAD unknown");
   if (dryRun) {
     assertUnchanged();
     log(
@@ -394,7 +396,6 @@ export function publishPrepared({
   const notesFile = NodePath.join(scratch, "notes.md");
   NodeFS.writeFileSync(notesFile, notes, { flag: "wx" });
   if (!state.release) {
-    if (!SHA.test(state.releaseHead ?? "")) throw new Error("Release repository HEAD unknown");
     gh(
       "release",
       "create",

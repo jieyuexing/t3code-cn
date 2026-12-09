@@ -487,6 +487,21 @@ NodeTest.test(
       NodeAssert.equal(create[create.indexOf("--target") + 1], releaseHead);
       NodeAssert.equal(create[create.indexOf("-R") + 1], "jieyuexing/t3code-cn-build");
       NodeAssert.throws(() => run({ head: undefined }), /Release repository HEAD unknown/);
+      NodeAssert.throws(
+        () =>
+          publishPrepared({
+            log: () => {},
+            prepared,
+            tag,
+            dryRun: true,
+            remoteState: () => ({ originHead: source.head }),
+            gh: () => NodeAssert.fail("dry run must not call gh"),
+            assertUnchanged: () => {},
+            scratch: f.root,
+            notes: "Fixture notes",
+          }),
+        /Release repository HEAD unknown/,
+      );
       NodeAssert.throws(() => run({ head: releaseHead, taggedAs: source.head }), /manual/);
     }),
 );
