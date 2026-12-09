@@ -251,8 +251,10 @@ describe("Bookmarks jump page, star button, and sidebar browser entry", () => {
     expect(onOpenUrl).toHaveBeenCalledWith("https://x.com/home");
     expect(mocks.openBrowserTab).not.toHaveBeenCalled();
 
-    // Non-default profile bookmark opens via openBrowserTab with its profileId.
-    await userEvent.click(page.getByRole("button", { name: "Work Portal portal.example.com" }));
+    // Non-default profile bookmark names its account and opens via openBrowserTab with it.
+    await userEvent.click(
+      page.getByRole("button", { name: "Work Portal Work portal.example.com" }),
+    );
     expect(mocks.openBrowserTab).toHaveBeenCalledWith(
       expect.objectContaining({
         url: "https://portal.example.com/",

@@ -25,7 +25,10 @@ const { fromPartition, sessions } = vi.hoisted(() => ({
       readonly getSpellCheckerLanguages: ReturnType<typeof vi.fn<() => string[]>>;
       readonly availableSpellCheckerLanguages: string[];
       readonly setSpellCheckerLanguages: ReturnType<typeof vi.fn>;
-      readonly webRequest: { readonly onBeforeSendHeaders: ReturnType<typeof vi.fn> };
+      readonly webRequest: {
+        readonly onBeforeSendHeaders: ReturnType<typeof vi.fn>;
+        readonly onHeadersReceived: ReturnType<typeof vi.fn>;
+      };
     }
   >(),
 }));
@@ -164,6 +167,9 @@ const trustCertificateButton = (options: Electron.MessageBoxOptions): number => 
   return index;
 };
 
+// fork: every preview request also carries the GPC and DNT signals (BrowserPrivacy.cn.ts).
+const PRIVACY_SIGNALS = { "Sec-GPC": "1", DNT: "1" };
+
 describe("BrowserSession", () => {
   beforeEach(() => {
     sessions.clear();
@@ -189,7 +195,7 @@ describe("BrowserSession", () => {
         getSpellCheckerLanguages: vi.fn(() => ["en-US"]),
         availableSpellCheckerLanguages: ["de-DE", "en-GB", "en-US", "fr-FR"],
         setSpellCheckerLanguages: vi.fn(),
-        webRequest: { onBeforeSendHeaders: vi.fn() },
+        webRequest: { onBeforeSendHeaders: vi.fn(), onHeadersReceived: vi.fn() },
       };
       sessions.set(partition, browserSession);
       return browserSession;
@@ -251,7 +257,7 @@ describe("BrowserSession", () => {
           getSpellCheckerLanguages: vi.fn(() => ["en-US"]),
           availableSpellCheckerLanguages: ["en-US"],
           setSpellCheckerLanguages: vi.fn(),
-          webRequest: { onBeforeSendHeaders: vi.fn() },
+          webRequest: { onBeforeSendHeaders: vi.fn(), onHeadersReceived: vi.fn() },
         };
         sessions.set(partition, browserSession);
         return browserSession;
@@ -280,7 +286,9 @@ describe("BrowserSession", () => {
             response = next;
           },
         );
-        assert.deepStrictEqual(response, {});
+        assert.deepStrictEqual(response, {
+          requestHeaders: { "User-Agent": chromeUserAgent, ...PRIVACY_SIGNALS },
+        });
       }
     }).pipe(Effect.provide(layer)),
   );
@@ -330,15 +338,19 @@ describe("BrowserSession", () => {
         ["http://127.0.0.1:3000/", "mainFrame"],
       ] as const) {
         assert.deepStrictEqual(send(url, resourceType, { Accept: "text/html" }), {
-          requestHeaders: { Accept: "text/html", ...hints },
+          requestHeaders: { Accept: "text/html", ...hints, ...PRIVACY_SIGNALS },
         });
       }
       // Chromium sends no hints to insecure origins, and subresources already carry the renderer's own.
-      assert.deepStrictEqual(send("http://example.com/", "mainFrame", {}), {});
-      assert.deepStrictEqual(send("https://example.com/api", "xhr", {}), {});
+      assert.deepStrictEqual(send("http://example.com/", "mainFrame", {}), {
+        requestHeaders: PRIVACY_SIGNALS,
+      });
+      assert.deepStrictEqual(send("https://example.com/api", "xhr", {}), {
+        requestHeaders: PRIVACY_SIGNALS,
+      });
       assert.deepStrictEqual(
         send("https://example.com/", "mainFrame", { "Sec-CH-UA": '"Chromium";v="1"' }),
-        {},
+        { requestHeaders: { "Sec-CH-UA": '"Chromium";v="1"', ...PRIVACY_SIGNALS } },
       );
     }).pipe(Effect.provide(layer)),
   );

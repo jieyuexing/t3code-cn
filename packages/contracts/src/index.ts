@@ -64,6 +64,7 @@ export * from "./mcpApps.ts";
 export * from "./pluginHost/index.ts";
 export * from "./browserImport.ts";
 export * from "./browserProfile.ts";
+export * from "./browserPrivacy.cn.ts";
 export * from "./device.ts";
 export * from "./preview.ts";
 export * from "./previewAutomation.ts";

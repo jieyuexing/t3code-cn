@@ -9,6 +9,7 @@ import {
 import type { AnyRouter } from "@tanstack/react-router";
 
 import { findBookmarkTab, type BrowserBookmark } from "~/browser/bookmarks/bookmarkLogic.cn";
+import { getBrowserDefaults } from "~/browser/browserDefaults";
 import { previewRuntimeFor } from "~/browser/previewRuntime";
 import { addBrowserSurface } from "~/components/preview/addBrowserSurface";
 import { dockFloatingPreviewInPanel } from "~/components/preview/agentOpenedPreviews";
@@ -131,7 +132,9 @@ async function showBrowser(
   const panels = useRightPanelStore.getState();
   const previewState = readThreadPreviewState(hostRef);
   const existingTab =
-    bookmark === undefined ? previewState.activeTabId : findBookmarkTab(previewState, bookmark);
+    bookmark === undefined
+      ? previewState.activeTabId
+      : findBookmarkTab(previewState, bookmark, getBrowserDefaults().profileId);
   if (existingTab) {
     setActivePreviewTab(hostRef, existingTab);
     panels.openBrowser(hostRef, existingTab);

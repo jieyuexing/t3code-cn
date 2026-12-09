@@ -3,6 +3,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { BookmarkIcon, PlusIcon } from "lucide-react";
 import { useEffect } from "react";
 
+import { getBrowserDefaults } from "~/browser/browserDefaults";
 import { addBrowserSurface } from "~/components/preview/addBrowserSurface";
 import { dockFloatingPreviewInPanel } from "~/components/preview/agentOpenedPreviews";
 import { Button } from "~/components/ui/button";
@@ -14,6 +15,8 @@ import { readThreadPreviewState, setActivePreviewTab } from "~/previewStateStore
 import { useRightPanelStore } from "~/rightPanelStore";
 import { previewEnvironment } from "~/state/preview";
 import { useAtomCommand } from "~/state/use-atom-command";
+
+import { BookmarkProfileTag } from "~/browser/profiles/BookmarkProfileTag.cn";
 
 import { findBookmarkTab, type BrowserBookmark } from "./bookmarkLogic.cn";
 import { BookmarkSiteIcon } from "./BookmarkSiteIcon.cn";
@@ -48,7 +51,11 @@ export function BrowserBookmarksMenu(props: { readonly threadRef: ScopedThreadRe
   };
 
   const openBookmark = (bookmark: BrowserBookmark) => {
-    const tabId = findBookmarkTab(readThreadPreviewState(threadRef), bookmark);
+    const tabId = findBookmarkTab(
+      readThreadPreviewState(threadRef),
+      bookmark,
+      getBrowserDefaults().profileId,
+    );
     if (tabId !== null) {
       setActivePreviewTab(threadRef, tabId);
       useRightPanelStore.getState().openBrowser(threadRef, tabId);
@@ -110,6 +117,7 @@ export function BrowserBookmarksMenu(props: { readonly threadRef: ScopedThreadRe
             >
               <BookmarkSiteIcon bookmark={bookmark} />
               <span className="truncate">{bookmark.title}</span>
+              <BookmarkProfileTag profileId={bookmark.profileId} />
             </MenuItem>
           ))}
         </MenuPopup>

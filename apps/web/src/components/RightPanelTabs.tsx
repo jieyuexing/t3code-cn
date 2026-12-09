@@ -105,6 +105,7 @@ import {
   MenuTrigger,
 } from "~/components/ui/menu";
 import { useBrowserDefaults } from "~/browser/browserDefaults";
+import { BrowserTabProfileBadge } from "~/browser/profiles/BrowserTabProfileBadge.cn";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
 import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
@@ -1040,6 +1041,7 @@ function RightPanelTab(
     audioRuntimeTabId: string | null;
     previewUrl: string | null;
     previewCapturedUrl: string | null;
+    previewProfileId: string | undefined;
     theme: "light" | "dark";
     environmentId: EnvironmentId | null;
     pullRequestStatusSeed: PullRequestTabStatusSeed | undefined;
@@ -1179,6 +1181,9 @@ function RightPanelTab(
               <span className={cn("truncate", isPreviewFileSurface(surface) && "italic")}>
                 {title}
               </span>
+              {surface.kind === "preview" ? (
+                <BrowserTabProfileBadge profileId={props.previewProfileId} />
+              ) : null}
             </button>
           }
           label={
@@ -1727,6 +1732,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                       }
                       previewUrl={favicon.url}
                       previewCapturedUrl={favicon.capturedUrl}
+                      previewProfileId={
+                        previewTabId ? props.previewSessions[previewTabId]?.profileId : undefined
+                      }
                       theme={resolvedTheme}
                       environmentId={props.environmentId}
                       pullRequestStatusSeed={props.pullRequestStatusSeeds?.[surface.id]}

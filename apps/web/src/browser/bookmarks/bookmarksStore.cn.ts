@@ -64,6 +64,8 @@ export interface BrowserBookmarksState {
     readonly url: string;
     readonly title?: string | null;
     readonly preferredEnvironmentId?: EnvironmentId | null;
+    /** The tab's account; a bookmark made from a non-default account opens in it. */
+    readonly profile?: { readonly profileId: string; readonly defaultProfileId: string };
   }) => Promise<{ readonly ok: boolean; readonly bookmarked: boolean; readonly title: string }>;
   readonly resetForTest: () => void;
 }
@@ -310,13 +312,13 @@ export const useBrowserBookmarksStore = create<BrowserBookmarksState>()((set, ge
         item.id === id ? { ...item, pinToSidebar: item.pinToSidebar !== true } : item,
       );
     }, preferredEnvironmentId),
-  toggleUrlBookmark: async ({ url, title, preferredEnvironmentId }) => {
+  toggleUrlBookmark: async ({ url, title, preferredEnvironmentId, profile }) => {
     const normalizedUrl = normalizeBookmarkUrl(url);
     if (normalizedUrl === null) {
       return { ok: false, bookmarked: false, title: "" };
     }
     const current = get().items;
-    const existing = findBookmarkForUrl(current, normalizedUrl);
+    const existing = findBookmarkForUrl(current, normalizedUrl, profile);
     if (existing !== null) {
       const ok = await get().removeBookmark(existing.id, preferredEnvironmentId);
       return { ok, bookmarked: !ok, title: existing.title };
@@ -327,6 +329,9 @@ export const useBrowserBookmarksStore = create<BrowserBookmarksState>()((set, ge
         title: resolvedTitle,
         url: normalizedUrl,
         hosts: hostsForUrl(normalizedUrl),
+        ...(profile && profile.profileId !== profile.defaultProfileId
+          ? { profileId: profile.profileId }
+          : {}),
         pinToSidebar: false,
       },
       preferredEnvironmentId,
