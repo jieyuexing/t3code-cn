@@ -1,6 +1,6 @@
 # 同步、构建与套装发布
 
-fork 的同步上游、本地构建候选、目标验证和 Release 发布的现行做法。仓库 `jieyuexing/t3code-cn`，主分支 `main`；翻译层已冻结在 `i18n` 分支存档，`main` 不含翻译。
+fork 的同步上游、本地构建候选、目标验证和 Release 发布的现行做法。源码仓 `jieyuexing/t3code-cn`（主分支 `main`），Release 与 `cn-v` 标签在公开发版仓 `jieyuexing/t3code-cn-build`（打包仓自身），fork 不再有新的 `cn-v` 标签；翻译层已冻结在 `i18n` 分支存档，`main` 不含翻译。
 
 ## 同步上游
 
@@ -51,7 +51,7 @@ CLI 的原上游 `smoke-cli-archive.ts` 保持原合同；发行目标入口额�
 
 ## 套装发布
 
-`scripts/release-desktop-cn.mjs` 是唯一 publisher。推送 `origin/main` 后，以同一 clean 源码构建要发布的产物并完成各自目标验证。publisher 只强制套装含 **Windows x64 archive**，DMG arm64、Linux x64 archive 对它可选。Release 只由公开仓库 `jieyuexing/t3code-cn-build` 的 `build.yml` 在 GitHub runner 上发布：每次构建 DMG arm64、Linux x64 与 Windows x64 archive 三件，各自在目标系统验证后调用本 publisher。下游跟随依赖这套三件：141 的 `t3-141-update win --release` 取 Windows x64 包，台式机的 `t3-desktop-update --release` 取 Linux x64 包，两者都先核对 SHA256SUMS 与 PROVENANCE.json。本机不上传 Release，runner 不可用时停下报告，不从本机补发；脚本里本机上传的代码路径（非 Actions 分支）已不再使用，去留由每日同步决定。`suite.json` 留任务目录，三件齐全时结构为（只发 Windows 时 artifacts 只留最后一项）：
+`scripts/release-desktop-cn.mjs` 是唯一 publisher，Release 发在发版仓 `jieyuexing/t3code-cn-build`。推送 `origin/main` 后，以同一 clean 源码构建要发布的产物并完成各自目标验证。publisher 只强制套装含 **Windows x64 archive**，DMG arm64、Linux x64 archive 对它可选。Release 只由公开仓库 `jieyuexing/t3code-cn-build` 的 `build.yml` 在 GitHub runner 上发布：每次构建 DMG arm64、Linux x64 与 Windows x64 archive 三件，各自在目标系统验证后调用本 publisher。下游跟随依赖这套三件：141 的 `t3-141-update win --release` 取 Windows x64 包，台式机的 `t3-desktop-update --release` 取 Linux x64 包，两者都先核对 SHA256SUMS 与 PROVENANCE.json。本机不上传 Release，runner 不可用时停下报告，不从本机补发；脚本里本机上传的代码路径（非 Actions 分支）已不再使用，去留由每日同步决定。`suite.json` 留任务目录，三件齐全时结构为（只发 Windows 时 artifacts 只留最后一项）：
 
 ```json
 {
@@ -85,8 +85,8 @@ node scripts/release-desktop-cn.mjs --suite /task/suite.json --dry-run
 node scripts/release-desktop-cn.mjs --suite /task/suite.json --tag cn-vV-r1 --dry-run
 ```
 
-dry-run 无 GitHub 写入。完整本地预检通过后才查远端：HEAD 必须精确等于当前 origin/main，tag 必须不存在或精确指向它，不能以任意远端包含 HEAD 代替。默认 tag 是 `cn-vV`，显式修订只接受 `cn-vV-rN`；产品版本和资产名不加 cn/rN。已有已发布 Release 永远不变。改名前已发布的 `zh-vV*` 不动；客户端读发布索引时两种前缀都认，但按版本号下载只拼 `cn-v`，所以只以 `zh-v` 发布过的版本不能再被新客户端按版本号取包。
+dry-run 无 GitHub 写入。完整本地预检通过后才查远端：HEAD 必须精确等于当前 fork origin/main，不能以任意远端包含 HEAD 代替（fork 私有后 `ls-remote origin` 要凭据，runner 上由工作流只给 publish 步骤）。fork 的提交在发版仓里不存在，所以 tag 打在发版仓的提交上：新建 draft 时钉死发版仓默认分支当时的 HEAD（40 位 SHA），恢复 draft 时沿用 draft 自己的目标；发版仓已有同名 tag 而没有对应 Release、或 tag 不指向 draft 目标的，一律拒绝。源码身份不看 tag，以 Release 正文标记里的源码提交与 PROVENANCE.json 的 `source.commit` 为准：publish 前后都逐件核对存储 digest，PROVENANCE.json 的 digest 由本地按当前源码算出。默认 tag 是 `cn-vV`，显式修订只接受 `cn-vV-rN`；产品版本和资产名不加 cn/rN。已有已发布 Release 永远不变。发版仓之前的 `cn-vV*`、`zh-vV*` 都发在 fork 上，fork 改私有后匿名取不到；客户端读发布索引时两种前缀仍都认，但发版仓只有 `cn-v`。
 
-获准正式发布时才去掉 `--dry-run`：先建立 draft、上传套装产物和自动生成的 SHA256SUMS/PROVENANCE.json，逐件核对 GitHub 存储 digest/size，完整才 publish。同源码、同套装 draft 可恢复；同名异 hash、额外资产、错误 tag 或另一套源码均拒绝，不删除或覆盖修复。本机路径（已不再使用）经既有 2080 代理，令牌由 `gh auth token` 取出，只经 stdin 配置交给 `/usr/bin/curl` 上传，不进入 argv/env/日志；GitHub Actions 上（`GITHUB_ACTIONS=true`）只接受工作流注入的 `GH_TOKEN`，直连并用 `gh release upload`。公开 provenance 只含必要版本、仓库/commit、源码与产物 hash、目标与检查边界，不上传私有候选清单或回执。Release 正文末尾的 `t3zh-source` 标记是改名前沿用的草稿恢复标识，保持原样。
+获准正式发布时才去掉 `--dry-run`：先建立 draft、上传套装产物和自动生成的 SHA256SUMS/PROVENANCE.json，逐件核对 GitHub 存储 digest/size，完整才 publish。同源码、同套装 draft 可恢复；同名异 hash、额外资产、错误 tag 或另一套源码均拒绝，不删除或覆盖修复。本机路径（已不再使用）经既有 2080 代理，令牌由 `gh auth token` 取出，只经 stdin 配置交给 `/usr/bin/curl` 上传，不进入 argv/env/日志；GitHub Actions 上（`GITHUB_ACTIONS=true`）只接受工作流注入的 `GH_TOKEN`（发版仓自身的 `github.token`，publish 作业 `contents: write`），直连并用 `gh release upload`。公开 provenance 只含必要版本、仓库/commit、源码与产物 hash、目标与检查边界，不上传私有候选清单或回执；口径为 `schema: 2`，`repository` 是 Release 所在的发版仓 `jieyuexing/t3code-cn-build`，`source.repository` 是源码仓 `jieyuexing/t3code-cn`，与 `upstream.repository` 并列（schema 1 是 fork 自发时期，`repository` 指 fork、没有 `source.repository`）。Release 正文末尾的 `t3zh-source` 标记是改名前沿用的草稿恢复标识，保持原样。
 
 定向验证：`vp test run scripts/build-desktop-cn.test.ts scripts/build-cli-archive.test.ts scripts/cli-official-template-cn.test.ts scripts/build-desktop-artifact.test.ts`、`node --test scripts/release-desktop-cn.test.mjs`。严格自包含测试需祖先无 node_modules 的合格隔离 TMP 根，不移动宿主目录来通过。归档来源检查仍可用 `--verify-template-only`；fixture 通过不能替代目标系统运行。

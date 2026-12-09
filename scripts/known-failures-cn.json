@@ -38,7 +38,7 @@
       "name": "ssh tunnel scripts only downloads a release archive the host can run: Darwin arm64",
       "firstSeen": "2026-11-17",
       "source": "总仓 .local/tmp/t3code-cn-sync-20261118/RECORD.md:28-32",
-      "reason": "fork 把引导脚本的下载地址改成 jieyuexing/t3code-cn 的发布（packages/ssh/src/tunnel.ts），上游用例 tunnel.test.ts:333 仍断言 pingdotgg/t3code 的地址",
+      "reason": "fork 把引导脚本的下载地址改成发版仓 jieyuexing/t3code-cn-build 的发布（packages/ssh/src/tunnel.ts），上游用例 tunnel.test.ts:333 仍断言 pingdotgg/t3code 的地址",
       "upstream": "未复现（v0.1.11-nightly.20261117.4851 连跑 2 次通过；只在 fork 上失败，是 fork 自带的失败）",
       "closeWhen": "把 tunnel.test.ts:333 的断言改成 fork 的发布地址（与 cliRelease.cn.test.ts 同口径，同步冲突时取上游后重套）后删本条"
     },

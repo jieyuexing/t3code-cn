@@ -10,15 +10,15 @@ import {
 const version = "1.2.4-nightly.20260912.7";
 
 describe("fork release source", () => {
-  it("downloads from the fork's own releases under its cn-v tags", () => {
+  it("downloads from the build repository's releases under its cn-v tags", () => {
     expect(cliReleaseAssetUrl(version, "SHA256SUMS")).toBe(
-      `https://github.com/jieyuexing/t3code-cn/releases/download/cn-v${version}/SHA256SUMS`,
+      `https://github.com/jieyuexing/t3code-cn-build/releases/download/cn-v${version}/SHA256SUMS`,
     );
     expect(cliReleaseDownloadBaseUrl(version)).toBe(
-      `https://github.com/jieyuexing/t3code-cn/releases/download/cn-v${version}`,
+      `https://github.com/jieyuexing/t3code-cn-build/releases/download/cn-v${version}`,
     );
     expect(cliReleaseIndexPageUrl(2)).toBe(
-      "https://api.github.com/repos/jieyuexing/t3code-cn/releases?per_page=100&page=2",
+      "https://api.github.com/repos/jieyuexing/t3code-cn-build/releases?per_page=100&page=2",
     );
   });
 

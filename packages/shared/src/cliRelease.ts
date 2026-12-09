@@ -3,9 +3,9 @@ import * as Schema from "effect/Schema";
 
 import { compareSemverVersions } from "./semver.ts";
 
-// This fork publishes its own builds, tagged `cn-v<version>` (`zh-v<version>` before the rename),
-// under upstream's version numbers.
-const CLI_RELEASE_REPOSITORY = "jieyuexing/t3code-cn";
+// This fork's builds are released from its public build repository, tagged `cn-v<version>` under
+// upstream's version numbers; the fork itself is private and publishes nothing.
+const CLI_RELEASE_REPOSITORY = "jieyuexing/t3code-cn-build";
 export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases`;
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "T3CODE_RELEASE_BASE_URL";

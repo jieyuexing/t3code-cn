@@ -18,6 +18,8 @@ import { fileIdentity, artifactSpec, sourceIdentity } from "./release-source-cn.
 
 const version = "0.0.46-nightly.20261008.2833";
 const source = { head: "1".repeat(40), treeSha256: "2".repeat(64), dirty: false };
+// 发版仓默认分支上的提交：cn-v 标签打在这里，不是 fork 的源码提交。
+const releaseHead = "6".repeat(40);
 const write = (file, value) => NodeFS.writeFileSync(file, JSON.stringify(value));
 const ALL_KINDS = ["linux", "windows", "dmg"];
 function fixture(kinds = ALL_KINDS) {
@@ -224,6 +226,20 @@ NodeTest.test(
     }),
 );
 
+NodeTest.test("provenance names the release repository and the fork source commit", () =>
+  withFixture((f) => {
+    const prepared = preflightSuite(f.suiteFile, source);
+    const provenance = JSON.parse(prepared.assets.find((a) => a.name === "PROVENANCE.json").text);
+    NodeAssert.equal(provenance.schema, 2);
+    NodeAssert.equal(provenance.repository, "jieyuexing/t3code-cn-build");
+    NodeAssert.deepEqual(provenance.source, {
+      repository: "jieyuexing/t3code-cn",
+      commit: source.head,
+      treeSha256: source.treeSha256,
+    });
+  }),
+);
+
 NodeTest.test("windows-only suite publishes the CLI archive with provenance and checksums", () =>
   withFixture(
     (f) => {
@@ -256,7 +272,7 @@ NodeTest.test("draft state rejects wrong branch/tag/source/assets and published 
     const release = {
       draft: true,
       tag_name: tag,
-      target_commitish: source.head,
+      target_commitish: releaseHead,
       body: `<!-- t3zh-source:${source.head}:${source.treeSha256} suite:${p.setSha256} -->`,
       assets: [],
     };
@@ -267,8 +283,14 @@ NodeTest.test("draft state rejects wrong branch/tag/source/assets and published 
     );
     NodeAssert.throws(
       () => checkRemoteState({ ...state, tagCommit: "0".repeat(40) }, p, tag),
-      /Tag/,
+      /Tag points to another commit/,
     );
+    NodeAssert.throws(
+      () => checkRemoteState({ originHead: source.head, tagCommit: releaseHead }, p, tag),
+      /Tag exists without its release/,
+    );
+    checkRemoteState({ originHead: source.head }, p, tag);
+    checkRemoteState({ ...state, tagCommit: releaseHead }, p, tag);
     for (const change of [
       { body: "old source" },
       { draft: false },
@@ -346,14 +368,14 @@ NodeTest.test(
       let release;
       let tagCommit;
       const writes = [];
-      const remoteState = () => ({ originHead: source.head, tagCommit, release });
+      const remoteState = () => ({ originHead: source.head, releaseHead, tagCommit, release });
       const gh = (...args) => {
         writes.push(args);
         if (args[1] === "create")
           release = {
             draft: true,
             tag_name: tag,
-            target_commitish: source.head,
+            target_commitish: args[args.indexOf("--target") + 1],
             body: marker,
             assets: [],
           };
@@ -369,7 +391,7 @@ NodeTest.test(
         if (args[1] === "edit") {
           NodeAssert.equal(release.assets.length, 5);
           release.draft = false;
-          tagCommit = source.head;
+          tagCommit = release.target_commitish;
         }
       };
       const options = {
@@ -387,16 +409,17 @@ NodeTest.test(
       release = {
         draft: true,
         tag_name: tag,
-        target_commitish: source.head,
+        target_commitish: releaseHead,
         body: "wrong source",
         assets: [],
       };
       NodeAssert.throws(() => publishPrepared({ ...options, dryRun: true }), /Draft source/);
       NodeAssert.equal(writes.length, 0);
+      // 草稿钉在发版仓较早的提交上，发版仓 HEAD 已前移：恢复时沿用草稿自己的目标。
       release = {
         draft: true,
         tag_name: tag,
-        target_commitish: source.head,
+        target_commitish: "7".repeat(40),
         body: marker,
         assets: [
           {
@@ -411,6 +434,60 @@ NodeTest.test(
       NodeAssert.equal(writes.filter((a) => a[1] === "create").length, 0);
       NodeAssert.equal(writes.filter((a) => a[1] === "upload").length, 4);
       NodeAssert.equal(writes.at(-1)[1], "edit");
+      NodeAssert.equal(tagCommit, "7".repeat(40));
+    }),
+);
+NodeTest.test(
+  "a new draft targets the release repository HEAD and publication must tag that commit",
+  () =>
+    withFixture((f) => {
+      const prepared = preflightSuite(f.suiteFile, source),
+        tag = releaseTag(version);
+      const run = ({ head, taggedAs }) => {
+        let release, tagCommit;
+        const writes = [];
+        const gh = (...args) => {
+          writes.push(args);
+          if (args[1] === "create")
+            release = {
+              draft: true,
+              tag_name: tag,
+              target_commitish: args[args.indexOf("--target") + 1],
+              body: `<!-- t3zh-source:${source.head}:${source.treeSha256} suite:${prepared.setSha256} -->`,
+              assets: [],
+            };
+          if (args[1] === "upload") {
+            const asset = prepared.assets.find((a) => a.file === args[3]);
+            release.assets.push({
+              name: asset.name,
+              size: asset.bytes,
+              digest: `sha256:${asset.sha256}`,
+              state: "uploaded",
+            });
+          }
+          if (args[1] === "edit") {
+            release.draft = false;
+            tagCommit = taggedAs ?? release.target_commitish;
+          }
+        };
+        publishPrepared({
+          log: () => {},
+          prepared,
+          tag,
+          dryRun: false,
+          remoteState: () => ({ originHead: source.head, releaseHead: head, tagCommit, release }),
+          gh,
+          assertUnchanged: () => {},
+          scratch: NodeFS.mkdtempSync(NodePath.join(f.root, "s-")),
+          notes: "Fixture notes",
+        });
+        return writes;
+      };
+      const create = run({ head: releaseHead }).find((a) => a[1] === "create");
+      NodeAssert.equal(create[create.indexOf("--target") + 1], releaseHead);
+      NodeAssert.equal(create[create.indexOf("-R") + 1], "jieyuexing/t3code-cn-build");
+      NodeAssert.throws(() => run({ head: undefined }), /Release repository HEAD unknown/);
+      NodeAssert.throws(() => run({ head: releaseHead, taggedAs: source.head }), /manual/);
     }),
 );
 NodeTest.test("a new draft that lists late is awaited a bounded number of times", () =>
@@ -427,7 +504,7 @@ NodeTest.test("a new draft that lists late is awaited a bounded number of times"
           created = {
             draft: true,
             tag_name: tag,
-            target_commitish: source.head,
+            target_commitish: args[args.indexOf("--target") + 1],
             assets: [],
             body: `<!-- t3zh-source:${source.head}:${source.treeSha256} suite:${prepared.setSha256} -->`,
           };
@@ -448,8 +525,9 @@ NodeTest.test("a new draft that lists late is awaited a bounded number of times"
         if (created && ++listings > visibleAfter) release = created;
         return {
           originHead: source.head,
+          releaseHead,
           release,
-          tagCommit: release?.draft === false ? source.head : undefined,
+          tagCommit: release?.draft === false ? release.target_commitish : undefined,
         };
       };
       publishPrepared({
@@ -482,7 +560,7 @@ NodeTest.test("upload with stored hash mismatch never reaches publication", () =
         release = {
           draft: true,
           tag_name: tag,
-          target_commitish: source.head,
+          target_commitish: args[args.indexOf("--target") + 1],
           body: `<!-- t3zh-source:${source.head}:${source.treeSha256} suite:${prepared.setSha256} -->`,
           assets: [],
         };
@@ -501,7 +579,7 @@ NodeTest.test("upload with stored hash mismatch never reaches publication", () =
           prepared,
           tag,
           dryRun: false,
-          remoteState: () => ({ originHead: source.head, release }),
+          remoteState: () => ({ originHead: source.head, releaseHead, release }),
           gh,
           assertUnchanged: () => {},
           scratch: f.root,

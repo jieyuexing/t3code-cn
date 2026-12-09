@@ -19,7 +19,11 @@ import {
 } from "./release-source-cn.mjs";
 import { verifyReceipt } from "./release-validation-cn.mjs";
 
-const REPO = "jieyuexing/t3code-cn";
+// 源码在 fork（origin），Release 与 cn-v 标签在公开发版仓：标签打在发版仓自己的提交上，
+// 源码身份由 Release 正文标记与 PROVENANCE.json 的 source.commit 绑定。
+const SOURCE_REPO = "jieyuexing/t3code-cn";
+const REPO = "jieyuexing/t3code-cn-build";
+const SHA = /^[0-9a-f]{40}$/;
 export function releaseTag(version, explicit) {
   const base = `cn-v${version}`;
   if (
@@ -64,8 +68,9 @@ export function preflightSuite(suiteFile, currentSource) {
   const first = artifacts[0].candidate;
   if (artifacts.some((a) => a.candidate.upstreamCommit !== first.upstreamCommit))
     throw new Error("Mixed upstream identity");
+  // schema 2：repository 是 Release 所在的发版仓，源码仓记在 source.repository。
   const provenance = {
-    schema: 1,
+    schema: 2,
     repository: REPO,
     version: suite.version,
     upstream: {
@@ -73,7 +78,11 @@ export function preflightSuite(suiteFile, currentSource) {
       tag: first.upstreamTag,
       commit: first.upstreamCommit,
     },
-    source: { commit: currentSource.head, treeSha256: currentSource.treeSha256 },
+    source: {
+      repository: SOURCE_REPO,
+      commit: currentSource.head,
+      treeSha256: currentSource.treeSha256,
+    },
     artifacts: artifacts.map(({ candidate: c, validation }) => ({
       ...artifactSpec(c.version, c.kind),
       bytes: c.bytes,
@@ -130,20 +139,24 @@ export function suiteContents(prepared) {
     .map((kind) => KIND_LABELS[kind])
     .join("、");
 }
+// tagCommit 是发版仓里的标签：草稿发布前不存在，发布时打在草稿钉死的发版仓提交上。
 export function checkRemoteState({ release, tagCommit, originHead }, prepared, tag) {
   if (originHead !== prepared.source.head) throw new Error("HEAD must equal origin/main exactly");
-  if (tagCommit !== undefined && tagCommit !== prepared.source.head)
-    throw new Error("Tag points to another commit");
-  if (!release) return;
+  if (!release) {
+    if (tagCommit !== undefined) throw new Error("Tag exists without its release");
+    return;
+  }
   if (!release.draft)
     throw new Error("Published releases are immutable; choose an unused explicit -rN");
   const marker = `<!-- t3zh-source:${prepared.source.head}:${prepared.source.treeSha256} suite:${prepared.setSha256} -->`;
   if (
     release.tag_name !== tag ||
-    release.target_commitish !== prepared.source.head ||
+    !SHA.test(release.target_commitish ?? "") ||
     !release.body?.includes(marker)
   )
     throw new Error("Draft source/suite identity mismatch");
+  if (tagCommit !== undefined && tagCommit !== release.target_commitish)
+    throw new Error("Tag points to another commit");
   const expected = new Map(prepared.assets.map((a) => [a.name, a]));
   const seen = new Set();
   for (const asset of release.assets ?? []) {
@@ -173,7 +186,7 @@ export function assertAllUploaded(release, prepared) {
       throw new Error(`Stored digest/size mismatch: ${asset.name}`);
   }
 }
-// GitHub Actions（jieyuexing/t3code-cn-build）由工作流注入只授本仓发布权限的 GH_TOKEN，直连 GitHub。
+// GitHub Actions（发版仓 jieyuexing/t3code-cn-build）由工作流注入发版仓自身的 github.token 作 GH_TOKEN，直连 GitHub。
 // 更新说明取自把本次上游 nightly 合进来的那个合并提交，按父提交认，不依赖合并标题的写法。
 export function syncMergeNotes(root, upstreamCommit) {
   const merge = git(root, "log", "--first-parent", "--merges", "--format=%H %P", "HEAD")
@@ -241,9 +254,9 @@ export async function main() {
   )
     throw new Error("Current upstream baseline mismatch");
   if (
-    !/^(?:git@github.com:|https:\/\/github.com\/|ssh:\/\/git@github.com\/)jieyuexing\/t3code-cn(?:\.git)?$/.test(
-      git(root, "remote", "get-url", "origin"),
-    )
+    !new RegExp(
+      `^(?:git@github.com:|https://github.com/|ssh://git@github.com/)${SOURCE_REPO}(?:\\.git)?$`,
+    ).test(git(root, "remote", "get-url", "origin"))
   )
     throw new Error("Unexpected origin repository");
   if (!process.env.TMPDIR)
@@ -276,17 +289,9 @@ export async function main() {
     if (matches.length > 1) throw new Error("Duplicate releases");
     return matches[0];
   };
-  const remoteState = () => {
-    const refs = git(
-      root,
-      "ls-remote",
-      "origin",
-      "refs/heads/main",
-      `refs/tags/${tag}`,
-      `refs/tags/${tag}^{}`,
-    );
-    const map = new Map(
-      refs
+  const lsRemote = (remote, ...refs) =>
+    new Map(
+      git(root, "ls-remote", remote, ...refs)
         .split("\n")
         .filter(Boolean)
         .map((line) => {
@@ -294,10 +299,19 @@ export async function main() {
           return [ref, hash];
         }),
     );
+  // fork 私有后 origin 要凭据（Actions 上由工作流只给本步骤）；发版仓公开，匿名读。
+  const remoteState = () => {
+    const releaseRefs = lsRemote(
+      `https://github.com/${REPO}.git`,
+      "HEAD",
+      `refs/tags/${tag}`,
+      `refs/tags/${tag}^{}`,
+    );
     return {
       release: findRelease(),
-      originHead: map.get("refs/heads/main"),
-      tagCommit: map.get(`refs/tags/${tag}^{}`) ?? map.get(`refs/tags/${tag}`),
+      originHead: lsRemote("origin", "refs/heads/main").get("refs/heads/main"),
+      releaseHead: releaseRefs.get("HEAD"),
+      tagCommit: releaseRefs.get(`refs/tags/${tag}^{}`) ?? releaseRefs.get(`refs/tags/${tag}`),
     };
   };
   // gh uploads stall through the proxy (HTTP 408 on large assets), so assets go up with curl.
@@ -380,6 +394,7 @@ export function publishPrepared({
   const notesFile = NodePath.join(scratch, "notes.md");
   NodeFS.writeFileSync(notesFile, notes, { flag: "wx" });
   if (!state.release) {
+    if (!SHA.test(state.releaseHead ?? "")) throw new Error("Release repository HEAD unknown");
     gh(
       "release",
       "create",
@@ -388,7 +403,7 @@ export function publishPrepared({
       REPO,
       "--draft",
       "--target",
-      prepared.source.head,
+      state.releaseHead,
       "--title",
       `T3 Code cn ${prepared.version}`,
       "--notes-file",
@@ -417,7 +432,7 @@ export function publishPrepared({
   assertAllUploaded(state.release, prepared);
   gh("release", "edit", tag, "-R", REPO, "--draft=false", "--latest");
   state = remoteState();
-  if (state.release?.draft !== false || state.tagCommit !== prepared.source.head)
+  if (state.release?.draft !== false || state.tagCommit !== state.release.target_commitish)
     throw new Error("Publication response requires manual inspection");
   assertAllUploaded(state.release, prepared);
   log(`[cn-release] Published https://github.com/${REPO}/releases/tag/${tag}`);
