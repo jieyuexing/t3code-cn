@@ -4,6 +4,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { autoTagReactorLayer } from "../orchestration-v2/autoTagReactor.cn.ts";
 import { autoTagRulesRouteLayer } from "./autoTagRulesHttp.cn.ts";
 import { browserBookmarksRouteLayer } from "./browserBookmarksHttp.cn.ts";
+import { browserStudyRouteLayer } from "./browserStudyHttp.cn.ts";
 import { fileUploadRouteLayer } from "./fileUploadHttp.cn.ts";
 import { hostPowerRouteLayer } from "./hostPowerHttp.cn.ts";
 
@@ -11,6 +12,7 @@ export const cnRouteLayer = Layer.mergeAll(
   fileUploadRouteLayer,
   hostPowerRouteLayer,
   browserBookmarksRouteLayer,
+  browserStudyRouteLayer,
   autoTagRulesRouteLayer,
   autoTagReactorLayer.pipe(Layer.provide(ProjectionStore.layer)),
 );

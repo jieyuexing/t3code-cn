@@ -1,0 +1,15 @@
+{
+  "kind": "word",
+  "explanation_md": "### 释义\nserendipity：意外发现珍宝或有益事物的运气。\n\n### 常见用法与搭配\nserendipity is often found in unexpected places.\n\n### 易混词\n- **chance**: 机会，偶然性。chance 更泛指运气，serendipity 特指意外发现的好运。\n- **luck**: 幸运。luck 含义更广，serendipity 强调的是发现性。\n\n### 例句\n1. Finding that old letter was pure serendipity.  \n   找到那封旧信纯属 serendipity。\n2. Many scientific discoveries are the result of serendipity.  \n   许多科学发现都是 serendipity 的结果。",
+  "provider": "zhipu_flash4",
+  "attempts": [
+    {
+      "provider": "lms_gemma",
+      "status": "failed",
+      "error": "model transport failed",
+      "elapsed_ms": 1
+    },
+    { "provider": "zhipu_flash4", "status": "ok", "error": "", "elapsed_ms": 12300 }
+  ],
+  "schema_version": 1
+}

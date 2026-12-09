@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "error": "nothing to show: [{\"part\":\"dictionary\",\"code\":\"dictionary_no_entry\"},{\"part\":\"translation\",\"code\":\"translation_off\",\"message\":\"no translation provider: pass --provider or set the page translation provider\"}]",
+  "error_code": "study_no_result"
+}

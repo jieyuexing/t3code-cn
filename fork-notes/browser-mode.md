@@ -17,6 +17,24 @@
 - **Agent 能看到什么**：浏览器形态里的标签就是会话自己的浏览器标签，`preview_status` 列得出，`preview_snapshot` 能读任何标签。`preview_act`／`preview_evaluate` 按工具描述只用于 Agent 自己的或无人占用、无人控制的标签。已核实的控制规则：服务端无头标签要观看者发 `takeControl` 才算人控（`ServerBrowser.ts` 约 4018 行、`SessionControl.ts` 的 `agent()` 拒绝 `humanControl`）；桌面绘制的标签在用户输入后 750ms 内标为 `human`（`apps/desktop/src/preview/Manager.ts` 的 `publishHumanController`），源码里只见它用于录屏光标与拾取，没找到据此拒绝 Agent 的分支。桌面标签上 act／evaluate 的归属判定没有逐行核实。
 - **工具栏「新建网页标签」与「书签」**（`BrowserBookmarksMenu.cn.tsx`）：`+` 按钮单击即开空白网页标签（不用走面板 `+` 的总菜单）；书签下拉列出全部书签，点选切到已开的同站标签或新开。
 
+## 划词学英语
+
+用户 12-09「我还想在网页上学习英语 划线单词和句子时能弹出小窗口进行翻译与讲解与音标」。页内注入只为这个小窗放行。数据接口照 haken 侧约定（总仓 `.local/tmp/haken/1209-study-lookup/CONTRACT.md`，haken `study lookup`／`study explain`，schema v1）。
+
+- **形态**：在内置浏览器网页里划选英文，选区旁弹小窗。单词和短语显示英／美音标（没有时灰字「暂无音标」）、英／美发音按钮、释义、翻译、「讲解」（点开才调模型）、「加入生词本」；句子显示翻译、朗读、讲解，句中每个单词可再点开查，「‹ 返回句子」回来。点小窗外、按 Esc、滚动页面就关。第 5 节空状态逐条在 `studyLogic.cn.ts` 的 `lookupView`／`explainView` 里。
+- **链路**（四段，各段只做一件事）：
+  1. 页内：`apps/desktop/src/preview/study/StudyPreload.cn.ts` 随浏览器标签的 preload 每次加载文档都重新挂上（整页跳转重跑 preload，SPA 换页在同一文档里，监听不丢）。只在可信的鼠标抬起或 Shift 键抬起、且选区自上次读取后变过时读选区（Esc、滚动关掉后不会因同一选区再弹）；只有主要是英文、不在输入框里的选区才发请求。小窗是 `popover="manual"` 的顶层元素，`attachShadow({mode:"closed"})` 加构造式样式表（绕开 x.com 这类站点的 `style-src`），节点全用 `textContent` 建，不用 `innerHTML`。
+  2. 页面 → 宿主：`ipcRenderer.sendToHost("cn-study:request", {id, op, text, context})`，宿主 `<webview>` 的 `ipc-message` 收（`apps/web/src/browser/study/browserStudy.cn.ts` 的 `attachBrowserStudy`，挂在 `HostedBrowserWebview.tsx` 的监听 effect 里），用 `webview.send("cn-study:response", …)` 回。页面传来的只有选中文字和所在句子；网址和标题由宿主自己从 webview 取。
+  3. 宿主 → 服务端：一律请求**本机环境**（`localEnvironmentIdAtom`：主环境，没有时取与本应用同一 T3 目录的服务）的 `/api/cn/browser/study/{status,lookup,explain,vocab}`，不跟会话所在环境走：haken 只装在本机，网页文字也不该发到远端（如 141）。
+  4. 服务端 → haken：`apps/server/src/http/browserStudyHttp.cn.ts` 子进程调 `haken study lookup --json`（8 秒）、`haken study explain --json`（95 秒）、`haken vocab add --json`（5 秒），命令与超时集中在 `HAKEN_STUDY_COMMANDS`。可执行文件默认走 PATH，环境变量 `T3CODE_CN_HAKEN_BIN` 可覆盖。T3 侧三种状态：找不到可执行文件或起不来 `haken_missing`，超时 `haken_timeout`，输出不是 JSON 或 `schema_version` 不是 1 `haken_bad_output`。快查固定 `record: true`，`source_url` 给页面网址（haken 只存域名，敏感页它自己不存）。
+- **发音**：页面 → 主进程 `ipcRenderer.send("cn-study:speak")`，主进程按标签挂监听（`StudySpeech.cn.ts`，挂在 `Manager.ts` 的 `installWebContentsListeners` 旁，只认该标签主框架），用 macOS `say -v Daniel`（英）／`Samantha`（美）朗读，文字放在 `--` 之后。不在页面里用 `speechSynthesis`：标签隐藏时 webview 被静音（`Manager.ts` 的 `setAudioMuted`）。其他系统没有 `say`，按钮点了没声音。
+- **隐私闸门**：
+  - 页面侧：只有主要是英文的选区才发请求（拉丁字母占字母 80% 以上、不超过 1000 字）。
+  - 宿主侧：AI 菜单「划词学英语」总开关（默认开）和「此网站不弹（域名）」，存本机 `localStorage` 的 `t3code-cn:browser-study:v1`；关掉时宿主直接告诉页面别发请求。haken 不在时总开关置灰并写「本机未装 haken」（挂上标签、每次页面 dom-ready 时只要还不是「可用」就再问 `/status`，打开 AI 菜单时也问；防止启动时服务端还没拿到登录 shell 的 PATH 就被锁成未装）。
+  - 服务端：内网（私有 IPv4、`100.64/10`、`localhost`、`.localhost`、`.local`、IPv6 环回与本地段）和公司站点直接回 `skipped`，不调 haken。公司站点只读 `~/.t3/userdata/cn-auto-tags.json` 里 `tag` 为 `ETECH` 的 `titlePatterns`（只读，复用 `makeAutoTagsLoader`），拿域名和页面标题去匹配。这些规则是标题关键词不是域名，`jira`、`eclipse` 一类泛词会误拦同名公开站，方向偏安全。
+  - 对外发送只有 haken 自己的翻译与讲解，受 haken 的 `lookup` 外发开关和审计管；T3 不另发请求。
+- **测试数据**：`apps/desktop/src/preview/study/fixtures/` 是 haken golden 样本的副本（内容不变，经仓库格式化换了缩进）；卡片与空状态测试、服务端解析测试都只用它们。
+
 ## 上游挂载点
 
 | 文件                                                            | 改动                                                 | 增删     |
@@ -28,15 +46,21 @@
 | `apps/web/src/appInit.tsx`                                      | 导入并调用 `installBrowserModeCommands(router)`      | +2       |
 | `apps/web/src/components/CommandPalette.tsx`                    | 导入、取 `useBrowserModePaletteItem()`、推入动作列表 | +3       |
 | `apps/web/src/i18n/translations/*.json`（11 份）                | 加 `c44bd83f196544f5`，删旧 X 入口 4 键（见撤回）    | 各 +1/-4 |
+| `apps/desktop/src/preview-pick-preload.ts`（划词）              | 导入 `study/StudyPreload.cn.ts`                      | +1       |
+| `apps/desktop/src/preview/Manager.ts`（划词）                   | 按标签挂、卸发音监听 `attachStudyGuest`              | +4       |
+| `apps/web/src/browser/HostedBrowserWebview.tsx`（划词）         | 监听 effect 里 `attachBrowserStudy` 与卸载           | +3       |
+| `apps/desktop/vite.config.ts`（划词）                           | `domTests` 加小窗组件测试                            | +1/-1    |
 
 ## 撤回
 
 - 整笔：`git revert <本提交>`（提交说明含「浏览器形态」）。
 - 手工：删 `apps/web/src/browser/mode/` 与 `BrowserBookmarksMenu.cn.tsx`，`MoreMenu.cn.tsx` 去掉书签下拉，`BrowserQuoteMenu.cn.tsx` 与 `SidebarWebEntries.cn.tsx` 取本提交的父版本，上表 6 个上游文件删对应行，11 份词表删 `c44bd83f196544f5` 并按父版本补回 `e6d73b13caa228cc`、`40e1d0c07b5e858b`、`f169df7b731d5eed`、`1d2296f5d73eb6a7`。
 
+- 划词学英语（分支 `cn/browser-study`）：删 `apps/desktop/src/preview/study/`、`apps/web/src/browser/study/`、`apps/server/src/http/browserStudyHttp.cn*.ts`，`cnRoutes.cn.ts` 去掉 `browserStudyRouteLayer`，`BrowserQuoteMenu.cn.tsx` 去掉两个开关，上表「划词」4 行删对应行。
+
 ## 同步上游时
 
-上表文件冲突取上游再按表重接。`ChatView` 的最大化判定（`canMaximizeRightPanel`、`rightPanelState.maximized`）或 `rightPanelStore` 的 `setMaximized`/`openBrowser` 改了，浏览器形态会跟着变，先跑 `apps/web` 的 `vp test run --project browser src/browser` 与 `vp test run src/browser/mode`。
+上表文件冲突取上游再按表重接。`ChatView` 的最大化判定（`canMaximizeRightPanel`、`rightPanelState.maximized`）或 `rightPanelStore` 的 `setMaximized`/`openBrowser` 改了，浏览器形态会跟着变，先跑 `apps/web` 的 `vp test run --project browser src/browser` 与 `vp test run src/browser/mode`。划词学英语依赖浏览器标签 preload 入口（`preview-pick-preload.ts`）、`Manager.ts` 的按标签监听安装、`HostedBrowserWebview.tsx` 的 `ipc-message`；这三处改了先跑 `apps/desktop` 的 `vp test run src/preview/study src/preview/Manager.test.ts`。
 
 ## 未覆盖与局限
 
@@ -48,4 +72,8 @@
 - 移动端（`apps/mobile`、`apps/mobile-nitro`）未做；网页端不显示入口。
 - 选中文字后网页右键「问 AI／翻译／解释」没做：需在 `apps/desktop/src/window/DesktopWindow.ts` 的 context-menu 加项、新增主进程→渲染进程通道并带上标签身份、补桌面词表，改动面大。
 - Agent 侧的「只读干净正文＋选区」工具没做：`preview_snapshot` 拿不到选区，`preview_evaluate` 不能在用户控制的标签里跑；补它要新 MCP 工具（模型可见文案须跑 evals）、`packages/contracts` 自动化协议、服务端与桌面两条执行路径。
+- 划词学英语 **Electron 真机未验**：小窗只在 jsdom 组件测试里画过（golden 回包）；x.com 的严格 CSP、SPA 换页、顶层弹层压不压得住站点浮层、`say` 发音、打包后服务端 PATH 里有没有 `~/.local/bin`（推断由桌面的 shell 环境同步带过去），都要真机看。
+- 划词学英语的空状态里，`translation_timeout`、`translation_failed`、`history_write_failed`、`senses` 为空但有 `dictionary_excerpt` 这几行已实现但没有 golden 样本，测试没覆盖，待 haken 侧补样本。
+- 发音只有 macOS，关掉小窗不打断正在读的 `say`；划词只看主框架，iframe 里的文字（如嵌入推文）不弹。
+- `/status` 只看有没有 haken 可执行文件，旧版 haken（没有 `study` 子命令）会被当成可用，查词落到「查询失败，点此重试」。
 - 「发消息时自动带上当前页」不做，属待定项（与「当前在读不自动上报」旧决定冲突）。

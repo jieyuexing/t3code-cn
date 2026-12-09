@@ -1,0 +1,208 @@
+import type { StudyOutcome } from "./StudyProtocol.cn.ts";
+
+const MAX_AUTO_POP_CHARS = 1000;
+const MAX_CONTEXT_CHARS = 500;
+const LATIN_LETTER = /[A-Za-zÀ-ɏ]/gu;
+const ANY_LETTER = /\p{L}/gu;
+
+/** Only selections that are mostly Latin letters pop the card; Chinese pages stay quiet. */
+export function isMainlyEnglish(text: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_AUTO_POP_CHARS) return false;
+  const latin = trimmed.match(LATIN_LETTER)?.length ?? 0;
+  const letters = trimmed.match(ANY_LETTER)?.length ?? 0;
+  return latin > 0 && latin / letters >= 0.8;
+}
+
+/** The sentence of `block` that holds `selected`, for the dictionary's context field. */
+export function sentenceAround(block: string, selected: string): string | undefined {
+  const text = block.replace(/\s+/gu, " ");
+  const needle = selected.replace(/\s+/gu, " ").trim();
+  const at = text.indexOf(needle);
+  if (needle.length === 0 || at < 0) return undefined;
+  const before = text.slice(0, at);
+  const start =
+    Math.max(...[".", "!", "?", "。", "！", "？"].map((mark) => before.lastIndexOf(mark))) + 1;
+  const after = text.slice(at + needle.length);
+  const endMatch = after.search(/[.!?。！？]/u);
+  const end = at + needle.length + (endMatch < 0 ? after.length : endMatch + 1);
+  const sentence = text.slice(start, end).trim();
+  return sentence === needle ? undefined : sentence.slice(0, MAX_CONTEXT_CHARS);
+}
+
+export interface SentencePiece {
+  readonly text: string;
+  readonly word: boolean;
+}
+
+export function splitSentence(sentence: string): ReadonlyArray<SentencePiece> {
+  const pieces: Array<SentencePiece> = [];
+  let last = 0;
+  for (const match of sentence.matchAll(/[A-Za-z]+(?:['’-][A-Za-z]+)*/gu)) {
+    if (match.index > last) pieces.push({ text: sentence.slice(last, match.index), word: false });
+    pieces.push({ text: match[0], word: true });
+    last = match.index + match[0].length;
+  }
+  if (last < sentence.length) pieces.push({ text: sentence.slice(last), word: false });
+  return pieces;
+}
+
+export interface StudyNotice {
+  readonly text: string;
+  readonly retry: boolean;
+}
+
+export interface StudyCard {
+  readonly kind: "word" | "phrase" | "sentence";
+  readonly text: string;
+  /** `null` hides the row (sentences); an empty list shows「暂无音标」. */
+  readonly phonetics: ReadonlyArray<{ readonly accent: string; readonly ipa: string }> | null;
+  readonly senses: ReadonlyArray<{
+    readonly pos: string;
+    readonly zh: string;
+    readonly en: string;
+  }>;
+  readonly excerpt: string | null;
+  readonly translation: string | StudyNotice;
+  readonly vocabHint: string | null;
+}
+
+export type StudyView =
+  | { readonly type: "hidden" }
+  | { readonly type: "card"; readonly card: StudyCard }
+  | { readonly type: "notice"; readonly notice: StudyNotice };
+
+const str = (value: unknown): string | null =>
+  typeof value === "string" && value.trim().length > 0 ? value : null;
+const list = (value: unknown): ReadonlyArray<Record<string, unknown>> =>
+  Array.isArray(value)
+    ? value.filter(
+        (item): item is Record<string, unknown> => typeof item === "object" && item !== null,
+      )
+    : [];
+
+const RETRY_NOTICE: StudyNotice = { text: "查询失败，点此重试", retry: true };
+const TRANSLATION_OFF = "haken 未开启翻译外发";
+
+function translationNotice(unavailable: ReadonlyArray<Record<string, unknown>>): StudyNotice {
+  const code = unavailable.find((item) => item.part === "translation")?.code;
+  if (code === "translation_timeout") return { text: "翻译超时", retry: true };
+  if (code === "lookup_denied" || code === "translation_off") {
+    return { text: TRANSLATION_OFF, retry: false };
+  }
+  return { text: "翻译服务暂不可用", retry: false };
+}
+
+export function lookupView(outcome: StudyOutcome): StudyView {
+  if (outcome.status === "skipped") return { type: "hidden" };
+  if (outcome.status === "error") {
+    switch (outcome.code) {
+      case "haken_missing":
+        return { type: "hidden" };
+      case "study_no_result":
+        return { type: "notice", notice: { text: "没查到这个词", retry: false } };
+      case "lookup_denied":
+        return {
+          type: "notice",
+          notice: { text: `暂时无法查询：${TRANSLATION_OFF}`, retry: false },
+        };
+      case "study_unavailable":
+        return {
+          type: "notice",
+          notice: { text: "暂时无法查询：词典没有结果，翻译也不可用", retry: false },
+        };
+      case "study_invalid_input":
+        return {
+          type: "notice",
+          notice: { text: "暂时无法查询：选中的文字不合要求", retry: false },
+        };
+      default:
+        return { type: "notice", notice: RETRY_NOTICE };
+    }
+  }
+  const data = outcome.data;
+  const kind = data.kind === "phrase" || data.kind === "sentence" ? data.kind : "word";
+  const unavailable = list(data.unavailable);
+  const sentence = kind === "sentence";
+  return {
+    type: "card",
+    card: {
+      kind,
+      text: str(data.text) ?? "",
+      phonetics: sentence
+        ? null
+        : list(data.phonetics).flatMap((item) => {
+            const ipa = str(item.ipa);
+            return ipa === null ? [] : [{ accent: str(item.accent) ?? "unknown", ipa }];
+          }),
+      senses: sentence
+        ? []
+        : list(data.senses).flatMap((item) => {
+            const zh = str(item.gloss_zh) ?? "";
+            const en = str(item.gloss_en) ?? "";
+            return zh || en ? [{ pos: str(item.pos) ?? "", zh, en }] : [];
+          }),
+      excerpt: sentence ? null : str(data.dictionary_excerpt),
+      translation: str(data.translation) ?? translationNotice(unavailable),
+      vocabHint: unavailable.some((item) => item.code === "history_write_failed")
+        ? "查词历史未写入"
+        : null,
+    },
+  };
+}
+
+export type ExplainView =
+  | { readonly type: "markdown"; readonly markdown: string; readonly provider: string | null }
+  | { readonly type: "notice"; readonly notice: StudyNotice };
+
+const EXPLAIN_NOTICES: Readonly<Record<string, StudyNotice>> = {
+  explain_quota: { text: "讲解额度用完，稍后再试", retry: false },
+  explain_task_off: { text: "haken 没有绑定讲解模型", retry: false },
+  explain_denied: { text: "haken 未开启讲解外发", retry: false },
+  explain_timeout: { text: "讲解超时", retry: true },
+  explain_failed: { text: "讲解失败", retry: true },
+  haken_missing: { text: "本机未装 haken，讲解不可用", retry: false },
+  haken_timeout: { text: "讲解超时，点此重试", retry: true },
+};
+
+export function explainView(outcome: StudyOutcome): ExplainView {
+  if (outcome.status === "ok") {
+    const markdown = str(outcome.data.explanation_md);
+    if (markdown !== null) {
+      return { type: "markdown", markdown, provider: str(outcome.data.provider) };
+    }
+  }
+  const code = outcome.status === "error" ? outcome.code : "";
+  return {
+    type: "notice",
+    notice: EXPLAIN_NOTICES[code] ?? { text: "讲解失败，点此重试", retry: true },
+  };
+}
+
+export interface MarkdownBlock {
+  readonly type: "heading" | "item" | "paragraph";
+  readonly runs: ReadonlyArray<{ readonly text: string; readonly bold: boolean }>;
+}
+
+/** Just enough markdown for explanations; the card builds nodes from these with textContent only. */
+export function markdownBlocks(markdown: string): ReadonlyArray<MarkdownBlock> {
+  const blocks: Array<MarkdownBlock> = [];
+  for (const raw of markdown.split("\n")) {
+    const line = raw.trim();
+    if (line.length === 0) continue;
+    const heading = /^#{1,6}\s+(.*)$/u.exec(line);
+    const item = /^(?:[-*+]|\d+[.)])\s+(.*)$/u.exec(line);
+    const type = heading ? "heading" : item ? "item" : "paragraph";
+    const body = heading?.[1] ?? item?.[1] ?? line;
+    const runs = body
+      .split(/(\*\*[^*]+\*\*)/u)
+      .filter((part) => part.length > 0)
+      .map((part) =>
+        part.startsWith("**") && part.endsWith("**") && part.length > 4
+          ? { text: part.slice(2, -2), bold: true }
+          : { text: part.replace(/`/gu, ""), bold: false },
+      );
+    blocks.push({ type, runs });
+  }
+  return blocks;
+}

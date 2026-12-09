@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "error": "nothing to show: [{\"part\":\"translation\",\"code\":\"lookup_denied\",\"provider\":\"tencent\",\"message\":\"external lookup blocked by lookup/global cloud switch\"}]",
+  "error_code": "lookup_denied"
+}

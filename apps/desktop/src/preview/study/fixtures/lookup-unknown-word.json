@@ -1,0 +1,15 @@
+{
+  "kind": "word",
+  "text": "qwzxv",
+  "phonetics": [],
+  "senses": [],
+  "translation": "qwzxv",
+  "translation_provider": "volcengine",
+  "dictionary": null,
+  "headword": null,
+  "dictionary_excerpt": null,
+  "recorded": false,
+  "unavailable": [{ "part": "dictionary", "code": "dictionary_no_entry" }],
+  "elapsed_ms": 363,
+  "schema_version": 1
+}

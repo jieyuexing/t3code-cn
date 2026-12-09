@@ -1,0 +1,21 @@
+{
+  "kind": "word",
+  "text": "serendipity",
+  "phonetics": [
+    { "accent": "uk", "ipa": "ˌsɛr(ə)nˈdɪpɪti", "composed": false },
+    { "accent": "us", "ipa": "ˌsɛrənˈdɪpədi", "composed": false }
+  ],
+  "senses": [
+    { "pos": "noun", "gloss_zh": "机缘凑巧", "gloss_en": "luck" },
+    { "pos": "noun", "gloss_zh": "巧事", "gloss_en": "unplanned event" }
+  ],
+  "translation": "机缘巧合",
+  "translation_provider": "volcengine",
+  "dictionary": "macOS Dictionary",
+  "headword": "serendipity",
+  "dictionary_excerpt": null,
+  "recorded": true,
+  "unavailable": [],
+  "elapsed_ms": 213,
+  "schema_version": 1
+}

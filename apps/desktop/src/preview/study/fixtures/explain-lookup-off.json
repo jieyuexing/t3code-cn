@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "error": "explanation failed: [{\"provider\":\"lms_gemma\",\"status\":\"failed\",\"error\":\"model transport failed\",\"elapsed_ms\":0},{\"provider\":\"zhipu_flash4\",\"status\":\"denied\",\"error\":\"external lookup blocked by lookup/global cloud switch\",\"elapsed_ms\":0}]",
+  "error_code": "explain_denied"
+}

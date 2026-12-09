@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "error": "study text must contain 1 to 4000 characters",
+  "error_code": "study_invalid_input"
+}

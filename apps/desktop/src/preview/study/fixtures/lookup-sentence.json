@@ -1,0 +1,15 @@
+{
+  "kind": "sentence",
+  "text": "The meeting was postponed because of the storm.",
+  "phonetics": [],
+  "senses": [],
+  "translation": "由于暴风雨，会议推迟了。",
+  "translation_provider": "volcengine",
+  "dictionary": null,
+  "headword": null,
+  "dictionary_excerpt": null,
+  "recorded": false,
+  "unavailable": [],
+  "elapsed_ms": 218,
+  "schema_version": 1
+}

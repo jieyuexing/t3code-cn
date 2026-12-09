@@ -1,6 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import {
+  BookOpenText,
   Bot,
   FileText,
   HelpCircle,
@@ -10,6 +11,7 @@ import {
   MessageSquareText,
   Send,
   StickyNote,
+  VolumeX,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -25,8 +27,17 @@ import {
   type BrowserAiPresetId,
 } from "~/browser/mode/browserMode.logic.cn";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
+import { refreshHakenStatus } from "~/browser/study/browserStudy.cn";
+import { studyPageHost, useBrowserStudyStore } from "~/browser/study/browserStudyStore.cn";
 import { Button } from "~/components/ui/button";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from "~/components/ui/menu";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { toastManager } from "~/components/ui/toast";
 import { useComposerDraftStore } from "~/composerDraftStore";
@@ -66,6 +77,9 @@ export function BrowserQuoteMenu(props: {
   const hasComposer = !isPseudoPanelRef(props.threadRef);
 
   const normalizedUrl = normalizeQuotePageUrl(page.url);
+  const study = useBrowserStudyStore();
+  const studyHost = studyPageHost(page.url);
+  const hakenMissing = study.hakenAvailable === false;
 
   const extractTab = (tabId: string | null, url: string, title: string | null) =>
     readPreviewPageQuote({
@@ -189,7 +203,11 @@ export function BrowserQuoteMenu(props: {
 
   return (
     <>
-      <Menu>
+      <Menu
+        onOpenChange={(open) => {
+          if (open) void refreshHakenStatus();
+        }}
+      >
         <SharedTooltipTrigger
           render={
             <MenuTrigger
@@ -242,6 +260,31 @@ export function BrowserQuoteMenu(props: {
             <Send />
             <span>发送到其他会话…</span>
           </MenuItem>
+          <MenuSeparator />
+          <MenuCheckboxItem
+            data-browser-study-toggle
+            checked={study.enabled && !hakenMissing}
+            disabled={hakenMissing}
+            onCheckedChange={(checked) => study.setEnabled(checked)}
+          >
+            <span className="inline-flex items-center gap-2">
+              <BookOpenText className="size-4" />
+              {hakenMissing ? "划词学英语（本机未装 haken）" : "划词学英语"}
+            </span>
+          </MenuCheckboxItem>
+          {studyHost !== null ? (
+            <MenuCheckboxItem
+              data-browser-study-site
+              checked={study.blockedHosts.includes(studyHost)}
+              disabled={!study.enabled || hakenMissing}
+              onCheckedChange={(checked) => study.setHostBlocked(studyHost, checked)}
+            >
+              <span className="inline-flex min-w-0 items-center gap-2">
+                <VolumeX className="size-4" />
+                <span className="truncate">此网站不弹（{studyHost}）</span>
+              </span>
+            </MenuCheckboxItem>
+          ) : null}
         </MenuPopup>
       </Menu>
       {dialogQuote ? (

@@ -1,0 +1,144 @@
+// @effect-diagnostics nodeBuiltinImport:off - Reads the golden haken samples beside this test.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import { describe, expect, it } from "vite-plus/test";
+
+import type { StudyOutcome } from "./StudyProtocol.cn.ts";
+import {
+  explainView,
+  isMainlyEnglish,
+  lookupView,
+  markdownBlocks,
+  sentenceAround,
+  splitSentence,
+} from "./studyLogic.cn.ts";
+
+// Golden stdout of the real haken binary (contract §6.1); the server wraps it like parseHakenOutput.
+const golden = (name: string): StudyOutcome => {
+  const json = JSON.parse(
+    NodeFS.readFileSync(NodePath.join(import.meta.dirname, "fixtures", `${name}.json`), "utf8"),
+  ) as Record<string, unknown>;
+  return typeof json.error_code === "string"
+    ? { status: "error", code: json.error_code, message: String(json.error) }
+    : { status: "ok", data: json };
+};
+
+const card = (name: string) => {
+  const view = lookupView(golden(name));
+  if (view.type !== "card") throw new Error(`${name} is not a card`);
+  return view.card;
+};
+
+describe("lookupView (contract §5)", () => {
+  it("shows phonetics, senses and translation for a word and a phrase", () => {
+    const word = card("lookup-serendipity");
+    expect(word.phonetics).toEqual([
+      { accent: "uk", ipa: "ˌsɛr(ə)nˈdɪpɪti" },
+      { accent: "us", ipa: "ˌsɛrənˈdɪpədi" },
+    ]);
+    expect(word.senses[0]).toEqual({ pos: "noun", zh: "机缘凑巧", en: "luck" });
+    expect(word.translation).toBe("机缘巧合");
+    expect(word.vocabHint).toBeNull();
+    expect(card("lookup-take-off")).toMatchObject({ kind: "phrase", translation: "起飞" });
+  });
+
+  it("hides phonetics and senses for a sentence", () => {
+    expect(card("lookup-sentence")).toMatchObject({
+      kind: "sentence",
+      phonetics: null,
+      senses: [],
+      translation: "由于暴风雨，会议推迟了。",
+    });
+  });
+
+  it("marks a word without phonetics or senses instead of hiding the card", () => {
+    expect(card("lookup-unknown-word")).toMatchObject({
+      phonetics: [],
+      senses: [],
+      excerpt: null,
+      translation: "qwzxv",
+    });
+  });
+
+  it("explains a missing translation when haken's lookup switch is off", () => {
+    expect(card("lookup-serendipity-lookup-off").translation).toEqual({
+      text: "haken 未开启翻译外发",
+      retry: false,
+    });
+  });
+
+  it("maps haken failures and T3-side states to notices", () => {
+    expect(lookupView(golden("lookup-unknown-word-no-translation"))).toEqual({
+      type: "notice",
+      notice: { text: "没查到这个词", retry: false },
+    });
+    expect(lookupView(golden("lookup-sentence-lookup-off"))).toMatchObject({
+      type: "notice",
+      notice: { text: expect.stringMatching(/^暂时无法查询：/u), retry: false },
+    });
+    expect(lookupView({ status: "error", code: "haken_missing", message: "" })).toEqual({
+      type: "hidden",
+    });
+    for (const code of ["haken_timeout", "haken_bad_output"]) {
+      expect(lookupView({ status: "error", code, message: "" })).toEqual({
+        type: "notice",
+        notice: { text: "查询失败，点此重试", retry: true },
+      });
+    }
+    expect(lookupView({ status: "skipped", reason: "company" })).toEqual({ type: "hidden" });
+  });
+});
+
+describe("explainView", () => {
+  it("renders haken's markdown and names the provider", () => {
+    const view = explainView(golden("explain-serendipity"));
+    expect(view).toMatchObject({ type: "markdown", provider: "zhipu_flash4" });
+    expect(explainView(golden("explain-sentence")).type).toBe("markdown");
+  });
+
+  it("states why an explanation failed", () => {
+    expect(explainView(golden("explain-lookup-off"))).toEqual({
+      type: "notice",
+      notice: { text: "haken 未开启讲解外发", retry: false },
+    });
+    expect(explainView({ status: "error", code: "explain_quota", message: "" })).toEqual({
+      type: "notice",
+      notice: { text: "讲解额度用完，稍后再试", retry: false },
+    });
+  });
+
+  it("splits explanation markdown into text-only blocks", () => {
+    const view = explainView(golden("explain-serendipity"));
+    if (view.type !== "markdown") throw new Error("expected markdown");
+    const blocks = markdownBlocks(view.markdown);
+    expect(blocks[0]).toEqual({ type: "heading", runs: [{ text: "释义", bold: false }] });
+    expect(
+      blocks.some((block) => block.type === "item" && block.runs.some((run) => run.bold)),
+    ).toBe(true);
+  });
+});
+
+describe("selection helpers", () => {
+  it("pops only for mostly-English selections", () => {
+    expect(isMainlyEnglish("serendipity")).toBe(true);
+    expect(isMainlyEnglish("The meeting was postponed because of the storm.")).toBe(true);
+    expect(isMainlyEnglish("这是一个 test")).toBe(false);
+    expect(isMainlyEnglish("  ")).toBe(false);
+    expect(isMainlyEnglish("12345")).toBe(false);
+  });
+
+  it("finds the sentence around a selection and splits a sentence into words", () => {
+    expect(
+      sentenceAround(
+        "It rained. Finding that old letter was pure serendipity. Then we left.",
+        "serendipity",
+      ),
+    ).toBe("Finding that old letter was pure serendipity.");
+    expect(sentenceAround("serendipity", "serendipity")).toBeUndefined();
+    expect(splitSentence("Don't take off.").filter((piece) => piece.word)).toEqual([
+      { text: "Don't", word: true },
+      { text: "take", word: true },
+      { text: "off", word: true },
+    ]);
+  });
+});
