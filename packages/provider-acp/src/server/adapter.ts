@@ -3087,6 +3087,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               interactionMode: delivered.interactionMode,
               hasT3Mcp: delivered.hasT3Mcp,
               hasDeviceTools: delivered.hasDeviceTools,
+              // fork：旧记录没有这一项时按未送达，有浏览器工具的下一轮补发一次说明。
+              hasBrowserTools: delivered.hasBrowserTools ?? false,
             });
             return updated;
           });
@@ -10801,6 +10803,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       interactionMode: deliveredInstructionState.interactionMode,
                       hasT3Mcp: deliveredInstructionState.hasT3Mcp,
                       hasDeviceTools: deliveredInstructionState.hasDeviceTools,
+                      hasBrowserTools: deliveredInstructionState.hasBrowserTools,
                       ...(deliveredRuntimeDigest === undefined
                         ? {}
                         : { runtimeInstructionsDigest: deliveredRuntimeDigest }),
@@ -11473,6 +11476,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                 interactionMode: deliveredInstructionState.interactionMode,
                                 hasT3Mcp: deliveredInstructionState.hasT3Mcp,
                                 hasDeviceTools: deliveredInstructionState.hasDeviceTools,
+                                hasBrowserTools: deliveredInstructionState.hasBrowserTools,
                                 ...(deliveredRuntimeDigest === undefined
                                   ? {}
                                   : { runtimeInstructionsDigest: deliveredRuntimeDigest }),

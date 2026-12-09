@@ -1329,6 +1329,7 @@ export const OrchestrationV2AcpDeliveredInstructions = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   hasT3Mcp: Schema.Boolean,
   hasDeviceTools: Schema.Boolean,
+  hasBrowserTools: Schema.optional(Schema.Boolean),
   runtimeInstructionsDigest: Schema.optional(TrimmedNonEmptyString),
 });
 export type OrchestrationV2AcpDeliveredInstructions =
