@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 FPS, OW, OH = 30, 1920, 1080
 MOVE, FADE, RIPPLE = 0.8, 0.3, 0.45
@@ -102,25 +102,63 @@ CURSOR, CURSOR_TIP = cursor_sprite()
 CURSOR_PRESSED = CURSOR.resize((round(CURSOR.width * 0.86), round(CURSOR.height * 0.86)), Image.LANCZOS)
 
 
+def load_ui_font(size):
+    for path in (
+        "/System/Library/Fonts/SFNS.ttf",
+        "/System/Library/Fonts/HelveticaNeue.ttc",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+    ):
+        if Path(path).exists():
+            try:
+                return ImageFont.truetype(path, size)
+            except OSError:
+                pass
+    return ImageFont.load_default(size=size)
+
+
+BADGE_FONT = load_ui_font(28)
+
+
 # 时间线：每一拍先移光标并推镜头，到点后点击、淡入新画面，再停留。
 timeline = []
 t = 0.0
 cam, pos = FULL, (PX + W * 0.55, PY + H * 0.75)
 for i, beat in enumerate(beats):
     if i == 0:
-        timeline.append(dict(t0=0, t1=beat["hold"], cam0=cam, cam1=cam, pos0=pos, pos1=pos, frm=0, prev=0, click=None, ripple=False))
+        timeline.append(dict(t0=0, t1=beat["hold"], cam0=cam, cam1=cam, pos0=pos, pos1=pos, frm=0, prev=0, click=None, ripple=False, button="left", badge=None))
         t = beat["hold"]
         continue
     new_cam = camera(beat)
     new_pos = center(beat) if beat["target"] else pos
     move = MOVE if beat["target"] else 0.0
     dur = move + max(FADE, 0.5) + beat["hold"]
+    button = beat.get("button") or "left"
+    badge = beat.get("badge") or ("Right-click" if button == "right" else None)
     timeline.append(dict(t0=t, t1=t + dur, cam0=cam, cam1=new_cam, pos0=pos, pos1=new_pos, frm=i, prev=i - 1,
-                         click=t + move, ripple=bool(beat["target"])))
+                         click=t + move, ripple=bool(beat["target"]), button=button, badge=badge))
     cam, pos, t = new_cam, new_pos, t + dur
 TOTAL = t
 if TOTAL > MAX_SECONDS:
     sys.exit(f"视频 {TOTAL:.1f} 秒，超过 {MAX_SECONDS} 秒上限，压缩各拍的 hold")
+
+
+def draw_badge(draw, px, py, text, alpha):
+    if alpha <= 0.02:
+        return
+    bbox = draw.textbbox((0, 0), text, font=BADGE_FONT)
+    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    pad_x, pad_y = 18, 10
+    bw, bh = tw + 2 * pad_x, th + 2 * pad_y
+    bx = min(max(px + 34, PX + 12), PX + W - bw - 12)
+    by = min(max(py + 28, PY + 12), PY + H - bh - 12)
+    draw.rounded_rectangle(
+        (bx, by, bx + bw, by + bh),
+        radius=bh // 2,
+        fill=(15, 23, 42, int(232 * alpha)),
+        outline=(255, 255, 255, int(70 * alpha)),
+        width=2,
+    )
+    draw.text((bx + pad_x - bbox[0], by + pad_y - bbox[1]), text, font=BADGE_FONT, fill=(255, 255, 255, int(255 * alpha)))
 
 
 def render(now):
@@ -138,12 +176,18 @@ def render(now):
     if seg["ripple"] and 0 <= now - click <= RIPPLE:
         p = (now - click) / RIPPLE
         r = 18 + 70 * ease(p)
-        d.ellipse((px - r, py - r, px + r, py + r), outline=(99, 102, 241, int(220 * (1 - p))), width=6)
+        rgb = (239, 68, 68) if seg["button"] == "right" else (99, 102, 241)
+        d.ellipse((px - r, py - r, px + r, py + r), outline=(*rgb, int(220 * (1 - p))), width=6)
     if seg["frm"] > 0 or now > timeline[0]["t1"] * 0.5:
         pressed = seg["ripple"] and 0 <= now - click <= 0.15
         sprite = CURSOR_PRESSED if pressed else CURSOR
         tip = CURSOR_TIP * (0.86 if pressed else 1)
         img.paste(sprite, (round(px - tip), round(py - tip)), sprite)
+    if seg["badge"] and click is not None:
+        show_from, show_to = click - 0.25, click + 1.35
+        if show_from <= now <= show_to:
+            alpha = min(ease((now - show_from) / 0.15), ease((show_to - now) / 0.25))
+            draw_badge(d, px, py, seg["badge"], alpha)
     ch = cw * 9 / 16
     return img.transform((OW, OH), Image.EXTENT, (cx - cw / 2, cy - ch / 2, cx + cw / 2, cy + ch / 2), Image.BICUBIC)
 

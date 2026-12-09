@@ -21,6 +21,9 @@ export interface Step {
   /** CSS 选择器；合成时光标移到它的中心，默认还会点它。 */
   readonly target?: string;
   readonly click?: false;
+  readonly button?: "left" | "right";
+  /** 光标旁提示胶囊，默认右键步骤为 Right-click。 */
+  readonly badge?: string;
   /** 目标在这个 iframe（插件面板）里；坐标仍按整页计。 */
   readonly frame?: string;
   /** 点击次数，3 表示三击选中一段。 */
@@ -1609,14 +1612,30 @@ const sidebarTagsProjects: Story["projects"] = [
   },
 ];
 
-const sidebarTags: Story = {
-  plugins: [],
-  rail: BUILTIN_RAIL,
-  pluginData: () => ({}),
-  projects: sidebarTagsProjects,
-  open: "release",
-  prepare: async ({ page }) => {
-    await page.evaluate(async () => {
+interface SidebarShowcaseGroup {
+  readonly id: string;
+  readonly name: string;
+  readonly titles: ReadonlyArray<string>;
+}
+
+async function prepareSidebarShowcase(
+  page: Page,
+  options: {
+    readonly threadTags: Record<string, ReadonlyArray<string>>;
+    readonly threadGroups?: ReadonlyArray<SidebarShowcaseGroup>;
+    readonly enableThreadGroups?: boolean;
+    readonly enableWorkingShelf?: boolean;
+    readonly expandWorkingShelf?: boolean;
+  },
+) {
+  await page.evaluate(
+    async ({
+      threadTags,
+      threadGroups,
+      enableThreadGroups,
+      enableWorkingShelf,
+      expandWorkingShelf,
+    }) => {
       const load = new Function("p", "return import(p)") as (
         path: string,
       ) => Promise<Record<string, unknown>>;
@@ -1626,7 +1645,15 @@ const sidebarTags: Story = {
       const { whenLocaleReady } = (await load("/src/i18n/runtime.ts")) as {
         whenLocaleReady: () => Promise<void>;
       };
-      await updateClientSettings({ language: "en" });
+      if (expandWorkingShelf) {
+        window.localStorage.setItem("t3code:sidebar:working-expanded", "true");
+      }
+      await updateClientSettings({
+        language: "en",
+        ...(enableWorkingShelf !== undefined
+          ? { boringSidebarEnabled: false, sidebarWorkingShelfEnabled: enableWorkingShelf }
+          : {}),
+      });
       await whenLocaleReady();
 
       const { appAtomRegistry } = (await load("/src/rpc/atomRegistry.ts")) as {
@@ -1646,6 +1673,9 @@ const sidebarTags: Story = {
       };
       const { pluginHostEnvironment } = (await load("/src/pluginHost/state.ts")) as {
         pluginHostEnvironment: { call: unknown };
+      };
+      const { serverEnvironment } = (await load("/src/state/server.ts")) as {
+        serverEnvironment: { updateSettings: unknown };
       };
       const { useAutoTagRulesStore } = (await load(
         "/src/pluginHost/sidebarTabs/autoTagRulesStore.cn.ts",
@@ -1671,9 +1701,18 @@ const sidebarTags: Story = {
         };
         threadEnvironment: {
           setTag: unknown;
+          setGroup: unknown;
         };
       };
       const [, environmentId = ""] = window.location.pathname.split("/");
+      if (enableThreadGroups) {
+        await runAtomCommand(
+          appAtomRegistry,
+          serverEnvironment.updateSettings,
+          { environmentId, input: { patch: { threadGroupsEnabled: true } } },
+          { reportFailure: false },
+        );
+      }
       await runAtomCommand(
         appAtomRegistry,
         pluginHostEnvironment.call,
@@ -1695,18 +1734,6 @@ const sidebarTags: Story = {
         environmentThreadShells.environmentThreadsAtom(environmentId),
       ) as ReadonlyArray<{ id: string; title: string }>;
 
-      const threadTags: Record<string, ReadonlyArray<string>> = {
-        "Fix OAuth token refresh": ["work"],
-        "Update billing webhook retries": ["work"],
-        "Audit API rate-limit middleware": ["work"],
-        "Rebase upstream PR #412": ["oss"],
-        "Polish CLI spinner docs": ["oss"],
-        "Pixel shader water test": ["game"],
-        "Tilemap collision sweep": ["game"],
-        "Draft release notes": ["writing"],
-        "Nightly sync cron": ["cron", "cn:untag:定时"],
-      };
-
       for (const thread of threads) {
         const tags = threadTags[thread.title];
         if (!tags) continue;
@@ -1720,8 +1747,29 @@ const sidebarTags: Story = {
         }
       }
 
+      for (const group of threadGroups ?? []) {
+        for (const title of group.titles) {
+          const thread = threads.find((candidate) => candidate.title === title);
+          if (!thread) continue;
+          await runAtomCommand(
+            appAtomRegistry,
+            threadEnvironment.setGroup,
+            {
+              environmentId,
+              input: {
+                threadId: thread.id,
+                group: { id: group.id, name: group.name },
+                expectedGroup: null,
+              },
+            },
+            { reportFailure: false },
+          );
+        }
+      }
+
       const EXACT_TEXT_MAP: Record<string, string> = {
         全部: "All",
+        清除: "Clear",
         给当前会话打标签: "Manage thread tags",
         请先选中一个未归档会话: "Select an unarchived thread first",
         管理会话标签: "Manage thread tags",
@@ -1733,6 +1781,8 @@ const sidebarTags: Story = {
         常用与已有标签: "Suggested & existing tags",
         完成: "Done",
         该标签已存在: "Tag already exists",
+        "Alt+点击或右键排除": "Alt+click or right-click to exclude",
+        "已排除，Alt+点击或右键取消": "Excluded, Alt+click or right-click to clear",
         "系统会按标题自动打标签；你可以随时增删覆盖，修改会随会话持久保存。":
           "Tags are auto-inferred from titles; add, override, or hide them anytime.",
       };
@@ -1753,6 +1803,18 @@ const sidebarTags: Story = {
             const ph = el.getAttribute("placeholder");
             if (ph === "输入新标签，回车添加…") {
               el.setAttribute("placeholder", "Add a tag, press Enter…");
+            }
+          }
+          const summaries = [
+            ...(scope.matches("[data-sidebar-excluded-summary]") ? [scope] : []),
+            ...scope.querySelectorAll("[data-sidebar-excluded-summary]"),
+          ];
+          for (const summary of summaries) {
+            const labelSpan = summary.querySelector("span");
+            const match = labelSpan?.textContent?.trim().match(/^已排除\s*(\d+)\s*个标签$/);
+            if (labelSpan && match) {
+              const count = match[1];
+              labelSpan.textContent = `${count} ${count === "1" ? "tag" : "tags"} excluded`;
             }
           }
           for (const btn of scope.querySelectorAll("[data-thread-suggested-tags] button")) {
@@ -1808,19 +1870,49 @@ const sidebarTags: Story = {
         attributes: true,
         attributeFilter: ["aria-label", "placeholder"],
       });
-    });
+    },
+    options,
+  );
 
-    await page.locator('[aria-label="App rail"]').waitFor({ state: "detached", timeout: 10_000 });
-    await page
-      .locator('[data-sidebar-tag-filters] button:has-text("#work")')
-      .waitFor({ timeout: 10_000 });
-    await page
-      .locator('[data-sidebar-tag-filters] button:has-text("#cron")')
-      .waitFor({ timeout: 10_000 });
-    await page.locator('[role="tab"]:has-text("Work")').waitFor({ timeout: 10_000 });
-    await page.mouse.move(648, 30);
-    await sleep(600);
-  },
+  await page.locator('[aria-label="App rail"]').waitFor({ state: "detached", timeout: 10_000 });
+  await page
+    .locator('[data-sidebar-tag-filters] button:has-text("#work")')
+    .waitFor({ timeout: 10_000 });
+  await page
+    .locator('[data-sidebar-tag-filters] button:has-text("#cron")')
+    .waitFor({ timeout: 10_000 });
+  await page.locator('[role="tab"]:has-text("Work")').waitFor({ timeout: 10_000 });
+  if (options.threadGroups?.length) {
+    for (const group of options.threadGroups) {
+      await page
+        .locator(`[data-sidebar-row^="group:active:"]:has-text("${group.name}")`)
+        .waitFor({ timeout: 10_000 });
+    }
+  }
+  await page.mouse.move(648, 30);
+  await sleep(600);
+}
+
+const sidebarTags: Story = {
+  plugins: [],
+  rail: BUILTIN_RAIL,
+  pluginData: () => ({}),
+  projects: sidebarTagsProjects,
+  open: "release",
+  prepare: async ({ page }) =>
+    prepareSidebarShowcase(page, {
+      threadTags: {
+        "Fix OAuth token refresh": ["work"],
+        "Update billing webhook retries": ["work"],
+        "Audit API rate-limit middleware": ["work"],
+        "Rebase upstream PR #412": ["oss"],
+        "Polish CLI spinner docs": ["oss"],
+        "Pixel shader water test": ["game"],
+        "Tilemap collision sweep": ["game"],
+        "Draft release notes": ["writing"],
+        "Nightly sync cron": ["cron", "cn:untag:定时"],
+      },
+    }),
   steps: [
     { label: "overview", hold: 1.9 },
     {
@@ -1900,6 +1992,208 @@ const sidebarTags: Story = {
   ],
 };
 
+const sidebarGroupsProjects: Story["projects"] = [
+  {
+    name: "my-workspace",
+    files: {
+      "package.json": JSON.stringify(
+        { name: "my-workspace", private: true, scripts: { test: "vitest" } },
+        null,
+        2,
+      ),
+      "src/auth.ts": "export const refreshOAuthToken = async () => ({ ok: true });\n",
+      "src/rateLimit.ts": "export const allowRequest = (remaining: number) => remaining > 0;\n",
+      "src/math.ts": "export function sum(a: number, b: number) {\n  return a + b;\n}\n",
+      "README.md": "# My Workspace\n\nPrimary development workspace.\n",
+    },
+    threads: [
+      {
+        key: "rate",
+        title: "Audit rate limits",
+        model: "multi-turn",
+        messages: ["Audit the API rate-limit middleware"],
+      },
+      {
+        key: "oauth",
+        title: "Fix OAuth refresh",
+        model: "multi-turn",
+        messages: ["Fix OAuth token refresh"],
+      },
+      {
+        key: "billing",
+        title: "Update billing webhook retries",
+        model: "todo-list",
+        messages: ["Plan webhook retry backoff updates"],
+      },
+      {
+        key: "cron",
+        title: "Nightly sync cron",
+        model: "multi-turn",
+        messages: ["Review the nightly sync cron schedule"],
+      },
+      {
+        key: "clamp",
+        title: "Add clamp helper to math",
+        model: "showcase",
+        messages: ["Add a clamp helper beside sum"],
+      },
+    ],
+  },
+  {
+    name: "indie-lab",
+    files: {
+      "package.json": JSON.stringify({ name: "indie-lab", private: true }, null, 2),
+      "src/water.glsl": "void mainImage(out vec4 fragColor, in vec2 uv) {}\n",
+      "CHANGELOG.md": "# Changelog\n\n## v0.4.0\n- Thread groups and tag filters.\n",
+      "README.md": "# Indie Lab\n\nSide projects and experiments.\n",
+    },
+    threads: [
+      {
+        key: "release",
+        title: "Release notes",
+        model: "todo-list",
+        messages: ["Draft release notes for v0.4.0"],
+      },
+      {
+        key: "spinner",
+        title: "Polish CLI docs",
+        model: "multi-turn",
+        messages: ["Polish the CLI spinner usage examples"],
+      },
+      {
+        key: "water",
+        title: "Pixel shader water test",
+        model: "multi-turn",
+        messages: ["Tune the pixel shader water ripple pass"],
+      },
+    ],
+  },
+];
+
+const sidebarGroups: Story = {
+  plugins: [],
+  rail: BUILTIN_RAIL,
+  pluginData: () => ({}),
+  projects: sidebarGroupsProjects,
+  open: "clamp",
+  prepare: async ({ page }) =>
+    prepareSidebarShowcase(page, {
+      enableThreadGroups: true,
+      enableWorkingShelf: true,
+      expandWorkingShelf: true,
+      threadTags: {
+        "Audit rate limits": ["work"],
+        "Fix OAuth refresh": ["work"],
+        "Update billing webhook retries": ["work"],
+        "Add clamp helper to math": ["oss"],
+        "Polish CLI docs": ["oss"],
+        "Release notes": ["writing"],
+        "Pixel shader water test": ["game"],
+        "Nightly sync cron": ["cron", "cn:untag:定时"],
+      },
+      threadGroups: [
+        {
+          id: "demo-group-auth",
+          name: "API hardening",
+          titles: ["Audit rate limits", "Fix OAuth refresh"],
+        },
+        {
+          id: "demo-group-release",
+          name: "v0.4.0 Release",
+          titles: ["Release notes", "Polish CLI docs"],
+        },
+      ],
+    }),
+  steps: [
+    { label: "overview", hold: 2.2 },
+    {
+      label: "filter-work",
+      target: '[data-sidebar-tag-filters] button:has-text("#work")',
+      settle: 600,
+      hold: 1.5,
+      after: async ({ page }) => {
+        await page
+          .locator('[data-thread-item]:has-text("Fix OAuth refresh")')
+          .waitFor({ timeout: 10_000 });
+        await page
+          .locator('[data-thread-item]:has-text("Nightly sync cron")')
+          .waitFor({ state: "detached", timeout: 10_000 });
+        await page.mouse.move(648, 30);
+      },
+    },
+    {
+      label: "reset-filter",
+      target: '[data-sidebar-tag-filters] button:has-text("#work")',
+      settle: 600,
+      hold: 0.9,
+      after: async ({ page }) => {
+        await page
+          .locator('[data-thread-item]:has-text("Nightly sync cron")')
+          .waitFor({ timeout: 10_000 });
+        await page.mouse.move(648, 30);
+      },
+    },
+    {
+      label: "exclude-cron",
+      target: '[data-sidebar-tag-filters] button:has-text("#cron")',
+      button: "right",
+      badge: "Right-click",
+      settle: 700,
+      hold: 2.2,
+      after: async ({ page }) => {
+        await page
+          .locator('[data-sidebar-tag-filters] button[data-excluded="true"]:has-text("#cron")')
+          .waitFor({ timeout: 10_000 });
+        await page
+          .locator('[data-sidebar-excluded-summary]:has-text("1 tag excluded")')
+          .waitFor({ timeout: 10_000 });
+        await page
+          .locator('[data-thread-item]:has-text("Nightly sync cron")')
+          .waitFor({ state: "detached", timeout: 10_000 });
+        await page.mouse.move(648, 30);
+      },
+    },
+    {
+      label: "compose-message",
+      target: '[data-testid="composer-editor"]',
+      settle: 500,
+      hold: 1.1,
+      after: async ({ page }) => {
+        await page.keyboard.insertText("Verify clamp edge cases and summarize");
+        await page.locator('button[aria-label="Submit message"]').waitFor({ timeout: 5_000 });
+        await page.mouse.move(648, 30);
+      },
+    },
+    {
+      label: "working-shelf",
+      target: 'button[aria-label="Submit message"]',
+      settle: 1100,
+      hold: 2.6,
+      after: async ({ page }) => {
+        await page.locator('[data-testid="sidebar-working-header"]').waitFor({ timeout: 10_000 });
+        await page
+          .locator('[data-sidebar-parent="shelf:working"]:has-text("Add clamp helper to math")')
+          .waitFor({ timeout: 10_000 });
+        await page.mouse.move(648, 30);
+      },
+    },
+    {
+      label: "working-done",
+      settle: 700,
+      hold: 2.2,
+      after: async ({ page }) => {
+        await page
+          .locator('[data-testid="sidebar-working-header"]')
+          .waitFor({ state: "detached", timeout: 25_000 });
+        await page
+          .locator('[data-thread-item]:has-text("Add clamp helper to math")')
+          .waitFor({ timeout: 10_000 });
+        await page.mouse.move(648, 30);
+      },
+    },
+  ],
+};
+
 export const STORIES: Record<string, Story> = {
   rail: {
     plugins: [rssPlugin, mailPlugin],
@@ -1925,6 +2219,7 @@ export const STORIES: Record<string, Story> = {
   },
   plugins,
   "sidebar-tags": sidebarTags,
+  "sidebar-groups": sidebarGroups,
   "discussion-41387": discussion41387,
   "discussion-41360": discussion41360,
   "discussion-41336": discussion41336,

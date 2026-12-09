@@ -286,11 +286,16 @@ async function main() {
       target: Awaited<ReturnType<typeof boxOf>>;
       zoom: Step["zoom"] | null;
       hold: number;
+      button?: Step["button"];
+      badge?: string;
     }> = [];
     for (const step of story.steps) {
       const box = await boxOf(page, step);
       if (step.target && step.click !== false) {
-        await locate(page, step).click({ clickCount: step.clicks ?? 1 });
+        await locate(page, step).click({
+          clickCount: step.clicks ?? 1,
+          ...(step.button ? { button: step.button } : {}),
+        });
       }
       await step.after?.({ page, mail }).catch(async (error) => {
         await page.screenshot({ path: NodePath.join(outDir, `failed-${step.label}.png`) });
@@ -311,6 +316,8 @@ async function main() {
         target: box,
         zoom: step.zoom ?? null,
         hold: step.hold ?? 1.6,
+        ...(step.button ? { button: step.button } : {}),
+        ...(step.badge ? { badge: step.badge } : {}),
       });
     }
     NodeFS.writeFileSync(
