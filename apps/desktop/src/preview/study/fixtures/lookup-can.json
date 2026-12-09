@@ -1,0 +1,31 @@
+{
+  "kind": "word",
+  "text": "can",
+  "phonetics": [
+    { "accent": "uk", "ipa": "kan", "composed": false },
+    { "accent": "us", "ipa": "kæn", "composed": false }
+  ],
+  "senses": [
+    { "pos": "modal verb", "gloss_zh": "可能", "gloss_en": "be possible" },
+    {
+      "pos": "modal verb",
+      "gloss_zh": "可以；能",
+      "gloss_en": "be permitted to; making offer, request"
+    },
+    { "pos": "modal verb", "gloss_zh": "会；能", "gloss_en": "be capable of; be in a position to" },
+    { "pos": "modal verb", "gloss_zh": "能够", "gloss_en": "be able to, using senses" },
+    { "pos": "modal verb", "gloss_zh": "有时会", "gloss_en": "indicating tendency" },
+    { "pos": "modal verb", "gloss_zh": "愿意", "gloss_en": "be willing to" },
+    { "pos": "modal verb", "gloss_zh": "究竟会", "gloss_en": "expressing emphasis" },
+    { "pos": "modal verb", "gloss_zh": "应该", "gloss_en": "expressing reproach" }
+  ],
+  "translation": "罐头",
+  "translation_provider": "volcengine",
+  "dictionary": "macOS Dictionary",
+  "headword": "can 1",
+  "dictionary_excerpt": null,
+  "recorded": false,
+  "unavailable": [],
+  "elapsed_ms": 242,
+  "schema_version": 1
+}

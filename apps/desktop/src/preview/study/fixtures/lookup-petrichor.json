@@ -1,0 +1,21 @@
+{
+  "kind": "word",
+  "text": "petrichor",
+  "phonetics": [{ "accent": "uk", "ipa": "ˈpɛtrʌɪkɔː", "composed": false }],
+  "senses": [
+    {
+      "pos": "noun",
+      "gloss_zh": null,
+      "gloss_en": "a pleasant smell that frequently accompanies the first rain after a long period of warm, dry weather"
+    }
+  ],
+  "translation": "彼得里奇",
+  "translation_provider": "volcengine",
+  "dictionary": "macOS Dictionary",
+  "headword": "petrichor",
+  "dictionary_excerpt": null,
+  "recorded": false,
+  "unavailable": [],
+  "elapsed_ms": 197,
+  "schema_version": 1
+}

@@ -1,0 +1,15 @@
+{
+  "kind": "sentence",
+  "explanation_md": "### 句子结构\n- 主干：The meeting was postponed.\n- 原因状语从句：because of the storm.\n\n### 难点词\n- postponed：动词，推迟。\n- because of：介词短语，因为。\n\n### 语气\n- 陈述语气，客观说明事件原因。\n\n### 参考译文\n会议因为暴风雨而推迟了。",
+  "provider": "zhipu_flash4",
+  "attempts": [
+    {
+      "provider": "lms_gemma",
+      "status": "failed",
+      "error": "model transport failed",
+      "elapsed_ms": 0
+    },
+    { "provider": "zhipu_flash4", "status": "ok", "error": "", "elapsed_ms": 6369 }
+  ],
+  "schema_version": 1
+}

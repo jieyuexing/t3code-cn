@@ -1,0 +1,293 @@
+// @effect-diagnostics nodeBuiltinImport:off - Writes stub haken executables and reads golden samples.
+// @effect-diagnostics globalFetchInEffect:off - The live suite calls the real HTTP route.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { describe, expect, it } from "@effect/vitest";
+import { AuthAdministrativeClientScopes, AuthSessionId } from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { HttpRouter, HttpServer } from "effect/http";
+
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import {
+  BROWSER_STUDY_PATH,
+  companyPatternsOf,
+  HAKEN_BIN_ENV,
+  HAKEN_STUDY_COMMANDS,
+  makeBrowserStudyRouteLayer,
+  probeHaken,
+  runHakenStudy,
+  studySiteBlock,
+} from "./browserStudyHttp.cn.ts";
+
+// Golden stdout from the real haken binary (contract §6.1), shared with the desktop card tests.
+const GOLDEN_DIR = NodePath.resolve(
+  import.meta.dirname,
+  "../../../desktop/src/preview/study/fixtures",
+);
+
+const stubDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3code-haken-stub-"));
+const stub = (name: string, body: string) => {
+  const file = NodePath.join(stubDir, name);
+  NodeFS.writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  return file;
+};
+const golden = (name: string, exitCode: number) =>
+  stub(
+    `golden-${name}`,
+    `cat >/dev/null\ncat '${NodePath.join(GOLDEN_DIR, `${name}.json`)}'\nexit ${exitCode}`,
+  );
+
+const run = (binary: string, timeoutMs: number = HAKEN_STUDY_COMMANDS.lookup.timeoutMs) =>
+  Effect.gen(function* () {
+    const runner = yield* ProcessRunner.ProcessRunner;
+    return yield* runHakenStudy(runner, {
+      args: HAKEN_STUDY_COMMANDS.lookup.args,
+      stdin: JSON.stringify({ text: "serendipity" }),
+      timeoutMs,
+      env: { [HAKEN_BIN_ENV]: binary },
+    });
+  }).pipe(Effect.provide(ProcessRunner.layer.pipe(Layer.provide(NodeServices.layer))));
+
+describe("runHakenStudy", () => {
+  it.live("returns haken's card and haken's own error codes", () =>
+    Effect.gen(function* () {
+      const ok = yield* run(golden("lookup-serendipity", 0));
+      expect(ok.status).toBe("ok");
+      expect(ok.status === "ok" && ok.data.kind).toBe("word");
+
+      const noResult = yield* run(golden("lookup-unknown-word-no-translation", 8));
+      expect(noResult).toMatchObject({ status: "error", code: "study_no_result" });
+
+      const invalid = yield* run(golden("lookup-invalid-input", 7));
+      expect(invalid).toMatchObject({ status: "error", code: "study_invalid_input" });
+    }),
+  );
+
+  it.live("reports the three T3-side states", () =>
+    Effect.gen(function* () {
+      const missing = yield* run(NodePath.join(stubDir, "not-installed"));
+      expect(missing).toMatchObject({ status: "error", code: "haken_missing" });
+
+      const slow = yield* run(stub("slow", "sleep 5"), 300);
+      expect(slow).toMatchObject({ status: "error", code: "haken_timeout" });
+
+      const garbage = yield* run(stub("garbage", "echo 'not json'"));
+      expect(garbage).toMatchObject({ status: "error", code: "haken_bad_output" });
+
+      const wrongVersion = yield* run(stub("v2", `echo '{"schema_version":2,"kind":"word"}'`));
+      expect(wrongVersion).toMatchObject({ status: "error", code: "haken_bad_output" });
+
+      const outdated = yield* run(stub("old", OLD_HAKEN));
+      expect(outdated).toMatchObject({ status: "error", code: "haken_outdated" });
+    }),
+  );
+});
+
+// What clap prints when a haken build predates the `study` subcommand.
+const OLD_HAKEN = `echo "error: unrecognized subcommand 'study'" >&2\nexit 2`;
+
+describe("probeHaken", () => {
+  const probe = (env: NodeJS.ProcessEnv) =>
+    Effect.gen(function* () {
+      return yield* probeHaken(yield* ProcessRunner.ProcessRunner, env);
+    }).pipe(Effect.provide(ProcessRunner.layer.pipe(Layer.provide(NodeServices.layer))));
+
+  it.live("tells a usable haken from a missing or outdated one", () =>
+    Effect.gen(function* () {
+      expect(yield* probe({ [HAKEN_BIN_ENV]: stub("new", "echo usage") })).toBe("ok");
+      expect(yield* probe({ [HAKEN_BIN_ENV]: stub("old-probe", OLD_HAKEN) })).toBe(
+        "haken_outdated",
+      );
+      expect(yield* probe({ PATH: "", HOME: NodePath.join(stubDir, "nobody") })).toBe(
+        "haken_missing",
+      );
+    }),
+  );
+
+  it.live("finds ~/.local/bin/haken when the login-shell PATH never arrived", () =>
+    Effect.gen(function* () {
+      const home = NodePath.join(stubDir, "home");
+      NodeFS.mkdirSync(NodePath.join(home, ".local", "bin"), { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(home, ".local", "bin", "haken"),
+        "#!/bin/sh\necho usage\n",
+        {
+          mode: 0o755,
+        },
+      );
+      expect(yield* probe({ PATH: "/usr/bin:/bin", HOME: home })).toBe("ok");
+    }),
+  );
+});
+
+describe("studySiteBlock", () => {
+  const patterns = companyPatternsOf({
+    version: 1,
+    rules: [
+      { tag: "ETECH", titlePatterns: ["(?<![a-z0-9])(?:jira|redmine)(?![a-z0-9])"] },
+      { tag: "OTHER", titlePatterns: ["github"] },
+    ],
+  });
+
+  it("skips intranet hosts and company sites, and looks up ordinary pages", () => {
+    for (const url of [
+      "http://localhost:3000/",
+      "http://printer.local/",
+      "http://10.1.2.3/",
+      "http://172.20.0.1/",
+      "http://192.168.1.10/",
+      "http://[::1]:8080/",
+    ]) {
+      expect(studySiteBlock(url, undefined, patterns), url).toBe("intranet");
+    }
+    expect(studySiteBlock("https://jira.example.co.jp/browse/X-1", undefined, patterns)).toBe(
+      "company",
+    );
+    expect(studySiteBlock("https://tracker.example.com/", "Redmine - Issues", patterns)).toBe(
+      "company",
+    );
+    expect(studySiteBlock("https://x.com/someone/status/1", "Post on X", patterns)).toBeNull();
+    expect(studySiteBlock("https://github.com/", undefined, patterns)).toBeNull();
+    expect(studySiteBlock("file:///etc/hosts", undefined, patterns)).toBe("unsupported");
+  });
+});
+
+// Contract §6.3: the real route spawning the real haken binary. Opt in with
+// T3CODE_TEST_KEEP_PROVIDER_ENV=1 T3CODE_CN_HAKEN_LIVE=<scratch data dir>; history and vocabulary land there.
+const LIVE_DATA_DIR = process.env.T3CODE_CN_HAKEN_LIVE;
+
+const serveLive = (env: NodeJS.ProcessEnv) =>
+  Effect.gen(function* () {
+    const routeLayer = makeBrowserStudyRouteLayer({
+      env,
+      loadRules: () => ({
+        version: 1,
+        rules: [{ tag: "ETECH", titlePatterns: ["(?<![a-z0-9])jira(?![a-z0-9])"] }],
+      }),
+    });
+    const services = yield* Layer.build(
+      HttpRouter.serve(routeLayer, { disableListenLog: true }).pipe(
+        Layer.provideMerge(NodeHttpServer.layerTest),
+        Layer.provide(
+          Layer.mock(EnvironmentAuth.EnvironmentAuth, {
+            authenticateWebSocketUpgrade: () =>
+              Effect.succeed({
+                sessionId: AuthSessionId.make("study-live"),
+                subject: "study-live",
+                method: "bearer-access-token" as const,
+                scopes: AuthAdministrativeClientScopes,
+              }),
+          }),
+        ),
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    );
+    const server = Context.get(services, HttpServer.HttpServer);
+    const origin = HttpServer.formatAddress(server.address);
+    return (path: string, body: unknown) =>
+      Effect.promise(() =>
+        fetch(`${origin}${BROWSER_STUDY_PATH}/${path}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }).then((response) => response.json() as Promise<Record<string, unknown>>),
+      );
+  });
+
+describe.skipIf(LIVE_DATA_DIR === undefined)("browser study route against the real haken", () => {
+  const env = { ...process.env, HAKEN_DATA_DIR: LIVE_DATA_DIR };
+  const page = { pageUrl: "https://www.example.com/article", pageTitle: "Example article" };
+  const post = (path: string, body: unknown) =>
+    Effect.flatMap(serveLive(env), (call) => call(path, body)).pipe(Effect.scoped);
+
+  it.live("looks up serendipity", () =>
+    Effect.gen(function* () {
+      const result = yield* post("lookup", {
+        text: "serendipity",
+        context: "Finding that old letter was pure serendipity.",
+        ...page,
+      });
+      expect(result).toMatchObject({ status: "ok", data: { kind: "word", schema_version: 1 } });
+    }),
+  );
+
+  it.live("looks up take off", () =>
+    Effect.gen(function* () {
+      const result = yield* post("lookup", { text: "take off", ...page });
+      expect(result).toMatchObject({ status: "ok", data: { kind: "phrase" } });
+    }),
+  );
+
+  it.live("looks up run, whose spelling is also pinyin", () =>
+    Effect.gen(function* () {
+      const result = yield* post("lookup", {
+        text: "run",
+        context: "I run every morning.",
+        ...page,
+      });
+      expect(result).toMatchObject({
+        status: "ok",
+        data: { kind: "word", phonetics: [{ accent: "uk" }, { accent: "us" }] },
+      });
+    }),
+  );
+
+  it.live("translates a sentence", () =>
+    Effect.gen(function* () {
+      const result = yield* post("lookup", {
+        text: "The meeting was postponed because of the storm.",
+        ...page,
+      });
+      expect(result).toMatchObject({ status: "ok", data: { kind: "sentence" } });
+    }),
+  );
+
+  it.live("looks up a word no dictionary has", () =>
+    Effect.gen(function* () {
+      const result = yield* post("lookup", { text: "qwzxv", ...page });
+      expect(result.status === "ok" || result.code === "study_no_result").toBe(true);
+    }),
+  );
+
+  it.live("explains a word", () =>
+    Effect.gen(function* () {
+      const result = yield* post("explain", { text: "serendipity" });
+      expect(result).toMatchObject({ status: "ok", data: { kind: "word" } });
+    }),
+  );
+
+  it.live("adds a word to the vocabulary book", () =>
+    Effect.gen(function* () {
+      const result = yield* post("vocab", {
+        word: "serendipity",
+        translation: "机缘巧合",
+        ...page,
+      });
+      expect(result).toMatchObject({ status: "ok", data: { added: expect.any(Boolean) } });
+    }),
+  );
+
+  it.live("skips company pages without calling haken", () =>
+    Effect.gen(function* () {
+      const result = yield* post("lookup", {
+        text: "serendipity",
+        pageUrl: "https://jira.example.com/browse/X-1",
+      });
+      expect(result).toEqual({ status: "skipped", reason: "company" });
+    }),
+  );
+
+  it.live("reports haken_missing when the binary is gone", () =>
+    Effect.gen(function* () {
+      const call = yield* serveLive({ ...env, [HAKEN_BIN_ENV]: NodePath.join(stubDir, "gone") });
+      const result = yield* call("lookup", { text: "serendipity", ...page });
+      expect(result).toMatchObject({ status: "error", code: "haken_missing" });
+    }).pipe(Effect.scoped),
+  );
+});

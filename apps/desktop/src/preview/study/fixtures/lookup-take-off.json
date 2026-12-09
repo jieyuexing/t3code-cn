@@ -1,0 +1,22 @@
+{
+  "kind": "phrase",
+  "text": "take off",
+  "phonetics": [
+    { "accent": "uk", "ipa": "ˈteɪkɒf", "composed": false },
+    { "accent": "us", "ipa": "ˈteɪkˌɔf", "composed": false }
+  ],
+  "senses": [
+    { "pos": "noun", "gloss_zh": "起飞", "gloss_en": null },
+    { "pos": "noun", "gloss_zh": "起跳", "gloss_en": null },
+    { "pos": "noun", "gloss_zh": "滑稽模仿", "gloss_en": "imitation" }
+  ],
+  "translation": "起飞",
+  "translation_provider": "volcengine",
+  "dictionary": "macOS Dictionary",
+  "headword": "take-off",
+  "dictionary_excerpt": null,
+  "recorded": true,
+  "unavailable": [],
+  "elapsed_ms": 194,
+  "schema_version": 1
+}
