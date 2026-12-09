@@ -3,6 +3,8 @@ import { COMPACTION_SUGGESTION_MIN_TOKENS } from "@t3tools/shared/claudeCompacti
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 
+import { antigravityIdleCompactionWindowCn } from "./IdleCompaction.cn.ts";
+
 // Claude Code's idleCompaction defaults to 200K and won't go below 100K. Below
 // that a cold re-read is cheap, so compacting mostly loses context for little
 // saving.
@@ -89,12 +91,15 @@ export function idleCompactionWindow(
   );
   // The thread's current selection receives the /compact, so it must still be this Claude session.
   if (
-    providerThread?.driver !== "claudeAgent" ||
+    providerThread === undefined ||
     providerThread.id !== latestRun.providerThreadId ||
     providerThread.providerInstanceId !== thread.providerInstanceId ||
     latestRun.providerInstanceId !== thread.providerInstanceId
   )
     return null;
+  if (providerThread.driver === "antigravity")
+    return antigravityIdleCompactionWindowCn(latestRun, providerThread, nowMs);
+  if (providerThread.driver !== "claudeAgent") return null;
   const usages = providerTurns
     .filter((turn) => turn.providerThreadId === providerThread.id && turn.tokenUsage !== undefined)
     .map((turn) => turn.tokenUsage!)
