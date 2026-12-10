@@ -17,6 +17,7 @@ import { previewEnvironment } from "~/state/preview";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { BookmarkProfileTag } from "~/browser/profiles/BookmarkProfileTag.cn";
+import { BrowserToolbarItem } from "~/browser/toolbar/BrowserToolbar.cn";
 
 import { findBookmarkTab, type BrowserBookmark } from "./bookmarkLogic.cn";
 import { BookmarkSiteIcon } from "./BookmarkSiteIcon.cn";
@@ -73,55 +74,59 @@ export function BrowserBookmarksMenu(props: { readonly threadRef: ScopedThreadRe
 
   return (
     <>
-      <SharedTooltipTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            type="button"
-            aria-label="新建网页标签"
-            data-browser-new-tab
-            onClick={openNewTab}
-          />
-        }
-        label="新建网页标签"
-      >
-        <PlusIcon />
-      </SharedTooltipTrigger>
-      <Menu>
+      <BrowserToolbarItem id="new-tab">
         <SharedTooltipTrigger
           render={
-            <MenuTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  type="button"
-                  aria-label="书签"
-                  data-browser-bookmarks-trigger
-                />
-              }
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              type="button"
+              aria-label="新建网页标签"
+              data-browser-new-tab
+              onClick={openNewTab}
             />
           }
-          label="书签"
+          label="新建网页标签"
         >
-          <BookmarkIcon />
+          <PlusIcon />
         </SharedTooltipTrigger>
-        <MenuPopup align="end" sideOffset={6}>
-          {items.length === 0 ? <MenuItem disabled>还没有书签，可在新标签页添加</MenuItem> : null}
-          {items.map((bookmark) => (
-            <MenuItem
-              key={bookmark.id}
-              data-browser-bookmark-item={bookmark.id}
-              onClick={() => openBookmark(bookmark)}
-            >
-              <BookmarkSiteIcon bookmark={bookmark} />
-              <span className="truncate">{bookmark.title}</span>
-              <BookmarkProfileTag profileId={bookmark.profileId} />
-            </MenuItem>
-          ))}
-        </MenuPopup>
-      </Menu>
+      </BrowserToolbarItem>
+      <BrowserToolbarItem id="bookmarks">
+        <Menu>
+          <SharedTooltipTrigger
+            render={
+              <MenuTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    type="button"
+                    aria-label="书签"
+                    data-browser-bookmarks-trigger
+                  />
+                }
+              />
+            }
+            label="书签"
+          >
+            <BookmarkIcon />
+          </SharedTooltipTrigger>
+          <MenuPopup align="end" sideOffset={6}>
+            {items.length === 0 ? <MenuItem disabled>还没有书签，可在新标签页添加</MenuItem> : null}
+            {items.map((bookmark) => (
+              <MenuItem
+                key={bookmark.id}
+                data-browser-bookmark-item={bookmark.id}
+                onClick={() => openBookmark(bookmark)}
+              >
+                <BookmarkSiteIcon bookmark={bookmark} />
+                <span className="truncate">{bookmark.title}</span>
+                <BookmarkProfileTag profileId={bookmark.profileId} />
+              </MenuItem>
+            ))}
+          </MenuPopup>
+        </Menu>
+      </BrowserToolbarItem>
     </>
   );
 }

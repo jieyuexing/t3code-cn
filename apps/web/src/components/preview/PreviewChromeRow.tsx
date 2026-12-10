@@ -21,6 +21,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/in
 import { Tooltip, TooltipTrigger } from "~/components/ui/tooltip";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { cn } from "~/lib/utils";
+import { useBrowserToolbarControl } from "~/browser/toolbar/BrowserToolbar.cn";
 import { preloadThreadPreviewMiniPlayer } from "./ThreadPreviewMiniPlayerHost";
 
 interface Props {
@@ -82,6 +83,7 @@ export function PreviewChromeRow({
   leadingActions,
 }: Props) {
   const gt = useGT();
+  const toolbar = useBrowserToolbarControl();
   const [draft, setDraft] = useState(url);
   const [inputFocused, setInputFocused] = useState(false);
 
@@ -225,12 +227,14 @@ export function PreviewChromeRow({
           ) : null}
         </InputGroup>
 
-        {onPickElement ? (
+        {onPickElement && !toolbar.isHidden("annotate") ? (
           <SharedTooltipTrigger
             render={
               <Button
                 variant={pickActive ? "secondary" : "ghost"}
                 size="icon-xs"
+                style={toolbar.orderStyle("annotate")}
+                onContextMenu={toolbar.onContextMenu}
                 onClick={onPickElement}
                 disabled={pickDisabled}
                 aria-label={pickActive ? gt`Cancel annotation` : gt`Annotate preview`}
@@ -249,12 +253,14 @@ export function PreviewChromeRow({
             <MousePointerClick className={cn(pickActive && "text-primary")} />
           </SharedTooltipTrigger>
         ) : null}
-        {onCapture ? (
+        {onCapture && !toolbar.isHidden("capture") ? (
           <SharedTooltipTrigger
             render={
               <Button
                 variant={recording ? "secondary" : "ghost"}
                 size="icon-xs"
+                style={toolbar.orderStyle("capture")}
+                onContextMenu={toolbar.onContextMenu}
                 onClick={(event) => onCapture(event.shiftKey)}
                 aria-label={recording ? gt`Stop recording` : gt`Capture screenshot`}
                 type="button"
@@ -270,12 +276,14 @@ export function PreviewChromeRow({
             ) : null}
           </SharedTooltipTrigger>
         ) : null}
-        {onPictureInPicture ? (
+        {onPictureInPicture && !toolbar.isHidden("pip") ? (
           <SharedTooltipTrigger
             render={
               <Button
                 variant={pictureInPicture ? "secondary" : "ghost"}
                 size="icon-xs"
+                style={toolbar.orderStyle("pip")}
+                onContextMenu={toolbar.onContextMenu}
                 onPointerEnter={
                   pictureInPictureDisabled ? undefined : preloadThreadPreviewMiniPlayer
                 }

@@ -16,7 +16,10 @@ import {
   type BrowserTranslateBridgeHandle,
   type BrowserTranslateBridgeOptions,
 } from "./BrowserTranslateBridge.cn.ts";
-import { VIOLENTMONKEY_HOMEPAGE } from "./violentmonkeyApiShim.cn.ts";
+import {
+  VIOLENTMONKEY_HOMEPAGE,
+  VIOLENTMONKEY_INSTALL_HASH_PREFIX,
+} from "./violentmonkeyApiShim.cn.ts";
 
 const MANAGED_VIOLENTMONKEY_VERSION = "2.50.0";
 export const MANAGED_VIOLENTMONKEY_DIRECTORY = `violentmonkey-${MANAGED_VIOLENTMONKEY_VERSION}`;
@@ -504,15 +507,19 @@ export function getWebviewConfigExtras(
   }
   const vmId = getLoadedExtensionId(browserSession);
   const bridgeBaseUrl = activeBridge?.baseUrl ?? null;
-  const hasScript = activeBridge?.resolveKissScriptPath() !== null && bridgeBaseUrl !== null;
-  const hasXScript =
-    activeBridge?.resolveXTranslatorScriptPath() !== null && bridgeBaseUrl !== null;
+  const dashboardUrl = vmId ? `chrome-extension://${vmId}/options/index.html` : null;
+  const toInstallUrl = (route: string) =>
+    dashboardUrl && bridgeBaseUrl
+      ? `${dashboardUrl}${VIOLENTMONKEY_INSTALL_HASH_PREFIX}${encodeURIComponent(`${bridgeBaseUrl}${route}`)}`
+      : null;
+  const hasScript = activeBridge?.resolveKissScriptPath() !== null;
+  const hasXScript = activeBridge?.resolveXTranslatorScriptPath() !== null;
   return {
     supported: true,
     violentmonkeyId: vmId,
-    dashboardUrl: vmId ? `chrome-extension://${vmId}/options/index.html` : null,
+    dashboardUrl,
     bridgeBaseUrl,
-    kissScriptUrl: hasScript ? `${bridgeBaseUrl}${KISS_SCRIPT_ROUTE}` : null,
-    xTranslatorScriptUrl: hasXScript ? `${bridgeBaseUrl}${X_TRANSLATOR_SCRIPT_ROUTE}` : null,
+    kissScriptUrl: hasScript ? toInstallUrl(KISS_SCRIPT_ROUTE) : null,
+    xTranslatorScriptUrl: hasXScript ? toInstallUrl(X_TRANSLATOR_SCRIPT_ROUTE) : null,
   };
 }

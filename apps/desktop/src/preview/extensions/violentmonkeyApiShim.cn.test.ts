@@ -24,7 +24,7 @@ describe("violentmonkeyApiShim", () => {
     assert.isDefined(api.notifications);
 
     let fileAccess: boolean | undefined;
-    api.extension?.isAllowedFileSchemeAccess?.((allowed) => {
+    api.extension?.isAllowedFileSchemeAccess?.((allowed: boolean) => {
       fileAccess = allowed;
     });
     assert.strictEqual(fileAccess, false);
@@ -76,5 +76,42 @@ describe("violentmonkeyApiShim", () => {
 
     assert.isTrue(installViolentmonkeyApiShim(api));
     assert.strictEqual(api.windows, customWindows);
+  });
+
+  it("patches both chrome and native globalThis.browser with Promise-returning stubs", async () => {
+    const chromeApi: ViolentmonkeyChromeApi = {
+      runtime: {
+        id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        getManifest: () => ({ homepage_url: VIOLENTMONKEY_HOMEPAGE }),
+      },
+      extension: {},
+      tabs: {},
+    };
+    const browserApi: ViolentmonkeyChromeApi = {
+      runtime: {
+        id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        getManifest: () => ({ homepage_url: VIOLENTMONKEY_HOMEPAGE }),
+      },
+      extension: {},
+      tabs: {},
+    };
+
+    assert.isTrue(installViolentmonkeyApiShim(chromeApi, browserApi));
+    assert.isDefined(browserApi.notifications);
+    assert.isDefined(browserApi.permissions);
+    assert.isDefined(browserApi.cookies);
+    assert.isDefined(browserApi.downloads);
+    assert.isDefined(browserApi.webNavigation);
+    assert.isDefined((browserApi.permissions as { onAdded?: unknown }).onAdded);
+
+    const notifId = await (
+      browserApi.notifications as { create: (id: string, opts: object) => Promise<string> }
+    ).create("vm-2", {});
+    assert.strictEqual(notifId, "vm-2");
+
+    const hasPerm = await (
+      browserApi.permissions as { contains: (p: object) => Promise<boolean> }
+    ).contains({ permissions: ["downloads"] });
+    assert.strictEqual(hasPerm, false);
   });
 });

@@ -8,24 +8,65 @@ import { BrowserExtensionsMenu } from "~/browser/extensions/BrowserExtensionsMen
 import { isPseudoPanelRef } from "~/browser/mode/browserMode.logic.cn";
 import { BrowserQuoteMenu } from "~/browser/quote/BrowserQuoteMenu.cn";
 
+import {
+  BrowserToolbarCustomizeDialog,
+  BrowserToolbarItem,
+} from "~/browser/toolbar/BrowserToolbar.cn";
+import { useBrowserToolbarStore } from "~/browser/toolbar/browserToolbarStore.cn";
+import { MenuItem, MenuSeparator } from "~/components/ui/menu";
+
 import { BrowserCompanionToggle } from "./BrowserCompanionToggle.cn";
 import { CompanionPageContext } from "./companionPageContext.cn";
 
 export type { PreviewMoreMenuActions } from "~/components/preview/PreviewMoreMenu";
 
-/** The preview toolbar's trailing menu, with bookmarks, star, AI and companion toggles to its left. */
+/** The preview toolbar's trailing menu, with customizable bookmarks, star, AI, extensions and companion toggles. */
 export function PreviewMoreMenu(props: ComponentProps<typeof UpstreamPreviewMoreMenu>) {
   const page = use(CompanionPageContext);
+  const setCustomizeOpen = useBrowserToolbarStore((state) => state.setCustomizeOpen);
   return (
     <>
       {page && !isPseudoPanelRef(page.threadRef) ? (
         <BrowserBookmarksMenu threadRef={page.threadRef} />
       ) : null}
-      {page ? <BookmarkStarButton threadRef={page.threadRef} tabId={page.tabId} /> : null}
-      {page ? <BrowserQuoteMenu threadRef={page.threadRef} tabId={page.tabId} /> : null}
-      {page ? <BrowserExtensionsMenu threadRef={page.threadRef} tabId={page.tabId} /> : null}
-      {page ? <BrowserCompanionToggle threadRef={page.threadRef} tabId={page.tabId} /> : null}
-      <UpstreamPreviewMoreMenu {...props} />
+      {page ? (
+        <BrowserToolbarItem id="star">
+          <BookmarkStarButton threadRef={page.threadRef} tabId={page.tabId} />
+        </BrowserToolbarItem>
+      ) : null}
+      {page ? (
+        <BrowserToolbarItem id="ai">
+          <BrowserQuoteMenu threadRef={page.threadRef} tabId={page.tabId} />
+        </BrowserToolbarItem>
+      ) : null}
+      {page ? (
+        <BrowserToolbarItem id="extensions">
+          <BrowserExtensionsMenu threadRef={page.threadRef} tabId={page.tabId} />
+        </BrowserToolbarItem>
+      ) : null}
+      {page ? (
+        <BrowserToolbarItem id="companion">
+          <BrowserCompanionToggle threadRef={page.threadRef} tabId={page.tabId} />
+        </BrowserToolbarItem>
+      ) : null}
+      <span className="inline-flex shrink-0 items-center" style={{ order: 999 }}>
+        <UpstreamPreviewMoreMenu
+          {...props}
+          extraItems={
+            <>
+              <MenuSeparator />
+              <MenuItem
+                data-browser-toolbar-customize-trigger
+                onClick={() => setCustomizeOpen(true)}
+              >
+                {/* oxlint-disable-next-line t3code/no-untranslated-copy -- fork-only UI copy */}
+                自定义工具栏…
+              </MenuItem>
+            </>
+          }
+        />
+      </span>
+      <BrowserToolbarCustomizeDialog />
     </>
   );
 }
