@@ -11,6 +11,7 @@ import { useState } from "react";
 
 import { tunnelsEnvironmentLoopback } from "~/browser/browserTargetResolver";
 import { withDesktopTab } from "~/browser/desktopTabLifetime";
+import { useRendersServerTabNatively } from "~/browser/previewRuntime";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { usePreviewWebviewConfig } from "~/browser/previewWebviewConfigState";
 import { openPreviewSession } from "~/components/preview/openPreviewSession";
@@ -59,6 +60,15 @@ export function deriveBrowserExtensionsMenuState(
   };
 }
 
+export function shouldShowBrowserExtensionsMenu(input: {
+  readonly hasPreviewBridge: boolean;
+  readonly runtime: "desktop" | "server" | undefined;
+  readonly nativeServerTab: boolean;
+}): boolean {
+  if (!input.hasPreviewBridge) return false;
+  return !(input.runtime === "server" && !input.nativeServerTab);
+}
+
 /**
  * Toolbar entry for the managed Violentmonkey extension: opens its dashboard or installs/updates
  * the local haken KISS userscript in the current persistent account; disabled in incognito.
@@ -71,7 +81,12 @@ export function BrowserExtensionsMenu(props: {
   const previewState = useThreadPreviewState(threadRef);
   const snapshot = tabId ? (previewState.sessions[tabId] ?? null) : null;
   const profileId = snapshot?.profileId ?? DEFAULT_BROWSER_PROFILE_ID;
-  const isServerTab = snapshot?.runtime === "server";
+  const nativeServerTab = useRendersServerTabNatively(threadRef.environmentId, snapshot);
+  const visible = shouldShowBrowserExtensionsMenu({
+    hasPreviewBridge: previewBridge !== null,
+    runtime: snapshot?.runtime,
+    nativeServerTab,
+  });
   const cachedConfig = usePreviewWebviewConfig(threadRef.environmentId, profileId);
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
@@ -80,7 +95,7 @@ export function BrowserExtensionsMenu(props: {
     readonly value: DesktopPreviewExtensionsCn | null;
   } | null>(null);
 
-  if (previewBridge === null || isServerTab) return null;
+  if (!visible) return null;
 
   const stateKey = `${threadRef.environmentId}\u0000${profileId}`;
   const extensions =
