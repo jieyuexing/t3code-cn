@@ -33,7 +33,7 @@ export type SettingsPath =
   | "/settings/browser"
   | "/settings/devices"
   | "/settings/scheduled-tasks"
-  | "/settings/plugins"
+  | "/settings/assistant"
   | "/settings/source-control"
   | "/settings/worktrees"
   | "/settings/connections"
@@ -116,7 +116,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/devices": msg("Devices"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
   "/settings/tools": msg("Tools"),
-  "/settings/plugins": msg("Plugins"),
+  "/settings/assistant": msg("Assistant"),
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
   "/settings/connections": msg("Environments"),
@@ -166,7 +166,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/browser",
       "/settings/devices",
       "/settings/scheduled-tasks",
-      "/settings/plugins",
+      "/settings/assistant",
     ],
   },
   {
@@ -1664,7 +1664,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/secrets": null,
   "/settings/scheduled-tasks": null,
   "/settings/tools": null,
-  "/settings/plugins": "environment",
+  "/settings/assistant": "environment",
   "/settings/maintenance": null,
   "/settings/labs": null,
   "/settings/about": null,

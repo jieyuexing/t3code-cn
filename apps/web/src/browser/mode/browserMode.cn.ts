@@ -26,7 +26,7 @@ import {
   resolveDefaultProjectRef,
 } from "~/hooks/useHandleNewThread";
 import { getClientSettings } from "~/hooks/useSettings";
-import { openBrowserTab } from "~/pluginHost/browserTab";
+import { openBrowserTab } from "~/browser/browserTab";
 import {
   isPreviewSupportedInRuntime,
   previewThreadRefsAtom,

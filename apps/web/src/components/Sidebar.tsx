@@ -334,15 +334,15 @@ import {
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
-import { SidebarBucketTabs } from "../pluginHost/sidebarTabs/SidebarBucketTabs";
-import { ThreadTagsDialog } from "../pluginHost/sidebarTabs/ThreadTagsDialog";
-import { useServerAutoTagTitleRules } from "../pluginHost/sidebarTabs/autoTagRulesStore.cn";
+import { SidebarBucketTabs } from "../cn/sidebarTabs/SidebarBucketTabs";
+import { ThreadTagsDialog } from "../cn/sidebarTabs/ThreadTagsDialog";
+import { useServerAutoTagTitleRules } from "../cn/sidebarTabs/autoTagRulesStore.cn";
 import {
   countActiveIsolatedWorkThreads,
   isIsolatedWorkSidebarThread,
   SIDEBAR_EXCLUDED_TAGS_KEY,
   type SidebarTab,
-} from "../pluginHost/sidebarTabs/sidebarTabs.logic";
+} from "../cn/sidebarTabs/sidebarTabs.logic";
 import {
   collectSidebarTagCounts,
   isIsolatedWorkTag,
@@ -351,7 +351,7 @@ import {
   threadHasAnyEffectiveTag,
   threadHasEffectiveTag,
   toggleTagInList,
-} from "../pluginHost/sidebarTabs/threadTags.logic";
+} from "../cn/sidebarTabs/threadTags.logic";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {

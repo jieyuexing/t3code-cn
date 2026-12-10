@@ -435,11 +435,8 @@ import { ThreadVisitWatermark } from "./chat/ThreadVisitWatermark";
 import { ChatTerminalDrawers } from "./chat/ChatTerminalDrawers";
 import { RightPanelTerminalReconciler } from "./PersistentThreadTerminals";
 import { ChatRightPanel } from "./chat/ChatRightPanel";
-import { AppRail } from "../pluginHost/rail/AppRail";
-import {
-  RAIL_TITLEBAR_OFFSET_CLASS,
-  useAppRailVisible,
-} from "../pluginHost/rail/useAppRailVisible";
+import { AppRail } from "../cn/rail/AppRail";
+import { RAIL_TITLEBAR_OFFSET_CLASS, useAppRailVisible } from "../cn/rail/useAppRailVisible";
 import type { RightPanelTabsHandle } from "./RightPanelTabs";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";

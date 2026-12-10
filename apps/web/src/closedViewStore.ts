@@ -62,8 +62,6 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
   const surface = view.surface;
   if (!surface || typeof surface.id !== "string") return false;
   switch (surface.kind) {
-    case "plugin":
-      return typeof surface.pluginId === "string" && typeof surface.viewId === "string";
     case "diff":
     case "files":
     case "pull-requests":

@@ -131,8 +131,6 @@ import { resolvePullRequestReferenceHost } from "./pullRequest/pullRequestDetail
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
-import { PluginTabIcon } from "~/pluginHost/PluginTabIcon";
-import { PluginLauncherMenuItems, PluginLauncherRows } from "~/pluginHost/PluginLauncher";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 export interface RightPanelTabsHandle {
@@ -624,7 +622,6 @@ function RightPanelEmptyState(props: {
               />
             ),
           )}
-          <PluginLauncherRows />
         </div>
       </div>
     </div>
@@ -638,8 +635,6 @@ function surfaceTitle(
   resolve: MessageResolver = m,
 ): string {
   switch (surface.kind) {
-    case "plugin":
-      return surface.title;
     case "diff":
       return resolve(msg("Diff"));
     case "files":
@@ -730,8 +725,6 @@ function SurfaceIcon({
   pullRequestStatusSeed: PullRequestTabStatusSeed | undefined;
 }) {
   switch (surface.kind) {
-    case "plugin":
-      return <PluginTabIcon className="size-3 shrink-0" />;
     case "preview":
       return <PreviewFavicon capturedUrl={previewCapturedUrl} url={previewUrl} />;
     case "diff":
@@ -1824,7 +1817,6 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         </SurfaceMenuItem>
                       );
                     })}
-                    <PluginLauncherMenuItems />
                   </MenuPopup>
                 </Menu>
               ) : null}

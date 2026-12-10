@@ -67,7 +67,7 @@ import {
 import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 import { liveStepDigest } from "./liveStepDigest-cn";
-import { useThreadPlan } from "../../pluginHost/threadPlan/useThreadPlan";
+import { useThreadPlan } from "../../cn/threadPlan/useThreadPlan";
 
 export const WorkGroupSection = memo(function WorkGroupSection({
   anchorKey,

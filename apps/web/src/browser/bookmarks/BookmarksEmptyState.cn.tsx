@@ -11,7 +11,7 @@ import { Button } from "~/components/ui/button";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { toastManager } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
-import { openBrowserTab } from "~/pluginHost/browserTab";
+import { openBrowserTab } from "~/browser/browserTab";
 import { previewEnvironment } from "~/state/preview";
 import { useAtomCommand } from "~/state/use-atom-command";
 

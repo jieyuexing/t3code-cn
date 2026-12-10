@@ -48,7 +48,7 @@ import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
 import { cn } from "../../lib/utils";
 import { SlidersHorizontalIcon } from "lucide-react";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
-import { ThreadPlanSection } from "../../pluginHost/threadPlan/ThreadPlanSection";
+import { ThreadPlanSection } from "../../cn/threadPlan/ThreadPlanSection";
 import { ThreadDetailsSpeed } from "./ThreadDetailsSpeed.cn";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,

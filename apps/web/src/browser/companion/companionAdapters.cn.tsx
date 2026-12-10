@@ -2,16 +2,16 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 
 import {
+  getAvailablePluginViewTargets,
   pluginViewCompanionAdapter,
-  useAvailableCompanionTargets as useAvailablePluginViewTargets,
 } from "./PluginViewCompanionAdapter.cn";
 import type { AvailableCompanionTarget, CompanionAdapterProps, CompanionTarget } from "./types.cn";
 
 /** Everything the environment can show beside a page, across all adapters. */
-export function useAvailableCompanionTargets(
+export function getAvailableCompanionTargets(
   environmentId: EnvironmentId,
 ): ReadonlyArray<AvailableCompanionTarget> {
-  return useAvailablePluginViewTargets(environmentId);
+  return getAvailablePluginViewTargets(environmentId);
 }
 
 export function CompanionTargetView(props: CompanionAdapterProps<CompanionTarget>) {

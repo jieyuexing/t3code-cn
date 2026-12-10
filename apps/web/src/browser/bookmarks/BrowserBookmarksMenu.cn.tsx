@@ -10,7 +10,7 @@ import { Button } from "~/components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { toastManager } from "~/components/ui/toast";
-import { openBrowserTab } from "~/pluginHost/browserTab";
+import { openBrowserTab } from "~/browser/browserTab";
 import { readThreadPreviewState, setActivePreviewTab } from "~/previewStateStore";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { previewEnvironment } from "~/state/preview";

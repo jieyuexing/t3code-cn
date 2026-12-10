@@ -10,7 +10,7 @@ import { cn, randomUUID } from "~/lib/utils";
 import { CompanionHeader } from "./CompanionHeader.cn";
 import { CompanionPageContext } from "./companionPageContext.cn";
 import { clampCompanionWidth, resolveCompanionView, useCompanionStore } from "./companionStore.cn";
-import { CompanionTargetView, useAvailableCompanionTargets } from "./companionAdapters.cn";
+import { CompanionTargetView, getAvailableCompanionTargets } from "./companionAdapters.cn";
 import { companionTargetKey, type CompanionTarget } from "./types.cn";
 import { useCompanionPage, useThreadWorkspaceRoot } from "./useCompanionPage.cn";
 
@@ -50,7 +50,7 @@ export function BrowserCompanionShell(props: {
   const removeRule = useCompanionStore((state) => state.removeRule);
   const setWidth = useCompanionStore((state) => state.setWidth);
   const setNarrowMode = useCompanionStore((state) => state.setNarrowMode);
-  const available = useAvailableCompanionTargets(threadRef.environmentId);
+  const available = getAvailableCompanionTargets(threadRef.environmentId);
   const [containerWidth, setContainerWidth] = useState<number | null>(null);
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const [choosingTabKey, setChoosingTabKey] = useState<string | null>(null);
@@ -125,9 +125,7 @@ export function BrowserCompanionShell(props: {
         <div className="flex size-full flex-col gap-1 overflow-y-auto p-3 text-sm">
           <p className="text-muted-foreground">选择要叠加的侧栏</p>
           {available.length === 0 ? (
-            <p className="text-xs text-muted-foreground">
-              没有可用的插件视图。请先在设置的「插件」里启用插件宿主与插件。
-            </p>
+            <p className="text-xs text-muted-foreground">当前暂无可用的伴随侧栏面板。</p>
           ) : (
             available.map((entry) => (
               <Button

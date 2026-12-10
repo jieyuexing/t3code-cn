@@ -32,7 +32,6 @@ import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
-import { PluginViewPanel } from "../../pluginHost/PluginViewPanel";
 import {
   loadIssueDetailPanel,
   loadPullRequestDetailPanel,
@@ -105,8 +104,6 @@ export function RightPanelSurfaceContent(props: {
   const gt = useGT();
   if (surface === null) return null;
   switch (surface.kind) {
-    case "plugin":
-      return <PluginViewPanel key={surface.id} {...props} surface={surface} />;
     case "preview":
       return (
         <Suspense fallback={null}>

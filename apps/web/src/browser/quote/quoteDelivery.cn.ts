@@ -18,7 +18,7 @@ import { isQuoteComment } from "@t3tools/shared/composerQuote";
 
 import { resolveThreadStatusPill, type ThreadStatusPill } from "~/components/Sidebar.logic";
 import { useComposerDraftStore, type DraftId } from "~/composerDraftStore";
-import { addQuoteToComposer, type PluginQuote } from "~/pluginHost/composerQuote";
+import { addQuoteToComposer, type ComposerQuote } from "~/browser/composerQuote";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 
 import type { ExtractedPageQuote, PageQuoteKind } from "./types.cn";
@@ -36,7 +36,7 @@ export function formatQuoteKindLabel(kind: PageQuoteKind): string {
   }
 }
 
-function toPluginQuote(quote: ExtractedPageQuote): PluginQuote {
+function toComposerQuote(quote: ExtractedPageQuote): ComposerQuote {
   return {
     title: quote.title,
     text: quote.text,
@@ -59,7 +59,7 @@ export function deliverQuoteToThread(
     (store.getComposerDraft(threadRef)?.reviewComments ?? []).map((entry) => entry.id),
   );
 
-  addQuoteToComposer(threadRef, toPluginQuote(quote));
+  addQuoteToComposer(threadRef, toComposerQuote(quote));
 
   const afterStore = useComposerDraftStore.getState();
   const afterDraft = afterStore.getComposerDraft(threadRef);

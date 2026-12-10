@@ -190,7 +190,6 @@ import {
   selectActiveRightPanel,
   useRightPanelStore,
 } from "../rightPanelStore";
-import { usePluginPaletteItems } from "../pluginHost/usePluginPalette";
 import { useBrowserModePaletteItem } from "../browser/mode/browserModePalette.cn";
 import { getLatestThreadForProject, sortThreads } from "@t3tools/client-runtime/state/thread-sort";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
@@ -554,7 +553,6 @@ function OpenCommandPaletteDialog(props: {
   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
     useHandleNewThread();
   const paletteRouteTarget = useThreadRouteTarget();
-  const plugins = usePluginPaletteItems(activeThread, primaryEnvironmentId);
   const browserModeItem = useBrowserModePaletteItem();
   const projects = useProjects();
   const referenceThreadRef =
@@ -1985,7 +1983,6 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  actionItems.push(plugins.settingsItem);
   actionItems.push({
     kind: "action",
     value: "action:settings",
@@ -2053,10 +2050,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  const rootGroups = [
-    ...buildRootGroups({ actionItems, recentThreadItems }, messages),
-    ...plugins.groups,
-  ];
+  const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
   const sourceSelectionViewValue =
     addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;
   const activeGroups =

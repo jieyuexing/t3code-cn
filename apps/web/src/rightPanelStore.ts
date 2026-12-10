@@ -49,7 +49,6 @@ export interface DeviceTabTarget {
 }
 
 export type RightPanelSurface =
-  | { id: `plugin:${string}`; kind: "plugin"; pluginId: string; viewId: string; title: string }
   | { id: `browser:${string}`; kind: "preview"; resourceId: string }
   | { id: "browser:new"; kind: "preview"; resourceId: null }
   | { id: "device" | `device:${string}`; kind: "device"; target?: DeviceTabTarget; title?: string }
@@ -214,7 +213,6 @@ interface RightPanelStoreState {
   /** Records the title the linked environment gave, so the tab and a reopened one show it. */
   setLinkedThreadTitle: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
   openDevice: (ref: ScopedThreadRef, target: DeviceTabTarget, automatic?: boolean) => void;
-  openPlugin: (ref: ScopedThreadRef, view: PluginSurface) => void;
   renameDevice: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
   openBrowser: (ref: ScopedThreadRef, tabId: string | null) => void;
   openFile: (
@@ -411,7 +409,6 @@ const terminalSurface = (terminalId: string): RightPanelSurface => ({
 });
 
 export type PullRequestSurface = Extract<RightPanelSurface, { kind: "pull-request" }>;
-export type PluginSurface = Omit<Extract<RightPanelSurface, { kind: "plugin" }>, "id">;
 
 export function pullRequestSurfaceId(target: {
   environmentId?: string;
@@ -1023,12 +1020,6 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             }
             return upsertSurface(current, singletonSurface(kind));
           }),
-        ),
-      openPlugin: (ref, view) =>
-        set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) =>
-            upsertSurface(current, { ...view, id: `plugin:${view.pluginId}:${view.viewId}` }),
-          ),
         ),
       openDevice: (ref, target, automatic = false) =>
         set((state) =>
@@ -1766,7 +1757,7 @@ export function selectThreadPanelOpen(
 export function selectActiveRightPanel(
   byThreadKey: Record<string, ThreadRightPanelState>,
   ref: ScopedThreadRef | null | undefined,
-): RightPanelSurface["kind"] | null {
+): RightPanelKind | null {
   const state = selectThreadRightPanelState(byThreadKey, ref);
   if (!state.isOpen) return null;
   return state.surfaces.find((surface) => surface.id === state.activeSurfaceId)?.kind ?? null;

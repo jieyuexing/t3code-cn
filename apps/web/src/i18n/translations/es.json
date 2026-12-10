@@ -23088,30 +23088,6 @@
   "60b8bf45d348acb3": "Favorite thread",
   "d08cd3fd824061c7": "Failed to favorite thread",
   "1812f79af76baf67": "Failed to unfavorite thread",
-  "d091707411305e68": "Clipboard API is unavailable while copying result.",
-  "de1e201861dc7ba8": "Failed to copy result to the clipboard.",
-  "763066c8033e5cd4": "Copy result",
-  "146048adc1a130f9": "Input (JSON)",
-  "f3536de013c3c18d": "Required",
-  "1681a85dd87c89dc": "Not a number",
-  "22ca057c70e86891": "Not a whole number",
-  "83836ab9c162628d": "Not valid JSON",
-  "acede4e1ed1d5f28": [
-    "At least ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "0ad53d39efcb61ac": [
-    "At most ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "6e0370f8b4005c80": "Modifies",
-  "87f8f4ec81883514": "Call",
   "f1e1dc74eb233c16": "Plan",
   "b409c45d83a7c686": "Original",
   "efab94a3513808b4": "Translate",
@@ -23289,7 +23265,6 @@
   "ea9dd0d307ec8577": [["count"], " hosts · ", ["host"], " margen bajo"],
   "a6b81aa20ca12abc": [["count"], " hosts · ", ["alerts"], " con margen bajo"],
   "4395736cef477da2": [["count"], " hosts · Margen desconocido"],
-  "60b330d6c0b5f65c": "Plugins",
   "213bc19f85e0429c": "copy markdown plain text formatting rich html message",
   "afec8cfdac59bf19": "Favorites",
   "2d705b1e842271fd": "Reply options",
@@ -23685,5 +23660,6 @@
   "8cdbb731c657ec6b": "Sprite mode",
   "96568ccf4c6dae9b": "Thread is not in default interaction mode (e.g. plan mode)",
   "4a259265b35f040f": "Thread send service unavailable",
-  "b0c0ca6863bd5eb9": "Failed to send message to thread"
+  "b0c0ca6863bd5eb9": "Failed to send message to thread",
+  "9e7efc7aa9e65225": "Asistente"
 }

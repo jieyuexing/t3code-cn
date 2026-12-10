@@ -162,7 +162,7 @@ import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
 import { IssueGlyph, issueStatePresentation } from "../issue/issuePresentation";
-import { SidebarThreadTagBadges } from "../../pluginHost/sidebarTabs/SidebarThreadTagBadges";
+import { SidebarThreadTagBadges } from "../../cn/sidebarTabs/SidebarThreadTagBadges";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,

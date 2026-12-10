@@ -61,7 +61,6 @@ export * from "./agentSessions.ts";
 export * from "./assets.ts";
 export * from "./review.ts";
 export * from "./mcpApps.ts";
-export * from "./pluginHost/index.ts";
 export * from "./browserImport.ts";
 export * from "./browserProfile.ts";
 export * from "./browserPrivacy.cn.ts";

@@ -8,7 +8,7 @@ import "~/index.css";
 
 import { AppRoot } from "~/AppRoot";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
-import { SIDEBAR_EXCLUDED_TAGS_KEY } from "~/pluginHost/sidebarTabs/sidebarTabs.logic";
+import { SIDEBAR_EXCLUDED_TAGS_KEY } from "~/cn/sidebarTabs/sidebarTabs.logic";
 import * as primaryAuth from "~/environments/primary/auth";
 import { getRouter } from "~/router";
 import {

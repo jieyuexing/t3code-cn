@@ -21530,30 +21530,6 @@
   "60b8bf45d348acb3": "收藏会话",
   "d08cd3fd824061c7": "收藏会话失败",
   "1812f79af76baf67": "取消收藏会话失败",
-  "d091707411305e68": "Clipboard API is unavailable while copying result.",
-  "de1e201861dc7ba8": "Failed to copy result to the clipboard.",
-  "763066c8033e5cd4": "Copy result",
-  "146048adc1a130f9": "Input (JSON)",
-  "f3536de013c3c18d": "Required",
-  "1681a85dd87c89dc": "Not a number",
-  "22ca057c70e86891": "Not a whole number",
-  "83836ab9c162628d": "Not valid JSON",
-  "acede4e1ed1d5f28": [
-    "At least ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "0ad53d39efcb61ac": [
-    "At most ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "6e0370f8b4005c80": "Modifies",
-  "87f8f4ec81883514": "Call",
   "f1e1dc74eb233c16": "Plan",
   "b409c45d83a7c686": "原文",
   "efab94a3513808b4": "翻译",
@@ -21717,7 +21693,6 @@
   "ea9dd0d307ec8577": [["count"], " 台宿主 · ", ["host"], " 余量不足"],
   "a6b81aa20ca12abc": [["count"], " 台宿主 · ", ["alerts"], " 台余量不足"],
   "4395736cef477da2": [["count"], " 台宿主 · 余量未知"],
-  "60b330d6c0b5f65c": "Plugins",
   "213bc19f85e0429c": "复制 纯文本 markdown 格式 富文本 html 消息",
   "afec8cfdac59bf19": "收藏",
   "2d705b1e842271fd": "回复里的选项",
@@ -22107,5 +22082,6 @@
   "8cdbb731c657ec6b": "小精灵模式",
   "96568ccf4c6dae9b": "会话处于非默认交互模式（如计划模式）",
   "4a259265b35f040f": "会话发送服务不可用",
-  "b0c0ca6863bd5eb9": "向会话发送消息失败"
+  "b0c0ca6863bd5eb9": "向会话发送消息失败",
+  "9e7efc7aa9e65225": "助手"
 }

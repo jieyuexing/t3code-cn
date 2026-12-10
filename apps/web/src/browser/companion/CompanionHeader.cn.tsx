@@ -90,7 +90,7 @@ export function CompanionHeader(props: {
           <MenuGroup>
             <MenuGroupLabel>叠加的侧栏</MenuGroupLabel>
             {props.available.length === 0 ? (
-              <MenuItem disabled>没有可用的插件视图</MenuItem>
+              <MenuItem disabled>暂无可用的侧栏面板</MenuItem>
             ) : (
               props.available.map((entry) => (
                 <MenuItem

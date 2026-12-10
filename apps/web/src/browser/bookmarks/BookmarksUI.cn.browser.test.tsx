@@ -75,7 +75,7 @@ vi.mock(import("./bookmarksClient.cn"), async (original) => ({
   saveBrowserBookmarks: mocks.saveBrowserBookmarks,
 }));
 
-vi.mock(import("~/pluginHost/browserTab"), async (original) => ({
+vi.mock(import("~/browser/browserTab"), async (original) => ({
   ...(await original()),
   openBrowserTab: mocks.openBrowserTab,
 }));

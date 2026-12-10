@@ -23,7 +23,7 @@ import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 // Commentary lines count against the page, so it must outlast a chatty run.
 const TIMELINE_ITEMS = 48;
 const MAX_REMEMBERED_RUNS = 256;
-// Mirrors apps/web/src/pluginHost/promptAssistant/choices/replyOptions.ts and needsYou/replyPending.ts.
+// Mirrors apps/web/src/cn/promptAssistant/choices/replyOptions.ts.
 const CHOICE_LABEL = "(甲|乙|丙|丁|[A-D])";
 const BOLD_OPTION = new RegExp(
   `^\\s*(?:[-*+•]|\\d+[.)、])?\\s*(?:\\*\\*|__)\\s*(?:选项|方案)?\\s*${CHOICE_LABEL}(?![A-Za-z0-9])`,

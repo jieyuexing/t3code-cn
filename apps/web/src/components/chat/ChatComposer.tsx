@@ -346,13 +346,13 @@ import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
-import { ComposerChoiceStrip } from "~/pluginHost/promptAssistant/choices/ComposerChoiceStrip";
-import { useComposerChoices } from "~/pluginHost/promptAssistant/choices/useComposerChoices";
+import { ComposerChoiceStrip } from "~/cn/promptAssistant/choices/ComposerChoiceStrip";
+import { useComposerChoices } from "~/cn/promptAssistant/choices/useComposerChoices";
 import {
   PromptRefinerButton,
   PromptRefinerCard,
-} from "~/pluginHost/promptAssistant/refiner/PromptRefinerBar";
-import { usePromptRefiner } from "~/pluginHost/promptAssistant/refiner/usePromptRefiner";
+} from "~/cn/promptAssistant/refiner/PromptRefinerBar";
+import { usePromptRefiner } from "~/cn/promptAssistant/refiner/usePromptRefiner";
 import { isPromptAdvisorPayload } from "@t3tools/client-runtime/composer-choices-cn";
 import { useFreshSessionArmed } from "./freshSessionArms";
 

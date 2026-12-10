@@ -8,7 +8,7 @@
 - **提示词优化（Prompt Refiner）**：草稿写得模糊时，发送前原地打磨，结果先进预览卡，点「应用替换」才改草稿，从不自动发送。按需触发，偏强表达。
 - **统一配置、温槽与设置面板**：两个角色各有自己的实例、模型、思考档，存同一份服务端配置，共用或隔离同一个 Antigravity 运行时里的温槽，在同一块设置页里调。
 
-网页前端收在 `apps/web/src/pluginHost/promptAssistant/` 下三个子目录；快捷条的纯逻辑网页与手机端共用，放在 `packages/client-runtime/src/promptAssistant/`（`*.cn.ts`，单一出口 `@t3tools/client-runtime/composer-choices-cn`）；手机端只接了快捷条与上下文顾问，见下文「手机端」。
+网页前端收在 `apps/web/src/cn/promptAssistant/` 下三个子目录；快捷条的纯逻辑网页与手机端共用，放在 `packages/client-runtime/src/promptAssistant/`（`*.cn.ts`，单一出口 `@t3tools/client-runtime/composer-choices-cn`）；手机端只接了快捷条与上下文顾问，见下文「手机端」。
 
 | 子目录                      | 内容                           |
 | --------------------------- | ------------------------------ |
@@ -29,7 +29,7 @@
 - `composerChoices.cn.ts`：唯一出口。选项转按钮与 `FOLLOW_RECOMMENDATION`、融合规则（`mergeComposerChoices`）、`formatAdvisorSelection` 多选文本拼装、`isAdvisorItemChoice` / `isAdvisorMergeChoice` 区分、取最新一轮最后一条非 commentary 的助手回复（`lastAnswerItem`），以及两端共用的多选状态（`advisorSelectionKey`、`activeAdvisorIndices`、`toggledAdvisorIndices`、`advisorSelection`、`composerChoicesVisible`）；并转出顾问编码串解析。
 - `promptAdvisorPayload.cn.ts`：顾问编码串的解析（与服务端同一协议，见下）。
 
-网页（`apps/web/src/pluginHost/promptAssistant/choices/`）：
+网页（`apps/web/src/cn/promptAssistant/choices/`）：
 
 - `useComposerChoices.ts`：最新一轮完成后才订阅回复文字（流式输出时输入框不跟着重渲染），并托管顾问多选状态与快捷条可见性（按环境、线程、`runId` 与 `promptSuggestion` 隔离，换轮清零，输入框等于最后生成文本或为空时保持显示）。
 - `composerChoiceDismissal.ts`：Esc 的收起状态，按环境加轮次记，跨重挂载保留。
@@ -93,7 +93,7 @@
 - **保存时精准释放**：`PUT` 先销毁“已无任何角色引用”的槽（不是“变更角色的槽”，所以顾问从共享槽移走时不会误杀仍指向它的独立优化槽），再对提示词有变化的角色释放它当前签名的槽（顾问的镜片、补充指令、全文覆盖，或优化的三档指令），让下一次从干净会话开始，免得旧会话里的历史干扰新提示词；另一个角色用不同签名时绝不碰它，两边共用一个槽时任一边改了提示词就清掉这个共享槽。正在跑提示词的槽只摘掉标记，随这次请求结束释放。只改模型或不改动则不释放别的。
 - **实时状态不唤醒进程**：运行时的 `inspect()` 只读内存，不启动进程；汇报每个角色的 `state`（`warm` / `idle` / `unavailable`）、实际命中的实例、`activeModel`、`activeThinking`、`modelSource`（`live`：来自跑过的进程，空闲回收后仍记得；`preset`：冷态内置列表，含 `gemini-4-neon` / `hydrogen` / `carbon` / `argon` / `gemini-3.8-flash`）、可选项、`uses/maxUses`、`lastSampleAt`、`lastDurationMs`、`lastError`（按角色记，出错销毁槽后仍保留），以及两个角色是否共用一个槽。
 - **路由**（都在 `promptRefinerHttp.cn.ts` 的 `promptRefinerRouteLayer` 里，`server.ts` 零新增，鉴权同 `prompt-refine`）：`GET`/`PUT /api/cn/prompt-advisor/config` 返回 `{ config, status, previews, defaults }`（没有任何可用实例时也是 200，状态为 `unavailable`；`PUT` 整份替换，入参不合法回 400，保存失败回 500）；`POST /api/cn/prompt-advisor/test-run`，入参 `{ role: "advisor", scenario: "vague" | "debugging" | "explicit_choices" }` 或 `{ role: "refiner", mode? }`，可再带 `config`（未保存的整份草稿，同样校验，不合法回 400）。用内置的三段中文示例对话或一段示例草稿真实跑一遍：不带 `config` 用已生效配置并走温槽；带 `config` 时不写盘、不改进程内配置，也不动任何温槽、复用计数与活动记录，而是在 `runIsolated` 起一个一次性进程（单独一把锁、跑完即关）按草稿的实例、模型、思考档与提示词跑。返回 `{ role, durationMs, draft, ran: { resolvedInstanceId, activeModel, activeThinking }, items + dropped | refined, status }`，`status` 始终是已保存配置的状态；失败回 503/502 与 `{ error, status }`。
-- **前端**（`promptAssistant/settings/`）：`promptAdvisorConfig.logic.ts` 类型、校验、状态文案；`promptAdvisorConfigClient.ts` 取票并在 401 时换票重试一次，复用 `refiner/promptRefinerClient.ts` 的 `readAccess`；`usePromptAdvisorSettings.ts` 加载、保存排队与试跑；`PromptAdvisorSettingsSection.tsx` 只收 `environmentId`；`promptAdvisorSettings.testing.ts` 为测试夹具。挂在 fork 自有的 `apps/web/src/pluginHost/PluginsSettings.tsx` 的「App rail」之后、「Plugins」之前，不碰上游 `LabsSettingsPanel.tsx`、`SettingsSidebarNav.tsx` 与 `packages/contracts/src/settings.ts`。
+- **前端**（`promptAssistant/settings/`）：`promptAdvisorConfig.logic.ts` 类型、校验、状态文案；`promptAdvisorConfigClient.ts` 取票并在 401 时换票重试一次，复用 `refiner/promptRefinerClient.ts` 的 `readAccess`；`usePromptAdvisorSettings.ts` 加载、保存排队与试跑；`PromptAdvisorSettingsSection.tsx` 只收 `environmentId`；`promptAdvisorSettings.testing.ts` 为测试夹具。挂在 fork 自有的 `apps/web/src/cn/CnAssistantSettings.tsx` 的「App rail」之后、「Plugins」之前，不碰上游 `LabsSettingsPanel.tsx`、`SettingsSidebarNav.tsx` 与 `packages/contracts/src/settings.ts`。
 - **面板行为**：分上下两块：「上下文顾问」（实时状态条、实例/模型/思考档、三个镜片开关、补充指令、全文覆盖、当前完整生效提示词、用示例对话试跑）与「提示词优化」（实时状态条并标明共用还是独立温槽、跟随顾问开关，关闭后才出现独立选择器、三档提示词查看与微调、用示例草稿试跑）。所有改动先进表单草稿，底部浮出「未保存」栏（保存 / 放弃），点保存才整份 `PUT`；保存期间控件禁用；有草稿时「用示例试跑」仍可点，直接把草稿作为 `config` 传给 `test-run`，结果旁标注“按你尚未保存的草稿试跑”，满意后再保存；提示词预览与实时状态在保存前仍显示已保存的设置。覆盖框下写明 JSON 输出格式、长度上限与定界符由应用固定，不用自己写。只在挂载、保存后和点刷新时拉状态，不轮询。日后迁入 `#40222` 插件时整块搬走，只要把 `PromptAdvisorSettingsSection` 注册成设置位置的页面。
 - **未覆盖**：真实 Neon 采样与真实设置页走查没有在自动测试里做（只用替身运行时与 mock 客户端）；手机端只接了快捷条，提示词优化与设置面板未接入；`evals/` 目前没有覆盖顾问与优化提示词的用例，改措辞靠单测里的断言（优化的 `promptRefiner.cn.test.ts` 断言反八股禁令、语言跟随、独立请求声明与选区切分）与设置页的试跑。
 
@@ -109,7 +109,7 @@
   - `GET /api/cn/prompt-advisor/sprite/ledger`：返回 `{ summary, entries, ledgerPath }`（最新 30 条倒序，兼容解码旧 `shadow` 账本行）。
   - `POST /api/cn/prompt-advisor/sprite/scan`：接收可选 `{ bypassQuietHours?, bypassIdle? }`，手动触发只读扫描并返回 `{ scanned, advanced, wouldAdvance, blocked, errors, snapshotCount, skipReason, summary, entries }`。
   - 前端 `SessionSpriteSettingsBlock.tsx` 提供「只观察 / 自动发送」模式切换，状态栏徽标按已保存配置区分 `Shadow · read-only` 与 `Auto-send` 及后台启停态。
-- **零上游逻辑改动与未覆盖项**：服务端逻辑全在 `.cn.ts` / `.cn.test.ts`（`promptRefinerHttp.cn.ts` 注入现成 `ThreadManagementService`，`server.ts` 与 `packages/contracts` 零改动），前端设置全在 `pluginHost/promptAssistant/settings/` 下（词表仅在 `apps/web/src/i18n/translations/*.json` 末尾追加新键）；快照为纯内存 128 条 LRU，3 小时内服务端重启会丢失此前快照；桌面端退出即后端停止，夜间自动推进仅在 T3 常开且机器不休眠时触发；每次真实自动推进都会触发一轮正常对话并消耗原线程主力模型额度；自动测试未连接真实 Antigravity/Neon 进程或启动真实客户端走查。
+- **零上游逻辑改动与未覆盖项**：服务端逻辑全在 `.cn.ts` / `.cn.test.ts`（`promptRefinerHttp.cn.ts` 注入现成 `ThreadManagementService`，`server.ts` 与 `packages/contracts` 零改动），前端设置全在 `cn/promptAssistant/settings/` 下（词表仅在 `apps/web/src/i18n/translations/*.json` 末尾追加新键）；快照为纯内存 128 条 LRU，3 小时内服务端重启会丢失此前快照；桌面端退出即后端停止，夜间自动推进仅在 T3 常开且机器不休眠时触发；每次真实自动推进都会触发一轮正常对话并消耗原线程主力模型额度；自动测试未连接真实 Antigravity/Neon 进程或启动真实客户端走查。
 
 ## 手机端（快捷条与上下文顾问）
 

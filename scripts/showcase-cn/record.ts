@@ -3,7 +3,6 @@
 // 推特展示素材：在隔离的演示 home 里起 dev 栈，按剧本截 2 倍关键帧并记下每步点击的位置。
 // 用法：vp run showcase <story> <输出目录> [--dark]，产出 showcase.mp4 与 cover.png。
 import * as NodeChildProcess from "node:child_process";
-import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
@@ -11,8 +10,7 @@ import * as NodePath from "node:path";
 import { chromium, type Page } from "playwright-core";
 
 import { applyHistory } from "./history.ts";
-import { startDemoMail, type DemoMail } from "./mail.ts";
-import { STORIES, mailPlugin, type Step } from "./stories.ts";
+import { STORIES, type Step } from "./stories.ts";
 
 const [storyName = "rail", outDir = "", ...flags] = process.argv.slice(2);
 const found = STORIES[storyName];
@@ -29,46 +27,14 @@ const seed = NodePath.join(checkout, ".t3/showcase-seed");
 const demoRoot = "/Users/Shared/t3-demo";
 const DEFAULT_VIEWPORT = { width: 1440, height: 900 };
 
-const pluginDigest = (manifestPath: string) => {
-  const manifest = JSON.parse(NodeFS.readFileSync(manifestPath, "utf8"));
-  const ext = manifest.extensions["com.jieyuexing.t3code"];
-  const digest = NodeCrypto.createHash("sha256")
-    .update(
-      JSON.stringify({
-        name: manifest.name,
-        entry: ext.entry,
-        capabilities: [...(ext.capabilities ?? [])].sort(),
-        inject: [...(ext.inject ?? [])].sort(),
-        provides: (ext.provides ?? []).map((service: { name: string }) => service.name).sort(),
-      }),
-    )
-    .digest("hex");
-  return { id: manifest.name as string, digest };
-};
-
-function writeSeed(mailPort: number) {
+function writeSeed() {
   NodeFS.rmSync(seed, { recursive: true, force: true });
-  const plugins = NodePath.join(seed, "userdata/plugins");
-  NodeFS.mkdirSync(NodePath.join(plugins, "data"), { recursive: true });
-  const registry: Array<{ id: string; path: string; enabled: boolean }> = [];
-  const consent: Record<string, string> = {};
-  for (const dir of story.plugins) {
-    const { id, digest } = pluginDigest(NodePath.join(dir, "plugin.json"));
-    registry.push({ id, path: dir, enabled: true });
-    consent[id] = digest;
-  }
+  const userdata = NodePath.join(seed, "userdata");
+  NodeFS.mkdirSync(userdata, { recursive: true });
   NodeFS.writeFileSync(
-    NodePath.join(plugins, "registry.json"),
-    JSON.stringify({ enabled: true, plugins: registry }),
+    NodePath.join(userdata, "cn-rail.json"),
+    JSON.stringify({ version: 1, enabled: true, items: story.rail }),
   );
-  NodeFS.writeFileSync(NodePath.join(plugins, "consent.json"), JSON.stringify(consent));
-  NodeFS.writeFileSync(
-    NodePath.join(plugins, "rail.json"),
-    JSON.stringify({ enabled: true, items: story.rail }),
-  );
-  for (const [id, data] of Object.entries(story.pluginData({ mailPort }))) {
-    NodeFS.writeFileSync(NodePath.join(plugins, "data", `${id}.json`), JSON.stringify(data));
-  }
 }
 
 const freePort = () =>
@@ -179,11 +145,7 @@ async function boxOf(page: Page, step: Step) {
 async function main() {
   NodeFS.rmSync(outDir, { recursive: true, force: true });
   NodeFS.mkdirSync(outDir, { recursive: true });
-  const mailPort = await freePort();
-  writeSeed(mailPort);
-  const mail: DemoMail | null = story.mailAccountId
-    ? await startDemoMail(mailPlugin, mailPort, story.mailAccountId)
-    : null;
+  writeSeed();
   const port = await freePort();
   const log = NodeFS.openSync(NodePath.join(outDir, "app.log"), "w");
   const app = NodeChildProcess.spawn(
@@ -202,7 +164,6 @@ async function main() {
   );
   const stop = () => {
     if (app.exitCode === null) app.kill("SIGTERM");
-    mail?.stop();
   };
   process.on("exit", stop);
   for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => process.exit(1));
@@ -279,7 +240,7 @@ async function main() {
     // 输入框光标闪烁会让相邻关键帧出现无意义差异。
     await page.addStyleTag({ content: "*{caret-color:transparent!important}" });
     await sleep(1500);
-    await story.prepare?.({ page, mail });
+    await story.prepare?.({ page });
 
     const beats: Array<{
       label: string;
@@ -298,7 +259,7 @@ async function main() {
           ...(step.button ? { button: step.button } : {}),
         });
       }
-      await step.after?.({ page, mail }).catch(async (error) => {
+      await step.after?.({ page }).catch(async (error) => {
         await page.screenshot({ path: NodePath.join(outDir, `failed-${step.label}.png`) });
         throw error;
       });

@@ -26,7 +26,7 @@
 
 ## 同步上游时
 
-两行导入冲突时取上游版本再按上表改回；`PreviewView` 与 `PreviewMoreMenu` 的 props 变了，包装组件靠 `ComponentProps<typeof …>` 跟随，类型会报错的地方就是要跟的地方。合并后跑 `apps/web` 的 `vp test run --project browser src/browser/companion src/components/preview src/pluginHost`。
+两行导入冲突时取上游版本再按上表改回；`PreviewView` 与 `PreviewMoreMenu` 的 props 变了，包装组件靠 `ComponentProps<typeof …>` 跟随，类型会报错的地方就是要跟的地方。合并后跑 `apps/web` 的 `vp test run --project browser src/browser/companion src/components/preview`。
 
 ## 未验证
 
