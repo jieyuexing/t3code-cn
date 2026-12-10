@@ -1,0 +1,1073 @@
+// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off -- Local loopback HTTP bridge and haken subprocess invocation run directly in the Electron main process outside an Effect runtime.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+const HAKEN_BIN_ENV = "T3CODE_CN_HAKEN_BIN";
+export const KISS_SCRIPT_PATH_ENV = "T3CODE_CN_KISS_SCRIPT_PATH";
+export const X_TRANSLATOR_SCRIPT_PATH_ENV = "T3CODE_CN_X_TRANSLATOR_SCRIPT_PATH";
+export const BRIDGE_TOKEN_HEADER = "x-t3-bridge-token";
+export const KISS_SCRIPT_ROUTE = "/scripts/kiss-translator-haken.user.js";
+export const X_TRANSLATOR_SCRIPT_ROUTE = "/scripts/x-native-translator.user.js";
+export const BRIDGE_URL_PLACEHOLDER = "__T3_CN_DEFAULT_BRIDGE_URL__";
+
+const AUTO_TAGS_FILE = "cn-auto-tags.json";
+const COMPANY_RULE_TAG = "ETECH";
+const CONFIG_CACHE_TTL_MS = 15_000;
+const VOCAB_CACHE_TTL_MS = 30_000;
+const CONFIG_TIMEOUT_MS = 5_000;
+const VOCAB_TIMEOUT_MS = 5_000;
+const PRIMARY_TRANSLATE_TIMEOUT_MS = 25_000;
+const FALLBACK_TRANSLATE_TIMEOUT_MS = 15_000;
+const MAX_TRANSLATE_BODY_BYTES = 128 * 1024;
+const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
+const MAX_SEGMENTS = 200;
+const MAX_KEY_CHARS = 256;
+const MAX_SEGMENT_CHARS = 4_000;
+const MAX_TOTAL_CHARS = 60_000;
+
+const JSON_HEADERS: Readonly<Record<string, string>> = {
+  "content-type": "application/json; charset=utf-8",
+  "cache-control": "no-store",
+};
+
+const JS_HEADERS: Readonly<Record<string, string>> = {
+  "content-type": "text/javascript; charset=utf-8",
+  "cache-control": "no-store",
+};
+
+export type StudySiteBlock = "unsupported" | "intranet" | "company";
+export type HakenHealthState = "ok" | "haken_missing" | "haken_outdated";
+
+export interface HakenBrowserConfig {
+  readonly enabled: boolean;
+  readonly provider: string;
+  readonly fallback_provider: string | null;
+  readonly target_language: string;
+  readonly display: string;
+}
+
+export interface TranslateSegmentInput {
+  readonly key: string;
+  readonly text: string;
+}
+
+export interface TranslateResultSegment {
+  readonly key: string;
+  readonly text: string;
+  readonly detected?: string;
+  readonly error?: string;
+}
+
+export interface VocabEntry {
+  readonly word: string;
+  readonly language: string;
+  readonly translation: string | null;
+  readonly note: string | null;
+}
+
+export interface HakenRunInput {
+  readonly args: ReadonlyArray<string>;
+  readonly stdin?: string;
+  readonly timeoutMs: number;
+  readonly env: NodeJS.ProcessEnv;
+}
+
+export interface HakenRunResult {
+  readonly spawnError?: boolean;
+  readonly timedOut: boolean;
+  readonly code: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+export type HakenCommandRunner = (input: HakenRunInput) => Promise<HakenRunResult>;
+
+export interface BrowserTranslateBridgeOptions {
+  readonly env?: NodeJS.ProcessEnv;
+  readonly stateDir?: string;
+  readonly bundledScriptCandidates?: ReadonlyArray<string>;
+  readonly bundledXTranslatorScriptCandidates?: ReadonlyArray<string>;
+  readonly runHaken?: HakenCommandRunner;
+  readonly now?: () => number;
+  readonly token?: string;
+}
+
+export interface BrowserTranslateBridgeHandle {
+  readonly port: number;
+  readonly baseUrl: string;
+  readonly token: string;
+  readonly resolveKissScriptPath: () => string | null;
+  readonly resolveXTranslatorScriptPath: () => string | null;
+  readonly close: () => Promise<void>;
+}
+
+interface AutoTagRule {
+  readonly tag?: unknown;
+  readonly titlePatterns?: unknown;
+}
+
+const isPrivateIpv4 = (host: string): boolean => {
+  const parts = host.split(".").map(Number);
+  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part))) return false;
+  const [a, b] = parts as [number, number, number, number];
+  return (
+    a === 10 ||
+    a === 127 ||
+    a === 0 ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 169 && b === 254) ||
+    (a === 100 && b >= 64 && b <= 127)
+  );
+};
+
+const isIntranetHost = (host: string): boolean => {
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return true;
+  if (host.includes(":")) {
+    return host === "::1" || /^f[cd]/u.test(host) || host.startsWith("fe80:");
+  }
+  return isPrivateIpv4(host);
+};
+
+/** Company rules hold title keywords, not domains, so both the host and page title are checked. */
+export function studySiteBlock(
+  pageUrl: string,
+  pageTitle: string | undefined,
+  companyPatterns: ReadonlyArray<RegExp>,
+): StudySiteBlock | null {
+  const url = URL.parse(pageUrl);
+  if (url === null || (url.protocol !== "http:" && url.protocol !== "https:")) {
+    return "unsupported";
+  }
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/gu, "");
+  if (isIntranetHost(host)) return "intranet";
+  const matches = (value: string) => companyPatterns.some((pattern) => pattern.test(value));
+  if (matches(host) || (pageTitle !== undefined && matches(pageTitle))) return "company";
+  return null;
+}
+
+function extractCompanyPatterns(raw: unknown): ReadonlyArray<RegExp> {
+  if (typeof raw !== "object" || raw === null) return [];
+  const rules = (raw as { rules?: unknown }).rules;
+  if (!Array.isArray(rules)) return [];
+  const patterns: Array<RegExp> = [];
+  for (const rule of rules as ReadonlyArray<AutoTagRule>) {
+    if (rule?.tag !== COMPANY_RULE_TAG || !Array.isArray(rule.titlePatterns)) continue;
+    for (const source of rule.titlePatterns) {
+      if (typeof source !== "string" || source.length === 0) continue;
+      try {
+        patterns.push(new RegExp(source, "iu"));
+      } catch {}
+    }
+  }
+  return patterns;
+}
+
+function createCompanyPatternsLoader(autoTagsFilePath: string): () => ReadonlyArray<RegExp> {
+  let cachedMtimeMs = -1;
+  let cachedPatterns: ReadonlyArray<RegExp> = [];
+  return () => {
+    try {
+      const stat = NodeFS.statSync(autoTagsFilePath);
+      if (stat.mtimeMs === cachedMtimeMs) return cachedPatterns;
+      const content = NodeFS.readFileSync(autoTagsFilePath, "utf8");
+      cachedPatterns = extractCompanyPatterns(JSON.parse(content));
+      cachedMtimeMs = stat.mtimeMs;
+      return cachedPatterns;
+    } catch {
+      cachedMtimeMs = -1;
+      cachedPatterns = [];
+      return [];
+    }
+  };
+}
+
+export function normalizeTranslateLanguageTag(raw: string | undefined, fallback: string): string {
+  const trimmed = raw?.trim() ?? "";
+  if (trimmed.length === 0) return fallback;
+  const lower = trimmed.toLowerCase();
+  if (lower === "zh" || lower === "zh-cn" || lower === "zh-sg" || lower === "zh-hans") {
+    return "zh-Hans";
+  }
+  if (lower === "zh-tw" || lower === "zh-hk" || lower === "zh-mo" || lower === "zh-hant") {
+    return "zh-Hant";
+  }
+  if (lower === "auto") return "auto";
+  return trimmed;
+}
+
+function resolveHakenBinary(env: NodeJS.ProcessEnv): string | null {
+  const override = env[HAKEN_BIN_ENV]?.trim();
+  const home = env.HOME?.trim() || NodeOS.homedir();
+  const usual = home ? [NodePath.join(home, ".local", "bin", "haken")] : [];
+  const candidates =
+    override !== undefined && override.length > 0
+      ? [override]
+      : [
+          ...usual,
+          ...(env.PATH ?? "")
+            .split(NodePath.delimiter)
+            .flatMap((dir) =>
+              dir.length > 0 ? [NodePath.join(dir, "haken"), NodePath.join(dir, "haken.exe")] : [],
+            ),
+        ];
+  for (const candidate of candidates) {
+    try {
+      NodeFS.accessSync(candidate, NodeFS.constants.X_OK);
+      if (NodeFS.statSync(candidate).isFile()) return candidate;
+    } catch {}
+  }
+  return null;
+}
+
+function defaultRunHakenCommand(input: HakenRunInput): Promise<HakenRunResult> {
+  const binary = resolveHakenBinary(input.env);
+  if (binary === null) {
+    return Promise.resolve({
+      spawnError: true,
+      timedOut: false,
+      code: null,
+      stdout: "",
+      stderr: "",
+    });
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    let timedOut = false;
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+    const stdoutChunks: Array<Buffer> = [];
+    const stderrChunks: Array<Buffer> = [];
+
+    const finish = (result: HakenRunResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+
+    let child: NodeChildProcess.ChildProcessWithoutNullStreams;
+    try {
+      child = NodeChildProcess.spawn(binary, [...input.args], {
+        env: input.env,
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+    } catch {
+      finish({ spawnError: true, timedOut: false, code: null, stdout: "", stderr: "" });
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, input.timeoutMs);
+
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (stdoutBytes >= MAX_OUTPUT_BYTES) return;
+      const remaining = MAX_OUTPUT_BYTES - stdoutBytes;
+      const slice = chunk.byteLength > remaining ? chunk.subarray(0, remaining) : chunk;
+      stdoutChunks.push(slice);
+      stdoutBytes += slice.byteLength;
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      if (stderrBytes >= MAX_OUTPUT_BYTES) return;
+      const remaining = MAX_OUTPUT_BYTES - stderrBytes;
+      const slice = chunk.subarray(0, Math.min(chunk.byteLength, remaining));
+      stderrChunks.push(slice);
+      stderrBytes += slice.byteLength;
+    });
+    child.on("error", () => {
+      finish({ spawnError: true, timedOut: false, code: null, stdout: "", stderr: "" });
+    });
+    child.on("close", (code) => {
+      finish({
+        timedOut,
+        code,
+        stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+        stderr: Buffer.concat(stderrChunks).toString("utf8"),
+      });
+    });
+
+    child.stdin.on("error", () => undefined);
+    if (input.stdin !== undefined) {
+      child.stdin.end(input.stdin);
+    } else {
+      child.stdin.end();
+    }
+  });
+}
+
+type HakenParseResult =
+  | { readonly ok: true; readonly data: Record<string, unknown> }
+  | { readonly ok: false; readonly code: string; readonly message: string };
+
+function interpretHakenRun(result: HakenRunResult, timeoutMessage: string): HakenParseResult {
+  if (result.spawnError) {
+    return { ok: false, code: "haken_missing", message: "本机未装 haken" };
+  }
+  if (result.timedOut) {
+    return { ok: false, code: "haken_timeout", message: timeoutMessage };
+  }
+  if (
+    result.stdout.trim() === "" &&
+    (result.code === 2 || /unrecognized subcommand/iu.test(result.stderr))
+  ) {
+    return { ok: false, code: "haken_outdated", message: "haken 版本过旧，请更新" };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(result.stdout.trim());
+  } catch {
+    return { ok: false, code: "haken_bad_output", message: "haken 输出不是合法 JSON" };
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return { ok: false, code: "haken_bad_output", message: "haken 输出不是 JSON 对象" };
+  }
+  const record = parsed as Record<string, unknown>;
+  if (record.schema_version !== undefined && record.schema_version !== 1) {
+    return { ok: false, code: "haken_bad_output", message: "haken 输出的 schema_version 不是 1" };
+  }
+  if (result.code === 0) {
+    return { ok: true, data: record };
+  }
+  const errorCode = typeof record.error_code === "string" ? record.error_code : "translate_failed";
+  const message =
+    typeof record.error === "string" && record.error.length > 0 ? record.error : "haken 执行失败";
+  return { ok: false, code: errorCode, message };
+}
+
+function parseBrowserConfig(record: Record<string, unknown>): HakenBrowserConfig | null {
+  if (typeof record.enabled !== "boolean") return null;
+  const provider = typeof record.provider === "string" ? record.provider.trim() : "";
+  const rawFallback =
+    typeof record.fallback_provider === "string" ? record.fallback_provider.trim() : null;
+  const fallbackProvider =
+    rawFallback !== null && rawFallback.length > 0 && rawFallback !== "off" ? rawFallback : null;
+  const targetLanguage =
+    typeof record.target_language === "string" && record.target_language.trim().length > 0
+      ? record.target_language.trim()
+      : "zh-Hans";
+  const display =
+    typeof record.display === "string" && record.display.trim().length > 0
+      ? record.display.trim()
+      : "bilingual";
+  return {
+    enabled: record.enabled,
+    provider,
+    fallback_provider: fallbackProvider,
+    target_language: targetLanguage,
+    display,
+  };
+}
+
+function parseHakenTranslateResults(
+  record: Record<string, unknown>,
+  expectedSegments: ReadonlyArray<TranslateSegmentInput>,
+): Array<{
+  readonly key: string;
+  readonly ok: boolean;
+  readonly text: string;
+  readonly detected?: string;
+  readonly error?: string;
+}> | null {
+  if (!Array.isArray(record.results)) return null;
+  const byKey = new Map<string, Record<string, unknown>>();
+  for (const item of record.results) {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
+    const entry = item as Record<string, unknown>;
+    if (typeof entry.key === "string") {
+      byKey.set(entry.key, entry);
+    }
+  }
+  return expectedSegments.map((segment) => {
+    const entry = byKey.get(segment.key);
+    if (!entry) {
+      return { key: segment.key, ok: false, text: "", error: "missing_segment_result" };
+    }
+    const status = typeof entry.status === "string" ? entry.status : "failed";
+    const translation = typeof entry.translation === "string" ? entry.translation : null;
+    const detected = typeof entry.detected === "string" ? entry.detected : undefined;
+    if (status === "ok" && translation !== null) {
+      return {
+        key: segment.key,
+        ok: true,
+        text: translation,
+        ...(detected !== undefined ? { detected } : {}),
+      };
+    }
+    const error =
+      typeof entry.error === "string" && entry.error.length > 0 ? entry.error : status || "failed";
+    return { key: segment.key, ok: false, text: "", error };
+  });
+}
+
+function parseVocabEntries(record: Record<string, unknown>): ReadonlyArray<VocabEntry> | null {
+  if (!Array.isArray(record.entries)) return null;
+  const entries: Array<VocabEntry> = [];
+  for (const raw of record.entries) {
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
+    const item = raw as Record<string, unknown>;
+    if (typeof item.word !== "string" || item.word.length === 0) continue;
+    entries.push({
+      word: item.word,
+      language: typeof item.language === "string" ? item.language : "en",
+      translation: typeof item.translation === "string" ? item.translation : null,
+      note: typeof item.note === "string" ? item.note : null,
+    });
+  }
+  return entries;
+}
+
+interface ValidatedTranslateBody {
+  readonly from: string;
+  readonly to: string | undefined;
+  readonly pageUrl: string;
+  readonly pageTitle: string | undefined;
+  readonly segments: ReadonlyArray<TranslateSegmentInput>;
+}
+
+function validateTranslateBody(
+  raw: unknown,
+):
+  | { readonly ok: true; readonly body: ValidatedTranslateBody }
+  | { readonly ok: false; readonly message: string } {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return { ok: false, message: "请求体必须是 JSON 对象" };
+  }
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.pageUrl !== "string" || obj.pageUrl.trim().length === 0) {
+    return { ok: false, message: "缺少必填字段 pageUrl" };
+  }
+  if (obj.pageTitle !== undefined && typeof obj.pageTitle !== "string") {
+    return { ok: false, message: "pageTitle 必须是字符串" };
+  }
+  if (obj.from !== undefined && typeof obj.from !== "string") {
+    return { ok: false, message: "from 必须是字符串" };
+  }
+  if (obj.to !== undefined && typeof obj.to !== "string") {
+    return { ok: false, message: "to 必须是字符串" };
+  }
+  if (
+    !Array.isArray(obj.segments) ||
+    obj.segments.length === 0 ||
+    obj.segments.length > MAX_SEGMENTS
+  ) {
+    return { ok: false, message: `segments 必须包含 1..${MAX_SEGMENTS} 条` };
+  }
+  const seenKeys = new Set<string>();
+  const segments: Array<TranslateSegmentInput> = [];
+  let totalChars = 0;
+  for (const rawSegment of obj.segments) {
+    if (typeof rawSegment !== "object" || rawSegment === null || Array.isArray(rawSegment)) {
+      return { ok: false, message: "每条 segment 必须是对象" };
+    }
+    const seg = rawSegment as Record<string, unknown>;
+    if (typeof seg.key !== "string" || seg.key.length === 0 || seg.key.length > MAX_KEY_CHARS) {
+      return { ok: false, message: "segment.key 长度必须在 1..256 之间" };
+    }
+    if (seenKeys.has(seg.key)) {
+      return { ok: false, message: "segment.key 必须唯一" };
+    }
+    seenKeys.add(seg.key);
+    if (
+      typeof seg.text !== "string" ||
+      seg.text.length === 0 ||
+      seg.text.length > MAX_SEGMENT_CHARS
+    ) {
+      return { ok: false, message: "segment.text 长度必须在 1..4000 之间" };
+    }
+    totalChars += seg.text.length;
+    if (totalChars > MAX_TOTAL_CHARS) {
+      return { ok: false, message: "segments 总字符数超出 60000 上限" };
+    }
+    segments.push({ key: seg.key, text: seg.text });
+  }
+  return {
+    ok: true,
+    body: {
+      from: normalizeTranslateLanguageTag(obj.from, "auto"),
+      to: obj.to !== undefined && obj.to.trim().length > 0 ? obj.to.trim() : undefined,
+      pageUrl: obj.pageUrl.trim(),
+      pageTitle: obj.pageTitle,
+      segments,
+    },
+  };
+}
+
+function timingSafeTokenMatches(candidate: string | undefined, expected: string): boolean {
+  if (typeof candidate !== "string") return false;
+  const candidateBuf = Buffer.from(candidate, "utf8");
+  const expectedBuf = Buffer.from(expected, "utf8");
+  if (candidateBuf.byteLength !== expectedBuf.byteLength) return false;
+  return NodeCrypto.timingSafeEqual(candidateBuf, expectedBuf);
+}
+
+function readJsonBody(
+  req: NodeHttp.IncomingMessage,
+  maxBytes: number,
+): Promise<
+  { readonly ok: true; readonly data: unknown } | { readonly ok: false; readonly message: string }
+> {
+  return new Promise((resolve) => {
+    const chunks: Array<Buffer> = [];
+    let total = 0;
+    let failed = false;
+
+    req.on("data", (chunk: Buffer) => {
+      if (failed) return;
+      total += chunk.byteLength;
+      if (total > maxBytes) {
+        failed = true;
+        resolve({ ok: false, message: "请求体超过 128 KiB 上限" });
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (failed) return;
+      try {
+        resolve({ ok: true, data: JSON.parse(Buffer.concat(chunks).toString("utf8")) });
+      } catch {
+        resolve({ ok: false, message: "请求体不是合法 JSON" });
+      }
+    });
+    req.on("error", () => {
+      if (failed) return;
+      failed = true;
+      resolve({ ok: false, message: "读取请求体失败" });
+    });
+  });
+}
+
+function sendJson(res: NodeHttp.ServerResponse, statusCode: number, body: unknown): void {
+  res.writeHead(statusCode, JSON_HEADERS);
+  res.end(JSON.stringify(body));
+}
+
+function resolveManagedScriptFilePath(input: {
+  readonly env: NodeJS.ProcessEnv;
+  readonly envVarName: string;
+  readonly home: string;
+  readonly stateDir: string;
+  readonly fileName: string;
+  readonly bundledScriptCandidates?: ReadonlyArray<string>;
+}): string | null {
+  const override = input.env[input.envVarName]?.trim();
+  const candidates =
+    override !== undefined && override.length > 0
+      ? [override]
+      : [
+          ...(input.bundledScriptCandidates ?? []),
+          NodePath.join(
+            input.home,
+            ".local",
+            "share",
+            "t3code-cn",
+            "browser-scripts",
+            input.fileName,
+          ),
+          NodePath.join(input.stateDir, "cn-browser-extensions", "scripts", input.fileName),
+        ];
+  for (const candidate of candidates) {
+    try {
+      if (NodeFS.statSync(candidate).isFile()) return candidate;
+    } catch {}
+  }
+  return null;
+}
+
+export async function startBrowserTranslateBridge(
+  options: BrowserTranslateBridgeOptions = {},
+): Promise<BrowserTranslateBridgeHandle> {
+  const env = options.env ?? process.env;
+  const home = env.HOME?.trim() || NodeOS.homedir();
+  const stateDir = options.stateDir ?? NodePath.join(home, ".t3", "userdata");
+  const runHaken = options.runHaken ?? defaultRunHakenCommand;
+  const now = options.now ?? (() => Date.now());
+  const token = options.token ?? NodeCrypto.randomBytes(32).toString("hex");
+  const loadCompanyPatterns = createCompanyPatternsLoader(NodePath.join(stateDir, AUTO_TAGS_FILE));
+
+  let cachedConfig: { readonly value: HakenBrowserConfig; readonly expiresAt: number } | null =
+    null;
+  let cachedVocab: {
+    readonly value: ReadonlyArray<VocabEntry>;
+    readonly expiresAt: number;
+  } | null = null;
+
+  const fetchBrowserConfig = async (): Promise<
+    | { readonly ok: true; readonly config: HakenBrowserConfig }
+    | {
+        readonly ok: false;
+        readonly haken: Exclude<HakenHealthState, "ok"> | "error";
+        readonly code: string;
+        readonly message: string;
+      }
+  > => {
+    const current = now();
+    if (cachedConfig !== null && current < cachedConfig.expiresAt) {
+      return { ok: true, config: cachedConfig.value };
+    }
+    const raw = await runHaken({
+      args: ["browser", "config", "--json"],
+      timeoutMs: CONFIG_TIMEOUT_MS,
+      env,
+    });
+    const parsed = interpretHakenRun(raw, "haken 读取配置超时");
+    if (!parsed.ok) {
+      const hakenState =
+        parsed.code === "haken_missing" || parsed.code === "haken_outdated" ? parsed.code : "error";
+      return { ok: false, haken: hakenState, code: parsed.code, message: parsed.message };
+    }
+    const config = parseBrowserConfig(parsed.data);
+    if (config === null) {
+      return {
+        ok: false,
+        haken: "error",
+        code: "haken_bad_output",
+        message: "haken browser config 输出缺少必要字段",
+      };
+    }
+    cachedConfig = { value: config, expiresAt: current + CONFIG_CACHE_TTL_MS };
+    return { ok: true, config };
+  };
+
+  const fetchVocabList = async (): Promise<
+    | { readonly ok: true; readonly entries: ReadonlyArray<VocabEntry> }
+    | { readonly ok: false; readonly code: string; readonly message: string }
+  > => {
+    const current = now();
+    if (cachedVocab !== null && current < cachedVocab.expiresAt) {
+      return { ok: true, entries: cachedVocab.value };
+    }
+    const raw = await runHaken({
+      args: ["vocab", "list", "--json"],
+      timeoutMs: VOCAB_TIMEOUT_MS,
+      env,
+    });
+    const parsed = interpretHakenRun(raw, "haken 读取生词本超时");
+    if (!parsed.ok) return parsed;
+    const entries = parseVocabEntries(parsed.data);
+    if (entries === null) {
+      return { ok: false, code: "haken_bad_output", message: "haken vocab list 输出缺少 entries" };
+    }
+    cachedVocab = { value: entries, expiresAt: current + VOCAB_CACHE_TTL_MS };
+    return { ok: true, entries };
+  };
+
+  const callTranslateProvider = async (input: {
+    readonly from: string;
+    readonly to: string;
+    readonly provider: string;
+    readonly segments: ReadonlyArray<TranslateSegmentInput>;
+    readonly timeoutMs: number;
+  }) => {
+    const raw = await runHaken({
+      args: ["translate", "--json"],
+      stdin: JSON.stringify({
+        from: input.from,
+        to: input.to,
+        provider: input.provider,
+        segments: input.segments,
+      }),
+      timeoutMs: input.timeoutMs,
+      env,
+    });
+    const parsed = interpretHakenRun(raw, "haken 翻译超时");
+    if (!parsed.ok) return parsed;
+    const results = parseHakenTranslateResults(parsed.data, input.segments);
+    if (results === null) {
+      return {
+        ok: false as const,
+        code: "haken_bad_output",
+        message: "haken translate 输出缺少 results 数组",
+      };
+    }
+    return { ok: true as const, results };
+  };
+
+  const resolveScriptPath = () =>
+    resolveManagedScriptFilePath({
+      env,
+      envVarName: KISS_SCRIPT_PATH_ENV,
+      home,
+      stateDir,
+      fileName: "kiss-translator-haken.user.js",
+      ...(options.bundledScriptCandidates
+        ? { bundledScriptCandidates: options.bundledScriptCandidates }
+        : {}),
+    });
+
+  const resolveXTranslatorScriptPath = () =>
+    resolveManagedScriptFilePath({
+      env,
+      envVarName: X_TRANSLATOR_SCRIPT_PATH_ENV,
+      home,
+      stateDir,
+      fileName: "x-native-translator.user.js",
+      ...(options.bundledXTranslatorScriptCandidates
+        ? { bundledScriptCandidates: options.bundledXTranslatorScriptCandidates }
+        : {}),
+    });
+
+  let baseUrl = "";
+
+  const handleRequest = async (
+    req: NodeHttp.IncomingMessage,
+    res: NodeHttp.ServerResponse,
+  ): Promise<void> => {
+    const headerValue = req.headers[BRIDGE_TOKEN_HEADER];
+    const presentedToken = Array.isArray(headerValue) ? headerValue[0] : headerValue;
+    if (!timingSafeTokenMatches(presentedToken, token)) {
+      sendJson(res, 403, {
+        schema_version: 1,
+        status: "error",
+        code: "forbidden",
+        message: "仅允许内置油猴扩展调用",
+      });
+      return;
+    }
+
+    const requestUrl = URL.parse(req.url ?? "/", "http://127.0.0.1");
+    if (requestUrl === null) {
+      sendJson(res, 400, {
+        schema_version: 1,
+        status: "error",
+        code: "translate_invalid_input",
+        message: "非法请求路径",
+      });
+      return;
+    }
+    const { pathname } = requestUrl;
+
+    if (req.method === "GET" && pathname === "/v1/health") {
+      const configOutcome = await fetchBrowserConfig();
+      if (!configOutcome.ok) {
+        const haken: HakenHealthState =
+          configOutcome.haken === "haken_missing"
+            ? "haken_missing"
+            : configOutcome.haken === "haken_outdated"
+              ? "haken_outdated"
+              : "haken_outdated";
+        sendJson(res, 200, {
+          schema_version: 1,
+          status: "ok",
+          haken,
+          config: null,
+        });
+        return;
+      }
+      sendJson(res, 200, {
+        schema_version: 1,
+        status: "ok",
+        haken: "ok",
+        config: configOutcome.config,
+      });
+      return;
+    }
+
+    if (req.method === "GET" && pathname === "/v1/vocab") {
+      const pageUrl = requestUrl.searchParams.get("pageUrl")?.trim() ?? "";
+      const pageTitle = requestUrl.searchParams.get("pageTitle") ?? undefined;
+      if (pageUrl.length > 0) {
+        const blocked = studySiteBlock(pageUrl, pageTitle, loadCompanyPatterns());
+        if (blocked !== null) {
+          sendJson(res, 200, {
+            schema_version: 1,
+            status: "skipped",
+            reason: blocked,
+          });
+          return;
+        }
+      }
+      const vocabOutcome = await fetchVocabList();
+      if (!vocabOutcome.ok) {
+        sendJson(res, 200, {
+          schema_version: 1,
+          status: "error",
+          code: vocabOutcome.code,
+          message: vocabOutcome.message,
+        });
+        return;
+      }
+      sendJson(res, 200, {
+        schema_version: 1,
+        status: "ok",
+        entries: vocabOutcome.entries,
+      });
+      return;
+    }
+
+    if (req.method === "POST" && pathname === "/v1/translate") {
+      const bodyResult = await readJsonBody(req, MAX_TRANSLATE_BODY_BYTES);
+      if (!bodyResult.ok) {
+        sendJson(res, 400, {
+          schema_version: 1,
+          status: "error",
+          code: "translate_invalid_input",
+          message: bodyResult.message,
+        });
+        return;
+      }
+      const validated = validateTranslateBody(bodyResult.data);
+      if (!validated.ok) {
+        sendJson(res, 400, {
+          schema_version: 1,
+          status: "error",
+          code: "translate_invalid_input",
+          message: validated.message,
+        });
+        return;
+      }
+      const { body } = validated;
+      const blocked = studySiteBlock(body.pageUrl, body.pageTitle, loadCompanyPatterns());
+      if (blocked !== null) {
+        sendJson(res, 200, {
+          schema_version: 1,
+          status: "skipped",
+          reason: blocked,
+        });
+        return;
+      }
+      const configOutcome = await fetchBrowserConfig();
+      if (!configOutcome.ok) {
+        sendJson(res, 200, {
+          schema_version: 1,
+          status: "error",
+          code: configOutcome.code,
+          message: configOutcome.message,
+        });
+        return;
+      }
+      const { config } = configOutcome;
+      if (!config.enabled) {
+        sendJson(res, 200, {
+          schema_version: 1,
+          status: "skipped",
+          reason: "disabled",
+        });
+        return;
+      }
+      const primaryProvider = config.provider;
+      if (!primaryProvider || primaryProvider === "off") {
+        sendJson(res, 200, {
+          schema_version: 1,
+          status: "error",
+          code: "translate_failed",
+          message: "haken 未配置网页翻译服务",
+        });
+        return;
+      }
+      const to = normalizeTranslateLanguageTag(body.to, config.target_language || "zh-Hans");
+      const fallbackProvider =
+        config.fallback_provider &&
+        config.fallback_provider !== "off" &&
+        config.fallback_provider !== primaryProvider
+          ? config.fallback_provider
+          : null;
+
+      const primary = await callTranslateProvider({
+        from: body.from,
+        to,
+        provider: primaryProvider,
+        segments: body.segments,
+        timeoutMs: PRIMARY_TRANSLATE_TIMEOUT_MS,
+      });
+
+      if (!primary.ok) {
+        const canFallback =
+          fallbackProvider !== null &&
+          primary.code !== "haken_missing" &&
+          primary.code !== "haken_outdated" &&
+          primary.code !== "translate_invalid_input";
+        if (canFallback) {
+          const fallback = await callTranslateProvider({
+            from: body.from,
+            to,
+            provider: fallbackProvider,
+            segments: body.segments,
+            timeoutMs: FALLBACK_TRANSLATE_TIMEOUT_MS,
+          });
+          if (fallback.ok) {
+            sendJson(res, 200, {
+              schema_version: 1,
+              status: "ok",
+              provider: fallbackProvider,
+              results: fallback.results.map(toContractResult),
+            });
+            return;
+          }
+        }
+        sendJson(res, 200, {
+          schema_version: 1,
+          status: "error",
+          code: primary.code,
+          message: primary.message,
+        });
+        return;
+      }
+
+      let finalResults = primary.results;
+      const failedIndexes: Array<number> = [];
+      for (let index = 0; index < finalResults.length; index += 1) {
+        if (!finalResults[index]!.ok) failedIndexes.push(index);
+      }
+
+      if (failedIndexes.length > 0 && fallbackProvider !== null) {
+        const retrySegments = failedIndexes.map((index) => body.segments[index]!);
+        const fallback = await callTranslateProvider({
+          from: body.from,
+          to,
+          provider: fallbackProvider,
+          segments: retrySegments,
+          timeoutMs: FALLBACK_TRANSLATE_TIMEOUT_MS,
+        });
+        if (fallback.ok) {
+          finalResults = [...finalResults];
+          for (let i = 0; i < failedIndexes.length; i += 1) {
+            const targetIndex = failedIndexes[i]!;
+            const replacement = fallback.results[i];
+            if (replacement?.ok) {
+              finalResults[targetIndex] = replacement;
+            }
+          }
+        }
+      }
+
+      sendJson(res, 200, {
+        schema_version: 1,
+        status: "ok",
+        provider: primaryProvider,
+        results: finalResults.map(toContractResult),
+      });
+      return;
+    }
+
+    if (req.method === "GET" && pathname === KISS_SCRIPT_ROUTE) {
+      const scriptPath = resolveScriptPath();
+      if (scriptPath === null) {
+        sendJson(res, 404, {
+          schema_version: 1,
+          status: "error",
+          code: "not_found",
+          message: "未找到托管脚本文件",
+        });
+        return;
+      }
+      try {
+        const source = NodeFS.readFileSync(scriptPath, "utf8").replaceAll(
+          BRIDGE_URL_PLACEHOLDER,
+          baseUrl,
+        );
+        res.writeHead(200, JS_HEADERS);
+        res.end(source);
+      } catch {
+        sendJson(res, 500, {
+          schema_version: 1,
+          status: "error",
+          code: "translate_failed",
+          message: "读取托管脚本失败",
+        });
+      }
+      return;
+    }
+
+    if (req.method === "GET" && pathname === X_TRANSLATOR_SCRIPT_ROUTE) {
+      const scriptPath = resolveXTranslatorScriptPath();
+      if (scriptPath === null) {
+        sendJson(res, 404, {
+          schema_version: 1,
+          status: "error",
+          code: "not_found",
+          message: "未找到托管脚本文件",
+        });
+        return;
+      }
+      try {
+        const source = NodeFS.readFileSync(scriptPath, "utf8");
+        res.writeHead(200, JS_HEADERS);
+        res.end(source);
+      } catch {
+        sendJson(res, 500, {
+          schema_version: 1,
+          status: "error",
+          code: "translate_failed",
+          message: "读取托管脚本失败",
+        });
+      }
+      return;
+    }
+
+    sendJson(res, 404, {
+      schema_version: 1,
+      status: "error",
+      code: "not_found",
+      message: "未知接口",
+    });
+  };
+
+  const server = NodeHttp.createServer((req, res) => {
+    void handleRequest(req, res).catch(() => {
+      if (!res.headersSent) {
+        sendJson(res, 500, {
+          schema_version: 1,
+          status: "error",
+          code: "translate_failed",
+          message: "本机翻译桥内部错误",
+        });
+      }
+    });
+  });
+
+  const port = await new Promise<number>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      server.off("error", reject);
+      const address = server.address();
+      if (address === null || typeof address === "string") {
+        reject(new Error("Bridge failed to bind to 127.0.0.1"));
+        return;
+      }
+      resolve(address.port);
+    });
+  });
+
+  baseUrl = `http://127.0.0.1:${port}`;
+
+  return {
+    port,
+    baseUrl,
+    token,
+    resolveKissScriptPath: resolveScriptPath,
+    resolveXTranslatorScriptPath,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+      }),
+  };
+}
+
+function toContractResult(item: {
+  readonly key: string;
+  readonly ok: boolean;
+  readonly text: string;
+  readonly detected?: string;
+  readonly error?: string;
+}): TranslateResultSegment {
+  if (item.ok) {
+    return {
+      key: item.key,
+      text: item.text,
+      ...(item.detected !== undefined ? { detected: item.detected } : {}),
+    };
+  }
+  return {
+    key: item.key,
+    text: "",
+    error: item.error ?? "translate_failed",
+  };
+}

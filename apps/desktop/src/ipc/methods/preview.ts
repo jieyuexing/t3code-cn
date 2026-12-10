@@ -45,6 +45,7 @@ import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as BrowserImport from "../../preview/BrowserImport/BrowserImport.ts";
 import * as LoopbackTunnel from "../../preview/LoopbackTunnel.ts";
 import * as PreviewManager from "../../preview/Manager.ts";
+import * as BrowserExtensions from "../../preview/extensions/BrowserExtensions.cn.ts";
 import { normalizeCaptureFailure } from "../../preview/captureErrors.ts";
 import * as DesktopClientSettings from "../../settings/DesktopClientSettings.ts";
 import { PREVIEW_WEBVIEW_PREFERENCES } from "../../preview/WebviewPreferences.ts";
@@ -375,6 +376,7 @@ const getPreviewConfig = DesktopIpc.makeIpcMethod({
       partition: yield* manager.getBrowserPartition(scope, persistent, namespace),
       webPreferences: PREVIEW_WEBVIEW_PREFERENCES,
       preloadUrl: NodeURL.pathToFileURL(environment.previewPickPreloadPath).href,
+      extensionsCn: BrowserExtensions.getWebviewConfigExtras(session, persistent),
     };
   }),
 });

@@ -21,6 +21,7 @@ import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import { m } from "../i18n/messages.ts";
 import { resolveSpellCheckerLanguages } from "../window/SpellCheckerLanguages.ts";
 import * as BrowserPrivacy from "./BrowserPrivacy.cn.ts";
+import * as BrowserExtensions from "./extensions/BrowserExtensions.cn.ts";
 
 const PREVIEW_PARTITION_PREFIX = "persist:t3code-preview-";
 /** Ephemeral partitions omit persist: but retain a product prefix so the webview gate recognizes them. */
@@ -941,7 +942,11 @@ ${{ url: truncateForPrompt(url) }}`),
                   ? { ...requestHeaders, ...clientHints }
                   : requestHeaders;
               callback({
-                requestHeaders: BrowserPrivacy.requestHeaders(browserSession, details, headers),
+                requestHeaders: BrowserExtensions.decorateBridgeRequestHeaders(
+                  browserSession,
+                  details,
+                  BrowserPrivacy.requestHeaders(browserSession, details, headers),
+                ),
               });
             },
           );
@@ -956,6 +961,9 @@ ${{ url: truncateForPrompt(url) }}`),
       }).pipe(
         Effect.flatMap((browserSession) =>
           loadCertificateTrust(browserSession).pipe(
+            Effect.tap(() =>
+              BrowserExtensions.attachToSession(browserSession, partition, persistent),
+            ),
             Effect.map((trust) => {
               certificateTrust.set(browserSession, trust);
               const next = new Map(sessions);

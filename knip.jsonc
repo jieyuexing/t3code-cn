@@ -104,8 +104,10 @@
         "src/preview-pick-preload.ts!",
         "src/preview-pip-preload.ts!",
         "src/mac-permission-preload.ts!",
+        "src/violentmonkey-api-shim.cn.ts!",
         "src/preview/Annotation.css!",
       ],
+      "ignore": ["resources/browser-extensions/violentmonkey-2.50.0/**"],
       // The injected runtime resolves Playwright by string; release tooling runs
       // electron-builder from this workspace, outside its package scripts.
       "ignoreDependencies": ["playwright-core", "electron-builder"],

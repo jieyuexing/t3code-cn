@@ -4,6 +4,7 @@ import { PreviewMoreMenu as UpstreamPreviewMoreMenu } from "~/components/preview
 
 import { BookmarkStarButton } from "~/browser/bookmarks/BookmarkStarButton.cn";
 import { BrowserBookmarksMenu } from "~/browser/bookmarks/BrowserBookmarksMenu.cn";
+import { BrowserExtensionsMenu } from "~/browser/extensions/BrowserExtensionsMenu.cn";
 import { isPseudoPanelRef } from "~/browser/mode/browserMode.logic.cn";
 import { BrowserQuoteMenu } from "~/browser/quote/BrowserQuoteMenu.cn";
 
@@ -22,6 +23,7 @@ export function PreviewMoreMenu(props: ComponentProps<typeof UpstreamPreviewMore
       ) : null}
       {page ? <BookmarkStarButton threadRef={page.threadRef} tabId={page.tabId} /> : null}
       {page ? <BrowserQuoteMenu threadRef={page.threadRef} tabId={page.tabId} /> : null}
+      {page ? <BrowserExtensionsMenu threadRef={page.threadRef} tabId={page.tabId} /> : null}
       {page ? <BrowserCompanionToggle threadRef={page.threadRef} tabId={page.tabId} /> : null}
       <UpstreamPreviewMoreMenu {...props} />
     </>
