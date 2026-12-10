@@ -84,7 +84,7 @@
 - 「回到开过浏览器的会话」只认本次运行里加载过浏览器状态的会话，重启后第一次在无会话页面点入口会落到新草稿。
 - 窄窗口下没有整页，只有抽屉。
 - 测试只断言了草稿 store（引文与追加的提示词），没挂真实输入框看渲染。
-- 移动端（`apps/mobile`、`apps/mobile-nitro`）未做；网页端不显示入口。
+- 安卓端是底部第二格的浏览器面板，共用书签、引文、学英语与脚本库，见 [x-panel.md](x-panel.md)；`apps/mobile-nitro` 与 iOS 未做；网页端不显示入口。
 - 选中文字后网页右键「问 AI／翻译／解释」没做：需在 `apps/desktop/src/window/DesktopWindow.ts` 的 context-menu 加项、新增主进程→渲染进程通道并带上标签身份、补桌面词表，改动面大。
 - Agent 侧的「只读干净正文＋选区」工具没做：`preview_snapshot` 拿不到选区，`preview_evaluate` 不能在用户控制的标签里跑；补它要新 MCP 工具（模型可见文案须跑 evals）、`packages/contracts` 自动化协议、服务端与桌面两条执行路径。
 - 划词学英语 **Electron 真机未验**：小窗只在 jsdom 组件测试里画过（golden 回包）；x.com 的严格 CSP、SPA 换页、顶层弹层压不压得住站点浮层、`say` 发音、从 Finder 启动的打包版能否找到 haken，都要真机看。

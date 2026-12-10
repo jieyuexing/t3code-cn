@@ -70,3 +70,7 @@
 - 同步全部或单个脚本：`node host/userscripts/sync.mjs --apply [id]`
 - 查第三方锁定脚本上游更新：`node host/userscripts/sync.mjs --check-upstream`
 - 秒退某个脚本：`node host/userscripts/sync.mjs --rollback <id>`
+
+## 手机端
+
+安卓浏览器面板经 `/api/cn/browser/userscripts` 取同一份脚本库，用轻量 GM 垫片注入，kiss 的翻译经 `/api/cn/browser/translate` 走电脑上的 haken，见 [x-panel.md](x-panel.md)。
