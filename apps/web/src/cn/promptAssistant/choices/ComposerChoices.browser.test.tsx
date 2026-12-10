@@ -471,7 +471,7 @@ it("同时存在顾问按钮与「按推荐」时，Tab 填入「按推荐」且
   expect(view.sent()).toHaveLength(0);
 });
 
-it("同时存在顾问按钮与标号选项时，Tab 填入第一个回复选项且不发送", async () => {
+it("同时存在顾问按钮与标号选项时，Tab 等同点第一个回复选项，填入原文且不发送", async () => {
   await using view = await openThread(
     "choices-advisor-listed-tab",
     LISTED,
@@ -483,8 +483,10 @@ it("同时存在顾问按钮与标号选项时，Tab 填入第一个回复选项
   await expect.element(view.strip.getByRole("button", { name: /全部\s*合并 2 条/ })).toBeVisible();
   await userEvent.click(view.editor);
   await userEvent.keyboard("{Tab}");
-  await expect.element(view.editor).toHaveTextContent("甲");
-  expect(view.editor.element().textContent).toBe("甲");
+  expect(view.editor.element().textContent).toBe("选 甲：（推荐）只改检查");
+  await expect
+    .element(view.strip.getByRole("button", { name: /^甲/ }))
+    .toHaveAttribute("aria-pressed", "true");
   expect(view.sent()).toHaveLength(0);
 });
 

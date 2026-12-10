@@ -19,8 +19,8 @@ const OPTION_BUTTON_CLASS = `${TOGGLE_BUTTON_CLASS} max-w-[220px]`;
 
 /**
  * Advisor toggles (leading merge button when 2+), then 按推荐, then reply option toggles above an
- * empty composer; picked options fill `选 <label>：<text>` lines and are never sent. Tab fills the
- * first reply option's label when present (else 按推荐), or triggers the first advisor button
+ * empty composer; picked options fill `选 <label>：<text>` lines and are never sent. Tab toggles the
+ * first reply option like a click when present (else fills 按推荐), or triggers the first advisor button
  * (merge toggle when 2+, first item when single); Esc dismisses before the editor sees it.
  */
 export function ComposerChoiceStrip(props: {
@@ -65,7 +65,9 @@ export function ComposerChoiceStrip(props: {
       if (!typing || event.isComposing || event.keyCode === 229) return;
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       if (event.key === "Tab") {
-        if (firstRuleChoice !== undefined) {
+        if (optionChoices.length > 0) {
+          onPick(toggleOption(0));
+        } else if (firstRuleChoice !== undefined) {
           onPick(firstRuleChoice.fill);
         } else if (firstChoice !== undefined) {
           onPick(isAdvisorMergeChoice(firstChoice) ? toggleAllAdvisors() : selectFirstAdvisor());
@@ -82,7 +84,16 @@ export function ComposerChoiceStrip(props: {
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [dismiss, firstChoice, firstRuleChoice, onPick, selectFirstAdvisor, toggleAllAdvisors]);
+  }, [
+    dismiss,
+    firstChoice,
+    firstRuleChoice,
+    onPick,
+    optionChoices.length,
+    selectFirstAdvisor,
+    toggleAllAdvisors,
+    toggleOption,
+  ]);
 
   return (
     <div
