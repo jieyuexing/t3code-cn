@@ -4,22 +4,12 @@ import { TagIcon } from "lucide-react";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { cn } from "~/lib/utils";
 
-import { getSidebarTabs, type SidebarTab } from "./sidebarTabs.logic";
-import {
-  isIsolatedWorkTag,
-  isTagInList,
-  withPinnedSidebarTags,
-  type SidebarTagCount,
-} from "./threadTags.logic";
+import { isTagInList, withPinnedSidebarTags, type SidebarTagCount } from "./threadTags.logic";
 
 const EXCLUDE_HINT = "Alt+点击或右键排除";
 const EXCLUDED_HINT = "已排除，Alt+点击或右键取消";
 
 export interface SidebarBucketTabsProps {
-  readonly tab: SidebarTab;
-  readonly onTabChange: (tab: SidebarTab) => void;
-  readonly isolatedWorkTag?: string | null;
-  readonly isolatedWorkCount: number;
   readonly tagCounts?: ReadonlyArray<SidebarTagCount>;
   readonly selectedTag?: string | null;
   readonly onSelectTag?: (tag: string | null) => void;
@@ -32,10 +22,6 @@ export interface SidebarBucketTabsProps {
 
 export function SidebarBucketTabs(props: SidebarBucketTabsProps) {
   const {
-    tab,
-    onTabChange,
-    isolatedWorkTag = null,
-    isolatedWorkCount,
     tagCounts = [],
     selectedTag = null,
     onSelectTag,
@@ -46,55 +32,69 @@ export function SidebarBucketTabs(props: SidebarBucketTabsProps) {
     onOpenActiveThreadTags,
   } = props;
 
-  const tabs = getSidebarTabs(isolatedWorkTag);
-  // Only 全部 offers the isolated-work tag; the isolated-work tab is already that filter.
-  const pinnedExcludedTags =
-    tab === "all" || isolatedWorkTag === null
-      ? excludedTags
-      : excludedTags.filter((tag) => !isIsolatedWorkTag(tag, isolatedWorkTag));
   const visibleTagCounts = withPinnedSidebarTags(
     tagCounts,
-    selectedTag === null ? pinnedExcludedTags : [selectedTag, ...pinnedExcludedTags],
+    selectedTag === null ? excludedTags : [selectedTag, ...excludedTags],
   );
   const showTagStrip = visibleTagCounts.length > 0;
 
+  if (!showTagStrip && !canTagActiveThread && excludedTags.length === 0) {
+    return null;
+  }
+
   return (
     <div className="mt-1.5 w-full">
-      <div className="flex h-7 w-full items-center gap-1">
-        <div
-          role="tablist"
-          aria-label="侧栏分桶"
-          className="flex h-7 min-w-0 flex-1 items-center gap-1"
-        >
-          {tabs.map(({ id, label }) => {
-            const selected = tab === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                onClick={() => onTabChange(id)}
-                className={cn(
-                  "flex h-6 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1 rounded-md px-2 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70",
-                  selected
-                    ? "bg-sidebar-row-active text-sidebar-foreground shadow-2xs"
-                    : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-                )}
-              >
-                <span>{label}</span>
-                {id === "isolatedWork" && isolatedWorkCount > 0 ? (
-                  <span
-                    data-sidebar-isolated-work-count
-                    className="rounded-full bg-sidebar-row-hover px-1 text-2xs leading-4 text-sidebar-muted-foreground tabular-nums"
-                  >
-                    {isolatedWorkCount}
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
+      <div className="flex w-full items-start gap-1">
+        {showTagStrip ? (
+          <div
+            data-sidebar-tag-filters
+            className="flex min-w-0 flex-1 flex-wrap items-center gap-1 pt-0.5"
+          >
+            {visibleTagCounts.map((item) => {
+              const isSelected =
+                selectedTag !== null && item.tag.toLowerCase() === selectedTag.toLowerCase();
+              const isExcluded = isTagInList(excludedTags, item.tag);
+              return (
+                <SharedTooltipTrigger
+                  key={item.tag.toLowerCase()}
+                  label={isExcluded ? EXCLUDED_HINT : EXCLUDE_HINT}
+                  render={
+                    <button
+                      type="button"
+                      aria-pressed={isSelected}
+                      data-excluded={isExcluded ? "true" : undefined}
+                      onClick={(event) =>
+                        event.altKey
+                          ? onToggleExcludedTag?.(item.tag)
+                          : onSelectTag?.(isSelected ? null : item.tag)
+                      }
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        onToggleExcludedTag?.(item.tag);
+                      }}
+                      className={cn(
+                        "inline-flex h-5 max-w-full cursor-pointer items-center gap-1 rounded-full border px-1.5 text-2xs leading-none transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70",
+                        isSelected
+                          ? "border-primary/40 bg-primary/12 font-medium text-primary"
+                          : isExcluded
+                            ? "border-destructive/30 bg-transparent text-destructive/70 line-through hover:bg-sidebar-row-hover"
+                            : "border-sidebar-border/70 bg-transparent text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                      )}
+                    />
+                  }
+                >
+                  <span className="truncate">#{item.tag}</span>
+                  {item.activeCount > 0 ? (
+                    <span className="tabular-nums opacity-75">{item.activeCount}</span>
+                  ) : null}
+                </SharedTooltipTrigger>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="min-w-0 flex-1" />
+        )}
+
         <SharedTooltipTrigger
           label={canTagActiveThread ? "给当前会话打标签" : "请先选中一个未归档会话"}
           render={
@@ -115,51 +115,6 @@ export function SidebarBucketTabs(props: SidebarBucketTabsProps) {
           <TagIcon aria-hidden className="size-3.5" />
         </SharedTooltipTrigger>
       </div>
-
-      {showTagStrip ? (
-        <div data-sidebar-tag-filters className="mt-1 flex flex-wrap items-center gap-1">
-          {visibleTagCounts.map((item) => {
-            const isSelected =
-              selectedTag !== null && item.tag.toLowerCase() === selectedTag.toLowerCase();
-            const isExcluded = isTagInList(excludedTags, item.tag);
-            return (
-              <SharedTooltipTrigger
-                key={item.tag.toLowerCase()}
-                label={isExcluded ? EXCLUDED_HINT : EXCLUDE_HINT}
-                render={
-                  <button
-                    type="button"
-                    aria-pressed={isSelected}
-                    data-excluded={isExcluded ? "true" : undefined}
-                    onClick={(event) =>
-                      event.altKey
-                        ? onToggleExcludedTag?.(item.tag)
-                        : onSelectTag?.(isSelected ? null : item.tag)
-                    }
-                    onContextMenu={(event) => {
-                      event.preventDefault();
-                      onToggleExcludedTag?.(item.tag);
-                    }}
-                    className={cn(
-                      "inline-flex h-5 max-w-full cursor-pointer items-center gap-1 rounded-full border px-1.5 text-2xs leading-none transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70",
-                      isSelected
-                        ? "border-primary/40 bg-primary/12 font-medium text-primary"
-                        : isExcluded
-                          ? "border-destructive/30 bg-transparent text-destructive/70 line-through hover:bg-sidebar-row-hover"
-                          : "border-sidebar-border/70 bg-transparent text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-                    )}
-                  />
-                }
-              >
-                <span className="truncate">#{item.tag}</span>
-                {item.activeCount > 0 ? (
-                  <span className="tabular-nums opacity-75">{item.activeCount}</span>
-                ) : null}
-              </SharedTooltipTrigger>
-            );
-          })}
-        </div>
-      ) : null}
 
       {excludedTags.length > 0 ? (
         <div

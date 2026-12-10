@@ -1,0 +1,92 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  collectMobileTagCounts,
+  filterMobileThreadsByTags,
+  getEffectiveMobileThreadTagNames,
+  toggleTagInList,
+  withPinnedMobileTags,
+  type MobileTagThreadLike,
+  type ServerAutoTagTitleRule,
+} from "./threadTags.cn";
+
+const NOW = "2026-12-10T10:00:00.000Z";
+
+const SERVER_RULES: ReadonlyArray<ServerAutoTagTitleRule> = [
+  {
+    tag: "WORK",
+    titlePatterns: ["(?<![a-z0-9])ACME-\\d+(?![a-z0-9])"],
+    projectNamePatterns: ["^demo-work$"],
+  },
+];
+
+const makeThread = (
+  title: string,
+  over: {
+    readonly tags?: ReadonlyArray<string>;
+    readonly settledOverride?: string | null;
+    readonly archivedAt?: string | null;
+  } = {},
+): MobileTagThreadLike => ({
+  title,
+  source: { tags: over.tags ?? [] },
+  archivedAt: over.archivedAt ?? null,
+  deletedAt: null,
+  settledOverride: over.settledOverride ?? null,
+  snoozedAt: null,
+  snoozedUntil: null,
+  hasPendingApprovals: false,
+  hasPendingUserInput: false,
+});
+
+describe("mobile threadTags.cn", () => {
+  it("resolves server auto tags, built-in tags, manual tags, and cn:untag suppressions", () => {
+    const work = makeThread("ACME-42 迁移排查", { tags: ["cn:auto:work", "紧急"] });
+    const suppressed = makeThread("ACME-99 误判", { tags: ["cn:untag:work"] });
+    const t3 = makeThread("t3code-cn 手机端标签过滤");
+
+    expect(getEffectiveMobileThreadTagNames(work, "jieyuexing-universe", SERVER_RULES)).toEqual([
+      "WORK",
+      "紧急",
+    ]);
+    expect(
+      getEffectiveMobileThreadTagNames(suppressed, "jieyuexing-universe", SERVER_RULES),
+    ).toEqual([]);
+    expect(getEffectiveMobileThreadTagNames(t3, "jieyuexing-universe", SERVER_RULES)).toEqual([
+      "T3",
+    ]);
+  });
+
+  it("pins isolated-work tag first even when another tag has higher count", () => {
+    const threads = [
+      makeThread("ACME-1 业务", {}),
+      makeThread("t3code 任务 1", {}),
+      makeThread("t3code 任务 2", {}),
+      makeThread("t3code 任务 3", {}),
+    ];
+    const counts = collectMobileTagCounts(threads, () => null, NOW, SERVER_RULES);
+    expect(counts.map((c) => `${c.tag}:${c.activeCount}`)).toEqual(["WORK:1", "T3:3"]);
+  });
+
+  it("filters threads by include and exclude tags and keeps pinned zero-count tags reversible", () => {
+    const tWork = makeThread("ACME-1 业务");
+    const tT3 = makeThread("t3code 修复", { tags: ["开源"] });
+    const tBoth = makeThread("ACME-2 t3code 联调", { tags: ["开源"] });
+    const all = [tWork, tT3, tBoth];
+
+    expect(filterMobileThreadsByTags(all, () => null, "WORK", [], SERVER_RULES)).toEqual([
+      tWork,
+      tBoth,
+    ]);
+    expect(filterMobileThreadsByTags(all, () => null, null, ["WORK"], SERVER_RULES)).toEqual([tT3]);
+    expect(filterMobileThreadsByTags(all, () => null, "开源", ["WORK"], SERVER_RULES)).toEqual([
+      tT3,
+    ]);
+
+    const toggled = toggleTagInList(["WORK"], "work");
+    expect(toggled).toEqual([]);
+
+    const pinned = withPinnedMobileTags([{ tag: "T3", activeCount: 1, totalCount: 1 }], ["WORK"]);
+    expect(pinned.map((c) => `${c.tag}:${c.activeCount}`)).toEqual(["WORK:0", "T3:1"]);
+  });
+});

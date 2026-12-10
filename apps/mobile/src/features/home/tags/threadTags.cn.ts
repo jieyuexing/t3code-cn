@@ -1,0 +1,366 @@
+import {
+  effectiveSnoozed,
+  type ThreadSnoozeShell,
+} from "@t3tools/client-runtime/state/thread-settled";
+import { isListedThreadLineage, type OrchestrationV2AppThreadLineage } from "@t3tools/contracts";
+
+const AUTO_UNTAG_PREFIX = "cn:untag:";
+const UNIVERSE_PROJECT_PATTERN = /(?<![a-z0-9])(?:jieyuexing-universe|universe)(?![a-z0-9])/i;
+
+const AUTO_TAG_RULES: ReadonlyArray<{
+  readonly tag: string;
+  readonly pattern: RegExp;
+  readonly scope: "title" | "project" | "titleAndProject" | "titleProjectAndPr";
+}> = [
+  {
+    tag: "T3",
+    scope: "titleProjectAndPr",
+    pattern: /(?<![a-z0-9])(?:t3|t3code|pluginradar)(?![a-z0-9])|t3\s+code/i,
+  },
+  {
+    tag: "总仓",
+    scope: "title",
+    pattern: /(?<![a-z0-9])(?:universe|workspaces)(?![a-z0-9])|总仓|台式机|多机/i,
+  },
+  {
+    tag: "定时",
+    scope: "title",
+    pattern:
+      /定时任务|定时会话|每日同步|巡检|周检|日检|[（(](?:每[天日周月]|工作日)|一次性[）)]|(?<![a-z0-9])cron(?![a-z0-9])/i,
+  },
+  {
+    tag: "开源",
+    scope: "titleAndProject",
+    pattern:
+      /(?<![a-z0-9])(?:haken|modelpace|inline-brief|page-imagery|fork-guard|pluginradar)(?![a-z0-9])|开源/i,
+  },
+  {
+    tag: "游戏",
+    scope: "titleAndProject",
+    pattern: /(?<![a-z0-9])(?:game-planet|party-play)(?![a-z0-9])|游戏|汴梁|像素/i,
+  },
+  {
+    tag: "写作",
+    scope: "titleAndProject",
+    pattern: /(?<![a-z0-9])writing(?![a-z0-9])|写作|读书|博客|X\s*运营/i,
+  },
+];
+
+export interface ServerAutoTagTitleRule {
+  readonly tag: string;
+  readonly titlePatterns?: ReadonlyArray<string> | undefined;
+  readonly projectNamePatterns?: ReadonlyArray<string> | undefined;
+}
+
+export interface MobileTagPullRequestLike {
+  readonly repository?: string | null | undefined;
+}
+
+export interface MobileTagThreadSource {
+  readonly title?: string | null | undefined;
+  readonly tags?: ReadonlyArray<string> | undefined;
+  readonly pullRequests?: ReadonlyArray<MobileTagPullRequestLike> | undefined;
+  readonly source?:
+    | {
+        readonly tags?: ReadonlyArray<string> | undefined;
+        readonly pullRequests?: ReadonlyArray<MobileTagPullRequestLike> | undefined;
+      }
+    | undefined;
+}
+
+export interface MobileTagThreadLike
+  extends MobileTagThreadSource, Omit<ThreadSnoozeShell, "source"> {
+  readonly source?:
+    | (NonNullable<ThreadSnoozeShell["source"]> & {
+        readonly tags?: ReadonlyArray<string> | undefined;
+        readonly pullRequests?: ReadonlyArray<MobileTagPullRequestLike> | undefined;
+      })
+    | MobileTagThreadSource["source"]
+    | undefined;
+  readonly archivedAt: string | null;
+  readonly deletedAt?: string | null | undefined;
+  readonly settledOverride?: string | null | undefined;
+  readonly lineage?: OrchestrationV2AppThreadLineage | undefined;
+}
+
+export interface MobileTagCount {
+  readonly tag: string;
+  readonly activeCount: number;
+  readonly totalCount: number;
+}
+
+interface CompiledServerRule {
+  readonly tag: string;
+  readonly titleRegexes: ReadonlyArray<RegExp>;
+  readonly projectNameRegexes: ReadonlyArray<RegExp>;
+}
+
+const compiledRuleCache = new WeakMap<
+  ReadonlyArray<ServerAutoTagTitleRule>,
+  ReadonlyArray<CompiledServerRule>
+>();
+
+const isInternalTag = (tag: string): boolean => tag.startsWith("cn:");
+
+export const isSameTag = (left: string, right: string): boolean =>
+  left.trim().toLowerCase() === right.trim().toLowerCase();
+
+export const isTagInList = (tags: ReadonlyArray<string>, tag: string): boolean =>
+  tags.some((candidate) => isSameTag(candidate, tag));
+
+export const toggleTagInList = (tags: ReadonlyArray<string>, tag: string): ReadonlyArray<string> =>
+  isTagInList(tags, tag)
+    ? tags.filter((candidate) => !isSameTag(candidate, tag))
+    : [...tags, tag.trim()];
+
+function compilePattern(source: string): RegExp | null {
+  if (source.length === 0) return null;
+  try {
+    return new RegExp(source, "i");
+  } catch {
+    return null;
+  }
+}
+
+function compileServerRules(
+  rules: ReadonlyArray<ServerAutoTagTitleRule>,
+): ReadonlyArray<CompiledServerRule> {
+  const cached = compiledRuleCache.get(rules);
+  if (cached !== undefined) return cached;
+  const compiled: CompiledServerRule[] = [];
+  for (const rule of rules) {
+    const tag = rule.tag.trim();
+    if (tag.length === 0 || isInternalTag(tag)) continue;
+    const titleRegexes = (rule.titlePatterns ?? [])
+      .map(compilePattern)
+      .filter((re): re is RegExp => re !== null);
+    const projectNameRegexes = (rule.projectNamePatterns ?? [])
+      .map(compilePattern)
+      .filter((re): re is RegExp => re !== null);
+    if (titleRegexes.length > 0 || projectNameRegexes.length > 0) {
+      compiled.push({ tag, titleRegexes, projectNameRegexes });
+    }
+  }
+  compiledRuleCache.set(rules, compiled);
+  return compiled;
+}
+
+export function resolveIsolatedWorkTag(
+  serverRules: ReadonlyArray<ServerAutoTagTitleRule>,
+): string | null {
+  for (const rule of serverRules) {
+    const tag = rule.tag.trim();
+    if (tag.length > 0 && !isInternalTag(tag)) return tag;
+  }
+  return null;
+}
+
+function readRawTags(thread: MobileTagThreadSource): ReadonlyArray<string> {
+  return thread.tags ?? thread.source?.tags ?? [];
+}
+
+function readPullRequestRepos(thread: MobileTagThreadSource): ReadonlyArray<string> {
+  const prs = thread.pullRequests ?? thread.source?.pullRequests ?? [];
+  const repos: string[] = [];
+  for (const pr of prs) {
+    if (typeof pr.repository === "string" && pr.repository.trim().length > 0) {
+      repos.push(pr.repository);
+    }
+  }
+  return repos;
+}
+
+function getSuppressedAutoTagKeys(thread: MobileTagThreadSource): ReadonlySet<string> {
+  const suppressed = new Set<string>();
+  for (const raw of readRawTags(thread)) {
+    const lower = raw.trim().toLowerCase();
+    if (!lower.startsWith(AUTO_UNTAG_PREFIX)) continue;
+    const key = lower.slice(AUTO_UNTAG_PREFIX.length).trim();
+    if (key.length > 0) suppressed.add(key);
+  }
+  return suppressed;
+}
+
+function getUserThreadTags(thread: MobileTagThreadSource): ReadonlyArray<string> {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of readRawTags(thread)) {
+    const trimmed = raw.trim();
+    if (trimmed.length === 0 || isInternalTag(trimmed)) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(trimmed);
+  }
+  return result;
+}
+
+function inferAutoTags(
+  thread: MobileTagThreadSource,
+  projectTitle: string | null | undefined,
+  serverRules: ReadonlyArray<ServerAutoTagTitleRule>,
+): ReadonlyArray<string> {
+  const title = (thread.title ?? "").trim();
+  const project = (projectTitle ?? "").trim();
+  const repos = readPullRequestRepos(thread);
+  const inferred: string[] = [];
+  const seen = new Set<string>();
+
+  const add = (tag: string) => {
+    const key = tag.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    inferred.push(tag);
+  };
+
+  for (const rule of compileServerRules(serverRules)) {
+    const titleMatched = title.length > 0 && rule.titleRegexes.some((re) => re.test(title));
+    const projectMatched =
+      project.length > 0 && rule.projectNameRegexes.some((re) => re.test(project));
+    if (titleMatched || projectMatched) add(rule.tag);
+  }
+
+  for (const rule of AUTO_TAG_RULES) {
+    let matched = false;
+    if (rule.scope === "title") {
+      matched = title.length > 0 && rule.pattern.test(title);
+    } else if (rule.scope === "project") {
+      matched = project.length > 0 && rule.pattern.test(project);
+    } else if (rule.scope === "titleAndProject") {
+      const cleanProject = UNIVERSE_PROJECT_PATTERN.test(project) ? "" : project;
+      matched =
+        (title.length > 0 && rule.pattern.test(title)) ||
+        (cleanProject.length > 0 && rule.pattern.test(cleanProject));
+    } else {
+      const cleanProject = UNIVERSE_PROJECT_PATTERN.test(project) ? "" : project;
+      matched =
+        (title.length > 0 && rule.pattern.test(title)) ||
+        (cleanProject.length > 0 && rule.pattern.test(cleanProject)) ||
+        repos.some((repo) => rule.pattern.test(repo));
+    }
+    if (matched) add(rule.tag);
+  }
+
+  return inferred;
+}
+
+export function getEffectiveMobileThreadTagNames(
+  thread: MobileTagThreadSource,
+  projectTitle: string | null | undefined,
+  serverRules: ReadonlyArray<ServerAutoTagTitleRule> = [],
+): ReadonlyArray<string> {
+  const manualTags = getUserThreadTags(thread);
+  const suppressed = getSuppressedAutoTagKeys(thread);
+  const autoTags = inferAutoTags(thread, projectTitle, serverRules);
+
+  const manualByKey = new Map<string, string>();
+  for (const tag of manualTags) manualByKey.set(tag.toLowerCase(), tag);
+
+  const emitted = new Set<string>();
+  const resolved: string[] = [];
+
+  for (const autoTag of autoTags) {
+    const key = autoTag.toLowerCase();
+    const manualSpelling = manualByKey.get(key);
+    if (manualSpelling !== undefined) {
+      resolved.push(manualSpelling);
+      emitted.add(key);
+    } else if (!suppressed.has(key)) {
+      resolved.push(autoTag);
+      emitted.add(key);
+    }
+  }
+
+  for (const manualTag of manualTags) {
+    const key = manualTag.toLowerCase();
+    if (emitted.has(key)) continue;
+    emitted.add(key);
+    resolved.push(manualTag);
+  }
+
+  return resolved;
+}
+
+export function collectMobileTagCounts<T extends MobileTagThreadLike>(
+  threads: ReadonlyArray<T>,
+  projectTitleOf: (thread: T) => string | null | undefined,
+  now: string,
+  serverRules: ReadonlyArray<ServerAutoTagTitleRule> = [],
+): ReadonlyArray<MobileTagCount> {
+  const byKey = new Map<string, { tag: string; activeCount: number; totalCount: number }>();
+  const isolatedWorkTag = resolveIsolatedWorkTag(serverRules);
+
+  for (const thread of threads) {
+    if (thread.archivedAt != null || thread.deletedAt != null) continue;
+    if (thread.lineage !== undefined && !isListedThreadLineage(thread.lineage)) continue;
+    const isActive =
+      thread.settledOverride !== "settled" &&
+      !effectiveSnoozed(thread as ThreadSnoozeShell, { now });
+
+    for (const tag of getEffectiveMobileThreadTagNames(
+      thread,
+      projectTitleOf(thread),
+      serverRules,
+    )) {
+      const key = tag.toLowerCase();
+      const existing = byKey.get(key);
+      if (existing) {
+        existing.totalCount += 1;
+        if (isActive) existing.activeCount += 1;
+      } else {
+        byKey.set(key, {
+          tag,
+          activeCount: isActive ? 1 : 0,
+          totalCount: 1,
+        });
+      }
+    }
+  }
+
+  return [...byKey.values()].sort((left, right) => {
+    const leftIsolated = isolatedWorkTag !== null && isSameTag(left.tag, isolatedWorkTag);
+    const rightIsolated = isolatedWorkTag !== null && isSameTag(right.tag, isolatedWorkTag);
+    if (leftIsolated !== rightIsolated) return leftIsolated ? -1 : 1;
+    return (
+      right.activeCount - left.activeCount ||
+      right.totalCount - left.totalCount ||
+      left.tag.localeCompare(right.tag, "zh-CN")
+    );
+  });
+}
+
+export function withPinnedMobileTags(
+  tagCounts: ReadonlyArray<MobileTagCount>,
+  pinnedTags: ReadonlyArray<string>,
+): ReadonlyArray<MobileTagCount> {
+  const missing: string[] = [];
+  for (const tag of pinnedTags) {
+    if (isTagInList(missing, tag) || tagCounts.some((item) => isSameTag(item.tag, tag))) continue;
+    missing.push(tag);
+  }
+  if (missing.length === 0) return tagCounts;
+  return [...missing.map((tag) => ({ tag, activeCount: 0, totalCount: 0 })), ...tagCounts];
+}
+
+export function filterMobileThreadsByTags<T extends MobileTagThreadSource>(
+  threads: ReadonlyArray<T>,
+  projectTitleOf: (thread: T) => string | null | undefined,
+  selectedTag: string | null,
+  excludedTags: ReadonlyArray<string>,
+  serverRules: ReadonlyArray<ServerAutoTagTitleRule> = [],
+): ReadonlyArray<T> {
+  if (selectedTag === null && excludedTags.length === 0) return threads;
+  return threads.filter((thread) => {
+    const names = getEffectiveMobileThreadTagNames(thread, projectTitleOf(thread), serverRules);
+    if (selectedTag !== null && !names.some((candidate) => isSameTag(candidate, selectedTag))) {
+      return false;
+    }
+    if (
+      excludedTags.length > 0 &&
+      names.some((candidate) => isTagInList(excludedTags, candidate))
+    ) {
+      return false;
+    }
+    return true;
+  });
+}

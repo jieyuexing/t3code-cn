@@ -9,18 +9,11 @@ import { useLocalStorage } from "~/hooks/useLocalStorage";
 
 import { useServerAutoTagTitleRules } from "./autoTagRulesStore.cn";
 import type { SidebarBucketTabsProps } from "./SidebarBucketTabs";
-import {
-  countActiveIsolatedWorkThreads,
-  isIsolatedWorkSidebarThread,
-  SIDEBAR_EXCLUDED_TAGS_KEY,
-  type SidebarTab,
-} from "./sidebarTabs.logic";
+import { SIDEBAR_EXCLUDED_TAGS_KEY } from "./sidebarTabs.logic";
 import type { ThreadTagsDialogProps } from "./ThreadTagsDialog";
 import {
   collectSidebarTagCounts,
-  isIsolatedWorkTag,
   isTagInList,
-  resolveIsolatedWorkTag,
   threadHasAnyEffectiveTag,
   threadHasEffectiveTag,
   toggleTagInList,
@@ -48,7 +41,6 @@ export function useSidebarBucketAndTags(input: UseSidebarBucketAndTagsInput) {
     delegatedUnderParent,
   } = input;
 
-  const [sidebarTab, setSidebarTab] = useState<SidebarTab>("all");
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [excludedTags, setExcludedTags] = useLocalStorage(
     SIDEBAR_EXCLUDED_TAGS_KEY,
@@ -57,13 +49,7 @@ export function useSidebarBucketAndTags(input: UseSidebarBucketAndTagsInput) {
   );
   const [tagDialogThreadRef, setTagDialogThreadRef] = useState<ScopedThreadRef | null>(null);
   const serverAutoTagRules = useServerAutoTagTitleRules();
-  const isolatedWorkTag = resolveIsolatedWorkTag(serverAutoTagRules);
-  const activeSidebarTab: SidebarTab = isolatedWorkTag === null ? "all" : sidebarTab;
 
-  const handleSidebarTabChange = (nextTab: SidebarTab) => {
-    setSidebarTab(nextTab);
-    setSelectedTag(null);
-  };
   const handleSelectSidebarTag = (nextTag: string | null) => {
     if (nextTag !== null && isTagInList(excludedTags, nextTag)) {
       setExcludedTags(toggleTagInList(excludedTags, nextTag));
@@ -78,47 +64,23 @@ export function useSidebarBucketAndTags(input: UseSidebarBucketAndTagsInput) {
   };
   const handleClearExcludedTags = () => setExcludedTags(NO_EXCLUDED_TAGS);
 
-  // The isolated-work tab is defined by its tag, so excluding that tag never empties it.
-  const appliedExcludedTags =
-    activeSidebarTab === "isolatedWork" && isolatedWorkTag !== null
-      ? excludedTags.filter((tag) => !isIsolatedWorkTag(tag, isolatedWorkTag))
-      : excludedTags;
-
   const projectTitleOf = (thread: EnvironmentThreadShell) =>
     projectDisplayNameByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null;
 
-  const bucketListedThreads =
-    activeSidebarTab === "isolatedWork"
-      ? listedThreads.filter((t) =>
-          isIsolatedWorkSidebarThread(t, projectTitleOf(t), serverAutoTagRules, isolatedWorkTag),
-        )
-      : listedThreads;
-
   const filteredThreads =
-    selectedTag === null && appliedExcludedTags.length === 0
-      ? bucketListedThreads
-      : bucketListedThreads.filter(
+    selectedTag === null && excludedTags.length === 0
+      ? listedThreads
+      : listedThreads.filter(
           (t) =>
             (selectedTag === null ||
               threadHasEffectiveTag(t, selectedTag, projectTitleOf(t), serverAutoTagRules)) &&
-            !threadHasAnyEffectiveTag(
-              t,
-              appliedExcludedTags,
-              projectTitleOf(t),
-              serverAutoTagRules,
-            ),
+            !threadHasAnyEffectiveTag(t, excludedTags, projectTitleOf(t), serverAutoTagRules),
         );
 
   const visibleAllThreads = filterVisibleThreadListThreads(listedThreads, {
     scopedProjectKeys,
     delegatedUnderParent,
   });
-  const visibleBucketThreads =
-    activeSidebarTab === "isolatedWork"
-      ? visibleAllThreads.filter((t) =>
-          isIsolatedWorkSidebarThread(t, projectTitleOf(t), serverAutoTagRules, isolatedWorkTag),
-        )
-      : visibleAllThreads;
 
   const activeRouteTagThread =
     routeThreadRef === null
@@ -152,21 +114,11 @@ export function useSidebarBucketAndTags(input: UseSidebarBucketAndTagsInput) {
   };
 
   const getBucketTabsProps = (snoozeNow: string): SidebarBucketTabsProps => ({
-    tab: activeSidebarTab,
-    onTabChange: handleSidebarTabChange,
-    isolatedWorkTag,
-    isolatedWorkCount: countActiveIsolatedWorkThreads(
+    tagCounts: collectSidebarTagCounts(
       visibleAllThreads,
       projectTitleOf,
       snoozeNow,
-      serverAutoTagRules,
-      isolatedWorkTag,
-    ),
-    tagCounts: collectSidebarTagCounts(
-      activeSidebarTab === "isolatedWork" ? visibleBucketThreads : visibleAllThreads,
-      projectTitleOf,
-      snoozeNow,
-      activeSidebarTab === "all",
+      true,
       serverAutoTagRules,
     ),
     selectedTag,

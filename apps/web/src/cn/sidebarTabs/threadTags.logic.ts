@@ -570,12 +570,16 @@ export function collectSidebarTagCounts<T extends SidebarTagThreadLike>(
     }
   }
 
-  return [...byKey.values()].toSorted(
-    (left, right) =>
+  return [...byKey.values()].toSorted((left, right) => {
+    const leftIsolated = includeIsolatedWork && isIsolatedWorkTag(left.tag, isolatedWorkTag);
+    const rightIsolated = includeIsolatedWork && isIsolatedWorkTag(right.tag, isolatedWorkTag);
+    if (leftIsolated !== rightIsolated) return leftIsolated ? -1 : 1;
+    return (
       right.activeCount - left.activeCount ||
       right.totalCount - left.totalCount ||
-      left.tag.localeCompare(right.tag, "zh-CN"),
-  );
+      left.tag.localeCompare(right.tag, "zh-CN")
+    );
+  });
 }
 
 /** Collects deduplicated suggestions from visible threads, current tags, and default presets. */
