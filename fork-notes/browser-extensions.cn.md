@@ -64,3 +64,17 @@
 - **服务端无头标签与移动端**：工具栏入口仅在桌面原生 `<webview>` 标签显示；服务端推流标签与移动端不支持扩展。
 - **扩展存储隔离**：Violentmonkey 的脚本与设置随 Electron 分区存储在各自账号的 `Partitions/<partition>/` 中，不同账号的已装油猴脚本互相独立；无痕模式不加载扩展。
 - **MV2 生命周期**：Electron 44.10.1 加载 MV2 扩展会输出上游 Chromium 的 deprecation warning，但不影响加载与运行；未来 Electron 主版本若移除 MV2 需升级到 MV3 版本或评估兼容方案。
+
+## 本地固化与持续维护
+
+所有托管脚本统一落在 `~/.local/share/t3code-cn/browser-scripts/`（自动备份旧版到 `.backups/`，最多留 5 份；不写 `~/.t3/userdata`，不把 GPL-3.0 产物提交进 MIT 公开仓）：
+
+- **KISS Translator (haken 版)**（源码在独立私有仓 `code/kiss-translator`）：
+  - 构建并原子部署：`cd code/kiss-translator && pnpm deploy:t3`（自动校验 `@exclude x.com/twitter.com` 与无自动更新头，记录 git commit 与 SHA-256）；
+  - 查看状态 / 回滚：`node src/scripts/deploy-t3-userscript.mjs --status` / `pnpm deploy:t3:rollback`；
+  - 同步上游：`git fetch upstream && git merge upstream/dev` → 跑 `CI=true pnpm test --watch=false src/apis/haken.test.js` → `pnpm deploy:t3` → 在 T3 浏览器拼图菜单点「安装 / 更新 KISS 翻译脚本 (haken 版)」覆盖升级。
+- **X 原生 Grok 双语翻译脚本**（锁文件在 `apps/desktop/resources/browser-extensions/x-native-translator.lock.json`）：
+  - 核对本机状态：`node scripts/sync-browser-scripts-cn.mjs --status`；
+  - 按锁文件重装/校验：`node scripts/sync-browser-scripts-cn.mjs --apply`（自动删 `@updateURL`/`@downloadURL` 并核对 `pinnedSha256`）；
+  - 查上游有无新提交：`node scripts/sync-browser-scripts-cn.mjs --check-upstream`（只读 `git ls-remote`，人审过 diff 再更新锁文件）；
+  - 回滚上一版：`node scripts/sync-browser-scripts-cn.mjs --rollback`。
