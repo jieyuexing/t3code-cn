@@ -1,10 +1,25 @@
+/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
 import {
   effectiveSnoozed,
   type ThreadSnoozeShell,
 } from "@t3tools/client-runtime/state/thread-settled";
 import { isListedThreadLineage, type OrchestrationV2AppThreadLineage } from "@t3tools/contracts";
 
-const AUTO_UNTAG_PREFIX = "cn:untag:";
+export const DEFAULT_SUGGESTED_TAGS = [
+  "T3",
+  "总仓",
+  "定时",
+  "开源",
+  "游戏",
+  "写作",
+  "紧急",
+] as const;
+
+export const AUTO_TAG_MARKER_PREFIX = "cn:auto:";
+export const AUTO_UNTAG_PREFIX = "cn:untag:";
+
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
+const MAX_THREAD_TAG_LENGTH = 64;
 const UNIVERSE_PROJECT_PATTERN = /(?<![a-z0-9])(?:jieyuexing-universe|universe)(?![a-z0-9])/i;
 
 const AUTO_TAG_RULES: ReadonlyArray<{
@@ -83,11 +98,20 @@ export interface MobileTagThreadLike
   readonly lineage?: OrchestrationV2AppThreadLineage | undefined;
 }
 
+export interface ResolvedMobileThreadTag {
+  readonly tag: string;
+  readonly source: "auto" | "manual";
+}
+
 export interface MobileTagCount {
   readonly tag: string;
   readonly activeCount: number;
   readonly totalCount: number;
 }
+
+export type NormalizeUserTagResult =
+  | { readonly ok: true; readonly value: string }
+  | { readonly ok: false; readonly error: string };
 
 interface CompiledServerRule {
   readonly tag: string;
@@ -112,6 +136,12 @@ export const toggleTagInList = (tags: ReadonlyArray<string>, tag: string): Reado
   isTagInList(tags, tag)
     ? tags.filter((candidate) => !isSameTag(candidate, tag))
     : [...tags, tag.trim()];
+
+export const makeAutoMarkerInternalTag = (tag: string): string =>
+  `${AUTO_TAG_MARKER_PREFIX}${tag.trim().toLowerCase()}`;
+
+export const makeAutoUntagInternalTag = (tag: string): string =>
+  `${AUTO_UNTAG_PREFIX}${tag.trim().toLowerCase()}`;
 
 function compilePattern(source: string): RegExp | null {
   if (source.length === 0) return null;
@@ -181,6 +211,17 @@ function getSuppressedAutoTagKeys(thread: MobileTagThreadSource): ReadonlySet<st
   return suppressed;
 }
 
+function getAutoMarkerKeys(thread: MobileTagThreadSource): ReadonlySet<string> {
+  const markers = new Set<string>();
+  for (const raw of readRawTags(thread)) {
+    const lower = raw.trim().toLowerCase();
+    if (!lower.startsWith(AUTO_TAG_MARKER_PREFIX)) continue;
+    const key = lower.slice(AUTO_TAG_MARKER_PREFIX.length).trim();
+    if (key.length > 0) markers.add(key);
+  }
+  return markers;
+}
+
 function getUserThreadTags(thread: MobileTagThreadSource): ReadonlyArray<string> {
   const seen = new Set<string>();
   const result: string[] = [];
@@ -195,7 +236,63 @@ function getUserThreadTags(thread: MobileTagThreadSource): ReadonlyArray<string>
   return result;
 }
 
-function inferAutoTags(
+export function findStoredMatchingTag(thread: MobileTagThreadSource, tag: string): string | null {
+  const rawTags = readRawTags(thread);
+  const trimmedTarget = tag.trim();
+  if (trimmedTarget.length === 0) return null;
+  for (const candidate of rawTags) {
+    const trimmedCandidate = candidate.trim();
+    if (trimmedCandidate.length === 0 || isInternalTag(trimmedCandidate)) continue;
+    if (candidate === tag || trimmedCandidate === trimmedTarget) return candidate;
+  }
+  const needle = trimmedTarget.toLowerCase();
+  for (const candidate of rawTags) {
+    const trimmedCandidate = candidate.trim();
+    if (trimmedCandidate.length === 0 || isInternalTag(trimmedCandidate)) continue;
+    if (trimmedCandidate.toLowerCase() === needle) return candidate;
+  }
+  return null;
+}
+
+export function findStoredAutoTagMarker(thread: MobileTagThreadSource, tag: string): string | null {
+  const trimmedTarget = tag.trim();
+  if (trimmedTarget.length === 0) return null;
+  const targetInternal = makeAutoMarkerInternalTag(trimmedTarget);
+  for (const candidate of readRawTags(thread)) {
+    if (candidate.trim().toLowerCase() === targetInternal) return candidate;
+  }
+  return null;
+}
+
+export function findStoredSuppressionTag(
+  thread: MobileTagThreadSource,
+  tag: string,
+): string | null {
+  const trimmedTarget = tag.trim();
+  if (trimmedTarget.length === 0) return null;
+  const targetInternal = makeAutoUntagInternalTag(trimmedTarget);
+  for (const candidate of readRawTags(thread)) {
+    if (candidate.trim().toLowerCase() === targetInternal) return candidate;
+  }
+  return null;
+}
+
+export function normalizeUserTagInput(raw: string): NormalizeUserTagResult {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return { ok: false, error: "标签不能为空" };
+  if (CONTROL_CHAR_PATTERN.test(trimmed)) {
+    return { ok: false, error: "标签只能是单行文本，不能包含控制字符" };
+  }
+  if (trimmed.length > MAX_THREAD_TAG_LENGTH) {
+    return { ok: false, error: "标签长度不能超过 64 个字符" };
+  }
+  if (trimmed.toLowerCase().startsWith("cn:")) {
+    return { ok: false, error: "不能使用系统保留前缀 cn:" };
+  }
+  return { ok: true, value: trimmed };
+}
+
+export function inferMobileAutoTags(
   thread: MobileTagThreadSource,
   projectTitle: string | null | undefined,
   serverRules: ReadonlyArray<ServerAutoTagTitleRule>,
@@ -244,29 +341,33 @@ function inferAutoTags(
   return inferred;
 }
 
-export function getEffectiveMobileThreadTagNames(
+export function getEffectiveMobileThreadTags(
   thread: MobileTagThreadSource,
   projectTitle: string | null | undefined,
   serverRules: ReadonlyArray<ServerAutoTagTitleRule> = [],
-): ReadonlyArray<string> {
+): ReadonlyArray<ResolvedMobileThreadTag> {
   const manualTags = getUserThreadTags(thread);
   const suppressed = getSuppressedAutoTagKeys(thread);
-  const autoTags = inferAutoTags(thread, projectTitle, serverRules);
+  const autoMarkers = getAutoMarkerKeys(thread);
+  const autoTags = inferMobileAutoTags(thread, projectTitle, serverRules);
 
   const manualByKey = new Map<string, string>();
   for (const tag of manualTags) manualByKey.set(tag.toLowerCase(), tag);
 
   const emitted = new Set<string>();
-  const resolved: string[] = [];
+  const resolved: ResolvedMobileThreadTag[] = [];
 
   for (const autoTag of autoTags) {
     const key = autoTag.toLowerCase();
     const manualSpelling = manualByKey.get(key);
     if (manualSpelling !== undefined) {
-      resolved.push(manualSpelling);
+      resolved.push({
+        tag: manualSpelling,
+        source: autoMarkers.has(key) && !suppressed.has(key) ? "auto" : "manual",
+      });
       emitted.add(key);
     } else if (!suppressed.has(key)) {
-      resolved.push(autoTag);
+      resolved.push({ tag: autoTag, source: "auto" });
       emitted.add(key);
     }
   }
@@ -275,10 +376,90 @@ export function getEffectiveMobileThreadTagNames(
     const key = manualTag.toLowerCase();
     if (emitted.has(key)) continue;
     emitted.add(key);
-    resolved.push(manualTag);
+    resolved.push({
+      tag: manualTag,
+      source: autoMarkers.has(key) && !suppressed.has(key) ? "auto" : "manual",
+    });
   }
 
   return resolved;
+}
+
+export function getEffectiveMobileThreadTagNames(
+  thread: MobileTagThreadSource,
+  projectTitle: string | null | undefined,
+  serverRules: ReadonlyArray<ServerAutoTagTitleRule> = [],
+): ReadonlyArray<string> {
+  return getEffectiveMobileThreadTags(thread, projectTitle, serverRules).map((item) => item.tag);
+}
+
+export function getSuppressedAutoTagLabels(
+  thread: MobileTagThreadSource,
+  projectTitle: string | null | undefined,
+  serverRules: ReadonlyArray<ServerAutoTagTitleRule> = [],
+): ReadonlyArray<string> {
+  const suppressed = getSuppressedAutoTagKeys(thread);
+  if (suppressed.size === 0) return [];
+  const autoTags = inferMobileAutoTags(thread, projectTitle, serverRules);
+  const emitted = new Set<string>();
+  const result: string[] = [];
+
+  for (const autoTag of autoTags) {
+    const key = autoTag.toLowerCase();
+    if (!suppressed.has(key) || emitted.has(key)) continue;
+    emitted.add(key);
+    result.push(autoTag);
+  }
+
+  for (const key of suppressed) {
+    if (emitted.has(key)) continue;
+    emitted.add(key);
+    const fromServer = serverRules
+      .find((rule) => rule.tag.trim().toLowerCase() === key)
+      ?.tag.trim();
+    const preset =
+      fromServer && !isInternalTag(fromServer)
+        ? fromServer
+        : DEFAULT_SUGGESTED_TAGS.find((candidate) => candidate.toLowerCase() === key);
+    result.push(preset ?? key);
+  }
+
+  return result;
+}
+
+export function collectMobileTagSuggestions<T extends MobileTagThreadLike>(
+  threads: ReadonlyArray<T>,
+  currentTags: ReadonlyArray<string>,
+  projectTitleOf: (thread: T) => string | null | undefined,
+  serverRules: ReadonlyArray<ServerAutoTagTitleRule> = [],
+): ReadonlyArray<string> {
+  const seen = new Set<string>();
+  const suggestions: string[] = [];
+
+  const pushTag = (raw: string) => {
+    const trimmed = raw.trim();
+    if (trimmed.length === 0 || isInternalTag(trimmed)) return;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    suggestions.push(trimmed);
+  };
+
+  for (const rule of serverRules) pushTag(rule.tag);
+  for (const thread of threads) {
+    if (thread.archivedAt != null || thread.deletedAt != null) continue;
+    if (thread.lineage !== undefined && !isListedThreadLineage(thread.lineage)) continue;
+    for (const tag of getEffectiveMobileThreadTagNames(
+      thread,
+      projectTitleOf(thread),
+      serverRules,
+    )) {
+      pushTag(tag);
+    }
+  }
+  for (const tag of currentTags) pushTag(tag);
+  for (const tag of DEFAULT_SUGGESTED_TAGS) pushTag(tag);
+  return suggestions;
 }
 
 export function collectMobileTagCounts<T extends MobileTagThreadLike>(

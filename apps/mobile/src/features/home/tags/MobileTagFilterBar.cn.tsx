@@ -23,10 +23,15 @@ import {
   type ServerAutoTagTitleRule,
 } from "./threadTags.cn";
 
+import { MobileThreadTagsSheet } from "./MobileThreadTagsSheet.cn";
+
 const EMPTY_RULES: ReadonlyArray<ServerAutoTagTitleRule> = [];
 const EMPTY_TAGS: ReadonlyArray<string> = [];
 
 export interface MobileThreadTagFilterState {
+  readonly allThreads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly projectTitleByKey: ReadonlyMap<string, string>;
+  readonly serverRules: ReadonlyArray<ServerAutoTagTitleRule>;
   readonly filteredThreads: ReadonlyArray<EnvironmentThreadShell>;
   readonly tagCounts: ReadonlyArray<MobileTagCount>;
   readonly selectedTag: string | null;
@@ -140,6 +145,9 @@ export function useMobileThreadTagFilter(
   );
 
   return {
+    allThreads: threads,
+    projectTitleByKey,
+    serverRules,
     filteredThreads,
     tagCounts,
     selectedTag,
@@ -153,85 +161,93 @@ export function useMobileThreadTagFilter(
 
 export function MobileTagFilterBar(props: { readonly filter: MobileThreadTagFilterState }) {
   const { filter } = props;
-  if (filter.tagCounts.length === 0 && !filter.hasActiveFilter) {
-    return null;
-  }
+  const showStrip = filter.tagCounts.length > 0 || filter.hasActiveFilter;
 
   return (
-    <View className="pb-2 pt-1">
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={{ paddingHorizontal: 16, gap: 6, alignItems: "center" }}
-      >
-        {filter.hasActiveFilter ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="清除标签筛选"
-            onPress={() => filter.clearFilters()}
-            className="h-7 flex-row items-center rounded-full border border-border bg-secondary px-2.5 active:opacity-75"
+    <>
+      {showStrip ? (
+        <View className="pb-2 pt-1">
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ paddingHorizontal: 16, gap: 6, alignItems: "center" }}
           >
-            <Text className="text-xs font-medium text-foreground">
-              {filter.excludedTags.length > 0
-                ? `重置 (${filter.excludedTags.length} 排除)`
-                : "全部"}
-            </Text>
-          </Pressable>
-        ) : null}
-        {filter.tagCounts.map((item) => {
-          const isSelected = filter.selectedTag !== null && isSameTag(filter.selectedTag, item.tag);
-          const isExcluded = isTagInList(filter.excludedTags, item.tag);
-          return (
-            <Pressable
-              key={item.tag.toLowerCase()}
-              accessibilityRole="button"
-              accessibilityState={{ selected: isSelected }}
-              accessibilityHint="点按筛选此标签，长按排除此标签"
-              onPress={() => filter.selectTag(isSelected ? null : item.tag)}
-              onLongPress={() => {
-                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                filter.toggleExcludedTag(item.tag);
-              }}
-              className={cn(
-                "h-7 flex-row items-center gap-1 rounded-full border px-2.5 active:opacity-75",
-                isSelected
-                  ? "border-primary bg-primary/15"
-                  : isExcluded
-                    ? "border-destructive/40 bg-transparent"
-                    : "border-border bg-transparent",
-              )}
-            >
-              <Text
-                numberOfLines={1}
-                className={cn(
-                  "text-xs",
-                  isSelected
-                    ? "font-semibold text-primary"
-                    : isExcluded
-                      ? "text-destructive line-through"
-                      : "text-muted-foreground",
-                )}
+            {filter.hasActiveFilter ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="清除标签筛选"
+                onPress={() => filter.clearFilters()}
+                className="h-7 flex-row items-center rounded-full border border-border bg-secondary px-2.5 active:opacity-75"
               >
-                #{item.tag}
-              </Text>
-              {item.activeCount > 0 ? (
-                <Text
+                <Text className="text-xs font-medium text-foreground">
+                  {filter.excludedTags.length > 0
+                    ? `重置 (${filter.excludedTags.length} 排除)`
+                    : "全部"}
+                </Text>
+              </Pressable>
+            ) : null}
+            {filter.tagCounts.map((item) => {
+              const isSelected =
+                filter.selectedTag !== null && isSameTag(filter.selectedTag, item.tag);
+              const isExcluded = isTagInList(filter.excludedTags, item.tag);
+              return (
+                <Pressable
+                  key={item.tag.toLowerCase()}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: isSelected }}
+                  accessibilityHint="点按筛选此标签，长按排除此标签"
+                  onPress={() => filter.selectTag(isSelected ? null : item.tag)}
+                  onLongPress={() => {
+                    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                    filter.toggleExcludedTag(item.tag);
+                  }}
                   className={cn(
-                    "text-xs tabular-nums",
+                    "h-7 flex-row items-center gap-1 rounded-full border px-2.5 active:opacity-75",
                     isSelected
-                      ? "text-primary/80"
+                      ? "border-primary bg-primary/15"
                       : isExcluded
-                        ? "text-destructive/70"
-                        : "text-muted-foreground/75",
+                        ? "border-destructive/40 bg-transparent"
+                        : "border-border bg-transparent",
                   )}
                 >
-                  {item.activeCount}
-                </Text>
-              ) : null}
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-    </View>
+                  <Text
+                    numberOfLines={1}
+                    className={cn(
+                      "text-xs",
+                      isSelected
+                        ? "font-semibold text-primary"
+                        : isExcluded
+                          ? "text-destructive line-through"
+                          : "text-muted-foreground",
+                    )}
+                  >
+                    #{item.tag}
+                  </Text>
+                  {item.activeCount > 0 ? (
+                    <Text
+                      className={cn(
+                        "text-xs tabular-nums",
+                        isSelected
+                          ? "text-primary/80"
+                          : isExcluded
+                            ? "text-destructive/70"
+                            : "text-muted-foreground/75",
+                      )}
+                    >
+                      {item.activeCount}
+                    </Text>
+                  ) : null}
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      ) : null}
+      <MobileThreadTagsSheet
+        allThreads={filter.allThreads}
+        projectTitleByKey={filter.projectTitleByKey}
+        serverRules={filter.serverRules}
+      />
+    </>
   );
 }

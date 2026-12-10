@@ -2,8 +2,14 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   collectMobileTagCounts,
+  collectMobileTagSuggestions,
   filterMobileThreadsByTags,
+  findStoredAutoTagMarker,
+  findStoredMatchingTag,
+  findStoredSuppressionTag,
   getEffectiveMobileThreadTagNames,
+  getSuppressedAutoTagLabels,
+  normalizeUserTagInput,
   toggleTagInList,
   withPinnedMobileTags,
   type MobileTagThreadLike,
@@ -88,5 +94,27 @@ describe("mobile threadTags.cn", () => {
 
     const pinned = withPinnedMobileTags([{ tag: "T3", activeCount: 1, totalCount: 1 }], ["WORK"]);
     expect(pinned.map((c) => `${c.tag}:${c.activeCount}`)).toEqual(["WORK:0", "T3:1"]);
+  });
+
+  it("validates tag input, finds stored markers/suppressions, and builds suggestions", () => {
+    expect(normalizeUserTagInput("  ")).toEqual({ ok: false, error: "标签不能为空" });
+    expect(normalizeUserTagInput("cn:auto:work")).toEqual({
+      ok: false,
+      error: "不能使用系统保留前缀 cn:",
+    });
+    expect(normalizeUserTagInput(" 紧急 ")).toEqual({ ok: true, value: "紧急" });
+
+    const thread = makeThread("ACME-7 测试", {
+      tags: ["WORK", "cn:auto:work", "cn:untag:t3", "个人"],
+    });
+    expect(findStoredMatchingTag(thread, "work")).toBe("WORK");
+    expect(findStoredAutoTagMarker(thread, "WORK")).toBe("cn:auto:work");
+    expect(findStoredSuppressionTag(thread, "T3")).toBe("cn:untag:t3");
+    expect(getSuppressedAutoTagLabels(thread, null, SERVER_RULES)).toEqual(["T3"]);
+
+    const suggestions = collectMobileTagSuggestions([thread], ["个人"], () => null, SERVER_RULES);
+    expect(suggestions[0]).toBe("WORK");
+    expect(suggestions).toContain("个人");
+    expect(suggestions).toContain("T3");
   });
 });
