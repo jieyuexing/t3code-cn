@@ -17,8 +17,11 @@ import {
   composerChoicesVisible,
   EMPTY_ADVISOR_SELECTION,
   isAdvisorItemChoice,
+  isOptionChoice,
   lastAnswerItem,
   mergeComposerChoices,
+  optionSelection,
+  optionSelectionKey,
   parsePromptAdvisorPayload,
   toggledAdvisorIndices,
   type AdvisorSelection,
@@ -31,7 +34,9 @@ export interface ComposerChoicesController {
   readonly choices: ReadonlyArray<ComposerChoice>;
   readonly visible: boolean;
   readonly selectedAdvisorIndices: ReadonlyArray<number>;
+  readonly selectedOptionIndices: ReadonlyArray<number>;
   readonly toggleAdvisor: (index: number) => string;
+  readonly toggleOption: (index: number) => string;
   readonly toggleAllAdvisors: () => string;
   readonly selectFirstAdvisor: () => string;
   readonly dismiss: () => void;
@@ -42,6 +47,7 @@ export interface ComposerChoicesController {
  * The buttons for the thread's latest reply while its run is done and the next-step suggestions
  * setting is on; empty after Esc on this run. Advisor buttons support toggling multiple items and
  * stay visible as long as the composer text still matches the generated preview (or is empty).
+ * The reply's own options toggle the same way; picking from one group replaces the other's text.
  */
 export function useComposerChoices(
   environmentId: EnvironmentId,
@@ -63,6 +69,7 @@ export function useComposerChoices(
   const advisorItems = parsePromptAdvisorPayload(promptSuggestion) ?? [];
   const choices = text === null ? [] : mergeComposerChoices(text, advisorItems);
   const advisorChoices = choices.filter(isAdvisorItemChoice);
+  const optionChoices = choices.filter(isOptionChoice);
 
   const [selection, setSelection] = useState<AdvisorSelection>(EMPTY_ADVISOR_SELECTION);
   const selectionKey = advisorSelectionKey(
@@ -78,8 +85,17 @@ export function useComposerChoices(
     advisorChoices.length,
   );
 
+  const optionKey = optionSelectionKey(environmentId, threadRef.threadId, runId);
+  const activeOptions = activeAdvisorIndices(selection, optionKey, prompt, optionChoices.length);
+
   const commitSelection = (nextIndices: ReadonlyArray<number>): string => {
     const next = advisorSelection(selectionKey, nextIndices, advisorChoices);
+    setSelection(next);
+    return next.generatedText;
+  };
+
+  const commitOptions = (nextIndices: ReadonlyArray<number>): string => {
+    const next = optionSelection(optionKey, nextIndices, optionChoices);
     setSelection(next);
     return next.generatedText;
   };
@@ -90,10 +106,17 @@ export function useComposerChoices(
 
   return {
     choices,
-    visible: composerChoicesVisible(choices.length, prompt, activeSelection.length),
+    visible: composerChoicesVisible(
+      choices.length,
+      prompt,
+      activeSelection.length + activeOptions.length,
+    ),
     selectedAdvisorIndices: activeSelection,
+    selectedOptionIndices: activeOptions,
     toggleAdvisor: (index) =>
       commitSelection(toggledAdvisorIndices(activeSelection, index, advisorChoices.length)),
+    toggleOption: (index) =>
+      commitOptions(toggledAdvisorIndices(activeOptions, index, optionChoices.length)),
     toggleAllAdvisors: () =>
       commitSelection(toggledAdvisorIndices(activeSelection, "all", advisorChoices.length)),
     selectFirstAdvisor: () => commitSelection([0]),

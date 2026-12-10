@@ -89,12 +89,28 @@ export function isAdvisorMergeChoice(choice: ComposerChoice): boolean {
   return choice.source === "advisor" && choice.kind === undefined;
 }
 
+/** Whether a choice is one of the reply's own labelled options, as opposed to 按推荐 or an advisor button. */
+export function isOptionChoice(choice: ComposerChoice): boolean {
+  return choice.source !== "advisor" && choice.fill !== FOLLOW_RECOMMENDATION;
+}
+
 /** Format the composer text for the selected advisor items (already in display order). */
 export function formatAdvisorSelection(selected: ReadonlyArray<{ readonly fill: string }>): string {
   if (selected.length === 0) return "";
   if (selected.length === 1) return selected[0]!.fill;
   const copy = selected.some((item) => CJK.test(item.fill)) ? MERGE_COPY.zh : MERGE_COPY.en;
   return mergedAdvisorFill(selected, copy.header);
+}
+
+/** The composer text for the picked reply options: one `选 <label>：<text>` line each, in display order. */
+export function formatOptionSelection(
+  selected: ReadonlyArray<Pick<ComposerChoice, "fill" | "detail">>,
+): string {
+  return selected
+    .map((option) =>
+      option.detail === "" ? `选 ${option.fill}` : `选 ${option.fill}：${option.detail}`,
+    )
+    .join("\n");
 }
 
 /**
@@ -146,7 +162,22 @@ export function advisorSelectionKey(
     : `${environmentId}\u0000${threadId}\u0000${runId}\u0000${promptSuggestion ?? ""}`;
 }
 
-/** The picked advisor buttons, while the selection is this strip's and the composer still holds its text. */
+/**
+ * The key for the reply options' picks on one run. It leaves out the advisor's suggestion, so a
+ * suggestion arriving late does not drop a pick, and differs from `advisorSelectionKey`, so
+ * picking from one group replaces the other group's text.
+ */
+export function optionSelectionKey(
+  environmentId: string,
+  threadId: string,
+  runId: RunId | null,
+): string {
+  return runId === null
+    ? ""
+    : `${advisorSelectionKey(environmentId, threadId, runId, null)}\u0000option`;
+}
+
+/** The picked buttons of one group (advisor or reply option), while the selection is this strip's and the composer still holds its text. */
 export function activeAdvisorIndices(
   selection: AdvisorSelection,
   key: string,
@@ -185,6 +216,20 @@ export function advisorSelection(
     key,
     indices: valid,
     generatedText: formatAdvisorSelection(valid.map((index) => advisorChoices[index]!)),
+  };
+}
+
+/** A selection of `indices` among the strip's reply option buttons, with the text it fills in. */
+export function optionSelection(
+  key: string,
+  indices: ReadonlyArray<number>,
+  optionChoices: ReadonlyArray<ComposerChoice>,
+): AdvisorSelection {
+  const valid = indices.filter((index) => index >= 0 && index < optionChoices.length);
+  return {
+    key,
+    indices: valid,
+    generatedText: formatOptionSelection(valid.map((index) => optionChoices[index]!)),
   };
 }
 

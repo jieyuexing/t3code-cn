@@ -102,11 +102,50 @@ it("点「按推荐」直接发出这三个字，输入框保持为空", async (
   expect(view.editor.element().textContent).toBe("");
 });
 
-it("点选项只填入标号，不发送", async () => {
+it("点选项填入「选 标号：原文」，不发送", async () => {
   await using view = await openThread("choices-label", LISTED);
   await view.strip.getByRole("button", { name: /^乙/ }).click();
-  await expect.element(view.editor).toHaveTextContent("乙");
+  await expect.element(view.editor).toHaveTextContent("选 乙：再拦一道");
   expect(view.sent()).toHaveLength(0);
+});
+
+it("选项可多选与取消：多个合成一条按显示顺序逐行填入，取消回到单条，再取消清空且快捷条保持", async () => {
+  await using view = await openThread("choices-option-toggle", LISTED);
+  const first = view.strip.getByRole("button", { name: /^甲/ });
+  const second = view.strip.getByRole("button", { name: /^乙/ });
+  const lines = () => [...view.editor.element().querySelectorAll("p")].map((p) => p.textContent);
+
+  await expect.element(first).toHaveAttribute("aria-pressed", "false");
+  await second.click();
+  await expect.element(second).toHaveAttribute("aria-pressed", "true");
+  await first.click();
+  await expect.element(first).toHaveAttribute("aria-pressed", "true");
+  await expect.element(second).toHaveAttribute("aria-pressed", "true");
+  await expect.element(view.strip).toBeVisible();
+  expect(lines()).toEqual(["选 甲：（推荐）只改检查", "选 乙：再拦一道"]);
+
+  await first.click();
+  await expect.element(first).toHaveAttribute("aria-pressed", "false");
+  await expect.element(view.editor).toHaveTextContent("选 乙：再拦一道");
+  expect(view.editor.element().textContent).not.toContain("甲");
+
+  await second.click();
+  await expect.element(second).toHaveAttribute("aria-pressed", "false");
+  await expect.element(view.strip).toBeVisible();
+  expect(view.editor.element().textContent).toBe("");
+  expect(view.sent()).toHaveLength(0);
+});
+
+it("选中选项后手动改字则快捷条收起，清空后回到未选中", async () => {
+  await using view = await openThread("choices-option-edit", LISTED);
+  const second = view.strip.getByRole("button", { name: /^乙/ });
+  await second.click();
+  await userEvent.click(view.editor);
+  await userEvent.keyboard("补充");
+  await expect.element(view.strip).not.toBeInTheDocument();
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
+  await expect.element(view.strip).toBeVisible();
+  await expect.element(second).toHaveAttribute("aria-pressed", "false");
 });
 
 it("Tab 只填入第一个按钮，第一个是「按推荐」时也不发送", async () => {
@@ -445,10 +484,11 @@ it("同时存在顾问按钮与标号选项时，Tab 填入第一个回复选项
   await userEvent.click(view.editor);
   await userEvent.keyboard("{Tab}");
   await expect.element(view.editor).toHaveTextContent("甲");
+  expect(view.editor.element().textContent).toBe("甲");
   expect(view.sent()).toHaveLength(0);
 });
 
-it("规则按钮与顾问按钮共存时，先点顾问再点规则按钮会完整替换或发送", async () => {
+it("规则按钮与顾问按钮共存时，先点顾问再点选项会整段替换并取消顾问选中，点「按推荐」则发送", async () => {
   await using view = await openThread(
     "choices-advisor-then-rule",
     LISTED,
@@ -459,9 +499,15 @@ it("规则按钮与顾问按钮共存时，先点顾问再点规则按钮会完�
   await expect.element(challenge).toHaveAttribute("aria-pressed", "true");
   await expect.element(view.editor).toHaveTextContent("两个方案都没说怎么回滚？");
 
-  await view.strip.getByRole("button", { name: /^乙/ }).click();
-  await expect.element(view.editor).toHaveTextContent("乙");
+  const option = view.strip.getByRole("button", { name: /^乙/ });
+  await option.click();
+  await expect.element(view.editor).toHaveTextContent("选 乙：再拦一道");
   expect(view.editor.element().textContent).not.toContain("回滚");
-  await expect.element(view.strip).not.toBeInTheDocument();
+  await expect.element(challenge).toHaveAttribute("aria-pressed", "false");
+  await expect.element(option).toHaveAttribute("aria-pressed", "true");
   expect(view.sent()).toHaveLength(0);
+
+  await view.strip.getByRole("button", { name: "按推荐", exact: true }).click();
+  await vi.waitFor(() => expect(view.sent()).toHaveLength(1));
+  expect(JSON.stringify(view.sent()[0])).toContain("按推荐");
 });

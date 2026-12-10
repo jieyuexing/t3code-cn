@@ -8,8 +8,11 @@ import {
   FOLLOW_RECOMMENDATION,
   isAdvisorItemChoice,
   isAdvisorMergeChoice,
+  isOptionChoice,
   lastAnswerItem,
   mergeComposerChoices,
+  optionSelection,
+  optionSelectionKey,
   parsePromptAdvisorPayload,
   toggledAdvisorIndices,
   type AdvisorSelection,
@@ -122,11 +125,18 @@ function ComposerChoicesStrip(
   const choices =
     text === null ? [] : mergeComposerChoices(text, parsePromptAdvisorPayload(advisorText) ?? []);
   const advisorChoices = choices.filter(isAdvisorItemChoice);
+  const optionChoices = choices.filter(isOptionChoice);
 
   const [selection, setSelection] = useState<AdvisorSelection>(EMPTY_ADVISOR_SELECTION);
   const selectionKey = advisorSelectionKey(environmentId, threadRef.threadId, runId, advisorText);
   const active = activeAdvisorIndices(selection, selectionKey, prompt, advisorChoices.length);
-  const visible = composerChoicesVisible(choices.length, prompt, active.length);
+  const optionKey = optionSelectionKey(environmentId, threadRef.threadId, runId);
+  const activeOptions = activeAdvisorIndices(selection, optionKey, prompt, optionChoices.length);
+  const visible = composerChoicesVisible(
+    choices.length,
+    prompt,
+    active.length + activeOptions.length,
+  );
   const retained = retainedAdvisorSelection(selection, visible);
   if (retained !== selection) setSelection(retained);
   if (!visible) return null;
@@ -141,17 +151,23 @@ function ComposerChoicesStrip(
     fill(next.generatedText);
     setSelection(next);
   };
+  const pickOptions = (indices: ReadonlyArray<number>) => {
+    const next = optionSelection(optionKey, indices, optionChoices);
+    fill(next.generatedText);
+    setSelection(next);
+  };
   const press = (choice: ComposerChoice) => {
-    if (isAdvisorItemChoice(choice)) {
+    if (isOptionChoice(choice)) {
+      const index = optionChoices.indexOf(choice);
+      pickOptions(toggledAdvisorIndices(activeOptions, index, optionChoices.length));
+    } else if (isAdvisorItemChoice(choice)) {
       const index = advisorChoices.indexOf(choice);
       pickAdvisors(toggledAdvisorIndices(active, index, advisorChoices.length));
     } else if (isAdvisorMergeChoice(choice)) {
       pickAdvisors(toggledAdvisorIndices(active, "all", advisorChoices.length));
-    } else if (choice.fill === FOLLOW_RECOMMENDATION) {
-      fill(choice.fill);
-      props.onSend();
     } else {
-      fill(choice.fill);
+      fill(FOLLOW_RECOMMENDATION);
+      props.onSend();
     }
   };
   const allPicked = advisorChoices.length > 0 && active.length === advisorChoices.length;
@@ -169,14 +185,17 @@ function ComposerChoicesStrip(
       >
         {choices.map((choice) => {
           const advisor = choice.source === "advisor";
-          const picked = isAdvisorItemChoice(choice)
-            ? active.includes(advisorChoices.indexOf(choice))
-            : isAdvisorMergeChoice(choice) && allPicked;
+          const toggle = advisor || isOptionChoice(choice);
+          const picked = isOptionChoice(choice)
+            ? activeOptions.includes(optionChoices.indexOf(choice))
+            : isAdvisorItemChoice(choice)
+              ? active.includes(advisorChoices.indexOf(choice))
+              : isAdvisorMergeChoice(choice) && allPicked;
           return (
             <Pressable
               key={`${choice.source ?? "reply"}:${choice.kind ?? ""}:${choice.fill}`}
               accessibilityRole="button"
-              accessibilityState={advisor ? { selected: picked } : undefined}
+              accessibilityState={toggle ? { selected: picked } : undefined}
               accessibilityHint={advisor ? choice.fill : undefined}
               onPress={() => press(choice)}
               onLongPress={() =>
@@ -189,7 +208,7 @@ function ComposerChoicesStrip(
                 CHIP,
                 advisor && !picked && "border-dashed border-border bg-grouped-card",
                 picked && "border-primary bg-primary/10",
-                !advisor && "border-border bg-grouped-card",
+                !advisor && !picked && "border-border bg-grouped-card",
                 "active:opacity-70",
               )}
             >

@@ -8,9 +8,13 @@ import {
   composerChoicesVisible,
   EMPTY_ADVISOR_SELECTION,
   formatAdvisorSelection,
+  formatOptionSelection,
   isAdvisorItemChoice,
   isAdvisorMergeChoice,
+  isOptionChoice,
   mergeComposerChoices,
+  optionSelection,
+  optionSelectionKey,
   toggledAdvisorIndices,
 } from "./composerChoices.cn.ts";
 import type { PromptAdvisorItem } from "./promptAdvisorPayload.cn.ts";
@@ -336,5 +340,46 @@ describe("顾问多选状态（网页与手机端共用）", () => {
 
   it("没有按钮时不显示", () => {
     expect(composerChoicesVisible(0, "", 0)).toBe(false);
+  });
+});
+
+describe("回复选项多选（网页与手机端共用）", () => {
+  const options = mergeComposerChoices("**甲（推荐）**：快\n**乙**：稳\n**丙**", [
+    advisor("next", "验收", "先跑回归"),
+  ]).filter(isOptionChoice);
+
+  it("只认回复自己的标号选项，不含「按推荐」与顾问按钮", () => {
+    expect(options.map((choice) => choice.fill)).toEqual(["甲", "乙", "丙"]);
+    expect(isOptionChoice({ fill: "按推荐", detail: "" })).toBe(false);
+  });
+
+  it("单个选项填「选 标号：原文」，多个按顺序逐行，没有原文只填「选 标号」", () => {
+    expect(formatOptionSelection([])).toBe("");
+    expect(formatOptionSelection([options[1]!])).toBe("选 乙：稳");
+    expect(formatOptionSelection([options[0]!, options[1]!, options[2]!])).toBe(
+      "选 甲：（推荐）快\n选 乙：稳\n选 丙",
+    );
+  });
+
+  it("多选按显示顺序拼装；换到顾问组或改了文字就不再生效", () => {
+    const key = optionSelectionKey("env", "thread", RunId.make("run"));
+    const picked = optionSelection(key, toggledAdvisorIndices([1], 0, options.length), options);
+    expect(picked.generatedText).toBe("选 甲：（推荐）快\n选 乙：稳");
+    expect(activeAdvisorIndices(picked, key, picked.generatedText, options.length)).toEqual([0, 1]);
+    expect(
+      activeAdvisorIndices(picked, key, `${picked.generatedText}补充`, options.length),
+    ).toEqual([]);
+    const advisorKey = advisorSelectionKey("env", "thread", RunId.make("run"), null);
+    expect(advisorKey).not.toBe(key);
+    expect(activeAdvisorIndices(picked, advisorKey, picked.generatedText, 1)).toEqual([]);
+  });
+
+  it("选项的选择键不随顾问建议变化，换轮才失效", () => {
+    const run = RunId.make("run");
+    expect(optionSelectionKey("env", "thread", run)).toBe(optionSelectionKey("env", "thread", run));
+    expect(optionSelectionKey("env", "thread", RunId.make("run2"))).not.toBe(
+      optionSelectionKey("env", "thread", run),
+    );
+    expect(optionSelectionKey("env", "thread", null)).toBe("");
   });
 });

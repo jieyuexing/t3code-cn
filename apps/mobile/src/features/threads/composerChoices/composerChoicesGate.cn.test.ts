@@ -6,7 +6,11 @@ import {
   composerChoicesVisible,
   EMPTY_ADVISOR_SELECTION,
   isAdvisorItemChoice,
+  isOptionChoice,
   mergeComposerChoices,
+  optionSelection,
+  optionSelectionKey,
+  toggledAdvisorIndices,
   type AdvisorSelection,
 } from "@t3tools/client-runtime/composer-choices-cn";
 import { EnvironmentId, type OrchestrationV2Run, RunId } from "@t3tools/contracts";
@@ -90,5 +94,64 @@ describe("手机端快捷条：手动改字后收起，退格不重开", () => {
   it("正在显示时保留选择", () => {
     const picked = advisorSelection(key, [1], advisors);
     expect(render(picked, picked.generatedText).selection).toBe(picked);
+  });
+});
+
+describe("手机端快捷条：回复选项多选", () => {
+  const choices = mergeComposerChoices("**甲（推荐）**：快\n**乙**：稳", [
+    { kind: "next", label: "继续", fill: "继续实现下一步" },
+  ]);
+  const options = choices.filter(isOptionChoice);
+  const advisors = choices.filter(isAdvisorItemChoice);
+  const advisorKey = advisorSelectionKey("env", "thread", runId, "payload");
+  const optionKey = optionSelectionKey("env", "thread", runId);
+
+  // One render of the strip, as in the component: both groups' picks count toward visibility.
+  const render = (selection: AdvisorSelection, prompt: string) => {
+    const active = activeAdvisorIndices(selection, advisorKey, prompt, advisors.length);
+    const activeOptions = activeAdvisorIndices(selection, optionKey, prompt, options.length);
+    const visible = composerChoicesVisible(
+      choices.length,
+      prompt,
+      active.length + activeOptions.length,
+    );
+    return {
+      visible,
+      active,
+      activeOptions,
+      selection: retainedAdvisorSelection(selection, visible),
+    };
+  };
+
+  it("点选项填「选 标号：原文」并保持显示；再点一个合成多行，再点取消", () => {
+    const first = optionSelection(optionKey, toggledAdvisorIndices([], 1, options.length), options);
+    expect(first.generatedText).toBe("选 乙：稳");
+    expect(render(first, first.generatedText)).toMatchObject({ visible: true, activeOptions: [1] });
+
+    const both = optionSelection(optionKey, toggledAdvisorIndices([1], 0, options.length), options);
+    expect(both.generatedText).toBe("选 甲：（推荐）快\n选 乙：稳");
+    expect(render(both, both.generatedText)).toMatchObject({ activeOptions: [0, 1] });
+
+    const back = optionSelection(
+      optionKey,
+      toggledAdvisorIndices([0, 1], 0, options.length),
+      options,
+    );
+    expect(back.generatedText).toBe("选 乙：稳");
+  });
+
+  it("顾问的建议晚到不影响已选的选项；改字后收起，清空后回到未选中", () => {
+    const picked = optionSelection(optionKey, [0], options);
+    const late = advisorSelectionKey("env", "thread", runId, "late payload");
+    expect(late).not.toBe(advisorKey);
+    expect(render(picked, picked.generatedText)).toMatchObject({
+      visible: true,
+      activeOptions: [0],
+    });
+
+    const edited = render(picked, `${picked.generatedText}！`);
+    expect(edited.visible).toBe(false);
+    expect(edited.selection).toBe(EMPTY_ADVISOR_SELECTION);
+    expect(render(edited.selection, "")).toMatchObject({ visible: true, activeOptions: [] });
   });
 });

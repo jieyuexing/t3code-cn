@@ -8,15 +8,19 @@ import {
   FOLLOW_RECOMMENDATION,
   isAdvisorItemChoice,
   isAdvisorMergeChoice,
+  isOptionChoice,
 } from "@t3tools/client-runtime/composer-choices-cn";
 import type { ComposerChoicesController } from "./useComposerChoices";
 
-const ADVISOR_BUTTON_CLASS =
-  "inline-flex h-7 max-w-[260px] cursor-pointer items-center gap-1 rounded-md border border-dashed border-input bg-popover px-2 text-sm text-foreground outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:border-solid aria-pressed:border-primary/50 aria-pressed:bg-accent aria-pressed:text-accent-foreground aria-pressed:hover:bg-accent/80 sm:h-6 sm:text-xs";
+const TOGGLE_BUTTON_CLASS =
+  "inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-input bg-popover px-2 text-sm text-foreground outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:border-solid aria-pressed:border-primary/50 aria-pressed:bg-accent aria-pressed:text-accent-foreground aria-pressed:hover:bg-accent/80 sm:h-6 sm:text-xs";
+const ADVISOR_BUTTON_CLASS = `${TOGGLE_BUTTON_CLASS} max-w-[260px] border-dashed`;
+const OPTION_BUTTON_CLASS = `${TOGGLE_BUTTON_CLASS} max-w-[220px]`;
 
 /**
- * Advisor toggles (leading merge button when 2+), then 按推荐, then reply option buttons above an
- * empty composer. Tab fills the first reply option when present (else 按推荐), or triggers the first advisor button
+ * Advisor toggles (leading merge button when 2+), then 按推荐, then reply option toggles above an
+ * empty composer; picked options fill `选 <label>：<text>` lines and are never sent. Tab fills the
+ * first reply option's label when present (else 按推荐), or triggers the first advisor button
  * (merge toggle when 2+, first item when single); Esc dismisses before the editor sees it.
  */
 export function ComposerChoiceStrip(props: {
@@ -28,7 +32,9 @@ export function ComposerChoiceStrip(props: {
   const {
     choices,
     selectedAdvisorIndices,
+    selectedOptionIndices,
     toggleAdvisor,
+    toggleOption,
     toggleAllAdvisors,
     selectFirstAdvisor,
     dismiss,
@@ -41,6 +47,7 @@ export function ComposerChoiceStrip(props: {
   const firstRuleChoice =
     ruleChoices.find((choice) => choice.fill !== FOLLOW_RECOMMENDATION) ?? ruleChoices[0];
   const advisorChoices = choices.filter(isAdvisorItemChoice);
+  const optionChoices = choices.filter(isOptionChoice);
   const allAdvisorsSelected =
     advisorChoices.length > 0 && selectedAdvisorIndices.length === advisorChoices.length;
 
@@ -130,23 +137,45 @@ export function ComposerChoiceStrip(props: {
             </Tooltip>
           );
         }
+        const detail =
+          choice.detail === "" ? null : (
+            <span className="min-w-0 truncate font-normal text-muted-foreground">
+              {choice.detail}
+            </span>
+          );
+        if (isOptionChoice(choice)) {
+          const optionIndex = optionChoices.indexOf(choice);
+          return (
+            <Tooltip key={choice.fill}>
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-pressed={selectedOptionIndices.includes(optionIndex)}
+                    className={OPTION_BUTTON_CLASS}
+                    onPointerDown={(event) => event.preventDefault()}
+                    onClick={() => onPick(toggleOption(optionIndex))}
+                  />
+                }
+              >
+                <span className="shrink-0">{choice.fill}</span>
+                {detail}
+              </TooltipTrigger>
+              <TooltipPopup className="whitespace-pre-line">{`${choice.fill} ${choice.detail}`}</TooltipPopup>
+            </Tooltip>
+          );
+        }
         return (
           <Button
             key={choice.fill}
             size="xs"
             variant="outline"
             className="max-w-[220px]"
-            title={choice.detail === "" ? undefined : `${choice.fill} ${choice.detail}`}
             // Keeps the editor focused, so the filled text lands where the cursor already is.
             onPointerDown={(event) => event.preventDefault()}
-            onClick={() => (choice.fill === FOLLOW_RECOMMENDATION ? onSend : onPick)(choice.fill)}
+            onClick={() => onSend(choice.fill)}
           >
             {choice.fill}
-            {choice.detail === "" ? null : (
-              <span className="min-w-0 truncate font-normal text-muted-foreground">
-                {choice.detail}
-              </span>
-            )}
           </Button>
         );
       })}
