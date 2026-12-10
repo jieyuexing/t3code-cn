@@ -66,3 +66,12 @@ export function buildGroupMembersChanges(
     .filter((thread) => thread.group?.id === groupId)
     .map((thread) => ({ thread, group: nextGroup }));
 }
+
+const STALE_GROUP_HINT =
+  "这条会话的分组已在其他端改过，手机列表还没同步到。请等列表刷新（或重开 App）后再操作。";
+
+// 服务端按 expectedGroup 拒绝时只回英文 cause，这里换成能照着做的中文提示。
+export function describeGroupUpdateError(message: string | null | undefined): string {
+  if (!message) return "分组更新失败，请稍后重试";
+  return message.includes("thread group changed") ? STALE_GROUP_HINT : message;
+}

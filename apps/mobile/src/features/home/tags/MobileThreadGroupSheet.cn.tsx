@@ -27,6 +27,7 @@ import { useAtomCommand } from "../../../state/use-atom-command";
 import {
   buildGroupMembersChanges,
   collectMobileThreadGroupOptions,
+  describeGroupUpdateError,
   findExistingGroupByName,
   normalizeGroupNameInput,
   type MobileThreadGroupChange,
@@ -124,15 +125,14 @@ export function MobileThreadGroupSheet(props: {
       if (result._tag === "Thrown") {
         setState((prev) => ({
           ...prev,
-          error: thrownErrorMessage(result.error, m) ?? "分组更新失败，请稍后重试",
+          error: describeGroupUpdateError(thrownErrorMessage(result.error, m)),
         }));
         return false;
       }
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
         setState((prev) => ({
           ...prev,
-          error:
-            thrownErrorMessage(squashAtomCommandFailure(result), m) ?? "分组更新失败，请稍后重试",
+          error: describeGroupUpdateError(thrownErrorMessage(squashAtomCommandFailure(result), m)),
         }));
         return false;
       }
