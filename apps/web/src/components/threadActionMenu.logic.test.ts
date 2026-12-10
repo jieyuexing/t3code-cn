@@ -7,8 +7,6 @@ const baseState: ThreadActionMenuState = {
   branch: null,
   projectFilter: null,
   isPinned: false,
-  isFavorited: false,
-  isArchived: false,
   isSettled: false,
   autoSettleEnabled: true,
   isSnoozed: false,
@@ -21,7 +19,6 @@ const baseState: ThreadActionMenuState = {
     autoSettleOptOut: true,
     snooze: true,
     pinning: true,
-    favorite: true,
     titleRegeneration: true,
   },
   snoozePresets: [
@@ -37,14 +34,12 @@ describe("buildThreadActionMenuItems", () => {
         ...baseState,
         canOperate: false,
         isPinned: reversed,
-        isFavorited: reversed,
         isSettled: reversed,
         isSnoozed: reversed,
       });
       const expected = reversed
         ? [
             "unpin",
-            "unfavorite",
             "unsettle",
             "unsnooze",
             "rename",
@@ -55,7 +50,6 @@ describe("buildThreadActionMenuItems", () => {
           ]
         : [
             "pin",
-            "favorite",
             "settle",
             "snooze",
             "rename",
@@ -82,10 +76,6 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
-  });
-  it("omits favorite actions for archived threads", () => {
-    const items = buildThreadActionMenuItems({ ...baseState, isArchived: true });
-    expect(items.some((item) => item.id === "favorite" || item.id === "unfavorite")).toBe(false);
   });
 
   it("includes edit-tags when supported on non-archived threads and disables it without operate scope", () => {

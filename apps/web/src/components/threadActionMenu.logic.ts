@@ -12,8 +12,6 @@ export type ThreadActionMenuId =
   | "project-settings"
   | "pin"
   | "unpin"
-  | "favorite"
-  | "unfavorite"
   | "edit-tags"
   | "settle"
   | "unsettle"
@@ -118,7 +116,6 @@ export interface ThreadActionMenuState {
     readonly isActive: boolean;
   } | null;
   readonly isPinned: boolean;
-  readonly isFavorited?: boolean;
   readonly isArchived?: boolean;
   readonly isSettled: boolean;
   readonly autoSettleEnabled: boolean;
@@ -134,7 +131,6 @@ export interface ThreadActionMenuState {
     readonly autoSettleOptOut: boolean;
     readonly snooze: boolean;
     readonly pinning: boolean;
-    readonly favorite?: boolean;
     readonly tags?: boolean;
     readonly titleRegeneration: boolean;
   };
@@ -252,21 +248,6 @@ export function buildThreadActionMenuItems(
           state.isPinned
             ? { id: "unpin" as const, label: resolve(msg("Unpin thread")), icon: "pin-off" }
             : { id: "pin" as const, label: resolve(msg("Pin thread")), icon: "pin" },
-        ]
-      : []),
-    ...(state.supports.favorite && state.isArchived !== true
-      ? [
-          state.isFavorited
-            ? {
-                id: "unfavorite" as const,
-                label: resolve(msg("Unfavorite thread")),
-                icon: "star-off",
-              }
-            : {
-                id: "favorite" as const,
-                label: resolve(msg("Favorite thread")),
-                icon: "star",
-              },
         ]
       : []),
     ...(state.supports.tags && state.isArchived !== true
