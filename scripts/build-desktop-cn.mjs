@@ -13,6 +13,7 @@ import {
   artifactSpec,
   writeJson,
 } from "./release-source-cn.mjs";
+import { ensureViolentmonkeyPrepared } from "./fetch-violentmonkey-cn.mjs";
 
 const root = NodeURL.fileURLToPath(new URL("../", import.meta.url));
 const version = NodeChildProcess.execFileSync(
@@ -134,6 +135,7 @@ try {
       ]),
     ]);
   } else {
+    await ensureViolentmonkeyPrepared(root);
     await run([
       "scripts/build-desktop-artifact.ts",
       "--platform",

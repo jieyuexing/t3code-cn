@@ -1,0 +1,12 @@
+{
+  "name": "violentmonkey",
+  "version": "2.50.0",
+  "manifestVersion": 2,
+  "repository": "https://github.com/violentmonkey/violentmonkey",
+  "revision": "v2.50.0",
+  "releaseUrl": "https://github.com/violentmonkey/violentmonkey/releases/download/v2.50.0/Violentmonkey-webext-v2.50.0.zip",
+  "license": "MIT",
+  "source": "local product resource; no user scripts are bundled",
+  "zipSha256": "ef9c61a6ef9c975d4823c26b493d2017464f240bba39c476da1cd7795382d8b1",
+  "manifestSha256": "1855602ed9d3b69e60bb3dc6218527befc1d13c7ee7352b36aac49d3c5cbdcb8"
+}

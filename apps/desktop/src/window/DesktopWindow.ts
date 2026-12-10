@@ -43,6 +43,7 @@ import {
 } from "../preview/GuestProtocol.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
+import * as BrowserExtensions from "../preview/extensions/BrowserExtensions.cn.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
@@ -637,7 +638,8 @@ export const make = Effect.gen(function* () {
     window.webContents.on("will-attach-webview", (event, webPreferences, params) => {
       if (
         typeof params.partition !== "string" ||
-        !previewManager.isBrowserPartition(params.partition)
+        !previewManager.isBrowserPartition(params.partition) ||
+        BrowserExtensions.shouldBlockExtensionUrl(params.src)
       ) {
         event.preventDefault();
         return;
@@ -662,6 +664,13 @@ export const make = Effect.gen(function* () {
         webPreferences.additionalArguments = [
           ...(webPreferences.additionalArguments ?? []),
           PRIMARY_PASTE_DISABLED_ARGUMENT,
+        ];
+      }
+      const bridgeArg = BrowserExtensions.bridgePreloadAdditionalArgument(params.partition);
+      if (bridgeArg !== null) {
+        webPreferences.additionalArguments = [
+          ...(webPreferences.additionalArguments ?? []),
+          bridgeArg,
         ];
       }
     });

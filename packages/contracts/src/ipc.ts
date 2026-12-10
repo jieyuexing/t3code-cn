@@ -5,6 +5,10 @@ import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
 import { SnapShotSource } from "./chatAttachment.ts";
 import { EnvironmentId, PortSchema, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { BrowserProfileId } from "./browserProfile.ts";
+import {
+  DesktopPreviewExtensionsCnSchema,
+  type DesktopPreviewExtensionsCn,
+} from "./browserExtensions.cn.ts";
 import type {
   BrowserImportResult,
   BrowserImportSource,
@@ -693,6 +697,7 @@ export interface DesktopPreviewWebviewConfig {
   webPreferences: string;
   /** Absolute file:// preload URL; null requires disabling element picking. */
   preloadUrl: string | null;
+  readonly extensionsCn?: DesktopPreviewExtensionsCn | undefined;
 }
 
 export const DesktopPreviewWebviewConfigSchema: Schema.Codec<DesktopPreviewWebviewConfig> =
@@ -700,6 +705,7 @@ export const DesktopPreviewWebviewConfigSchema: Schema.Codec<DesktopPreviewWebvi
     partition: Schema.String,
     webPreferences: Schema.String,
     preloadUrl: Schema.NullOr(Schema.String),
+    extensionsCn: Schema.optionalKey(DesktopPreviewExtensionsCnSchema),
   });
 
 export interface DesktopPreviewAnnotationTheme {

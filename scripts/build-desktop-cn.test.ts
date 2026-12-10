@@ -23,6 +23,10 @@ function fixture(args: string[], mode = "ok", extraEnv: Record<string, string> =
       NodePath.join(root, "scripts/release-source-cn.mjs"),
     );
     NodeFS.copyFileSync(
+      new URL("./fetch-violentmonkey-cn.mjs", import.meta.url),
+      NodePath.join(root, "scripts/fetch-violentmonkey-cn.mjs"),
+    );
+    NodeFS.copyFileSync(
       new URL("./build-desktop-cn.mjs", import.meta.url),
       NodePath.join(root, "scripts/build-desktop-cn.mjs"),
     );

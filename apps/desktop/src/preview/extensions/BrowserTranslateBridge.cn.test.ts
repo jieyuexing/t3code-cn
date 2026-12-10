@@ -1,0 +1,557 @@
+// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- Tests the loopback HTTP bridge directly via Node fs temp dirs and fetch.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import { assert, describe, it } from "@effect/vitest";
+import { afterEach, vi } from "vite-plus/test";
+
+import {
+  BRIDGE_TOKEN_HEADER,
+  BRIDGE_URL_PLACEHOLDER,
+  KISS_SCRIPT_PATH_ENV,
+  KISS_SCRIPT_ROUTE,
+  X_TRANSLATOR_SCRIPT_PATH_ENV,
+  X_TRANSLATOR_SCRIPT_ROUTE,
+  normalizeTranslateLanguageTag,
+  startBrowserTranslateBridge,
+  studySiteBlock,
+  type BrowserTranslateBridgeHandle,
+  type HakenCommandRunner,
+} from "./BrowserTranslateBridge.cn.ts";
+
+const activeHandles: Array<BrowserTranslateBridgeHandle> = [];
+const tempDirs: Array<string> = [];
+
+function makeTempDir(): string {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-bridge-test-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+async function startTrackedBridge(
+  options: Parameters<typeof startBrowserTranslateBridge>[0],
+): Promise<BrowserTranslateBridgeHandle> {
+  const handle = await startBrowserTranslateBridge(options);
+  activeHandles.push(handle);
+  return handle;
+}
+
+afterEach(async () => {
+  while (activeHandles.length > 0) {
+    await activeHandles.pop()?.close();
+  }
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) NodeFS.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("BrowserTranslateBridge", () => {
+  it("normalizes KISS language codes into haken BCP-47 tags", () => {
+    assert.strictEqual(normalizeTranslateLanguageTag("zh-CN", "zh-Hans"), "zh-Hans");
+    assert.strictEqual(normalizeTranslateLanguageTag("zh", "zh-Hans"), "zh-Hans");
+    assert.strictEqual(normalizeTranslateLanguageTag("zh-TW", "zh-Hans"), "zh-Hant");
+    assert.strictEqual(normalizeTranslateLanguageTag("zh-HK", "zh-Hans"), "zh-Hant");
+    assert.strictEqual(normalizeTranslateLanguageTag("en", "zh-Hans"), "en");
+    assert.strictEqual(normalizeTranslateLanguageTag("ja", "zh-Hans"), "ja");
+    assert.strictEqual(normalizeTranslateLanguageTag("auto", "auto"), "auto");
+    assert.strictEqual(normalizeTranslateLanguageTag(undefined, "zh-Hans"), "zh-Hans");
+    assert.strictEqual(normalizeTranslateLanguageTag("  ", "zh-Hans"), "zh-Hans");
+  });
+
+  it("blocks intranet, unsupported schemes, and ETECH company sites", () => {
+    const companyPatterns = [/acme-corp/iu, /内部工单/iu];
+
+    assert.strictEqual(
+      studySiteBlock("http://127.0.0.1:8080/a", undefined, companyPatterns),
+      "intranet",
+    );
+    assert.strictEqual(
+      studySiteBlock("http://localhost:3000/", undefined, companyPatterns),
+      "intranet",
+    );
+    assert.strictEqual(
+      studySiteBlock("http://10.2.3.4/app", undefined, companyPatterns),
+      "intranet",
+    );
+    assert.strictEqual(
+      studySiteBlock("http://192.168.1.5/", undefined, companyPatterns),
+      "intranet",
+    );
+    assert.strictEqual(
+      studySiteBlock("http://100.64.0.1/", undefined, companyPatterns),
+      "intranet",
+    );
+    assert.strictEqual(studySiteBlock("http://dev.local/", undefined, companyPatterns), "intranet");
+    assert.strictEqual(
+      studySiteBlock("http://[::1]:5173/", undefined, companyPatterns),
+      "intranet",
+    );
+    assert.strictEqual(
+      studySiteBlock("file:///etc/passwd", undefined, companyPatterns),
+      "unsupported",
+    );
+    assert.strictEqual(
+      studySiteBlock("https://portal.acme-corp.com/home", "Home", companyPatterns),
+      "company",
+    );
+    assert.strictEqual(
+      studySiteBlock("https://example.com/issue", "内部工单 #42", companyPatterns),
+      "company",
+    );
+    assert.isNull(studySiteBlock("https://example.com/article", "Public Article", companyPatterns));
+  });
+
+  it("rejects missing or wrong bridge tokens with 403 forbidden", async () => {
+    const runner = vi.fn<HakenCommandRunner>();
+    const bridge = await startTrackedBridge({
+      stateDir: makeTempDir(),
+      runHaken: runner,
+    });
+
+    // Known bad sample 1: no token header.
+    const noTokenRes = await fetch(`${bridge.baseUrl}/v1/health`);
+    assert.strictEqual(noTokenRes.status, 403);
+    assert.strictEqual(noTokenRes.headers.get("cache-control"), "no-store");
+    assert.deepStrictEqual(await noTokenRes.json(), {
+      schema_version: 1,
+      status: "error",
+      code: "forbidden",
+      message: "仅允许内置油猴扩展调用",
+    });
+
+    // Known bad sample 2: wrong token header on /v1/translate and /v1/vocab.
+    const wrongTranslate = await fetch(`${bridge.baseUrl}/v1/translate`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [BRIDGE_TOKEN_HEADER]: "0".repeat(64),
+      },
+      body: JSON.stringify({
+        pageUrl: "https://example.com",
+        segments: [{ key: "0", text: "Hello" }],
+      }),
+    });
+    assert.strictEqual(wrongTranslate.status, 403);
+
+    const wrongVocab = await fetch(`${bridge.baseUrl}/v1/vocab`, {
+      headers: { [BRIDGE_TOKEN_HEADER]: "invalid" },
+    });
+    assert.strictEqual(wrongVocab.status, 403);
+    assert.strictEqual(runner.mock.calls.length, 0);
+  });
+
+  it("serves /v1/health with 15s config cache and distinguishes missing/outdated haken", async () => {
+    let clockMs = 1_000;
+    const runner = vi.fn<HakenCommandRunner>(async () => ({
+      timedOut: false,
+      code: 0,
+      stdout: JSON.stringify({
+        schema_version: 1,
+        enabled: true,
+        provider: "volcengine",
+        fallback_provider: "tencent",
+        target_language: "zh-Hans",
+        display: "bilingual",
+      }),
+      stderr: "",
+    }));
+    const bridge = await startTrackedBridge({
+      stateDir: makeTempDir(),
+      runHaken: runner,
+      now: () => clockMs,
+    });
+
+    const first = await fetch(`${bridge.baseUrl}/v1/health`, {
+      headers: { [BRIDGE_TOKEN_HEADER]: bridge.token },
+    });
+    assert.strictEqual(first.status, 200);
+    assert.deepStrictEqual(await first.json(), {
+      schema_version: 1,
+      status: "ok",
+      haken: "ok",
+      config: {
+        enabled: true,
+        provider: "volcengine",
+        fallback_provider: "tencent",
+        target_language: "zh-Hans",
+        display: "bilingual",
+      },
+    });
+    assert.strictEqual(runner.mock.calls.length, 1);
+
+    // Within 15s cache window -> no second subprocess call.
+    clockMs += 10_000;
+    await fetch(`${bridge.baseUrl}/v1/health`, {
+      headers: { [BRIDGE_TOKEN_HEADER]: bridge.token },
+    });
+    assert.strictEqual(runner.mock.calls.length, 1);
+
+    // Past 15s TTL -> refreshes.
+    clockMs += 6_000;
+    await fetch(`${bridge.baseUrl}/v1/health`, {
+      headers: { [BRIDGE_TOKEN_HEADER]: bridge.token },
+    });
+    assert.strictEqual(runner.mock.calls.length, 2);
+
+    const missingBridge = await startTrackedBridge({
+      stateDir: makeTempDir(),
+      runHaken: async () => ({
+        spawnError: true,
+        timedOut: false,
+        code: null,
+        stdout: "",
+        stderr: "",
+      }),
+    });
+    const missingBody = await (
+      await fetch(`${missingBridge.baseUrl}/v1/health`, {
+        headers: { [BRIDGE_TOKEN_HEADER]: missingBridge.token },
+      })
+    ).json();
+    assert.deepStrictEqual(missingBody, {
+      schema_version: 1,
+      status: "ok",
+      haken: "haken_missing",
+      config: null,
+    });
+
+    const outdatedBridge = await startTrackedBridge({
+      stateDir: makeTempDir(),
+      runHaken: async () => ({
+        timedOut: false,
+        code: 2,
+        stdout: "",
+        stderr: "error: unrecognized subcommand 'browser'",
+      }),
+    });
+    const outdatedBody = await (
+      await fetch(`${outdatedBridge.baseUrl}/v1/health`, {
+        headers: { [BRIDGE_TOKEN_HEADER]: outdatedBridge.token },
+      })
+    ).json();
+    assert.deepStrictEqual(outdatedBody, {
+      schema_version: 1,
+      status: "ok",
+      haken: "haken_outdated",
+      config: null,
+    });
+  });
+
+  it("skips intranet and ETECH company pages on /v1/translate and /v1/vocab without calling haken", async () => {
+    const stateDir = makeTempDir();
+    NodeFS.writeFileSync(
+      NodePath.join(stateDir, "cn-auto-tags.json"),
+      JSON.stringify({
+        version: 1,
+        rules: [{ tag: "ETECH", titlePatterns: ["etech-internal", "机密工单"] }],
+      }),
+      "utf8",
+    );
+    const runner = vi.fn<HakenCommandRunner>();
+    const bridge = await startTrackedBridge({ stateDir, runHaken: runner });
+
+    const intranetRes = await fetch(`${bridge.baseUrl}/v1/translate`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [BRIDGE_TOKEN_HEADER]: bridge.token,
+      },
+      body: JSON.stringify({
+        pageUrl: "http://192.168.1.20/admin",
+        segments: [{ key: "0", text: "Secret" }],
+      }),
+    });
+    assert.deepStrictEqual(await intranetRes.json(), {
+      schema_version: 1,
+      status: "skipped",
+      reason: "intranet",
+    });
+
+    const companyRes = await fetch(`${bridge.baseUrl}/v1/translate`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [BRIDGE_TOKEN_HEADER]: bridge.token,
+      },
+      body: JSON.stringify({
+        pageUrl: "https://portal.example.com/item",
+        pageTitle: "机密工单 #9",
+        segments: [{ key: "0", text: "Confidential" }],
+      }),
+    });
+    assert.deepStrictEqual(await companyRes.json(), {
+      schema_version: 1,
+      status: "skipped",
+      reason: "company",
+    });
+
+    const companyVocabRes = await fetch(
+      `${bridge.baseUrl}/v1/vocab?pageUrl=${encodeURIComponent("https://etech-internal.example.com/")}`,
+      { headers: { [BRIDGE_TOKEN_HEADER]: bridge.token } },
+    );
+    assert.deepStrictEqual(await companyVocabRes.json(), {
+      schema_version: 1,
+      status: "skipped",
+      reason: "company",
+    });
+    assert.strictEqual(runner.mock.calls.length, 0);
+  });
+
+  it("translates with language normalization and falls back for failed segments and overall errors", async () => {
+    const calls: Array<{
+      args: ReadonlyArray<string>;
+      stdin?: string | undefined;
+      timeoutMs: number;
+    }> = [];
+    const runner: HakenCommandRunner = async (input) => {
+      calls.push({ args: input.args, stdin: input.stdin, timeoutMs: input.timeoutMs });
+      if (input.args[0] === "browser") {
+        return {
+          timedOut: false,
+          code: 0,
+          stdout: JSON.stringify({
+            schema_version: 1,
+            enabled: true,
+            provider: "volcengine",
+            fallback_provider: "tencent",
+            target_language: "zh-Hans",
+            display: "bilingual",
+          }),
+          stderr: "",
+        };
+      }
+      const req = JSON.parse(input.stdin ?? "{}") as {
+        provider: string;
+        from: string;
+        to: string;
+        segments: Array<{ key: string; text: string }>;
+      };
+      if (req.provider === "volcengine") {
+        return {
+          timedOut: false,
+          code: 0,
+          stdout: JSON.stringify({
+            schema_version: 1,
+            results: [
+              { key: "0", status: "ok", translation: "你好世界", error: null },
+              { key: "1", status: "quota", translation: null, error: "quota exceeded" },
+            ],
+          }),
+          stderr: "",
+        };
+      }
+      return {
+        timedOut: false,
+        code: 0,
+        stdout: JSON.stringify({
+          schema_version: 1,
+          results: req.segments.map((seg) => ({
+            key: seg.key,
+            status: "ok",
+            translation: `兜底:${seg.text}`,
+            error: null,
+          })),
+        }),
+        stderr: "",
+      };
+    };
+
+    const bridge = await startTrackedBridge({ stateDir: makeTempDir(), runHaken: runner });
+    const res = await fetch(`${bridge.baseUrl}/v1/translate`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [BRIDGE_TOKEN_HEADER]: bridge.token,
+      },
+      body: JSON.stringify({
+        from: "zh-TW",
+        to: "zh-CN",
+        pageUrl: "https://example.com/post/1",
+        pageTitle: "Post",
+        segments: [
+          { key: "0", text: "Hello world" },
+          { key: "1", text: "Second paragraph" },
+        ],
+      }),
+    });
+
+    assert.strictEqual(res.status, 200);
+    assert.deepStrictEqual(await res.json(), {
+      schema_version: 1,
+      status: "ok",
+      provider: "volcengine",
+      results: [
+        { key: "0", text: "你好世界" },
+        { key: "1", text: "兜底:Second paragraph" },
+      ],
+    });
+
+    const primaryCall = calls.find((c) => c.args[0] === "translate");
+    assert.isDefined(primaryCall);
+    assert.strictEqual(primaryCall.timeoutMs, 25_000);
+    assert.deepStrictEqual(JSON.parse(primaryCall.stdin ?? "{}"), {
+      from: "zh-Hant",
+      to: "zh-Hans",
+      provider: "volcengine",
+      segments: [
+        { key: "0", text: "Hello world" },
+        { key: "1", text: "Second paragraph" },
+      ],
+    });
+
+    const fallbackCall = calls.filter((c) => c.args[0] === "translate")[1];
+    assert.isDefined(fallbackCall);
+    assert.strictEqual(fallbackCall.timeoutMs, 15_000);
+    assert.deepStrictEqual(JSON.parse(fallbackCall.stdin ?? "{}"), {
+      from: "zh-Hant",
+      to: "zh-Hans",
+      provider: "tencent",
+      segments: [{ key: "1", text: "Second paragraph" }],
+    });
+
+    // Overall primary timeout falls back to fallback_provider for all segments.
+    const timeoutRunner: HakenCommandRunner = async (input) => {
+      if (input.args[0] === "browser") {
+        return {
+          timedOut: false,
+          code: 0,
+          stdout: JSON.stringify({
+            schema_version: 1,
+            enabled: true,
+            provider: "volcengine",
+            fallback_provider: "tencent",
+            target_language: "zh-Hans",
+            display: "bilingual",
+          }),
+          stderr: "",
+        };
+      }
+      const req = JSON.parse(input.stdin ?? "{}") as { provider: string };
+      if (req.provider === "volcengine") {
+        return { timedOut: true, code: null, stdout: "", stderr: "" };
+      }
+      return {
+        timedOut: false,
+        code: 0,
+        stdout: JSON.stringify({
+          schema_version: 1,
+          results: [{ key: "0", status: "ok", translation: "超时兜底", error: null }],
+        }),
+        stderr: "",
+      };
+    };
+    const timeoutBridge = await startTrackedBridge({
+      stateDir: makeTempDir(),
+      runHaken: timeoutRunner,
+    });
+    const fallbackRes = await fetch(`${timeoutBridge.baseUrl}/v1/translate`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [BRIDGE_TOKEN_HEADER]: timeoutBridge.token,
+      },
+      body: JSON.stringify({
+        pageUrl: "https://example.com/a",
+        segments: [{ key: "0", text: "Hi" }],
+      }),
+    });
+    assert.deepStrictEqual(await fallbackRes.json(), {
+      schema_version: 1,
+      status: "ok",
+      provider: "tencent",
+      results: [{ key: "0", text: "超时兜底" }],
+    });
+  });
+
+  it("caches /v1/vocab for 30s and serves managed KISS userscript with injected bridge URL", async () => {
+    let clockMs = 5_000;
+    const stateDir = makeTempDir();
+    const scriptFile = NodePath.join(stateDir, "kiss-translator-haken.user.js");
+    NodeFS.writeFileSync(
+      scriptFile,
+      `// ==UserScript==\nconst DEFAULT = "${BRIDGE_URL_PLACEHOLDER}";\n`,
+      "utf8",
+    );
+
+    const runner = vi.fn<HakenCommandRunner>(async () => ({
+      timedOut: false,
+      code: 0,
+      stdout: JSON.stringify({
+        schema_version: 1,
+        entries: [
+          {
+            word: "serendipity",
+            language: "en",
+            translation: "机缘巧合",
+            note: "/ˌserənˈdɪpəti/",
+          },
+        ],
+      }),
+      stderr: "",
+    }));
+
+    const bridge = await startTrackedBridge({
+      stateDir,
+      env: { [KISS_SCRIPT_PATH_ENV]: scriptFile },
+      runHaken: runner,
+      now: () => clockMs,
+    });
+
+    const vocab1 = await fetch(`${bridge.baseUrl}/v1/vocab?pageUrl=https://example.com/`, {
+      headers: { [BRIDGE_TOKEN_HEADER]: bridge.token },
+    });
+    assert.deepStrictEqual(await vocab1.json(), {
+      schema_version: 1,
+      status: "ok",
+      entries: [
+        {
+          word: "serendipity",
+          language: "en",
+          translation: "机缘巧合",
+          note: "/ˌserənˈdɪpəti/",
+        },
+      ],
+    });
+    assert.strictEqual(runner.mock.calls.length, 1);
+
+    clockMs += 20_000;
+    await fetch(`${bridge.baseUrl}/v1/vocab`, {
+      headers: { [BRIDGE_TOKEN_HEADER]: bridge.token },
+    });
+    assert.strictEqual(runner.mock.calls.length, 1);
+
+    clockMs += 15_000;
+    await fetch(`${bridge.baseUrl}/v1/vocab`, {
+      headers: { [BRIDGE_TOKEN_HEADER]: bridge.token },
+    });
+    assert.strictEqual(runner.mock.calls.length, 2);
+
+    const scriptRes = await fetch(`${bridge.baseUrl}${KISS_SCRIPT_ROUTE}`, {
+      headers: { [BRIDGE_TOKEN_HEADER]: bridge.token },
+    });
+    assert.strictEqual(scriptRes.status, 200);
+    assert.strictEqual(scriptRes.headers.get("content-type"), "text/javascript; charset=utf-8");
+    const scriptText = await scriptRes.text();
+    assert.include(scriptText, bridge.baseUrl);
+    assert.notInclude(scriptText, bridge.token);
+
+    const xScriptFile = NodePath.join(stateDir, "x-native-translator.user.js");
+    NodeFS.writeFileSync(
+      xScriptFile,
+      `// ==UserScript==\n// @name Twitter/X Native\nconsole.log("ok");\n`,
+      "utf8",
+    );
+    const xBridge = await startTrackedBridge({
+      stateDir,
+      env: { [X_TRANSLATOR_SCRIPT_PATH_ENV]: xScriptFile },
+      runHaken: runner,
+    });
+    const xRes = await fetch(`${xBridge.baseUrl}${X_TRANSLATOR_SCRIPT_ROUTE}`, {
+      headers: { [BRIDGE_TOKEN_HEADER]: xBridge.token },
+    });
+    assert.strictEqual(xRes.status, 200);
+    assert.strictEqual(xRes.headers.get("content-type"), "text/javascript; charset=utf-8");
+    assert.include(await xRes.text(), "@name Twitter/X Native");
+  });
+});

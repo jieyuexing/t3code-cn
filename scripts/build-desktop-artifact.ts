@@ -1102,6 +1102,14 @@ export const DESKTOP_EXTRA_RESOURCES = [
     from: "apps/desktop/prod-resources/resource-monitor",
     to: "resource-monitor",
   },
+  {
+    from: "apps/desktop/resources/browser-extensions",
+    to: "browser-extensions",
+  },
+  {
+    from: "apps/desktop/dist-electron/violentmonkey-api-shim.cn.cjs",
+    to: "browser-extensions/violentmonkey-api-shim.cn.cjs",
+  },
 ] as const;
 export const LINUX_CAPTURE_EXTRA_RESOURCES = [
   {
