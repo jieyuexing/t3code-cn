@@ -13,7 +13,7 @@ export type PageMessage =
   | {
       readonly type: "selection";
       readonly text: string;
-      readonly sentence: string;
+      readonly block: string;
     }
   | {
       readonly type: "gm-set";
@@ -54,7 +54,7 @@ export function parsePageMessage(data: string): PageMessage | null {
         text: str("text"),
       };
     case "selection":
-      return { type: "selection", text: str("text"), sentence: str("sentence") };
+      return { type: "selection", text: str("text"), block: str("block") };
     case "gm-set":
       return {
         type: "gm-set",
@@ -104,3 +104,24 @@ post({kind:text?"page":"link",title:title,text:text.slice(0,20000)});
 }catch(e){post({kind:"link",title:document.title||"",text:""});}
 })();true;`;
 }
+
+/**
+ * 划词监听：选区停稳 350ms 后上报选中文字和所在段落（输入框里的选区也算）。文档开始时注入，
+ * 用 window 上的标记防止同一页重复挂监听。
+ */
+export const SELECTION_WATCH_SCRIPT = `(function(){
+if(window.__t3cnSelection)return;window.__t3cnSelection=1;
+var timer=0,last="";
+var read=function(){
+var el=document.activeElement;
+if(el&&(el.tagName==="TEXTAREA"||el.tagName==="INPUT")&&typeof el.selectionStart==="number"&&el.selectionEnd>el.selectionStart){
+return {text:String(el.value).slice(el.selectionStart,el.selectionEnd),block:String(el.value)};}
+var s=window.getSelection();var text=s?String(s):"";var block="";
+if(text.trim()&&s.anchorNode){var n=s.anchorNode.nodeType===1?s.anchorNode:s.anchorNode.parentElement;
+var p=n&&n.closest?(n.closest("p,li,blockquote,td,article,[data-testid=tweetText]")||n):n;block=p?(p.innerText||p.textContent||""):"";}
+return {text:text,block:block};};
+document.addEventListener("selectionchange",function(){clearTimeout(timer);timer=setTimeout(function(){
+try{var r=read();var text=r.text.trim();if(text===last)return;last=text;
+window.ReactNativeWebView.postMessage(JSON.stringify({__t3cn:1,type:"selection",text:text.slice(0,4000),block:r.block.slice(0,3000)}));}catch(e){}
+},350);},true);
+})();`;

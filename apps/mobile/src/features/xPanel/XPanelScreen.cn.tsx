@@ -21,6 +21,7 @@ import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab
 import { openSettings } from "../settings/settings-navigation";
 import { useOpenThread } from "../threads/thread-inspector-navigation";
 import { BrowserAiSheet, BrowserBookmarksSheet, BrowserTabsSheet } from "./BrowserSheets.cn";
+import { StudySheet, type StudyRequest } from "./StudySheet.cn";
 import { deliverQuoteToDraft } from "./browserAi.cn";
 import {
   DEFAULT_BOOKMARKS,
@@ -41,7 +42,8 @@ import {
   updateTab,
   type BrowserTabsState,
 } from "./browserTabs.cn";
-import { parsePageMessage, quoteRequestScript } from "./pageScripts.cn";
+import { SELECTION_WATCH_SCRIPT, parsePageMessage, quoteRequestScript } from "./pageScripts.cn";
+import { sentenceAround } from "./studyLogic.cn";
 import {
   X_PANEL_HOME_URL,
   isWebUrl,
@@ -54,7 +56,7 @@ const TABS_FILE = "tabs.json";
 const BOOKMARKS_FILE = "bookmarks.json";
 const QUOTE_TIMEOUT_MS = 3000;
 
-type SheetName = "tabs" | "bookmarks" | "ai" | null;
+type SheetName = "tabs" | "bookmarks" | "ai" | "study" | null;
 
 function loadTabs(): BrowserTabsState {
   return parseTabsState(readStoredJson(TABS_FILE)) ?? initialTabsState(uuidv4());
@@ -90,6 +92,8 @@ export function XPanelScreen() {
   const [bookmarksNotice, setBookmarksNotice] = useState<string | null>(null);
   const [bookmarksReadOnly, setBookmarksReadOnly] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
+  const [selection, setSelection] = useState<{ text: string; block: string } | null>(null);
+  const [studyRequest, setStudyRequest] = useState<StudyRequest | null>(null);
   const quoteWaiters = useRef(new Map<string, (raw: unknown) => void>());
 
   const commitTabs = (update: (prev: BrowserTabsState) => BrowserTabsState) =>
@@ -104,6 +108,7 @@ export function XPanelScreen() {
     const tab = activeTab(next);
     setSource({ tabId: tab.id, url: tab.url });
     setNav({ canGoBack: false, canGoForward: false });
+    setSelection(null);
   };
   const navigate = (url: string) => {
     if (url === source.url && source.tabId === current.id) webView.current?.reload();
@@ -187,7 +192,9 @@ export function XPanelScreen() {
   ) => {
     setAiBusy(true);
     try {
-      const quote = await requestQuote();
+      const quote: PageQuote = selection
+        ? { kind: "selection", title: current.title, url: current.url, text: selection.text }
+        : await requestQuote();
       if (preset?.needsSelection && quote.kind !== "selection") {
         Dialog.alert("先划选文字", "「解释选中文字」要先在网页里长按划选一段文字。");
         return;
@@ -209,9 +216,23 @@ export function XPanelScreen() {
   const onMessage = (event: WebViewMessageEvent) => {
     const message = parsePageMessage(event.nativeEvent.data);
     if (message?.type === "quote") quoteWaiters.current.get(message.requestId)?.(message);
+    if (message?.type === "selection") {
+      setSelection(message.text ? { text: message.text, block: message.block } : null);
+    }
   };
 
   const bookmarked = findBookmark(bookmarks, current.url) !== undefined;
+  const openStudy = (mode: StudyRequest["mode"]) => {
+    if (selection === null) return;
+    setStudyRequest({
+      mode,
+      text: selection.text,
+      context: sentenceAround(selection.block, selection.text),
+      pageUrl: current.url,
+      pageTitle: current.title,
+    });
+    setSheet("study");
+  };
 
   return (
     <View
@@ -329,11 +350,44 @@ export function XPanelScreen() {
           );
         }}
         onMessage={onMessage}
+        onLoadStart={() => setSelection(null)}
+        injectedJavaScriptBeforeContentLoaded={SELECTION_WATCH_SCRIPT}
+        // 安卓的文档开始注入在 onPageStarted 里补跑，偶尔赶不上；加载完再注入一次，脚本自己去重。
+        injectedJavaScript={SELECTION_WATCH_SCRIPT}
         thirdPartyCookiesEnabled
         sharedCookiesEnabled
         domStorageEnabled
         decelerationRate={webViewDecelerationRate}
       />
+      {selection !== null && sheet === null ? (
+        <View className="flex-row items-center gap-2 border-t border-border bg-card px-3 py-2">
+          {(
+            [
+              ["查词翻译", () => openStudy("lookup")],
+              ["中转英 / 改地道", () => openStudy("compose")],
+              ["问 AI", () => setSheet("ai")],
+            ] as const
+          ).map(([label, onPress]) => (
+            <Pressable
+              key={label}
+              accessibilityRole="button"
+              onPress={onPress}
+              className="h-9 items-center justify-center rounded-full bg-secondary px-3 active:opacity-75"
+            >
+              <Text className="text-sm text-foreground">{label}</Text>
+            </Pressable>
+          ))}
+          <View className="flex-1" />
+          <IconButton accessibilityLabel="关闭" icon="xmark" onPress={() => setSelection(null)} />
+        </View>
+      ) : null}
+      {sheet === "study" && studyRequest !== null ? (
+        <StudySheet
+          request={studyRequest}
+          environmentId={hubEnvironment}
+          onDismiss={() => setSheet(null)}
+        />
+      ) : null}
       {sheet === "tabs" ? (
         <BrowserTabsSheet
           state={tabs}
