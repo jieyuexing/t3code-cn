@@ -18,18 +18,21 @@ export type PageMessage =
   | {
       readonly type: "gm-set";
       readonly scriptId: string;
+      readonly token: string;
       readonly key: string;
       readonly value?: unknown;
     }
   | {
       readonly type: "gm-menu";
       readonly scriptId: string;
+      readonly token: string;
       readonly commands: ReadonlyArray<{ readonly id: string; readonly name: string }>;
     }
   | {
       readonly type: "gm-xhr";
       readonly scriptId: string;
       readonly requestId: string;
+      readonly token: string;
       readonly details: Record<string, unknown>;
     };
 
@@ -59,6 +62,7 @@ export function parsePageMessage(data: string): PageMessage | null {
       return {
         type: "gm-set",
         scriptId: str("scriptId"),
+        token: str("token"),
         key: str("key"),
         ...("value" in message ? { value: message.value } : {}),
       };
@@ -66,6 +70,7 @@ export function parsePageMessage(data: string): PageMessage | null {
       return {
         type: "gm-menu",
         scriptId: str("scriptId"),
+        token: str("token"),
         commands: Array.isArray(message.commands)
           ? message.commands.flatMap((command) => {
               const { id, name } = (command ?? {}) as Record<string, unknown>;
@@ -79,6 +84,7 @@ export function parsePageMessage(data: string): PageMessage | null {
             type: "gm-xhr",
             scriptId: str("scriptId"),
             requestId: str("requestId"),
+            token: str("token"),
             details: message.details as Record<string, unknown>,
           }
         : null;

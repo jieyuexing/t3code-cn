@@ -1,0 +1,221 @@
+import * as NodeVM from "node:vm";
+
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  BRIDGE_SENTINEL,
+  buildInjectionBundle,
+  compilePatterns,
+  defaultEnabled,
+  parseUserscriptList,
+  patternsMatch,
+  xhrAllowed,
+  type UserscriptMeta,
+} from "./userscripts.cn";
+
+const meta = (overrides: Partial<UserscriptMeta> = {}): UserscriptMeta => ({
+  id: "demo",
+  fileName: "demo.user.js",
+  name: "Demo",
+  version: "1.0",
+  description: null,
+  matches: ["https://x.com/*"],
+  excludes: [],
+  grants: ["GM_getValue", "GM_setValue", "GM_registerMenuCommand", "GM_xmlhttpRequest"],
+  runAt: "document-start",
+  sha256: "abc",
+  bytes: 1000,
+  ...overrides,
+});
+
+const matches = (m: Partial<UserscriptMeta>, url: string) =>
+  patternsMatch(compilePatterns(meta(m)), url);
+
+describe("脚本元数据", () => {
+  it("只收字段齐全、id 安全的条目，缺省值补齐", () => {
+    const list = parseUserscriptList({
+      status: "ok",
+      scripts: [
+        {
+          id: "x-native-translator",
+          fileName: "x-native-translator.user.js",
+          sha256: "s",
+          bytes: 9,
+        },
+        { id: "../evil", fileName: "e.user.js", sha256: "s", bytes: 1 },
+        { id: "nobytes", fileName: "n.user.js", sha256: "s" },
+      ],
+    });
+    expect(list?.map((item) => [item.id, item.name, item.matches])).toEqual([
+      ["x-native-translator", "x-native-translator", []],
+    ]);
+    expect(parseUserscriptList({ status: "error" })).toBeNull();
+  });
+
+  it("超过 512 KiB 的重型脚本默认关", () => {
+    expect(defaultEnabled({ bytes: 164_747 })).toBe(true);
+    expect(defaultEnabled({ bytes: 512 * 1024 })).toBe(true);
+    expect(defaultEnabled({ bytes: 3_187_577 })).toBe(false);
+  });
+});
+
+describe("@match / @exclude", () => {
+  it("按 scheme、主机通配与路径匹配", () => {
+    expect(matches({}, "https://x.com/home")).toBe(true);
+    expect(matches({}, "https://x.com")).toBe(false);
+    expect(matches({}, "http://x.com/home")).toBe(false);
+    expect(matches({}, "https://evilx.com/home")).toBe(false);
+    expect(matches({}, "https://x.com.evil.org/")).toBe(false);
+    expect(matches({ matches: ["*://*.example.com/a/*"] }, "http://example.com/a/b")).toBe(true);
+    expect(matches({ matches: ["*://*.example.com/a/*"] }, "https://m.example.com/a/")).toBe(true);
+    expect(matches({ matches: ["*://*.example.com/a/*"] }, "https://example.com/b")).toBe(false);
+    expect(matches({ matches: ["*://*/*"] }, "https://any.site/path?q=1")).toBe(true);
+    expect(matches({ matches: ["<all_urls>"] }, "https://any.site/")).toBe(true);
+    expect(matches({ matches: ["not a pattern"] }, "https://x.com/")).toBe(false);
+  });
+
+  it("排除项既认 match 写法也认通配与正则写法", () => {
+    const m = {
+      matches: ["*://*/*"],
+      excludes: ["https://x.com/*", "*://*.bank.com/*", "/\\.pdf$/"],
+    };
+    expect(matches(m, "https://x.com/home")).toBe(false);
+    expect(matches(m, "https://www.bank.com/login")).toBe(false);
+    expect(matches(m, "https://docs.site/a.pdf")).toBe(false);
+    expect(matches(m, "https://docs.site/a.html")).toBe(true);
+  });
+});
+
+describe("GM_xmlhttpRequest 放行", () => {
+  const base = {
+    meta: meta(),
+    pageUrl: "https://x.com/home",
+    requestUrl: "https://api.example.com/v1",
+    token: "t",
+    expectedToken: "t",
+  };
+  it("只放行带对 token、声明了权限且命中当前页的脚本", () => {
+    expect(xhrAllowed(base)).toBe(true);
+    expect(xhrAllowed({ ...base, token: "forged" })).toBe(false);
+    expect(xhrAllowed({ ...base, meta: undefined })).toBe(false);
+    expect(xhrAllowed({ ...base, meta: meta({ grants: ["GM_getValue"] }) })).toBe(false);
+    expect(xhrAllowed({ ...base, pageUrl: "https://other.site/" })).toBe(false);
+    expect(xhrAllowed({ ...base, requestUrl: "file:///etc/passwd" })).toBe(false);
+  });
+});
+
+function runBundle(bundle: string, href: string) {
+  const posted: Array<Record<string, unknown>> = [];
+  const listeners: Array<() => void> = [];
+  const head = {
+    children: [] as unknown[],
+    appendChild: (node: unknown) => head.children.push(node),
+  };
+  const window: Record<string, unknown> = {
+    location: { href },
+    ReactNativeWebView: { postMessage: (data: string) => posted.push(JSON.parse(data)) },
+    document: {
+      readyState: "loading",
+      documentElement: {},
+      head,
+      createElement: () => ({ textContent: "" }),
+      addEventListener: (_: string, fn: () => void) => listeners.push(fn),
+    },
+    console: {
+      error: (...args: unknown[]) => posted.push({ type: "console-error", args: String(args) }),
+    },
+  };
+  window.window = window;
+  window.top = window;
+  const context = NodeVM.createContext(window);
+  NodeVM.runInContext(bundle, context);
+  return { window, posted, ready: () => listeners.forEach((fn) => fn()), context };
+}
+
+describe("注入包", () => {
+  const source = `
+GM_registerMenuCommand("⚙️ 设置", function(){ window.menuRan = (window.menuRan||0) + 1; });
+window.seen = GM_getValue("cfg", "default");
+GM_addValueChangeListener("cfg", function(k, o, n, remote){ window.changed = [k, o, n, remote]; });
+GM_setValue("cfg", {auto: true});
+window.listed = GM_listValues();
+window.bridge = globalThis.__T3_CN_BRIDGE_URL__;
+window.hasUnsafe = unsafeWindow === window;
+GM_xmlhttpRequest({ url: "https://api.example.com/v1", method: "POST", data: {a: 1},
+  responseType: "json", onload: function(r){ window.loaded = [r.status, r.response]; } });
+`;
+  const bundle = buildInjectionBundle(
+    [
+      { meta: meta(), source, values: { cfg: "saved" } },
+      {
+        meta: meta({ id: "broken", name: "Broken" }),
+        source: "throw new Error('boom');",
+        values: {},
+      },
+      {
+        meta: meta({ id: "other", matches: ["https://other.site/*"] }),
+        source: "window.otherRan = 1;",
+        values: {},
+      },
+    ],
+    "secret-token",
+  );
+
+  it("在命中页面跑脚本，GM 存值、菜单、请求都经 postMessage 回传", () => {
+    const { window, posted, context } = runBundle(bundle, "https://x.com/home");
+    expect(window.seen).toBe("saved");
+    expect(window.changed).toEqual(["cfg", "saved", { auto: true }, false]);
+    expect(window.listed).toEqual(["cfg"]);
+    expect(window.bridge).toBe(BRIDGE_SENTINEL);
+    expect(window.hasUnsafe).toBe(true);
+    expect(window.otherRan).toBeUndefined();
+    expect(posted.find((m) => m.type === "gm-set")).toMatchObject({
+      __t3cn: 1,
+      scriptId: "demo",
+      token: "secret-token",
+      key: "cfg",
+      value: { auto: true },
+    });
+    const menu = posted.find((m) => m.type === "gm-menu") as { commands: Array<{ id: string }> };
+    expect(menu).toMatchObject({ scriptId: "demo", commands: [{ name: "⚙️ 设置" }] });
+    const xhr = posted.find((m) => m.type === "gm-xhr") as { requestId: string; token: string };
+    expect(xhr).toMatchObject({
+      scriptId: "demo",
+      token: "secret-token",
+      details: { method: "POST", url: "https://api.example.com/v1", data: '{"a":1}' },
+    });
+    expect(
+      posted.some((m) => m.type === "console-error" && String(m.args).includes("Broken")),
+    ).toBe(true);
+
+    NodeVM.runInContext(
+      `window.__t3cnGm.xhr(${JSON.stringify(xhr.requestId)},{status:200,responseText:'{"ok":true}'});` +
+        `window.__t3cnGm.menu("demo",${JSON.stringify(menu.commands[0]!.id)});`,
+      context,
+    );
+    expect(window.loaded).toEqual([200, { ok: true }]);
+    expect(window.menuRan).toBe(1);
+  });
+
+  it("同一页只注入一次，未命中的页面不跑脚本", () => {
+    const hit = runBundle(bundle, "https://x.com/home");
+    const count = hit.posted.length;
+    NodeVM.runInContext(bundle, hit.context);
+    expect(hit.posted.length).toBe(count);
+
+    const miss = runBundle(bundle, "https://example.com/");
+    expect(miss.window.seen).toBeUndefined();
+    expect(miss.posted).toEqual([]);
+  });
+
+  it("document-end 脚本等 DOMContentLoaded 再跑", () => {
+    const late = buildInjectionBundle(
+      [{ meta: meta({ runAt: "document-end" }), source: "window.ran = 1;", values: {} }],
+      "t",
+    );
+    const page = runBundle(late, "https://x.com/");
+    expect(page.window.ran).toBeUndefined();
+    page.ready();
+    expect(page.window.ran).toBe(1);
+  });
+});

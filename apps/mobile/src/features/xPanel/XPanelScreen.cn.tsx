@@ -1,6 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
 import { StackActions, useNavigation } from "@react-navigation/native";
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Pressable, TextInput, View } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -21,6 +21,7 @@ import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab
 import { openSettings } from "../settings/settings-navigation";
 import { useOpenThread } from "../threads/thread-inspector-navigation";
 import { BrowserAiSheet, BrowserBookmarksSheet, BrowserTabsSheet } from "./BrowserSheets.cn";
+import { ScriptsSheet, type PageMenuCommand } from "./ScriptsSheet.cn";
 import { StudySheet, type StudyRequest } from "./StudySheet.cn";
 import { deliverQuoteToDraft } from "./browserAi.cn";
 import {
@@ -45,6 +46,19 @@ import {
 import { SELECTION_WATCH_SCRIPT, parsePageMessage, quoteRequestScript } from "./pageScripts.cn";
 import { sentenceAround } from "./studyLogic.cn";
 import {
+  injectableScripts,
+  loadGmValues,
+  loadLibrary,
+  loadSources,
+  saveGmValues,
+  saveLibrary,
+  syncLibrary,
+  withGmValue,
+  type UserscriptLibrary,
+} from "./userscriptStore.cn";
+import { gmMenuScript, gmXhrReplyScript, runGmXhr } from "./userscriptXhr.cn";
+import { buildInjectionBundle } from "./userscripts.cn";
+import {
   X_PANEL_HOME_URL,
   isWebUrl,
   resolveBrowserAddress,
@@ -56,10 +70,15 @@ const TABS_FILE = "tabs.json";
 const BOOKMARKS_FILE = "bookmarks.json";
 const QUOTE_TIMEOUT_MS = 3000;
 
-type SheetName = "tabs" | "bookmarks" | "ai" | "study" | null;
+type SheetName = "tabs" | "bookmarks" | "ai" | "study" | "scripts" | null;
 
 function loadTabs(): BrowserTabsState {
   return parseTabsState(readStoredJson(TABS_FILE)) ?? initialTabsState(uuidv4());
+}
+
+function loadScripts() {
+  const library = loadLibrary();
+  return { library, sources: loadSources(library) };
 }
 
 function loadCachedBookmarks(): BrowserBookmarksDocument {
@@ -95,6 +114,26 @@ export function XPanelScreen() {
   const [selection, setSelection] = useState<{ text: string; block: string } | null>(null);
   const [studyRequest, setStudyRequest] = useState<StudyRequest | null>(null);
   const quoteWaiters = useRef(new Map<string, (raw: unknown) => void>());
+  const [scripts, setScripts] = useState(loadScripts);
+  const [gmValues, setGmValues] = useState(loadGmValues);
+  // 页面脚本的 GM 消息都要带回这个随机串；它只在注入包的闭包里，网页自己的代码拿不到。
+  const [gmToken] = useState(uuidv4);
+  // 换 WebView 的 key 会按最新注入包重新挂载；首次同步装上脚本时用它让当前页立刻生效。
+  const [mountNonce, setMountNonce] = useState(0);
+  const autoSynced = useRef(false);
+  const [menuCommands, setMenuCommands] = useState<ReadonlyArray<PageMenuCommand>>([]);
+  const [scriptsSyncing, setScriptsSyncing] = useState(false);
+  const [scriptsNotice, setScriptsNotice] = useState<string | null>(null);
+  const [scriptsDirty, setScriptsDirty] = useState(false);
+  // 注入包在每次页面加载时读取；改开关或存值只影响下一次加载，当前页里脚本自己持有最新值。
+  const injected = useMemo(
+    () =>
+      `${SELECTION_WATCH_SCRIPT}\n${buildInjectionBundle(
+        injectableScripts(scripts.library, scripts.sources, gmValues),
+        gmToken,
+      )}`,
+    [scripts, gmValues, gmToken],
+  );
 
   const commitTabs = (update: (prev: BrowserTabsState) => BrowserTabsState) =>
     setTabsState((prev) => {
@@ -191,33 +230,108 @@ export function XPanelScreen() {
     title: string,
   ) => {
     setAiBusy(true);
-    try {
-      const quote: PageQuote = selection
-        ? { kind: "selection", title: current.title, url: current.url, text: selection.text }
-        : await requestQuote();
-      if (preset?.needsSelection && quote.kind !== "selection") {
-        Dialog.alert("先划选文字", "「解释选中文字」要先在网页里长按划选一段文字。");
-        return;
-      }
-      const draftKey = await deliverQuoteToDraft(quote, preset, target);
-      setSheet(null);
-      if (target.kind === "thread") {
-        openThread({ environmentId: target.environmentId, threadId: target.threadId });
-      } else {
-        navigation.dispatch(StackActions.push("Thread", { draft: { draftId: draftKey, title } }));
-      }
-    } catch (cause) {
-      Dialog.alert("没能写进会话", cause instanceof Error ? cause.message : "稍后再试。");
-    } finally {
+    const quote: PageQuote = selection
+      ? { kind: "selection", title: current.title, url: current.url, text: selection.text }
+      : await requestQuote();
+    if (preset?.needsSelection && quote.kind !== "selection") {
       setAiBusy(false);
+      Dialog.alert("先划选文字", "「解释选中文字」要先在网页里长按划选一段文字。");
+      return;
+    }
+    const draftKey = await deliverQuoteToDraft(quote, preset, target).catch((cause: unknown) => {
+      Dialog.alert("没能写进会话", cause instanceof Error ? cause.message : "稍后再试。");
+      return null;
+    });
+    setAiBusy(false);
+    if (draftKey === null) return;
+    setSheet(null);
+    if (target.kind === "thread") {
+      openThread({ environmentId: target.environmentId, threadId: target.threadId });
+    } else {
+      navigation.dispatch(StackActions.push("Thread", { draft: { draftId: draftKey, title } }));
     }
   };
 
+  const commitLibrary = (library: UserscriptLibrary) => {
+    saveLibrary(library);
+    setScripts({ library, sources: loadSources(library) });
+  };
+
+  const syncScripts = async (remountIfFirst: boolean) => {
+    setScriptsSyncing(true);
+    const firstInstall = scripts.library.scripts.length === 0;
+    const result = await syncLibrary(hubEnvironment, scripts.library);
+    setScriptsSyncing(false);
+    if (!result.ok) {
+      setScriptsNotice(result.message);
+      return;
+    }
+    commitLibrary(result.library);
+    if (remountIfFirst && firstInstall && result.library.scripts.length > 0) {
+      setSource({ tabId: current.id, url: current.url });
+      setMountNonce((nonce) => nonce + 1);
+    } else {
+      setScriptsDirty(true);
+    }
+    setScriptsNotice(
+      result.failed > 0
+        ? `有 ${result.failed} 个脚本没下载成功，先用旧缓存。`
+        : `已同步 ${result.library.scripts.length} 个脚本。`,
+    );
+  };
+
+  const autoSync = useEffectEvent((environmentId: typeof hubEnvironment) => {
+    if (environmentId === null || autoSynced.current) return;
+    autoSynced.current = true;
+    void syncScripts(true);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 连上电脑后自动拉一次脚本库（外部 HTTP），之后靠手动同步
+  useEffect(() => autoSync(hubEnvironment), [hubEnvironment]);
+
+  const trustedScript = (scriptId: string, token: string) =>
+    token === gmToken && scripts.sources[scriptId] !== undefined;
+
   const onMessage = (event: WebViewMessageEvent) => {
     const message = parsePageMessage(event.nativeEvent.data);
-    if (message?.type === "quote") quoteWaiters.current.get(message.requestId)?.(message);
-    if (message?.type === "selection") {
-      setSelection(message.text ? { text: message.text, block: message.block } : null);
+    if (message === null) return;
+    switch (message.type) {
+      case "quote":
+        quoteWaiters.current.get(message.requestId)?.(message);
+        return;
+      case "selection":
+        setSelection(message.text ? { text: message.text, block: message.block } : null);
+        return;
+      case "gm-set": {
+        if (!trustedScript(message.scriptId, message.token)) return;
+        setGmValues((prev) => {
+          const next = withGmValue(prev, message);
+          saveGmValues(next);
+          return next;
+        });
+        return;
+      }
+      case "gm-menu":
+        if (!trustedScript(message.scriptId, message.token)) return;
+        setMenuCommands((prev) => [
+          ...prev.filter((command) => command.scriptId !== message.scriptId),
+          ...message.commands.map((command) => ({ ...command, scriptId: message.scriptId })),
+        ]);
+        return;
+      case "gm-xhr": {
+        const meta = scripts.library.scripts.find(
+          (item) => item.id === message.scriptId && scripts.sources[item.id] !== undefined,
+        );
+        void runGmXhr({
+          message,
+          meta,
+          pageUrl: current.url,
+          expectedToken: gmToken,
+          environmentId: hubEnvironment,
+        }).then((reply) =>
+          webView.current?.injectJavaScript(gmXhrReplyScript(message.requestId, reply)),
+        );
+        return;
+      }
     }
   };
 
@@ -274,6 +388,12 @@ export function XPanelScreen() {
             },
           },
           {
+            accessibilityLabel: "油猴脚本",
+            icon: "wrench.and.screwdriver",
+            overflowOnly: true,
+            onPress: () => setSheet("scripts"),
+          },
+          {
             accessibilityLabel: "在系统浏览器打开",
             icon: "safari",
             overflowOnly: true,
@@ -328,7 +448,7 @@ export function XPanelScreen() {
         </Pressable>
       </View>
       <WebView
-        key={source.tabId}
+        key={`${source.tabId}:${mountNonce}`}
         ref={webView}
         style={{ flex: 1 }}
         source={{ uri: source.url }}
@@ -350,10 +470,13 @@ export function XPanelScreen() {
           );
         }}
         onMessage={onMessage}
-        onLoadStart={() => setSelection(null)}
-        injectedJavaScriptBeforeContentLoaded={SELECTION_WATCH_SCRIPT}
+        onLoadStart={() => {
+          setSelection(null);
+          setMenuCommands([]);
+        }}
+        injectedJavaScriptBeforeContentLoaded={injected}
         // 安卓的文档开始注入在 onPageStarted 里补跑，偶尔赶不上；加载完再注入一次，脚本自己去重。
-        injectedJavaScript={SELECTION_WATCH_SCRIPT}
+        injectedJavaScript={injected}
         thirdPartyCookiesEnabled
         sharedCookiesEnabled
         domStorageEnabled
@@ -424,6 +547,34 @@ export function XPanelScreen() {
                 : doc;
             })
           }
+          onDismiss={() => setSheet(null)}
+        />
+      ) : null}
+      {sheet === "scripts" ? (
+        <ScriptsSheet
+          library={scripts.library}
+          pageUrl={current.url}
+          commands={menuCommands}
+          syncing={scriptsSyncing}
+          notice={scriptsNotice}
+          dirty={scriptsDirty}
+          onSync={() => void syncScripts(false)}
+          onToggle={(id, enabled) => {
+            commitLibrary({
+              ...scripts.library,
+              overrides: { ...scripts.library.overrides, [id]: enabled },
+            });
+            setScriptsDirty(true);
+          }}
+          onCommand={(command) => {
+            setSheet(null);
+            webView.current?.injectJavaScript(gmMenuScript(command.scriptId, command.id));
+          }}
+          onReload={() => {
+            setScriptsDirty(false);
+            setSheet(null);
+            webView.current?.reload();
+          }}
           onDismiss={() => setSheet(null)}
         />
       ) : null}
