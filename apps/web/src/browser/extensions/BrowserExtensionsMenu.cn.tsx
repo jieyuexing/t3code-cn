@@ -6,8 +6,7 @@ import {
   type DesktopPreviewExtensionsCn,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { Download, Puzzle, Settings2 } from "lucide-react";
-import { useState } from "react";
+import { Puzzle } from "lucide-react";
 
 import { tunnelsEnvironmentLoopback } from "~/browser/browserTargetResolver";
 import { withDesktopTab } from "~/browser/desktopTabLifetime";
@@ -17,18 +16,15 @@ import { usePreviewWebviewConfig } from "~/browser/previewWebviewConfigState";
 import { openPreviewSession } from "~/components/preview/openPreviewSession";
 import { previewBridge } from "~/components/preview/previewBridge";
 import { Button } from "~/components/ui/button";
-import {
-  Menu,
-  MenuGroup,
-  MenuGroupLabel,
-  MenuItem,
-  MenuPopup,
-  MenuTrigger,
-} from "~/components/ui/menu";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { toastManager } from "~/components/ui/toast";
 import { environmentCatalog } from "~/connection/catalog";
-import { readThreadPreviewState, useThreadPreviewState } from "~/previewStateStore";
+import {
+  previewNavStatus,
+  readThreadPreviewState,
+  setActivePreviewTab,
+  useThreadPreviewState,
+} from "~/previewStateStore";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { previewEnvironment } from "~/state/preview";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -70,8 +66,8 @@ export function shouldShowBrowserExtensionsMenu(input: {
 }
 
 /**
- * Toolbar entry for the managed Violentmonkey extension: opens its dashboard or installs/updates
- * the local haken KISS userscript in the current persistent account; disabled in incognito.
+ * Single-click toolbar button for the managed Violentmonkey extension: opens (or focuses) the
+ * Violentmonkey dashboard where the local managed userscript library is integrated.
  */
 export function BrowserExtensionsMenu(props: {
   readonly threadRef: ScopedThreadRef;
@@ -90,36 +86,42 @@ export function BrowserExtensionsMenu(props: {
   const cachedConfig = usePreviewWebviewConfig(threadRef.environmentId, profileId);
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
-  const [refreshedExtensions, setRefreshedExtensions] = useState<{
-    readonly key: string;
-    readonly value: DesktopPreviewExtensionsCn | null;
-  } | null>(null);
 
   if (!visible) return null;
 
-  const stateKey = `${threadRef.environmentId}\u0000${profileId}`;
-  const extensions =
-    refreshedExtensions?.key === stateKey
-      ? refreshedExtensions.value
-      : (cachedConfig?.extensionsCn ?? null);
-  const menuState = deriveBrowserExtensionsMenuState(profileId, extensions);
+  const menuState = deriveBrowserExtensionsMenuState(profileId, cachedConfig?.extensionsCn ?? null);
 
-  const refreshConfig = () => {
-    if (profileId === INCOGNITO_BROWSER_PROFILE_ID || previewBridge === null) return;
-    const tunnelLoopback = tunnelsEnvironmentLoopback(
-      catalog.entries.get(threadRef.environmentId)?.target,
-    );
-    void previewBridge
-      .getPreviewConfig(threadRef.environmentId, profileId, tunnelLoopback)
-      .then((next) => {
-        setRefreshedExtensions({ key: stateKey, value: next.extensionsCn ?? null });
-      })
-      .catch(() => undefined);
-  };
-
-  const openUrlInTab = async (targetUrl: string, errorTitle: string) => {
+  const openDashboard = async () => {
     const bridge = previewBridge;
-    if (bridge === null) return;
+    if (bridge === null || menuState.isIncognito) return;
+    let targetUrl = menuState.dashboardUrl;
+    if (!targetUrl) {
+      const tunnelLoopback = tunnelsEnvironmentLoopback(
+        catalog.entries.get(threadRef.environmentId)?.target,
+      );
+      const refreshed = await bridge
+        .getPreviewConfig(threadRef.environmentId, profileId, tunnelLoopback)
+        .catch(() => null);
+      targetUrl = refreshed?.extensionsCn?.dashboardUrl ?? null;
+    }
+    if (!targetUrl) {
+      toastManager.add({ type: "error", title: "Violentmonkey 扩展尚未就绪" });
+      return;
+    }
+
+    // Reuse an already-open Violentmonkey dashboard tab for the same profile when present.
+    const latestState = readThreadPreviewState(threadRef);
+    const existingTabId = Object.entries(latestState.sessions).find(([candidateTabId, session]) => {
+      if ((session.profileId ?? DEFAULT_BROWSER_PROFILE_ID) !== profileId) return false;
+      const nav = previewNavStatus(session, latestState.desktopByTabId[candidateTabId] ?? null);
+      return nav._tag !== "Idle" && nav.url.startsWith(targetUrl);
+    })?.[0];
+    if (existingTabId) {
+      setActivePreviewTab(threadRef, existingTabId);
+      useRightPanelStore.getState().openBrowser(threadRef, existingTabId);
+      return;
+    }
+
     const opened = await openPreviewSession({
       openPreview,
       threadRef,
@@ -127,7 +129,7 @@ export function BrowserExtensionsMenu(props: {
       runtime: "desktop",
     });
     if (opened._tag === "Failure") {
-      toastManager.add({ type: "error", title: errorTitle });
+      toastManager.add({ type: "error", title: "无法打开 Violentmonkey 仪表盘" });
       return;
     }
     const openedTabId = opened.value.tabId;
@@ -140,94 +142,28 @@ export function BrowserExtensionsMenu(props: {
     withDesktopTab(runtimeTabId, () => bridge.navigate(runtimeTabId, targetUrl));
   };
 
+  const label = menuState.isIncognito
+    ? "油猴扩展（无痕模式不支持）"
+    : "打开 Violentmonkey 仪表盘与本地脚本库";
+
   return (
-    <Menu
-      onOpenChange={(open) => {
-        if (open) refreshConfig();
-      }}
+    <SharedTooltipTrigger
+      render={
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          type="button"
+          disabled={menuState.isIncognito}
+          aria-label={label}
+          data-browser-extensions-trigger
+          onClick={() => {
+            void openDashboard();
+          }}
+        />
+      }
+      label={label}
     >
-      <SharedTooltipTrigger
-        render={
-          <MenuTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                type="button"
-                aria-label="油猴扩展 (Violentmonkey)"
-                data-browser-extensions-trigger
-              />
-            }
-          />
-        }
-        label="油猴扩展 (Violentmonkey)"
-      >
-        <Puzzle />
-      </SharedTooltipTrigger>
-      <MenuPopup align="end" sideOffset={6}>
-        <MenuGroup>
-          <MenuGroupLabel>油猴扩展 (Violentmonkey)</MenuGroupLabel>
-          {menuState.isIncognito ? (
-            <MenuItem disabled data-browser-extensions-incognito>
-              <span>无痕模式不支持扩展</span>
-            </MenuItem>
-          ) : (
-            <>
-              <MenuItem
-                data-browser-extensions-dashboard
-                disabled={menuState.dashboardUrl === null}
-                onClick={() => {
-                  if (menuState.dashboardUrl) {
-                    void openUrlInTab(menuState.dashboardUrl, "无法打开 Violentmonkey 仪表盘");
-                  }
-                }}
-              >
-                <Settings2 />
-                <span>
-                  {menuState.dashboardUrl
-                    ? "打开 Violentmonkey 仪表盘"
-                    : "打开 Violentmonkey 仪表盘（未加载）"}
-                </span>
-              </MenuItem>
-              <MenuItem
-                data-browser-extensions-install-kiss
-                disabled={menuState.kissScriptUrl === null}
-                onClick={() => {
-                  if (menuState.kissScriptUrl) {
-                    void openUrlInTab(menuState.kissScriptUrl, "无法打开 KISS 翻译脚本安装页");
-                  }
-                }}
-              >
-                <Download />
-                <span>
-                  {menuState.kissScriptUrl
-                    ? "安装 / 更新 KISS 翻译脚本 (haken 版)"
-                    : "安装 / 更新 KISS 翻译脚本 (haken 版)（脚本未构建）"}
-                </span>
-              </MenuItem>
-              <MenuItem
-                data-browser-extensions-install-x-translator
-                disabled={menuState.xTranslatorScriptUrl === null}
-                onClick={() => {
-                  if (menuState.xTranslatorScriptUrl) {
-                    void openUrlInTab(
-                      menuState.xTranslatorScriptUrl,
-                      "无法打开 X 原生 Grok 双语翻译脚本安装页",
-                    );
-                  }
-                }}
-              >
-                <Download />
-                <span>
-                  {menuState.xTranslatorScriptUrl
-                    ? "安装 X 原生 Grok 双语翻译脚本"
-                    : "安装 X 原生 Grok 双语翻译脚本（脚本未就绪）"}
-                </span>
-              </MenuItem>
-            </>
-          )}
-        </MenuGroup>
-      </MenuPopup>
-    </Menu>
+      <Puzzle />
+    </SharedTooltipTrigger>
   );
 }

@@ -10,6 +10,7 @@ import {
   BRIDGE_URL_PLACEHOLDER,
   KISS_SCRIPT_PATH_ENV,
   KISS_SCRIPT_ROUTE,
+  SCRIPTS_LIST_ROUTE,
   X_TRANSLATOR_SCRIPT_PATH_ENV,
   X_TRANSLATOR_SCRIPT_ROUTE,
   normalizeTranslateLanguageTag,
@@ -553,5 +554,44 @@ describe("BrowserTranslateBridge", () => {
     assert.strictEqual(xRes.status, 200);
     assert.strictEqual(xRes.headers.get("content-type"), "text/javascript; charset=utf-8");
     assert.include(await xRes.text(), "@name Twitter/X Native");
+
+    // Dynamic directory scan via /v1/scripts + arbitrary safe *.user.js serving + traversal block.
+    const scriptsDir = NodePath.join(stateDir, "custom-scripts");
+    NodeFS.mkdirSync(scriptsDir, { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(scriptsDir, "demo-helper.user.js"),
+      `// ==UserScript==\n// @name Demo Helper\n// @version 1.2.3\n// @description Test helper\n// @match https://example.com/*\n// ==/UserScript==\nconsole.log("hi");\n`,
+      "utf8",
+    );
+    const scanBridge = await startTrackedBridge({
+      stateDir: makeTempDir(),
+      env: { T3CODE_CN_BROWSER_SCRIPTS_DIR: scriptsDir, HOME: makeTempDir() },
+      runHaken: runner,
+    });
+    const unauthList = await fetch(`${scanBridge.baseUrl}${SCRIPTS_LIST_ROUTE}`);
+    assert.strictEqual(unauthList.status, 403);
+
+    const listRes = await fetch(`${scanBridge.baseUrl}${SCRIPTS_LIST_ROUTE}`, {
+      headers: { [BRIDGE_TOKEN_HEADER]: scanBridge.token },
+    });
+    assert.strictEqual(listRes.status, 200);
+    const listBody = (await listRes.json()) as {
+      scripts: Array<{ id: string; name: string; version: string; url: string }>;
+    };
+    assert.strictEqual(listBody.scripts.length, 1);
+    assert.strictEqual(listBody.scripts[0]?.id, "demo-helper");
+    assert.strictEqual(listBody.scripts[0]?.name, "Demo Helper");
+    assert.strictEqual(listBody.scripts[0]?.version, "1.2.3");
+
+    const dynamicRes = await fetch(listBody.scripts[0]!.url, {
+      headers: { [BRIDGE_TOKEN_HEADER]: scanBridge.token },
+    });
+    assert.strictEqual(dynamicRes.status, 200);
+    assert.include(await dynamicRes.text(), "@name Demo Helper");
+
+    const traversalRes = await fetch(`${scanBridge.baseUrl}/scripts/..%2Fsecret.js`, {
+      headers: { [BRIDGE_TOKEN_HEADER]: scanBridge.token },
+    });
+    assert.strictEqual(traversalRes.status, 404);
   });
 });

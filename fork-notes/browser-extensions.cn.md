@@ -19,12 +19,9 @@
   - `DesktopWindow.ts` 的 `will-attach-webview` 仅向持久化分区追加 `--t3code-cn-bridge-url=http://127.0.0.1:<port>`，由 `apps/desktop/src/preview/extensions/BridgeUrlPreload.cn.ts` 经 `contextBridge.exposeInMainWorld` 只读暴露 `globalThis.__T3_CN_BRIDGE_URL__`（绝不含令牌）。
   - 实现 `GET /v1/health`（15s 配置缓存）、`POST /v1/translate`（KISS→haken 语言码规范化；主 provider 25s 超时，整体失败或部分段失败按 `fallback_provider` 15s 兜底）、`GET /v1/vocab`（30s 缓存）、`GET /scripts/kiss-translator-haken.user.js` 与 `GET /scripts/x-native-translator.user.js`（均依次查对应 `T3CODE_CN_*_SCRIPT_PATH` → 内置资源 → `~/.local/share/t3code-cn/browser-scripts/` → `<stateDir>/cn-browser-extensions/scripts/`；KISS 脚本自动替换 `__T3_CN_DEFAULT_BRIDGE_URL__` 占位符，两份托管脚本均不入 MIT 公开仓）。
   - 复用 `browserStudyHttp.cn.ts` 同款 `haken` 可执行文件查找顺序（`T3CODE_CN_HAKEN_BIN` → `~/.local/bin/haken` → `PATH`）与内网／`ETECH` 公司站点屏蔽逻辑（只读 `<stateDir>/cn-auto-tags.json`，不写 `~/.t3/userdata`）。
-- **工具栏入口**：
-  - `apps/web/src/browser/extensions/BrowserExtensionsMenu.cn.tsx` 挂在 `apps/web/src/browser/companion/MoreMenu.cn.tsx`（未改上游 `PreviewView.tsx`），提供拼图图标下拉菜单「油猴扩展 (Violentmonkey)」：
-    - 「打开 Violentmonkey 仪表盘」：新标签打开当前账号的 `chrome-extension://<vmId>/options/index.html`；
-    - 「安装 / 更新 KISS 翻译脚本 (haken 版)」：新标签打开本机桥 `/scripts/kiss-translator-haken.user.js`（脚本未构建时置灰提示）；
-    - 「安装 X 原生 Grok 双语翻译脚本」：新标签打开本机桥 `/scripts/x-native-translator.user.js`（锁定 `Noctyn/x-native-translator` v3.6.0 已删自动更新头，未就绪时置灰提示）；
-    - 无痕标签显示「无痕模式不支持扩展」并置灰；打开菜单时实时拉取最新 `getPreviewConfig` 以反映刚构建好的脚本文件。
+- **工具栏入口与仪表盘集成**：
+  - `apps/web/src/browser/extensions/BrowserExtensionsMenu.cn.tsx` 挂在 `apps/web/src/browser/companion/MoreMenu.cn.tsx`（未改上游 `PreviewView.tsx`），为单击拼图图标按钮：持久化账号单击直开（或切回已开的）Violentmonkey 仪表盘，无痕标签置灰并提示「无痕模式不支持扩展」。
+  - `violentmonkeyApiShim.cn.ts` 在 Violentmonkey 仪表盘（`options/index.html`）的「已安装脚本」页顶部自动注入「本地脚本库」面板，调用本机桥 `GET /v1/scripts` 动态扫描 `~/.local/share/t3code-cn/browser-scripts/*.user.js`，并与 `GetData` 返回的已装脚本实时比对版本（展示「安装 / 更新 / 重装」按钮，点按即触发 Violentmonkey 原生 `ConfirmInstall` 安装确认页）。
 
 ## 上游挂载点
 
@@ -67,14 +64,9 @@
 
 ## 本地固化与持续维护
 
-所有托管脚本统一落在 `~/.local/share/t3code-cn/browser-scripts/`（自动备份旧版到 `.backups/`，最多留 5 份；不写 `~/.t3/userdata`，不把 GPL-3.0 产物提交进 MIT 公开仓）：
+托管脚本库统一由总仓 `host/userscripts/` 维护（`manifest.json`、`local/*.user.js`、`sync.mjs`），同步后落在 `~/.local/share/t3code-cn/browser-scripts/`（自动留最近 5 份 `.backups/` 备份），Violentmonkey 仪表盘内的「本地脚本库」面板会自动扫描该目录，新增或更新脚本无需重新打包 T3：
 
-- **KISS Translator (haken 版)**（源码在独立私有仓 `code/kiss-translator`）：
-  - 构建并原子部署：`cd code/kiss-translator && pnpm deploy:t3`（自动校验 `@exclude x.com/twitter.com` 与无自动更新头，记录 git commit 与 SHA-256）；
-  - 查看状态 / 回滚：`node src/scripts/deploy-t3-userscript.mjs --status` / `pnpm deploy:t3:rollback`；
-  - 同步上游：`git fetch upstream && git merge upstream/dev` → 跑 `CI=true pnpm test --watch=false src/apis/haken.test.js` → `pnpm deploy:t3` → 在 T3 浏览器拼图菜单点「安装 / 更新 KISS 翻译脚本 (haken 版)」覆盖升级。
-- **X 原生 Grok 双语翻译脚本**（锁文件在 `apps/desktop/resources/browser-extensions/x-native-translator.lock.json`）：
-  - 核对本机状态：`node scripts/sync-browser-scripts-cn.mjs --status`；
-  - 按锁文件重装/校验：`node scripts/sync-browser-scripts-cn.mjs --apply`（自动删 `@updateURL`/`@downloadURL` 并核对 `pinnedSha256`）；
-  - 查上游有无新提交：`node scripts/sync-browser-scripts-cn.mjs --check-upstream`（只读 `git ls-remote`，人审过 diff 再更新锁文件）；
-  - 回滚上一版：`node scripts/sync-browser-scripts-cn.mjs --rollback`。
+- 查状态：`node host/userscripts/sync.mjs --status`
+- 同步全部或单个脚本：`node host/userscripts/sync.mjs --apply [id]`
+- 查第三方锁定脚本上游更新：`node host/userscripts/sync.mjs --check-upstream`
+- 秒退某个脚本：`node host/userscripts/sync.mjs --rollback <id>`

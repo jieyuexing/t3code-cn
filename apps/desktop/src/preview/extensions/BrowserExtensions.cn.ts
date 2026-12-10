@@ -2,15 +2,16 @@
 import type { DesktopPreviewExtensionsCn } from "@t3tools/contracts";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
 import type { Session } from "electron";
-import { app } from "electron";
+import { app, ipcMain } from "electron";
 import * as Effect from "effect/Effect";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { BRIDGE_URL_ARGUMENT_PREFIX } from "./ExtensionProtocol.cn.ts";
+import { BRIDGE_URL_ARGUMENT_PREFIX, BRIDGE_URL_SYNC_CHANNEL } from "./ExtensionProtocol.cn.ts";
 import {
   BRIDGE_TOKEN_HEADER,
   KISS_SCRIPT_ROUTE,
+  SCRIPTS_ROUTE_PREFIX,
   X_TRANSLATOR_SCRIPT_ROUTE,
   startBrowserTranslateBridge,
   type BrowserTranslateBridgeHandle,
@@ -73,6 +74,16 @@ let runtimePaths: BrowserExtensionsRuntimePaths | null = null;
 let bridgeStartPromise: Promise<BrowserTranslateBridgeHandle | null> | null = null;
 let activeBridge: BrowserTranslateBridgeHandle | null = null;
 let quitHookInstalled = false;
+let bridgeUrlIpcInstalled = false;
+
+function ensureBridgeUrlIpcInstalled(): void {
+  if (bridgeUrlIpcInstalled || typeof ipcMain?.on !== "function") return;
+  bridgeUrlIpcInstalled = true;
+  ipcMain.on(BRIDGE_URL_SYNC_CHANNEL, (event) => {
+    const senderUrl = event.senderFrame?.url || event.sender.getURL();
+    event.returnValue = isAllowedExtensionUrl(senderUrl) ? (activeBridge?.baseUrl ?? null) : null;
+  });
+}
 
 export function configureRuntimePaths(paths: BrowserExtensionsRuntimePaths): void {
   runtimePaths = paths;
@@ -368,6 +379,7 @@ export function ensureSessionViolentmonkeyLoaded(
 function ensureTranslateBridgeStarted(
   options?: BrowserTranslateBridgeOptions,
 ): Promise<BrowserTranslateBridgeHandle | null> {
+  ensureBridgeUrlIpcInstalled();
   if (activeBridge !== null) return Promise.resolve(activeBridge);
   if (bridgeStartPromise !== null) return bridgeStartPromise;
   const paths = resolveRuntimePaths();
@@ -460,7 +472,8 @@ export function decorateBridgeRequestHeaders(
   const isBrowserScriptInstallNavigation =
     details.resourceType === "mainFrame" &&
     initiator === undefined &&
-    (parsedUrl.pathname === KISS_SCRIPT_ROUTE || parsedUrl.pathname === X_TRANSLATOR_SCRIPT_ROUTE);
+    parsedUrl.pathname.startsWith(SCRIPTS_ROUTE_PREFIX) &&
+    /^[a-z0-9._-]+\.user\.js$/i.test(parsedUrl.pathname.slice(SCRIPTS_ROUTE_PREFIX.length));
 
   if (isFromViolentmonkey || isBrowserScriptInstallNavigation) {
     return {

@@ -10,9 +10,13 @@ const HAKEN_BIN_ENV = "T3CODE_CN_HAKEN_BIN";
 export const KISS_SCRIPT_PATH_ENV = "T3CODE_CN_KISS_SCRIPT_PATH";
 export const X_TRANSLATOR_SCRIPT_PATH_ENV = "T3CODE_CN_X_TRANSLATOR_SCRIPT_PATH";
 export const BRIDGE_TOKEN_HEADER = "x-t3-bridge-token";
+export const SCRIPTS_LIST_ROUTE = "/v1/scripts";
+export const SCRIPTS_ROUTE_PREFIX = "/scripts/";
 export const KISS_SCRIPT_ROUTE = "/scripts/kiss-translator-haken.user.js";
 export const X_TRANSLATOR_SCRIPT_ROUTE = "/scripts/x-native-translator.user.js";
 export const BRIDGE_URL_PLACEHOLDER = "__T3_CN_DEFAULT_BRIDGE_URL__";
+const BROWSER_SCRIPTS_DIR_ENV = "T3CODE_CN_BROWSER_SCRIPTS_DIR";
+const MANAGED_SCRIPT_FILENAME_RE = /^[a-z0-9._-]+\.user\.js$/i;
 
 const AUTO_TAGS_FILE = "cn-auto-tags.json";
 const COMPANY_RULE_TAG = "ETECH";
@@ -96,12 +100,23 @@ export interface BrowserTranslateBridgeOptions {
   readonly token?: string;
 }
 
+export interface ManagedScriptSummary {
+  readonly id: string;
+  readonly fileName: string;
+  readonly name: string;
+  readonly version: string | null;
+  readonly description: string | null;
+  readonly matches: ReadonlyArray<string>;
+  readonly url: string;
+}
+
 export interface BrowserTranslateBridgeHandle {
   readonly port: number;
   readonly baseUrl: string;
   readonly token: string;
   readonly resolveKissScriptPath: () => string | null;
   readonly resolveXTranslatorScriptPath: () => string | null;
+  readonly listManagedScripts: () => ReadonlyArray<ManagedScriptSummary>;
   readonly close: () => Promise<void>;
 }
 
@@ -549,6 +564,99 @@ function sendJson(res: NodeHttp.ServerResponse, statusCode: number, body: unknow
   res.end(JSON.stringify(body));
 }
 
+function isSafeManagedScriptFileName(fileName: string): boolean {
+  return MANAGED_SCRIPT_FILENAME_RE.test(fileName) && !fileName.includes("..");
+}
+
+function readUserscriptHead(filePath: string): string {
+  const fd = NodeFS.openSync(filePath, "r");
+  try {
+    const buf = Buffer.alloc(8192);
+    const bytesRead = NodeFS.readSync(fd, buf, 0, buf.length, 0);
+    return buf.subarray(0, bytesRead).toString("utf8");
+  } finally {
+    NodeFS.closeSync(fd);
+  }
+}
+
+function parseManagedScriptMetadata(
+  filePath: string,
+  fileName: string,
+  baseUrl: string,
+): ManagedScriptSummary {
+  const head = readUserscriptHead(filePath);
+  const blockMatch = head.match(/\/\/\s*==UserScript==([\s\S]*?)\/\/\s*==\/UserScript==/);
+  const block = blockMatch?.[1] ?? head;
+  const pickOne = (tag: string): string | null => {
+    const match = block.match(new RegExp(`^//\\s*@${tag}[ \\t]+(.+)$`, "m"));
+    return match?.[1]?.trim() || null;
+  };
+  const matches: Array<string> = [];
+  for (const match of block.matchAll(/^\/\/\s*@match[ \t]+(.+)$/gm)) {
+    const value = match[1]?.trim();
+    if (value) matches.push(value);
+  }
+  const id = fileName.replace(/\.user\.js$/i, "");
+  return {
+    id,
+    fileName,
+    name: pickOne("name") ?? id,
+    version: pickOne("version"),
+    description: pickOne("description"),
+    matches,
+    url: `${baseUrl}${SCRIPTS_ROUTE_PREFIX}${fileName}`,
+  };
+}
+
+function collectManagedScriptFiles(input: {
+  readonly env: NodeJS.ProcessEnv;
+  readonly home: string;
+  readonly stateDir: string;
+  readonly bundledScriptCandidates?: ReadonlyArray<string>;
+  readonly bundledXTranslatorScriptCandidates?: ReadonlyArray<string>;
+}): ReadonlyMap<string, string> {
+  const found = new Map<string, string>();
+  const register = (fileName: string, filePath: string | undefined) => {
+    if (!filePath || found.has(fileName) || !isSafeManagedScriptFileName(fileName)) return;
+    try {
+      if (NodeFS.statSync(filePath).isFile()) {
+        found.set(fileName, filePath);
+      }
+    } catch {}
+  };
+
+  const kissOverride = input.env[KISS_SCRIPT_PATH_ENV]?.trim();
+  if (kissOverride) register("kiss-translator-haken.user.js", kissOverride);
+  const xOverride = input.env[X_TRANSLATOR_SCRIPT_PATH_ENV]?.trim();
+  if (xOverride) register("x-native-translator.user.js", xOverride);
+
+  const customDir = input.env[BROWSER_SCRIPTS_DIR_ENV]?.trim();
+  const dirs = [
+    ...(customDir ? [customDir] : []),
+    NodePath.join(input.home, ".local", "share", "t3code-cn", "browser-scripts"),
+    NodePath.join(input.stateDir, "cn-browser-extensions", "scripts"),
+  ];
+  for (const dir of dirs) {
+    try {
+      const entries = NodeFS.readdirSync(dir).sort();
+      for (const name of entries) {
+        if (isSafeManagedScriptFileName(name)) {
+          register(name, NodePath.join(dir, name));
+        }
+      }
+    } catch {}
+  }
+
+  for (const candidate of input.bundledScriptCandidates ?? []) {
+    register("kiss-translator-haken.user.js", candidate);
+  }
+  for (const candidate of input.bundledXTranslatorScriptCandidates ?? []) {
+    register("x-native-translator.user.js", candidate);
+  }
+
+  return found;
+}
+
 function resolveManagedScriptFilePath(input: {
   readonly env: NodeJS.ProcessEnv;
   readonly envVarName: string;
@@ -558,11 +666,13 @@ function resolveManagedScriptFilePath(input: {
   readonly bundledScriptCandidates?: ReadonlyArray<string>;
 }): string | null {
   const override = input.env[input.envVarName]?.trim();
+  const customDir = input.env[BROWSER_SCRIPTS_DIR_ENV]?.trim();
   const candidates =
     override !== undefined && override.length > 0
       ? [override]
       : [
           ...(input.bundledScriptCandidates ?? []),
+          ...(customDir ? [NodePath.join(customDir, input.fileName)] : []),
           NodePath.join(
             input.home,
             ".local",
@@ -713,6 +823,48 @@ export async function startBrowserTranslateBridge(
         ? { bundledScriptCandidates: options.bundledXTranslatorScriptCandidates }
         : {}),
     });
+
+  const listManagedScripts = (): ReadonlyArray<ManagedScriptSummary> => {
+    const files = collectManagedScriptFiles({
+      env,
+      home,
+      stateDir,
+      ...(options.bundledScriptCandidates
+        ? { bundledScriptCandidates: options.bundledScriptCandidates }
+        : {}),
+      ...(options.bundledXTranslatorScriptCandidates
+        ? { bundledXTranslatorScriptCandidates: options.bundledXTranslatorScriptCandidates }
+        : {}),
+    });
+    const list: Array<ManagedScriptSummary> = [];
+    for (const [fileName, filePath] of [...files.entries()].sort(([a], [b]) =>
+      a.localeCompare(b),
+    )) {
+      try {
+        list.push(parseManagedScriptMetadata(filePath, fileName, baseUrl));
+      } catch {}
+    }
+    return list;
+  };
+
+  const resolveManagedScriptByFileName = (fileName: string): string | null => {
+    if (!isSafeManagedScriptFileName(fileName)) return null;
+    if (fileName === "kiss-translator-haken.user.js") return resolveScriptPath();
+    if (fileName === "x-native-translator.user.js") return resolveXTranslatorScriptPath();
+    return (
+      collectManagedScriptFiles({
+        env,
+        home,
+        stateDir,
+        ...(options.bundledScriptCandidates
+          ? { bundledScriptCandidates: options.bundledScriptCandidates }
+          : {}),
+        ...(options.bundledXTranslatorScriptCandidates
+          ? { bundledXTranslatorScriptCandidates: options.bundledXTranslatorScriptCandidates }
+          : {}),
+      }).get(fileName) ?? null
+    );
+  };
 
   let baseUrl = "";
 
@@ -947,8 +1099,18 @@ export async function startBrowserTranslateBridge(
       return;
     }
 
-    if (req.method === "GET" && pathname === KISS_SCRIPT_ROUTE) {
-      const scriptPath = resolveScriptPath();
+    if (req.method === "GET" && pathname === SCRIPTS_LIST_ROUTE) {
+      sendJson(res, 200, {
+        schema_version: 1,
+        status: "ok",
+        scripts: listManagedScripts(),
+      });
+      return;
+    }
+
+    if (req.method === "GET" && pathname.startsWith(SCRIPTS_ROUTE_PREFIX)) {
+      const fileName = pathname.slice(SCRIPTS_ROUTE_PREFIX.length);
+      const scriptPath = resolveManagedScriptByFileName(fileName);
       if (scriptPath === null) {
         sendJson(res, 404, {
           schema_version: 1,
@@ -963,32 +1125,6 @@ export async function startBrowserTranslateBridge(
           BRIDGE_URL_PLACEHOLDER,
           baseUrl,
         );
-        res.writeHead(200, JS_HEADERS);
-        res.end(source);
-      } catch {
-        sendJson(res, 500, {
-          schema_version: 1,
-          status: "error",
-          code: "translate_failed",
-          message: "读取托管脚本失败",
-        });
-      }
-      return;
-    }
-
-    if (req.method === "GET" && pathname === X_TRANSLATOR_SCRIPT_ROUTE) {
-      const scriptPath = resolveXTranslatorScriptPath();
-      if (scriptPath === null) {
-        sendJson(res, 404, {
-          schema_version: 1,
-          status: "error",
-          code: "not_found",
-          message: "未找到托管脚本文件",
-        });
-        return;
-      }
-      try {
-        const source = NodeFS.readFileSync(scriptPath, "utf8");
         res.writeHead(200, JS_HEADERS);
         res.end(source);
       } catch {
@@ -1044,6 +1180,7 @@ export async function startBrowserTranslateBridge(
     token,
     resolveKissScriptPath: resolveScriptPath,
     resolveXTranslatorScriptPath,
+    listManagedScripts,
     close: () =>
       new Promise<void>((resolve) => {
         server.close(() => resolve());
