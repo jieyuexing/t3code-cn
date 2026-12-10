@@ -1,0 +1,93 @@
+/* oxlint-disable t3code/no-untranslated-copy -- fork-only copy, outside upstream catalogs */
+import {
+  COMPOSER_CONTEXT_LABEL_MAX_CHARS,
+  COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
+  COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
+  ComposerContextId,
+  type ReviewCommentContextRecord,
+} from "@t3tools/contracts";
+import { quoteSectionId } from "@t3tools/shared/composerQuote";
+import { sanitizeComposerContextLabel } from "@t3tools/shared/composerContextReferences";
+
+/** 与桌面 `browserMode.logic.cn.ts` 的 BROWSER_AI_PRESETS 同一组提示词。 */
+export const BROWSER_AI_PRESETS = [
+  {
+    id: "summarize",
+    label: "总结此页",
+    prompt: "请用中文总结上面引用的网页：先一句话结论，再列 3–5 条要点。",
+    needsSelection: false,
+  },
+  {
+    id: "translate",
+    label: "翻译成中文",
+    prompt: "请把上面引用的网页内容翻译成通顺的简体中文，保留原有段落和列表结构。",
+    needsSelection: false,
+  },
+  {
+    id: "explain",
+    label: "解释选中文字",
+    prompt: "请用中文解释上面引用的这段文字：它在说什么、涉及哪些概念、有什么需要注意的地方。",
+    needsSelection: true,
+  },
+  {
+    id: "todos",
+    label: "提炼要点与待办",
+    prompt: "请从上面引用的网页里提炼关键要点，并列出可执行的待办（每条写清谁、做什么）。",
+    needsSelection: false,
+  },
+] as const;
+
+export type BrowserAiPreset = (typeof BROWSER_AI_PRESETS)[number];
+
+export interface PageQuote {
+  readonly kind: "selection" | "page" | "link";
+  readonly title: string;
+  readonly url: string;
+  readonly text: string;
+}
+
+export const PAGE_QUOTE_MAX_TEXT_CHARS = 8000;
+
+const SOURCE_LABELS: Record<PageQuote["kind"], string> = {
+  selection: "网页选区",
+  page: "网页正文",
+  link: "仅网页链接（未能读取正文）",
+};
+
+export function parsePageQuote(raw: unknown, fallback: { url: string; title: string }): PageQuote {
+  const value = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+  const text = typeof value.text === "string" ? value.text.trim() : "";
+  const kind = value.kind === "selection" || value.kind === "page" ? value.kind : "link";
+  const title =
+    typeof value.title === "string" && value.title.trim() ? value.title.trim() : fallback.title;
+  return text.length > 0 && kind !== "link"
+    ? { kind, title, url: fallback.url, text }
+    : { kind: "link", title, url: fallback.url, text: fallback.url };
+}
+
+// 网页引文没有自己的上下文类型：借评审评论加 `quote:` 分区（与桌面同），发送时代理看到的是 web-quote。
+export function buildQuoteContext(quote: PageQuote, id: string): ReviewCommentContextRecord {
+  const title = (quote.title.trim() || quote.url).slice(0, COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS);
+  const text =
+    quote.text.length > PAGE_QUOTE_MAX_TEXT_CHARS
+      ? `${quote.text.slice(0, PAGE_QUOTE_MAX_TEXT_CHARS)}\n…（正文已截断）`
+      : quote.text;
+  return {
+    version: 1,
+    kind: "review-comment",
+    contextId: ComposerContextId.make(id),
+    label: sanitizeComposerContextLabel(title, "review-comment").slice(
+      0,
+      COMPOSER_CONTEXT_LABEL_MAX_CHARS,
+    ),
+    sectionId: quoteSectionId(id),
+    sectionTitle: title,
+    filePath: (quote.url || title).slice(0, 2048),
+    startIndex: 0,
+    endIndex: 0,
+    rangeLabel: SOURCE_LABELS[quote.kind],
+    text: "",
+    diff: text.slice(0, COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS),
+    fenceLanguage: "text",
+  };
+}

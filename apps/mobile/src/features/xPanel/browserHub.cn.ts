@@ -1,0 +1,100 @@
+import {
+  type DeviceHubAccess,
+  resolveDeviceHubAccess,
+} from "@t3tools/client-runtime/state/deviceHubAccess";
+import type { EnvironmentId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { Atom, AtomRegistry } from "effect/reactivity";
+
+import { connectionAtomRuntime } from "../../connection/runtime";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentSession } from "../../state/session";
+import { useWorkspaceEnvironments } from "../../state/workspace";
+
+// 电脑上的 fork 路由（apps/server/src/http/*.cn.ts）；认证与 autoTagRules.cn.ts 同一套票据加 401 重取。
+const HUB_BASE_PATH = "/api/cn";
+
+const accessAtom = Atom.family((environmentId: EnvironmentId) =>
+  connectionAtomRuntime
+    .atom((get) => {
+      const prepared = Option.getOrNull(
+        get(environmentSession.preparedConnectionValueAtom(environmentId)),
+      );
+      if (prepared === null) return Effect.never;
+      return resolveDeviceHubAccess({ prepared, hubBasePath: HUB_BASE_PATH });
+    })
+    .pipe(Atom.setIdleTTL(60_000), Atom.withLabel(`mobile-cn-browser-access:${environmentId}`)),
+);
+
+function readAccess(environmentId: EnvironmentId, refresh: boolean) {
+  const atom = accessAtom(environmentId);
+  if (refresh) appAtomRegistry.refresh(atom);
+  return Effect.runPromise(
+    AtomRegistry.getResult(appAtomRegistry, atom, { suspendOnWaiting: true }).pipe(
+      Effect.timeout("8 seconds"),
+      Effect.orElseSucceed((): DeviceHubAccess | null => null),
+    ),
+  );
+}
+
+/** 第一个已连上的环境当作「电脑」：浏览器的书签、生词本与脚本库都在它那里。 */
+export function useBrowserHubEnvironment(): EnvironmentId | null {
+  const environments = useWorkspaceEnvironments();
+  return (
+    environments.find(
+      (environment) => environment.isEnabled && environment.connectionState === "connected",
+    )?.environmentId ?? null
+  );
+}
+
+export interface HubResponse {
+  readonly status: number;
+  readonly text: string;
+}
+
+/** 连不上返回 null；调用方据此提示「连不上电脑」而不是报错。 */
+export async function hubRequest(
+  environmentId: EnvironmentId | null,
+  path: string,
+  init: { readonly method?: string; readonly body?: unknown; readonly timeoutMs?: number } = {},
+): Promise<HubResponse | null> {
+  if (environmentId === null) return null;
+  for (const renew of [false, true]) {
+    const access = await readAccess(environmentId, renew);
+    if (access === null) return null;
+    const search = new URLSearchParams(Object.entries(access.query)).toString();
+    const url = `${access.httpBase}${path}${search ? `?${search}` : ""}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), init.timeoutMs ?? 15_000);
+    const response = await fetch(url, {
+      method: init.method ?? "GET",
+      credentials: access.credentials ? "include" : "same-origin",
+      signal: controller.signal,
+      ...(init.body === undefined
+        ? {}
+        : { headers: { "content-type": "application/json" }, body: JSON.stringify(init.body) }),
+    })
+      .then(async (result) => ({ status: result.status, text: await result.text() }))
+      .catch(() => null)
+      .finally(() => clearTimeout(timer));
+    if (response === null) return null;
+    if (response.status === 401 && !renew) continue;
+    return response;
+  }
+  return null;
+}
+
+export async function hubJson(
+  environmentId: EnvironmentId | null,
+  path: string,
+  init?: Parameters<typeof hubRequest>[2],
+): Promise<unknown> {
+  const response = await hubRequest(environmentId, path, init);
+  if (response === null || response.status >= 500 || response.status === 401) return null;
+  try {
+    return JSON.parse(response.text);
+  } catch {
+    return null;
+  }
+}

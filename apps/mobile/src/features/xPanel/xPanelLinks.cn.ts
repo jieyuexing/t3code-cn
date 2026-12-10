@@ -1,11 +1,6 @@
+import { resolveAddressBarInput } from "@t3tools/shared/preview";
+
 export const X_PANEL_HOME_URL = "https://x.com/home";
-
-const X_HOSTS = ["x.com", "twitter.com", "twimg.com"];
-
-function isXHost(hostname: string) {
-  const host = hostname.toLowerCase();
-  return X_HOSTS.some((domain) => host === domain || host.endsWith(`.${domain}`));
-}
 
 function parse(url: string) {
   try {
@@ -30,9 +25,24 @@ export function xPanelAllowsLoad(url: string) {
   );
 }
 
-/** 新窗口链接（`target=_blank`，X 的站外链接都走这里）：X 自己的留在面板，其余网页交给系统浏览器。 */
-export function xPanelNewWindowAction(url: string): "panel" | "external" | "ignore" {
-  const parsed = parse(url);
-  if (parsed?.protocol !== "https:" && parsed?.protocol !== "http:") return "ignore";
-  return isXHost(parsed.hostname) ? "panel" : "external";
+/** 新窗口链接（`target=_blank`，X 的站外链接都走这里）：网页在面板内开新标签，其余丢掉。 */
+export function xPanelNewWindowAction(url: string): "tab" | "ignore" {
+  const protocol = parse(url)?.protocol;
+  return protocol === "https:" || protocol === "http:" ? "tab" : "ignore";
+}
+
+/** 地址栏输入：像网址的补成网址，其余交给搜索；非网页协议返回 null。 */
+export function resolveBrowserAddress(input: string): string | null {
+  if (input.trim().length === 0) return null;
+  try {
+    const url = resolveAddressBarInput(input);
+    return xPanelAllowsLoad(url) ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isWebUrl(url: string) {
+  const protocol = parse(url)?.protocol;
+  return protocol === "https:" || protocol === "http:";
 }

@@ -1,47 +1,225 @@
-import { useNavigation } from "@react-navigation/native";
-import { useGT } from "gt-react-native";
+/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { StackActions, useNavigation } from "@react-navigation/native";
 import { useRef, useState } from "react";
-import { View } from "react-native";
+import { Pressable, TextInput, View } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { WebView } from "react-native-webview";
+import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
 import { AppBar } from "../../components/ui/AppBar";
+import { AppText as Text } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
+import { IconButton } from "../../components/ui/IconButton";
 import { useHardwareBack } from "../../lib/backHandler";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { uuidv4 } from "../../lib/uuid";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 import { WorkspaceConnectionTitle } from "../home/WorkspaceConnectionTitle";
 import { SharedSlotTitle } from "../layout/workspace/SharedSlotTitle";
 import { useEnabledNavigationTabs } from "../layout/workspace/navigation-tabs";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { openSettings } from "../settings/settings-navigation";
-import { X_PANEL_HOME_URL, xPanelAllowsLoad, xPanelNewWindowAction } from "./xPanelLinks.cn";
+import { useOpenThread } from "../threads/thread-inspector-navigation";
+import { BrowserAiSheet, BrowserBookmarksSheet, BrowserTabsSheet } from "./BrowserSheets.cn";
+import { deliverQuoteToDraft } from "./browserAi.cn";
+import {
+  DEFAULT_BOOKMARKS,
+  findBookmark,
+  parseBookmarksResponse,
+  toggleBookmark,
+  type BrowserBookmarksDocument,
+} from "./browserBookmarks.cn";
+import { hubJson, hubRequest, useBrowserHubEnvironment } from "./browserHub.cn";
+import { parsePageQuote, type PageQuote } from "./browserQuote.cn";
+import { readStoredJson, writeStoredJson } from "./browserStorage.cn";
+import {
+  activeTab,
+  closeTab,
+  initialTabsState,
+  openTab,
+  parseTabsState,
+  updateTab,
+  type BrowserTabsState,
+} from "./browserTabs.cn";
+import { parsePageMessage, quoteRequestScript } from "./pageScripts.cn";
+import {
+  X_PANEL_HOME_URL,
+  isWebUrl,
+  resolveBrowserAddress,
+  xPanelAllowsLoad,
+  xPanelNewWindowAction,
+} from "./xPanelLinks.cn";
 
-/** 安卓底部第二格的 X：嵌入 x.com，登录态存在系统 WebView 的 cookie 与本地存储里。 */
+const TABS_FILE = "tabs.json";
+const BOOKMARKS_FILE = "bookmarks.json";
+const QUOTE_TIMEOUT_MS = 3000;
+
+type SheetName = "tabs" | "bookmarks" | "ai" | null;
+
+function loadTabs(): BrowserTabsState {
+  return parseTabsState(readStoredJson(TABS_FILE)) ?? initialTabsState(uuidv4());
+}
+
+function loadCachedBookmarks(): BrowserBookmarksDocument {
+  return parseBookmarksResponse(readStoredJson(BOOKMARKS_FILE))?.doc ?? DEFAULT_BOOKMARKS;
+}
+
+/**
+ * 安卓底部第二格的浏览器面板：地址栏、多标签、书签与 AI 引文，首开仍是 x.com。只挂一个 WebView，
+ * 后台标签只记网址，切换时重新加载；登录态在系统 WebView 的 cookie 与本地存储里。
+ */
 export function XPanelScreen() {
-  const gt = useGT();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   // KeyboardProvider 让窗口不随键盘缩小，登录框要自己让出键盘高度。
   const keyboardHeight = useKeyboardState((keyboard) => keyboard.height);
   const webView = useRef<WebView<object>>(null);
-  const [canGoBack, setCanGoBack] = useState(false);
-  const [url, setUrl] = useState(X_PANEL_HOME_URL);
+  const hubEnvironment = useBrowserHubEnvironment();
+  const openThread = useOpenThread();
   const selectTab = useSelectWorkspaceTab();
   const threadsEnabled = useEnabledNavigationTabs().includes("threads");
-  // 根屏对 X 让出返回键：先网页后退，退到头再回聊天。
-  useHardwareBack(canGoBack || threadsEnabled, () => {
-    if (canGoBack) webView.current?.goBack();
+
+  const [tabs, setTabsState] = useState(loadTabs);
+  const current = activeTab(tabs);
+  // WebView 的 source 只在换标签或地址栏跳转时变；页内导航只改标签记录，否则每次都会重载。
+  const [source, setSource] = useState(() => ({ tabId: current.id, url: current.url }));
+  const [nav, setNav] = useState({ canGoBack: false, canGoForward: false });
+  const [address, setAddress] = useState<string | null>(null);
+  const [sheet, setSheet] = useState<SheetName>(null);
+  const [bookmarks, setBookmarks] = useState(loadCachedBookmarks);
+  const [bookmarksNotice, setBookmarksNotice] = useState<string | null>(null);
+  const [bookmarksReadOnly, setBookmarksReadOnly] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const quoteWaiters = useRef(new Map<string, (raw: unknown) => void>());
+
+  const commitTabs = (update: (prev: BrowserTabsState) => BrowserTabsState) =>
+    setTabsState((prev) => {
+      const next = update(prev);
+      if (next !== prev) void writeStoredJson(TABS_FILE, next);
+      return next;
+    });
+  const setTabs = (next: BrowserTabsState) => commitTabs(() => next);
+  const showTab = (next: BrowserTabsState) => {
+    setTabs(next);
+    const tab = activeTab(next);
+    setSource({ tabId: tab.id, url: tab.url });
+    setNav({ canGoBack: false, canGoForward: false });
+  };
+  const navigate = (url: string) => {
+    if (url === source.url && source.tabId === current.id) webView.current?.reload();
+    else setSource({ tabId: current.id, url });
+    setTabs(updateTab(tabs, current.id, { url }));
+  };
+
+  // 根屏对浏览器让出返回键：先网页后退，退到头再回聊天。
+  useHardwareBack(nav.canGoBack || threadsEnabled, () => {
+    if (nav.canGoBack) webView.current?.goBack();
     else selectTab("threads");
     return true;
   });
+
+  const refreshBookmarks = async () => {
+    const parsed = parseBookmarksResponse(await hubJson(hubEnvironment, "/browser/bookmarks"));
+    if (parsed === null) {
+      setBookmarksNotice("连不上电脑，显示的是上次同步的书签。");
+      setBookmarksReadOnly(true);
+      return null;
+    }
+    setBookmarks(parsed.doc);
+    setBookmarksReadOnly(parsed.degraded);
+    setBookmarksNotice(
+      parsed.degraded ? "电脑上的书签文件损坏，暂时只读；在电脑上修好后再改。" : null,
+    );
+    void writeStoredJson(BOOKMARKS_FILE, parsed.doc);
+    return parsed;
+  };
+
+  // PUT 是整份替换，所以先取电脑上的最新一份再改，别覆盖桌面端刚加的书签。
+  const changeBookmarks = async (
+    change: (doc: BrowserBookmarksDocument) => BrowserBookmarksDocument | null,
+  ) => {
+    const latest = await refreshBookmarks();
+    if (latest === null) {
+      Dialog.alert("连不上电脑", "书签存在电脑上，连上后再收藏。");
+      return;
+    }
+    if (latest.degraded) {
+      Dialog.alert("书签暂时只读", "电脑上的书签文件损坏，在电脑上修好后再改。");
+      return;
+    }
+    const next = change(latest.doc);
+    if (next === null) {
+      Dialog.alert("没能收藏", "只有网页能收藏，书签最多 100 个。");
+      return;
+    }
+    const response = await hubRequest(hubEnvironment, "/browser/bookmarks", {
+      method: "PUT",
+      body: next,
+    });
+    const saved =
+      response?.status === 200 ? parseBookmarksResponse(JSON.parse(response.text)) : null;
+    if (saved === null) {
+      Dialog.alert("没能保存书签", "电脑拒绝了这次修改，稍后再试。");
+      return;
+    }
+    setBookmarks(saved.doc);
+    void writeStoredJson(BOOKMARKS_FILE, saved.doc);
+  };
+
+  const requestQuote = () =>
+    new Promise<PageQuote>((resolve) => {
+      const fallback = { url: current.url, title: current.title };
+      const requestId = uuidv4();
+      const timer = setTimeout(() => finish(null), QUOTE_TIMEOUT_MS);
+      const finish = (raw: unknown) => {
+        clearTimeout(timer);
+        quoteWaiters.current.delete(requestId);
+        resolve(parsePageQuote(raw, fallback));
+      };
+      quoteWaiters.current.set(requestId, finish);
+      webView.current?.injectJavaScript(quoteRequestScript(requestId));
+    });
+
+  const runAi = async (
+    preset: Parameters<typeof deliverQuoteToDraft>[1],
+    target: Parameters<typeof deliverQuoteToDraft>[2],
+    title: string,
+  ) => {
+    setAiBusy(true);
+    try {
+      const quote = await requestQuote();
+      if (preset?.needsSelection && quote.kind !== "selection") {
+        Dialog.alert("先划选文字", "「解释选中文字」要先在网页里长按划选一段文字。");
+        return;
+      }
+      const draftKey = await deliverQuoteToDraft(quote, preset, target);
+      setSheet(null);
+      if (target.kind === "thread") {
+        openThread({ environmentId: target.environmentId, threadId: target.threadId });
+      } else {
+        navigation.dispatch(StackActions.push("Thread", { draft: { draftId: draftKey, title } }));
+      }
+    } catch (cause) {
+      Dialog.alert("没能写进会话", cause instanceof Error ? cause.message : "稍后再试。");
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const onMessage = (event: WebViewMessageEvent) => {
+    const message = parsePageMessage(event.nativeEvent.data);
+    if (message?.type === "quote") quoteWaiters.current.get(message.requestId)?.(message);
+  };
+
+  const bookmarked = findBookmark(bookmarks, current.url) !== undefined;
+
   return (
     <View
       className="flex-1 bg-screen"
       style={{ paddingBottom: Math.max(insets.bottom, keyboardHeight) }}
     >
       <AppBar
-        title="X"
+        title="浏览器"
         titleContent={
           <WorkspaceConnectionTitle
             grow
@@ -51,44 +229,157 @@ export function XPanelScreen() {
         }
         actions={[
           {
-            accessibilityLabel: gt`Refresh`,
-            icon: "arrow.clockwise",
-            overflowOnly: true,
-            onPress: () => webView.current?.reload(),
+            accessibilityLabel: bookmarked ? "取消收藏" : "收藏此页",
+            icon: bookmarked ? "star.fill" : "star",
+            disabled: !isWebUrl(current.url),
+            onPress: () =>
+              void changeBookmarks((doc) =>
+                toggleBookmark(doc, { url: current.url, title: current.title }, uuidv4()),
+              ),
           },
           {
-            accessibilityLabel: gt`Open in browser`,
+            accessibilityLabel: "AI",
+            icon: "robot",
+            disabled: !isWebUrl(current.url),
+            onPress: () => setSheet("ai"),
+          },
+          {
+            accessibilityLabel: "书签",
+            icon: "doc.text",
+            overflowOnly: true,
+            onPress: () => {
+              setSheet("bookmarks");
+              void refreshBookmarks();
+            },
+          },
+          {
+            accessibilityLabel: "在系统浏览器打开",
             icon: "safari",
             overflowOnly: true,
-            onPress: () => void tryOpenExternalUrl(url),
+            onPress: () => void tryOpenExternalUrl(current.url),
           },
         ]}
       />
+      <View className="flex-row items-center gap-1 border-b border-border px-2 py-1.5">
+        <IconButton
+          accessibilityLabel="后退"
+          icon="chevron.left"
+          disabled={!nav.canGoBack}
+          onPress={() => webView.current?.goBack()}
+        />
+        <IconButton
+          accessibilityLabel="前进"
+          icon="chevron.right"
+          disabled={!nav.canGoForward}
+          onPress={() => webView.current?.goForward()}
+        />
+        <TextInput
+          value={address ?? current.url}
+          onFocus={() => setAddress(current.url)}
+          onBlur={() => setAddress(null)}
+          onChangeText={setAddress}
+          onSubmitEditing={() => {
+            const url = address === null ? null : resolveBrowserAddress(address);
+            setAddress(null);
+            if (url !== null) navigate(url);
+          }}
+          selectTextOnFocus
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="url"
+          returnKeyType="go"
+          placeholder="搜索或输入网址"
+          numberOfLines={1}
+          className="h-9 min-w-0 flex-1 rounded-full bg-secondary px-3 text-sm text-foreground"
+        />
+        <IconButton
+          accessibilityLabel="刷新"
+          icon="arrow.clockwise"
+          onPress={() => webView.current?.reload()}
+        />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`标签，共 ${tabs.tabs.length} 个`}
+          onPress={() => setSheet("tabs")}
+          className="h-7 min-w-7 items-center justify-center rounded-md border-2 border-foreground px-1"
+        >
+          <Text className="text-xs font-semibold text-foreground">{tabs.tabs.length}</Text>
+        </Pressable>
+      </View>
       <WebView
+        key={source.tabId}
         ref={webView}
         style={{ flex: 1 }}
-        source={{ uri: X_PANEL_HOME_URL }}
+        source={{ uri: source.url }}
         // 不在白名单的地址库会直接交给系统打开（会拉起 X 客户端），所以放开后自己判断。
         originWhitelist={["*"]}
         onShouldStartLoadWithRequest={(request) => xPanelAllowsLoad(request.url)}
         onOpenWindow={({ nativeEvent }) => {
-          const target = nativeEvent.targetUrl;
-          const action = xPanelNewWindowAction(target);
-          if (action === "external") void tryOpenExternalUrl(target);
-          else if (action === "panel")
-            webView.current?.injectJavaScript(
-              `window.location.assign(${JSON.stringify(target)});true;`,
-            );
+          if (xPanelNewWindowAction(nativeEvent.targetUrl) === "tab") {
+            showTab(openTab(tabs, nativeEvent.targetUrl, uuidv4()));
+          }
         }}
         onNavigationStateChange={(state) => {
-          setCanGoBack(state.canGoBack);
-          setUrl(state.url);
+          setNav({ canGoBack: state.canGoBack, canGoForward: state.canGoForward });
+          commitTabs((prev) =>
+            updateTab(prev, source.tabId, {
+              url: state.url,
+              ...(state.title && !state.loading ? { title: state.title } : {}),
+            }),
+          );
         }}
+        onMessage={onMessage}
         thirdPartyCookiesEnabled
         sharedCookiesEnabled
         domStorageEnabled
         decelerationRate={webViewDecelerationRate}
       />
+      {sheet === "tabs" ? (
+        <BrowserTabsSheet
+          state={tabs}
+          onSelect={(id) => {
+            setSheet(null);
+            if (id !== tabs.activeId) showTab({ ...tabs, activeId: id });
+          }}
+          onCloseTab={(id) => {
+            const next = closeTab(tabs, id, uuidv4());
+            if (next.activeId === tabs.activeId) setTabs(next);
+            else showTab(next);
+          }}
+          onNewTab={() => {
+            setSheet(null);
+            showTab(openTab(tabs, X_PANEL_HOME_URL, uuidv4()));
+          }}
+          onDismiss={() => setSheet(null)}
+        />
+      ) : null}
+      {sheet === "bookmarks" ? (
+        <BrowserBookmarksSheet
+          doc={bookmarks}
+          notice={bookmarksNotice}
+          readOnly={bookmarksReadOnly}
+          onOpen={(url) => {
+            setSheet(null);
+            navigate(url);
+          }}
+          onRemove={(url) =>
+            void changeBookmarks((doc) => {
+              const item = findBookmark(doc, url);
+              return item
+                ? { version: 1, items: doc.items.filter((entry) => entry !== item) }
+                : doc;
+            })
+          }
+          onDismiss={() => setSheet(null)}
+        />
+      ) : null}
+      {sheet === "ai" ? (
+        <BrowserAiSheet
+          busy={aiBusy}
+          onRun={(preset, target, title) => void runAi(preset, target, title)}
+          onDismiss={() => setSheet(null)}
+        />
+      ) : null}
     </View>
   );
 }
