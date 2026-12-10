@@ -95,6 +95,7 @@ import {
   mobileManageGroupMenuAction,
   openMobileGroupEditor,
 } from "../home/tags/MobileThreadGroupSheet.cn";
+import { useMobileGroupFold } from "../home/tags/MobileGroupCollapse.cn";
 import {
   MOBILE_MANAGE_TAGS_MENU_ID,
   mobileManageTagsMenuAction,
@@ -1985,6 +1986,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     />
   );
 
+  const groupFold = useMobileGroupFold(thread.group?.id, props.outline?.heading);
   const fadedCardContent = props.outline ? (
     <View>
       {props.outline.heading ? (
@@ -1996,11 +1998,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               : rowAppearance.foregroundClassName,
           )}
           numberOfLines={1}
+          onPress={groupFold.onPress}
         >
+          {groupFold.prefix}
           {props.outline.heading}
         </Text>
       ) : null}
-      <View className="ml-1 border-l border-border-subtle pl-3">
+      <View className="ml-1 border-l border-border-subtle pl-3" style={groupFold.contentStyle}>
         {fadeCard ? (
           <View style={{ opacity: 0.55 }}>{cardContent}</View>
         ) : syncDimmed ? (
