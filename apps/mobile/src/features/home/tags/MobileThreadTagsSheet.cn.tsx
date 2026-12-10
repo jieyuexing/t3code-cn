@@ -11,10 +11,10 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { useState } from "react";
-import { Pressable, ScrollView, TextInput, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
 
 import type { MenuAction } from "@react-native-menu/menu";
-import { AppText as Text } from "../../../components/ui/AppText";
+import { AppText as Text, AppTextInput } from "../../../components/ui/AppText";
 import { Sheet } from "../../../components/ui/Sheet";
 import { m } from "../../../i18n/messages";
 import { cn } from "../../../lib/cn";
@@ -216,19 +216,19 @@ export function MobileThreadTagsSheet(props: {
           gap: 16,
         }}
       >
-        <Text numberOfLines={2} className="text-sm text-muted-foreground">
+        <Text numberOfLines={2} className="text-sm text-foreground-muted">
           {thread.title}
         </Text>
 
         <View className="gap-2">
           <View className="flex-row items-center gap-2">
-            <TextInput
+            <AppTextInput
               value={draft.value}
               onChangeText={(value) => setDraft((prev) => ({ ...prev, value, error: null }))}
               placeholder="输入新标签名…"
               returnKeyType="done"
               onSubmitEditing={() => void handleAddInput()}
-              className="h-10 flex-1 rounded-lg border border-border bg-background px-3 text-sm text-foreground"
+              className="h-10 flex-1 rounded-lg border border-input-border bg-input px-3 text-sm text-foreground"
             />
             <Pressable
               accessibilityRole="button"
@@ -238,13 +238,15 @@ export function MobileThreadTagsSheet(props: {
               <Text className="text-sm font-medium text-primary-foreground">添加</Text>
             </Pressable>
           </View>
-          {draft.error ? <Text className="text-xs text-destructive">{draft.error}</Text> : null}
+          {draft.error ? (
+            <Text className="text-xs text-danger-foreground">{draft.error}</Text>
+          ) : null}
         </View>
 
         <View className="gap-2">
-          <Text className="text-xs font-medium text-muted-foreground">当前标签（点按移除）</Text>
+          <Text className="text-xs font-medium text-foreground-muted">当前标签（点按移除）</Text>
           {effectiveTags.length === 0 ? (
-            <Text className="text-xs text-muted-foreground/75">暂无标签</Text>
+            <Text className="text-xs text-foreground-tertiary">暂无标签</Text>
           ) : (
             <View className="flex-row flex-wrap gap-2">
               {effectiveTags.map((item) => {
@@ -257,15 +259,15 @@ export function MobileThreadTagsSheet(props: {
                     accessibilityLabel={`移除标签 ${item.tag}`}
                     onPress={() => void removeTag(item.tag)}
                     className={cn(
-                      "h-8 flex-row items-center gap-1.5 rounded-full border border-primary/40 bg-primary/15 px-3 active:opacity-75",
+                      "h-8 flex-row items-center gap-1.5 rounded-full border border-primary bg-primary px-3 active:opacity-75",
                       busy && "opacity-50",
                     )}
                   >
-                    <Text className="text-xs font-medium text-primary">#{item.tag}</Text>
+                    <Text className="text-xs font-medium text-primary-foreground">#{item.tag}</Text>
                     {item.source === "auto" ? (
-                      <Text className="text-2xs text-primary/70">自动</Text>
+                      <Text className="text-2xs text-primary-foreground/80">自动</Text>
                     ) : null}
-                    <Text className="text-xs text-primary/70">×</Text>
+                    <Text className="text-xs text-primary-foreground/80">×</Text>
                   </Pressable>
                 );
               })}
@@ -274,7 +276,7 @@ export function MobileThreadTagsSheet(props: {
         </View>
 
         <View className="gap-2">
-          <Text className="text-xs font-medium text-muted-foreground">常用标签（点按切换）</Text>
+          <Text className="text-xs font-medium text-foreground-muted">常用标签（点按切换）</Text>
           <View className="flex-row flex-wrap gap-2">
             {suggestions.map((tag) => {
               const active = currentNames.some((candidate) => isSameTag(candidate, tag));
@@ -288,14 +290,14 @@ export function MobileThreadTagsSheet(props: {
                   onPress={() => void handleToggleSuggestion(tag)}
                   className={cn(
                     "h-8 flex-row items-center gap-1 rounded-full border px-3 active:opacity-75",
-                    active ? "border-primary bg-primary/15" : "border-border bg-transparent",
+                    active ? "border-primary bg-primary" : "border-border bg-grouped-card",
                     busy && "opacity-50",
                   )}
                 >
                   <Text
                     className={cn(
                       "text-xs",
-                      active ? "font-semibold text-primary" : "text-foreground",
+                      active ? "font-semibold text-primary-foreground" : "text-foreground",
                     )}
                   >
                     {active ? "✓ " : ""}#{tag}
@@ -308,7 +310,7 @@ export function MobileThreadTagsSheet(props: {
 
         {suppressedTags.length > 0 ? (
           <View className="gap-2">
-            <Text className="text-xs font-medium text-muted-foreground">
+            <Text className="text-xs font-medium text-foreground-muted">
               已移除的自动标签（点按恢复）
             </Text>
             <View className="flex-row flex-wrap gap-2">
@@ -321,11 +323,11 @@ export function MobileThreadTagsSheet(props: {
                     accessibilityRole="button"
                     onPress={() => void addOrRestoreTag(tag)}
                     className={cn(
-                      "h-8 flex-row items-center gap-1 rounded-full border border-dashed border-border px-3 active:opacity-75",
+                      "h-8 flex-row items-center gap-1 rounded-full border border-dashed border-border bg-grouped-card px-3 active:opacity-75",
                       busy && "opacity-50",
                     )}
                   >
-                    <Text className="text-xs text-muted-foreground">+ 恢复 #{tag}</Text>
+                    <Text className="text-xs text-foreground-muted">+ 恢复 #{tag}</Text>
                   </Pressable>
                 );
               })}

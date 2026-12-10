@@ -13,9 +13,9 @@ import { Atom } from "effect/reactivity";
 import * as Crypto from "expo-crypto";
 import * as Haptics from "expo-haptics";
 import { useState } from "react";
-import { Pressable, ScrollView, TextInput, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
 
-import { AppText as Text } from "../../../components/ui/AppText";
+import { AppText as Text, AppTextInput } from "../../../components/ui/AppText";
 import * as Dialog from "../../../components/ui/Dialog";
 import { Sheet } from "../../../components/ui/Sheet";
 import { m } from "../../../i18n/messages";
@@ -214,23 +214,23 @@ export function MobileThreadGroupSheet(props: {
           gap: 16,
         }}
       >
-        <Text numberOfLines={2} className="text-sm text-muted-foreground">
+        <Text numberOfLines={2} className="text-sm text-foreground-muted">
           {thread.title}
         </Text>
 
         {!threadGroupsEnabled ? (
-          <View className="rounded-xl border border-border bg-secondary/40 p-3">
-            <Text className="text-xs text-muted-foreground">
+          <View className="rounded-xl border border-border bg-grouped-card p-3">
+            <Text className="text-xs text-foreground-muted">
               当前环境尚未开启「会话分组」。请先在 设置 → 实验室 中打开该环境的 Thread groups。
             </Text>
           </View>
         ) : (
           <>
             {currentGroup !== null ? (
-              <View className="gap-2.5 rounded-xl border border-border bg-secondary/30 p-3">
+              <View className="gap-2.5 rounded-xl border border-border bg-grouped-card p-3">
                 <View className="flex-row items-center justify-between gap-2">
                   <View className="min-w-0 flex-1">
-                    <Text className="text-xs text-muted-foreground">当前所在分组</Text>
+                    <Text className="text-xs text-foreground-muted">当前所在分组</Text>
                     <Text
                       numberOfLines={1}
                       className="mt-0.5 text-sm font-semibold text-foreground"
@@ -243,7 +243,7 @@ export function MobileThreadGroupSheet(props: {
                     accessibilityRole="button"
                     onPress={handleLeaveGroup}
                     className={cn(
-                      "h-8 items-center justify-center rounded-lg border border-border px-3 active:opacity-75",
+                      "h-8 items-center justify-center rounded-lg border border-border bg-subtle px-3 active:opacity-75",
                       busy && "opacity-50",
                     )}
                   >
@@ -253,7 +253,7 @@ export function MobileThreadGroupSheet(props: {
 
                 {state.renameOpen ? (
                   <View className="flex-row items-center gap-2">
-                    <TextInput
+                    <AppTextInput
                       value={state.renameValue}
                       onChangeText={(renameValue) =>
                         setState((prev) => ({ ...prev, renameValue, error: null }))
@@ -261,7 +261,7 @@ export function MobileThreadGroupSheet(props: {
                       placeholder="输入新分组名…"
                       returnKeyType="done"
                       onSubmitEditing={handleRenameGroup}
-                      className="h-9 flex-1 rounded-lg border border-border bg-background px-3 text-sm text-foreground"
+                      className="h-9 flex-1 rounded-lg border border-input-border bg-input px-3 text-sm text-foreground"
                     />
                     <Pressable
                       disabled={busy}
@@ -277,9 +277,9 @@ export function MobileThreadGroupSheet(props: {
                       onPress={() =>
                         setState((prev) => ({ ...prev, renameOpen: false, error: null }))
                       }
-                      className="h-9 items-center justify-center rounded-lg border border-border px-2.5 active:opacity-75"
+                      className="h-9 items-center justify-center rounded-lg border border-border bg-subtle px-2.5 active:opacity-75"
                     >
-                      <Text className="text-xs text-muted-foreground">取消</Text>
+                      <Text className="text-xs text-foreground-muted">取消</Text>
                     </Pressable>
                   </View>
                 ) : (
@@ -295,7 +295,7 @@ export function MobileThreadGroupSheet(props: {
                           error: null,
                         }))
                       }
-                      className="h-8 items-center justify-center rounded-lg border border-border px-3 active:opacity-75"
+                      className="h-8 items-center justify-center rounded-lg border border-border bg-subtle px-3 active:opacity-75"
                     >
                       <Text className="text-xs text-foreground">重命名分组</Text>
                     </Pressable>
@@ -303,9 +303,9 @@ export function MobileThreadGroupSheet(props: {
                       disabled={busy}
                       accessibilityRole="button"
                       onPress={handleDissolveGroup}
-                      className="h-8 items-center justify-center rounded-lg border border-destructive/40 px-3 active:opacity-75"
+                      className="h-8 items-center justify-center rounded-lg border border-danger-border bg-danger px-3 active:opacity-75"
                     >
-                      <Text className="text-xs text-destructive">解散分组</Text>
+                      <Text className="text-xs font-medium text-danger-foreground">解散分组</Text>
                     </Pressable>
                   </View>
                 )}
@@ -313,9 +313,9 @@ export function MobileThreadGroupSheet(props: {
             ) : null}
 
             <View className="gap-2">
-              <Text className="text-xs font-medium text-muted-foreground">新建分组并加入</Text>
+              <Text className="text-xs font-medium text-foreground-muted">新建分组并加入</Text>
               <View className="flex-row items-center gap-2">
-                <TextInput
+                <AppTextInput
                   value={state.newName}
                   onChangeText={(newName) =>
                     setState((prev) => ({ ...prev, newName, error: null }))
@@ -323,7 +323,7 @@ export function MobileThreadGroupSheet(props: {
                   placeholder="输入分组名称…"
                   returnKeyType="done"
                   onSubmitEditing={handleCreateAndJoin}
-                  className="h-10 flex-1 rounded-lg border border-border bg-background px-3 text-sm text-foreground"
+                  className="h-10 flex-1 rounded-lg border border-input-border bg-input px-3 text-sm text-foreground"
                 />
                 <Pressable
                   disabled={busy}
@@ -337,15 +337,17 @@ export function MobileThreadGroupSheet(props: {
                   <Text className="text-sm font-medium text-primary-foreground">加入</Text>
                 </Pressable>
               </View>
-              {state.error ? <Text className="text-xs text-destructive">{state.error}</Text> : null}
+              {state.error ? (
+                <Text className="text-xs text-danger-foreground">{state.error}</Text>
+              ) : null}
             </View>
 
             <View className="gap-2">
-              <Text className="text-xs font-medium text-muted-foreground">
+              <Text className="text-xs font-medium text-foreground-muted">
                 {currentGroup ? "切换到其他分组" : "加入已有分组"}
               </Text>
               {options.length === 0 ? (
-                <Text className="text-xs text-muted-foreground/75">暂无已有分组</Text>
+                <Text className="text-xs text-foreground-tertiary">暂无已有分组</Text>
               ) : (
                 <View className="flex-row flex-wrap gap-2">
                   {options.map((item) => {
@@ -359,16 +361,14 @@ export function MobileThreadGroupSheet(props: {
                         onPress={() => handleJoinGroup(item.group)}
                         className={cn(
                           "h-9 flex-row items-center gap-1.5 rounded-full border px-3.5 active:opacity-75",
-                          isCurrent
-                            ? "border-primary bg-primary/15"
-                            : "border-border bg-transparent",
+                          isCurrent ? "border-primary bg-primary" : "border-border bg-grouped-card",
                           busy && "opacity-50",
                         )}
                       >
                         <Text
                           className={cn(
                             "text-xs",
-                            isCurrent ? "font-semibold text-primary" : "text-foreground",
+                            isCurrent ? "font-semibold text-primary-foreground" : "text-foreground",
                           )}
                         >
                           {isCurrent ? "✓ " : ""}
@@ -377,7 +377,7 @@ export function MobileThreadGroupSheet(props: {
                         <Text
                           className={cn(
                             "text-xs tabular-nums",
-                            isCurrent ? "text-primary/80" : "text-muted-foreground",
+                            isCurrent ? "text-primary-foreground/80" : "text-foreground-muted",
                           )}
                         >
                           {item.count}

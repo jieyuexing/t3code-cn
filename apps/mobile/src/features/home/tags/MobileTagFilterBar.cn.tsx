@@ -178,9 +178,9 @@ export function MobileTagFilterBar(props: { readonly filter: MobileThreadTagFilt
                 accessibilityRole="button"
                 accessibilityLabel="清除标签筛选"
                 onPress={() => filter.clearFilters()}
-                className="h-7 flex-row items-center rounded-full border border-border bg-secondary px-2.5 active:opacity-75"
+                className="h-7 flex-row items-center rounded-full border border-secondary-border bg-secondary px-2.5 active:opacity-75"
               >
-                <Text className="text-xs font-medium text-foreground">
+                <Text className="text-xs font-medium text-secondary-foreground">
                   {filter.excludedTags.length > 0
                     ? `重置 (${filter.excludedTags.length} 排除)`
                     : "全部"}
@@ -205,10 +205,10 @@ export function MobileTagFilterBar(props: { readonly filter: MobileThreadTagFilt
                   className={cn(
                     "h-7 flex-row items-center gap-1 rounded-full border px-2.5 active:opacity-75",
                     isSelected
-                      ? "border-primary bg-primary/15"
+                      ? "border-primary bg-primary"
                       : isExcluded
-                        ? "border-destructive/40 bg-transparent"
-                        : "border-border bg-transparent",
+                        ? "border-danger-border bg-danger"
+                        : "border-border bg-grouped-card",
                   )}
                 >
                   <Text
@@ -216,10 +216,10 @@ export function MobileTagFilterBar(props: { readonly filter: MobileThreadTagFilt
                     className={cn(
                       "text-xs",
                       isSelected
-                        ? "font-semibold text-primary"
+                        ? "font-semibold text-primary-foreground"
                         : isExcluded
-                          ? "text-destructive line-through"
-                          : "text-muted-foreground",
+                          ? "text-danger-foreground line-through"
+                          : "text-foreground-muted",
                     )}
                   >
                     #{item.tag}
@@ -229,10 +229,10 @@ export function MobileTagFilterBar(props: { readonly filter: MobileThreadTagFilt
                       className={cn(
                         "text-xs tabular-nums",
                         isSelected
-                          ? "text-primary/80"
+                          ? "text-primary-foreground/80"
                           : isExcluded
-                            ? "text-destructive/70"
-                            : "text-muted-foreground/75",
+                            ? "text-danger-foreground/80"
+                            : "text-foreground-tertiary",
                       )}
                     >
                       {item.activeCount}
