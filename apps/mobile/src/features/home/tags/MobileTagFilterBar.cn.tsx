@@ -23,6 +23,7 @@ import {
   type ServerAutoTagTitleRule,
 } from "./threadTags.cn";
 
+import { MobileThreadGroupSheet } from "./MobileThreadGroupSheet.cn";
 import { MobileThreadTagsSheet } from "./MobileThreadTagsSheet.cn";
 
 const EMPTY_RULES: ReadonlyArray<ServerAutoTagTitleRule> = [];
@@ -248,6 +249,7 @@ export function MobileTagFilterBar(props: { readonly filter: MobileThreadTagFilt
         projectTitleByKey={filter.projectTitleByKey}
         serverRules={filter.serverRules}
       />
+      <MobileThreadGroupSheet allThreads={filter.allThreads} />
     </>
   );
 }
