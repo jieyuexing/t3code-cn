@@ -1944,7 +1944,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     // fork：默认只显示图标，给标题让宽度；文字已在行的 aria-label 里（面板「列表与分组」可关）。
                     <span
                       className={cn(
-                        "inline-flex items-center gap-1",
+                        "inline-flex items-center gap-1 whitespace-nowrap",
                         !statusIconOnly && "text-xs font-medium",
                         topStatus.className,
                       )}

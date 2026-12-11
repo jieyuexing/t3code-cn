@@ -22823,7 +22823,7 @@
   "657d6399d3ec483d": "このビルドは、サーバーの実行環境で T3CODE_TELEMETRY_ENABLED=true を設定しない限り、製品の利用データを送信しません。",
   "57a6248d42e32b31": "Hover buttons float over the end of a row, so its height never changes.",
   "ac19784b44c0e94b": "Group rows draw no connector line. In Working, a group is a small grey caption above its rows.",
-  "6dde78b020bab80e": "Group rows follow the hidden items and title wrapping above.",
+  "39d413fcb8e03dcf": "Group rows follow the hidden items and title wrapping above, and put Tags at the right when the layout does.",
   "bd2816b3190e6784": "Major tags, such as ETECH, have their own color and come first.",
   "91e8b20a2380c446": "Lists and groups",
   "9bdfd038811aa788": "Always on:",

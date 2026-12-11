@@ -224,6 +224,65 @@ describe("Working 区的行（用户 12-11：只压 Working，其他区和外观
     expect(Math.abs(reserved - tagged.row.getBoundingClientRect().height)).toBeLessThan(1);
   });
 
+  it("Working 行的第二行：日期在左，标签靠右；面板里把标签挪到空白前，行里跟着靠左", async () => {
+    using stack = new DisposableStack();
+    await setup(stack);
+    const edges = (row: HTMLElement) => {
+      const surface = row.querySelector<HTMLElement>("[data-sidebar-row]")!.getBoundingClientRect();
+      const tags = row.querySelector<HTMLElement>("[data-sidebar-thread-tags]")!;
+      const date = row.querySelector<HTMLElement>("[data-sidebar-thread-active-date]")!;
+      return {
+        tagsGap: surface.right - tags.getBoundingClientRect().right,
+        dateLeft: date.getBoundingClientRect().left - surface.left,
+        tagsLeft: tags.getBoundingClientRect().left,
+        dateRight: date.getBoundingClientRect().right,
+      };
+    };
+    const right = await renderSidebar({
+      id: "tags-right",
+      working: true,
+      project: project("t3code"),
+    });
+    await using _right = right.screen;
+    const onRight = edges(right.row);
+    expect(onRight.tagsGap).toBeLessThan(16);
+    expect(onRight.dateLeft).toBeLessThan(40);
+    expect(onRight.tagsLeft - onRight.dateRight).toBeGreaterThan(16);
+    await right.screen[Symbol.asyncDispose]();
+
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarRowLayout: { ...USER_LAYOUT, bottom: ["tags", "spacer", "environment:wide"] },
+    });
+    const left = await renderSidebar({
+      id: "tags-left",
+      working: true,
+      project: project("t3code"),
+    });
+    await using _left = left.screen;
+    const onLeft = edges(left.row);
+    expect(onLeft.tagsGap).toBeGreaterThan(40);
+    expect(onLeft.tagsLeft - onLeft.dateRight).toBeLessThan(8);
+  });
+
+  it("Working 行的工作时长不换行，悬停时让位给「稍后 / 搞定」按钮", async () => {
+    using stack = new DisposableStack();
+    await setup(stack);
+    const busy = await renderSidebar({
+      id: "hover-time",
+      working: true,
+      project: project("t3code"),
+    });
+    await using _busy = busy.screen;
+    const duration = busy.row.querySelector<HTMLElement>("[aria-hidden].text-xs")!;
+    expect(getComputedStyle(duration.parentElement!).whiteSpace).toBe("nowrap");
+    const slot = duration.closest<HTMLElement>(".justify-end")!;
+    expect(getComputedStyle(slot).opacity).toBe("1");
+    await userEvent.hover(busy.surface);
+    await vi.waitFor(() => expect(getComputedStyle(slot).opacity).toBe("0"));
+    expect(duration.getBoundingClientRect().height).toBeLessThan(20);
+  });
+
   it("分组行没有连接竖线，组员标题与组名左边缘对齐", async () => {
     using stack = new DisposableStack();
     await setup(stack);

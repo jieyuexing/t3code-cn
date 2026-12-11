@@ -14,7 +14,9 @@ const FIXED_CHANGES = [
   msg(
     "Group rows draw no connector line. In Working, a group is a small grey caption above its rows.",
   ),
-  msg("Group rows follow the hidden items and title wrapping above."),
+  msg(
+    "Group rows follow the hidden items and title wrapping above, and put Tags at the right when the layout does.",
+  ),
   msg("Major tags, such as ETECH, have their own color and come first."),
 ] as const;
 

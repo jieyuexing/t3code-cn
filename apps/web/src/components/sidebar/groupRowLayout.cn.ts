@@ -29,6 +29,9 @@ const visibleCache = new WeakMap<GroupDifferences, Map<string, GroupDifferences>
 
 // Marks a wrapping title among the hidden trait ids.
 const WRAP = "title:wrap";
+// 标签在面板里排在某个弹性空白之后，行里就把它推到行尾。
+const TAGS_RIGHT = "tags:right";
+const TAGS_SPACER = { id: "spacer", form: null, key: "spacer-tags" } as const;
 // 分组行不显示运行中的子代理数；Working 里单个会话的行显示，除非用户隐藏了它。
 const SUBAGENTS = "subagents";
 const withSubagents = new WeakMap<GroupDifferences, GroupDifferences>();
@@ -45,20 +48,25 @@ export function useHiddenGroupTraits(): string {
     const wraps = (["top", "middle", "bottom"] as const).some((line) =>
       layout[line].some((token) => token.id === "title" && token.form === "wrap"),
     );
+    const tagsRight = (["top", "middle", "bottom"] as const).some((line) => {
+      const tokens = layout[line];
+      const at = tokens.findIndex((token) => token.id === "tags");
+      return at > 0 && tokens.slice(0, at).some((token) => token.id === "spacer");
+    });
     return [
       ...[...TRAIT_ITEMS.map(([id]) => id), SUBAGENTS, ...CN_SIDEBAR_ROW_ITEM_IDS].filter((id) =>
         layout.hidden.some((token) => token.id === id),
       ),
       ...(wraps ? [WRAP] : []),
+      ...(tagsRight ? [TAGS_RIGHT] : []),
     ].join();
   });
 }
 
 /**
  * A group row's differences without the traits the user hid in the sidebar layout, and with the
- * title wrapping when the user's title wraps. Upstream builds them from the group alone, so a
- * hidden provider still showed its model name there and a long title never wrapped. The fork's
- * date and tags join the line under the title unless the user hid them.
+ * title wrapping when it wraps there. The fork's date and tags join the line under the title
+ * unless hidden; tags go to the line end when the panel puts them after a spacer.
  */
 export function visibleGroupDifferences(
   differences: GroupDifferences,
@@ -69,7 +77,14 @@ export function visibleGroupDifferences(
   const wraps = hiddenIds.includes(WRAP);
   const shownCn = CN_SIDEBAR_ROW_ITEM_IDS.filter((id) => !hiddenIds.includes(id));
   if (hidden.length === 0 && !wraps && shownCn.length === 0) return differences;
-  const key = [...hidden.map(([id]) => id), ...(wraps ? [WRAP] : []), "+", ...shownCn].join();
+  const tagsRight = hiddenIds.includes(TAGS_RIGHT) && shownCn.includes("tags");
+  const key = [
+    ...hidden.map(([id]) => id),
+    ...(wraps ? [WRAP] : []),
+    ...(tagsRight ? [TAGS_RIGHT] : []),
+    "+",
+    ...shownCn,
+  ].join();
   const cached = visibleCache.get(differences)?.get(key);
   if (cached) return cached;
   const traits = {
@@ -95,6 +110,13 @@ export function visibleGroupDifferences(
     (next, id) => moveSidebarRowToken(next, id, "bottom", Number.POSITIVE_INFINITY),
     layout,
   );
+  if (tagsRight) {
+    const tags = layout.bottom.find((token) => token.id === "tags")!;
+    layout = {
+      ...layout,
+      bottom: [...layout.bottom.filter((token) => token !== tags), TAGS_SPACER, tags],
+    };
+  }
   const visible = { ...differences, ...traits, multiline, layout };
   const byHidden = visibleCache.get(differences) ?? new Map<string, GroupDifferences>();
   byHidden.set(key, visible);

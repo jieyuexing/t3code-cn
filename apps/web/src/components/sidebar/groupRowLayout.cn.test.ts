@@ -64,4 +64,12 @@ describe("visibleGroupDifferences", () => {
     expect(tagsHidden.layout.bottom.map((token) => token.id)).toEqual(["activeDate"]);
     expect(placed(tagsHidden.layout)).not.toContain("tags");
   });
+
+  it("pushes the tags to the end of the line when the panel puts them after a spacer", () => {
+    const differences = differencesOf(member("opus"), member("opus"));
+    const right = visibleGroupDifferences(differences, "tags:right");
+    expect(right.layout.bottom.map((token) => token.id)).toEqual(["activeDate", "spacer", "tags"]);
+    const hiddenTags = visibleGroupDifferences(differences, "tags,tags:right");
+    expect(hiddenTags.layout.bottom.map((token) => token.id)).toEqual(["activeDate"]);
+  });
 });
