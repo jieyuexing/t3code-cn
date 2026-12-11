@@ -1,3 +1,5 @@
+import * as NodeSqlite from "node:sqlite";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -43,6 +45,7 @@ import {
 type TextRuntime = Effect.Success<ReturnType<AntigravityTextGenerationOptions["makeRuntime"]>>;
 
 const SESSION_ID = "047c62f6-607b-44db-bfbe-f83b67e9e8b1";
+const QUOTA_REPLY = "Individual quota reached. Resets in 2h.";
 
 const modelOption = (
   currentValue: string,
@@ -241,6 +244,8 @@ const makeFixture = Effect.fn("makePromptAdvisorFixture")(function* (options: {
   readonly outputs: ReadonlyArray<string>;
   readonly hang?: ReadonlyArray<number>;
   readonly writeFileOnPrompt?: ReadonlyArray<number>;
+  /** These prompts hit the quota: Antigravity logs an error step and sends its text as the reply. */
+  readonly quotaErrorOnPrompt?: ReadonlyArray<number>;
   readonly config?: PromptAdvisorConfig;
   /** The prompt with this index waits at the gate until the test opens it, then answers normally. */
   readonly gate?: number;
@@ -251,7 +256,13 @@ const makeFixture = Effect.fn("makePromptAdvisorFixture")(function* (options: {
   const path = yield* Path.Path;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-prompt-advisor-test-" });
   const profileDirectory = path.join(root, "profile");
-  yield* fs.makeDirectory(profileDirectory, { recursive: true });
+  const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+  yield* fs.makeDirectory(conversations, { recursive: true });
+  const sessionLog = new NodeSqlite.DatabaseSync(path.join(conversations, `${SESSION_ID}.db`));
+  sessionLog.exec(
+    "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)",
+  );
+  yield* Effect.addFinalizer(() => Effect.sync(() => sessionLog.close()));
 
   const state = {
     workspaces: [] as Array<string>,
@@ -338,11 +349,20 @@ const makeFixture = Effect.fn("makePromptAdvisorFixture")(function* (options: {
             if (options.writeFileOnPrompt?.includes(index)) {
               yield* fs.writeFileString(path.join(cwd, "leak.txt"), "oops").pipe(Effect.orDie);
             }
+            const quotaError = options.quotaErrorOnPrompt?.includes(index) === true;
+            if (quotaError) {
+              sessionLog
+                .prepare("INSERT INTO steps (step_type, step_payload) VALUES (17, ?)")
+                .run(Buffer.from(`RESOURCE_EXHAUSTED (code 429): ${QUOTA_REPLY}`));
+            }
             yield* sessionUpdate({
               sessionId: SESSION_ID,
               update: {
                 sessionUpdate: "agent_message_chunk",
-                content: { type: "text", text: outputs.shift() ?? '{"items":[]}' },
+                content: {
+                  type: "text",
+                  text: quotaError ? QUOTA_REPLY : (outputs.shift() ?? '{"items":[]}'),
+                },
               },
             });
             return { stopReason: "end_turn" as const };
@@ -1173,6 +1193,23 @@ describe("上下文顾问：区分解析失败与合法空结果", () => {
         expect(failed.refiner.lastError).toBeNull();
         expect(decode(yield* fixture.ask())?.[0]?.label).toBe("乙");
         expect((yield* fixture.advisor.inspect).activity.advisor.lastError).toBeNull();
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("额度用尽读会话日志报出原因，温进程留着不重建", () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeFixture({
+          outputs: [advisorJson("甲")],
+          quotaErrorOnPrompt: [0, 1],
+        });
+        const first = yield* Effect.flip(fixture.ask());
+        expect(first.detail).toBe(`${QUOTA_REPLY} Resets at 1970-01-01T02:00:00.000Z.`);
+        expect((yield* fixture.advisor.inspect).activity.advisor.lastError).toBe(first.detail);
+        yield* Effect.flip(fixture.ask());
+        expect(decode(yield* fixture.ask())?.[0]?.label).toBe("甲");
+        expect(fixture.state.workspaces).toHaveLength(1);
+        expect(fixture.state.closed).toHaveLength(0);
+        expect((yield* fixture.advisor.inspect).slots[0]?.uses).toBe(3);
       }).pipe(Effect.scoped),
     );
 

@@ -1,4 +1,8 @@
-import { ProviderSetupError, TextGenerationError } from "@t3tools/contracts";
+import {
+  OrchestrationV2ProviderFailure,
+  ProviderSetupError,
+  TextGenerationError,
+} from "@t3tools/contracts";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -7,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FiberHandle from "effect/FiberHandle";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -23,6 +28,7 @@ import {
   applyAntigravityAcpModelSelection,
 } from "../provider/acp/AntigravityAcpSupport.ts";
 import { removeAntigravitySessionFiles } from "../provider/acp/AntigravitySessionFiles.ts";
+import { watchAntigravityPromptOutcome } from "../provider/acp/AntigravityTurnOutcome.ts";
 import {
   ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
   isAntigravitySignInRequiredError,
@@ -91,6 +97,11 @@ const AdvisorOutput = Schema.Struct({
 const decodeAdvisorOutput = Schema.decodeUnknownOption(Schema.fromJsonString(AdvisorOutput));
 const isTextGenerationError = Schema.is(TextGenerationError);
 const isProviderSetupError = Schema.is(ProviderSetupError);
+const isProviderFailure = Schema.is(OrchestrationV2ProviderFailure);
+const isUsageLimit = (error: unknown) =>
+  isTextGenerationError(error) &&
+  isProviderFailure(error.cause) &&
+  error.cause.class === "usage_limit";
 const isNativeSessionId = Schema.is(Schema.String.check(Schema.isUUID(4)));
 
 /** The requested model when the helper offers it, otherwise the automatic preference. */
@@ -386,6 +397,7 @@ interface WarmHelper {
   readonly scope: Scope.Closeable;
   readonly runtime: HelperRuntime;
   readonly cwd: string;
+  readonly sessionId: string;
   readonly holder: { active: ActivePrompt | undefined };
   readonly signature: string;
   /** The slot's generation when this helper was set up; a newer slot generation retires it. */
@@ -625,7 +637,7 @@ export const makeAntigravityPromptAdvisorSampler = Effect.fn("makeAntigravityPro
         );
       }
       const live = describeLive(yield* runtime.getConfigOptions);
-      return { runtime, cwd, holder, uses: 0, live } satisfies Omit<
+      return { runtime, cwd, sessionId, holder, uses: 0, live } satisfies Omit<
         WarmHelper,
         "scope" | "signature" | "generation"
       >;
@@ -667,6 +679,10 @@ export const makeAntigravityPromptAdvisorSampler = Effect.fn("makeAntigravityPro
         rejected: yield* Deferred.make<never, TextGenerationError>(),
       };
       warm.holder.active = active;
+      const outcome = yield* watchAntigravityPromptOutcome(
+        options.profileDirectory,
+        warm.sessionId,
+      );
       const result = yield* warm.runtime
         .prompt({
           prompt: [
@@ -697,6 +713,15 @@ export const makeAntigravityPromptAdvisorSampler = Effect.fn("makeAntigravityPro
         return yield* fail("Antigravity advisor was cancelled.");
       if (!(yield* hasOnlyRuntimeDirectories(warm.cwd))) {
         return yield* fail("Antigravity wrote files during the advisor prompt.");
+      }
+      // Antigravity ends a failed upstream call with `end_turn` and the error text as the reply.
+      const failed = yield* outcome(result);
+      if (failed !== undefined && failed !== "completed") {
+        const { message, resetAt } = failed.failure;
+        return yield* fail(
+          resetAt == null ? message : `${message} Resets at ${resetAt}.`,
+          failed.failure,
+        );
       }
       const output = (yield* Ref.get(active.output)).trim();
       return output.length === 0
@@ -744,18 +769,22 @@ export const makeAntigravityPromptAdvisorSampler = Effect.fn("makeAntigravityPro
             : undefined;
         if (existing !== undefined && reusable === undefined) yield* destroy(slot);
         const warm = reusable ?? (yield* create(slot, target, signature, generation));
-        const output = yield* ask(warm, prompt);
-        warm.uses += 1;
-        if (warm.uses >= MAX_REUSE || slot.generation !== generation) {
-          yield* destroy(slot);
-        } else {
-          yield* FiberHandle.run(
-            slot.idle,
-            Effect.sleep(IDLE_TTL).pipe(
-              Effect.andThen(slot.lock.withPermits(1)(Effect.uninterruptible(destroy(slot)))),
-            ),
-          );
-        }
+        const settle = Effect.suspend(() => {
+          warm.uses += 1;
+          return warm.uses >= MAX_REUSE || slot.generation !== generation
+            ? destroy(slot)
+            : FiberHandle.run(
+                slot.idle,
+                Effect.sleep(IDLE_TTL).pipe(
+                  Effect.andThen(slot.lock.withPermits(1)(Effect.uninterruptible(destroy(slot)))),
+                ),
+              ).pipe(Effect.asVoid);
+        });
+        // A quota failure leaves the helper sound; a fresh one would only hit the same limit.
+        const output = yield* ask(warm, prompt).pipe(
+          Effect.tapError((error) => (isUsageLimit(error) ? settle : Effect.void)),
+        );
+        yield* settle;
         return output;
       },
       Effect.timeoutOrElse({
@@ -763,7 +792,13 @@ export const makeAntigravityPromptAdvisorSampler = Effect.fn("makeAntigravityPro
         orElse: () => Effect.fail(fail("Antigravity advisor timed out.")),
       }),
       (effect, slot) =>
-        effect.pipe(Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : destroy(slot)))),
+        effect.pipe(
+          Effect.onExit((exit) =>
+            Exit.isSuccess(exit) || Option.exists(Exit.findErrorOption(exit), isUsageLimit)
+              ? Effect.void
+              : destroy(slot),
+          ),
+        ),
       Effect.mapError(asTextGenerationError),
       (effect, slot) => slot.lock.withPermits(1)(effect),
     );
