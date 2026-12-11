@@ -158,10 +158,11 @@ import { ActivityShimmerOverlay } from "../chat/TimelineRowParts";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import {
-  SidebarThreadTagBadges,
   SidebarThreadTagLine,
-  useThreadHasTags,
+  useCnRowItemNodes,
 } from "../../cn/sidebarTabs/SidebarThreadTagBadges";
+import { useSidebarListOption } from "./sidebarListOptions.cn";
+import { visibleCnRowTokens } from "./sidebarRowItems.cn";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
@@ -1569,8 +1570,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       </span>
     )
   ) : null;
+  const cnItemNodes = useCnRowItemNodes(thread, props.projectDisplayName);
   const itemNode = (token: SidebarRowToken): ReactNode => {
     switch (token.id) {
+      case "activeDate":
+      case "tags":
+        return cnItemNodes[token.id];
       case "projectIcon":
         return projectFavicon;
       case "projectName":
@@ -1718,9 +1723,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         },
   );
   const middleFolds = resolvedLines.middle === null;
-  // fork: tags always take a line under the title, so a row with tags keeps that line.
-  const hasTags = useThreadHasTags(thread, props.projectDisplayName);
-  const bottomFolds = resolvedLines.bottom === null && !hasTags;
+  const bottomFolds = resolvedLines.bottom === null;
+  // fork: one-line folder rows put the date and tags the layout shows on a line under the title.
+  const tagLineTokens =
+    variant === "folder"
+      ? visibleCnRowTokens(props.layout).filter((token) => nodeFor(token) !== null)
+      : [];
+  const hasTags = tagLineTokens.length > 0;
+  const folderStatusIconOnly = useSidebarListOption("folderStatusIconOnly");
   const tokensFor = (line: "top" | "middle" | "bottom") => resolvedLines[line] ?? [];
   // A time that ends the top line sits in the status slot, where hover swaps it for row controls.
   // Read from the layout: agents folded in from another line join after it.
@@ -1744,7 +1754,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       )}
     >
       {renderLine("bottom", tokensFor("bottom"))}
-      <SidebarThreadTagBadges thread={thread} projectTitle={props.projectDisplayName} />
     </div>
   );
   const titleLineItems = renderLine("middle", tokensFor("middle"));
@@ -1764,6 +1773,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     const outline = variant === "outline";
     const multiline = variant === "folder-multiline" || outline;
     const inFolder = variant === "folder" || multiline;
+    const statusIconOnly = outline || (inFolder && folderStatusIconOnly);
     // fork: a one-line row with tags stacks like a multiline one, with the tags on the line below.
     const stacked = multiline || hasTags;
     const skipOffscreenClassName = cn(
@@ -1916,9 +1926,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         >
                           <AlarmClockIcon
                             aria-hidden
-                            className={inFolder ? "size-3.5" : "size-3"}
+                            className={statusIconOnly ? "size-3.5" : "size-3"}
                           />
-                          <span role="status" className={cn(inFolder && "sr-only")}>
+                          <span role="status" className={cn(statusIconOnly && "sr-only")}>
                             <T context="thread status: woke from snooze">Woke</T>
                           </span>
                         </button>
@@ -1931,9 +1941,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     />
                   ) : inFolder && topStatus ? (
                     // Folder rows have no status line, so the status takes the time slot.
-                    // fork：只显示图标，给标题让宽度；文字已在行的 aria-label 里。
-                    <span className={cn("inline-flex items-center gap-1", topStatus.className)}>
-                      <TopStatusIcon icon={topStatus.icon} className="size-3.5" />
+                    // fork：默认只显示图标，给标题让宽度；文字已在行的 aria-label 里（面板「列表与分组」可关）。
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1",
+                        !statusIconOnly && "text-xs font-medium",
+                        topStatus.className,
+                      )}
+                    >
+                      <TopStatusIcon
+                        icon={topStatus.icon}
+                        className={statusIconOnly ? "size-3.5" : "size-3"}
+                      />
+                      {statusIconOnly ? null : topStatus.label}
                       {outline &&
                       props.section === "working" &&
                       (status === "preparing" || status === "working") ? (
@@ -2045,7 +2065,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           {multiline ? (
             metaLine
           ) : hasTags ? (
-            <SidebarThreadTagLine thread={thread} projectTitle={props.projectDisplayName} />
+            <SidebarThreadTagLine>{renderLine("bottom", tagLineTokens)}</SidebarThreadTagLine>
           ) : null}
         </ThreadHoverCardTrigger>
       </li>

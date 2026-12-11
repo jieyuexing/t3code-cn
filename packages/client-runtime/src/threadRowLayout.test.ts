@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  CN_SIDEBAR_ROW_ITEM_IDS,
   insertSidebarRowSpacer,
   MOBILE_DEFAULT_STORED_LAYOUT,
   moveSidebarRowToken,
@@ -27,7 +28,7 @@ describe("stored thread row layouts", () => {
     const layout = resolveSidebarRowLayout(stored);
     const placed = LINES.flatMap((line) => layout[line]).filter((token) => token.id !== "spacer");
     expect(placed.map((token) => token.id).toSorted()).toEqual(
-      SIDEBAR_ROW_ITEMS.map((item) => item.id)
+      [...SIDEBAR_ROW_ITEMS.map((item) => item.id), ...CN_SIDEBAR_ROW_ITEM_IDS]
         .filter((id) => id !== "spacer")
         .toSorted(),
     );
@@ -49,9 +50,10 @@ function random(seed: number) {
 }
 
 describe.each([
-  { name: "web", defaults: undefined },
-  { name: "mobile", defaults: MOBILE_DEFAULT_STORED_LAYOUT },
-])("$name layout edits", ({ defaults }) => {
+  // fork: the web layout also places the fork's date and tags; mobile never does.
+  { name: "web", defaults: undefined, forkItems: CN_SIDEBAR_ROW_ITEM_IDS.length },
+  { name: "mobile", defaults: MOBILE_DEFAULT_STORED_LAYOUT, forkItems: 0 },
+])("$name layout edits", ({ defaults, forkItems }) => {
   it("keep every item once, the title visible, and survive a save after any edit sequence", () => {
     const next = random(42);
     const pick = <T>(values: ReadonlyArray<T>) => values[Math.floor(next() * values.length)]!;
@@ -79,7 +81,7 @@ describe.each([
         const keysAfter = tokens.map((token) => token.key);
         expect(new Set(keysAfter).size, `run ${run} step ${step}`).toBe(keysAfter.length);
         expect(tokens.filter((token) => token.id !== "spacer")).toHaveLength(
-          SIDEBAR_ROW_ITEMS.length - 1,
+          SIDEBAR_ROW_ITEMS.length - 1 + forkItems,
         );
         expect(ids(layout.hidden)).not.toContain("title");
         expect(ids(layout.hidden)).not.toContain("spacer");

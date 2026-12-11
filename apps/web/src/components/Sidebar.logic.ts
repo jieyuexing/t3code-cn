@@ -296,6 +296,7 @@ export function resolveSidebarDropTarget(
   items: readonly SidebarListItem[],
   activeKey: string,
   overId: string,
+  ungroupedFirst = true,
 ): SidebarDropTarget | null {
   const activeIndex = items.findIndex((item) => sidebarListItemId(item) === activeKey);
   const overIndex = items.findIndex((item) => sidebarListItemId(item) === overId);
@@ -380,7 +381,8 @@ export function resolveSidebarDropTarget(
     // fork: a section lists ungrouped rows above its groups, so keys only run in order within each
     // kind. A loose row takes its bounds from loose rows, a group from groups.
     const loose = item.kind === "thread" && item.group === undefined;
-    if (loose !== (active.kind === "thread" && group === null)) return lead(index + step, step);
+    if (ungroupedFirst && loose !== (active.kind === "thread" && group === null))
+      return lead(index + step, step);
     if (loose) return item.key;
     let first = index;
     while (inGroup(moved[first - 1], item.group!)) first -= 1;

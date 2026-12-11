@@ -1,4 +1,5 @@
 import { resolveSidebarRowLayout, type SidebarRowLayout } from "../threadRowLayout.ts";
+import { CN_SIDEBAR_ROW_ITEM_IDS } from "../threadRowLayout.cn.ts";
 import type { ThreadGroup } from "@t3tools/contracts";
 import {
   legacyThreadPullRequestKey,
@@ -115,6 +116,7 @@ const DIFFERENCES: readonly GroupDifferences[] = Array.from({ length: 16 }, (_, 
         "issues",
         "agents",
         "time",
+        ...CN_SIDEBAR_ROW_ITEM_IDS,
       ],
     }),
   };

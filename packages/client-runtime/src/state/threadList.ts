@@ -190,6 +190,8 @@ export interface PartitionThreadListInput<T extends PartitionableThread> {
   /** Settled threads with queued offline outbox messages stay out of Settled. */
   readonly queuedThreadKeys?: ReadonlySet<string> | undefined;
   readonly workingShelfEnabled?: boolean | undefined;
+  /** fork：分组整组一起进出 Working，缺省为是；false 时回到上游的整组留在原位。 */
+  readonly groupsJoinWorking?: boolean | undefined;
   /** Boring mode: sort active threads by user's latest message instead of order key. */
   readonly sortActiveBySend?: boolean | undefined;
   readonly isWorking?: ((thread: T) => boolean) | undefined;
@@ -263,7 +265,7 @@ export function partitionThreadList<T extends PartitionableThread>(
     pushToSection(section, thread, pinned, active, working, snoozed, settled);
   }
 
-  placeWorkingGroups(pinned, active, working);
+  placeWorkingGroups(pinned, active, working, input.groupsJoinWorking);
   const pinnedThreads = adjacentGroupMembers(sortPinnedThreadsByOrderKey(pinned));
   const activeThreads = adjacentGroupMembers(
     input.sortActiveBySend

@@ -24,8 +24,14 @@ describe("visibleGroupDifferences", () => {
     const visible = visibleGroupDifferences(differences, "agents");
     expect(visible.model).toBe(false);
     expect(visible.multiline).toBe(false);
-    expect(placed(visible.layout)).toEqual(["projectIcon", "title", "environment"]);
-    expect(visible.layout.bottom).toEqual([]);
+    expect(placed(visible.layout)).toEqual([
+      "projectIcon",
+      "title",
+      "environment",
+      "activeDate",
+      "tags",
+    ]);
+    expect(visible.layout.bottom.map((token) => token.id)).toEqual(["activeDate", "tags"]);
     expect(visible.layout.keepLines).toEqual([]);
   });
 
@@ -34,9 +40,9 @@ describe("visibleGroupDifferences", () => {
     expect(visibleGroupDifferences(differences, "agents")).toBe(
       visibleGroupDifferences(differences, "agents"),
     );
-    expect(visibleGroupDifferences(differences, "")).toBe(differences);
+    expect(visibleGroupDifferences(differences, "activeDate,tags")).toBe(differences);
     const sameModel = differencesOf(member("opus"), member("opus"));
-    expect(visibleGroupDifferences(sameModel, "agents")).toBe(sameModel);
+    expect(visibleGroupDifferences(sameModel, "agents,activeDate,tags")).toBe(sameModel);
   });
 
   it("wraps the title when the user's title wraps", () => {
@@ -47,5 +53,15 @@ describe("visibleGroupDifferences", () => {
     const visible = visibleGroupDifferences(differences, "title:wrap");
     expect(title(visible.layout)?.form).toBe("wrap");
     expect(visibleGroupDifferences(differences, "title:wrap")).toBe(visible);
+  });
+
+  it("puts the date and tags under the title unless the panel hides them", () => {
+    const differences = differencesOf(member("opus"), member("opus"));
+    expect(placed(differences.layout)).not.toContain("tags");
+    const shown = visibleGroupDifferences(differences, "");
+    expect(shown.layout.bottom.map((token) => token.id)).toEqual(["activeDate", "tags"]);
+    const tagsHidden = visibleGroupDifferences(differences, "tags");
+    expect(tagsHidden.layout.bottom.map((token) => token.id)).toEqual(["activeDate"]);
+    expect(placed(tagsHidden.layout)).not.toContain("tags");
   });
 });

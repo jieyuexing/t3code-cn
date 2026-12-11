@@ -6,6 +6,7 @@ import { Schema } from "effect";
 import { useState } from "react";
 
 import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useSidebarListOption } from "~/components/sidebar/sidebarListOptions.cn";
 
 import { useServerAutoTagTitleRules } from "./autoTagRulesStore.cn";
 import type { SidebarBucketTabsProps } from "./SidebarBucketTabs";
@@ -68,8 +69,10 @@ export function useSidebarBucketAndTags(input: UseSidebarBucketAndTagsInput) {
   const projectTitleOf = (thread: EnvironmentThreadShell) =>
     projectDisplayNameByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null;
 
+  // 面板里关掉过滤条时不按标签过滤，免得看不见的排除项悄悄藏起会话。
+  const filterBarShown = useSidebarListOption("tagFilterBar");
   const filteredThreads =
-    selectedTag === null && excludedTags.length === 0
+    !filterBarShown || (selectedTag === null && excludedTags.length === 0)
       ? listedThreads
       : listedThreads.filter(
           (t) =>
@@ -130,6 +133,7 @@ export function useSidebarBucketAndTags(input: UseSidebarBucketAndTagsInput) {
     onClearExcludedTags: handleClearExcludedTags,
     canTagActiveThread: activeRouteTagThread !== null,
     onOpenActiveThreadTags: handleOpenActiveThreadTags,
+    hidden: !filterBarShown,
   });
 
   const tagDialogProps: ThreadTagsDialogProps<EnvironmentThreadShell> = {

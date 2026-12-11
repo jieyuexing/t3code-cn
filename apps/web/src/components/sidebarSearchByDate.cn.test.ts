@@ -95,11 +95,18 @@ describe("searchThreadListByTitleDate", () => {
       thread("b", "1203_t3code-cn 搜索", "2026-12-01T00:00:00.000Z"),
       thread("c", "1128_t3code-cn 插件", "2026-11-28T00:00:00.000Z"),
     ];
-    const { titleMatches } = searchThreadListByTitleDate(threads, "t3code", undefined, now);
+    const { titleMatches } = searchThreadListByTitleDate(true, threads, "t3code", undefined, now);
     expect(titleMatches.map((match) => match.title)).toEqual([
       "1203_t3code-cn 搜索",
       "1128_t3code-cn 插件",
       "1120_t3code-cn 同步",
+    ]);
+    // 面板里关掉后保持上游的排序（最近使用在前）。
+    const upstream = searchThreadListByTitleDate(false, threads, "t3code", undefined, now);
+    expect(upstream.titleMatches.map((match) => match.title)).toEqual([
+      "1120_t3code-cn 同步",
+      "1203_t3code-cn 搜索",
+      "1128_t3code-cn 插件",
     ]);
   });
 });

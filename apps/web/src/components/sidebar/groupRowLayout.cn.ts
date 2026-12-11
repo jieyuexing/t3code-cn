@@ -3,6 +3,7 @@ import {
   type GroupDifferences,
 } from "@t3tools/client-runtime/state/thread-groups";
 import {
+  CN_SIDEBAR_ROW_ITEM_IDS,
   moveSidebarRowToken,
   resolveSidebarRowLayout,
   setSidebarRowTokenForm,
@@ -45,7 +46,7 @@ export function useHiddenGroupTraits(): string {
       layout[line].some((token) => token.id === "title" && token.form === "wrap"),
     );
     return [
-      ...[...TRAIT_ITEMS.map(([id]) => id), SUBAGENTS].filter((id) =>
+      ...[...TRAIT_ITEMS.map(([id]) => id), SUBAGENTS, ...CN_SIDEBAR_ROW_ITEM_IDS].filter((id) =>
         layout.hidden.some((token) => token.id === id),
       ),
       ...(wraps ? [WRAP] : []),
@@ -56,7 +57,8 @@ export function useHiddenGroupTraits(): string {
 /**
  * A group row's differences without the traits the user hid in the sidebar layout, and with the
  * title wrapping when the user's title wraps. Upstream builds them from the group alone, so a
- * hidden provider still showed its model name there and a long title never wrapped.
+ * hidden provider still showed its model name there and a long title never wrapped. The fork's
+ * date and tags join the line under the title unless the user hid them.
  */
 export function visibleGroupDifferences(
   differences: GroupDifferences,
@@ -65,8 +67,9 @@ export function visibleGroupDifferences(
   const hiddenIds = hiddenTraits.split(",");
   const hidden = TRAIT_ITEMS.filter(([id, trait]) => differences[trait] && hiddenIds.includes(id));
   const wraps = hiddenIds.includes(WRAP);
-  if (hidden.length === 0 && !wraps) return differences;
-  const key = [...hidden.map(([id]) => id), ...(wraps ? [WRAP] : [])].join();
+  const shownCn = CN_SIDEBAR_ROW_ITEM_IDS.filter((id) => !hiddenIds.includes(id));
+  if (hidden.length === 0 && !wraps && shownCn.length === 0) return differences;
+  const key = [...hidden.map(([id]) => id), ...(wraps ? [WRAP] : []), "+", ...shownCn].join();
   const cached = visibleCache.get(differences)?.get(key);
   if (cached) return cached;
   const traits = {
@@ -88,6 +91,10 @@ export function visibleGroupDifferences(
     layout = { ...layout, keepLines: [] };
   }
   if (wraps) layout = setSidebarRowTokenForm(layout, "title", "wrap");
+  layout = shownCn.reduce(
+    (next, id) => moveSidebarRowToken(next, id, "bottom", Number.POSITIVE_INFINITY),
+    layout,
+  );
   const visible = { ...differences, ...traits, multiline, layout };
   const byHidden = visibleCache.get(differences) ?? new Map<string, GroupDifferences>();
   byHidden.set(key, visible);
@@ -98,16 +105,16 @@ export function visibleGroupDifferences(
 /**
  * Working 里没分组的会话按只有一名成员的分组行排版（用户 12-11：工作中当作分组下沉的效果）：
  * 项目名、机器名这类整组相同的项不显示，机器不是本机时才显示机器名。
- * 标题只占一行，外观里隐藏的项照旧隐藏。不在 Working 里或属于分组的行返回 null；`last` 表示这一行
- * 是否结束一段连续的单个会话。
+ * 标题只占一行，外观里隐藏的项照旧隐藏。不在 Working 里、属于分组或面板里关掉了此项时返回 null。
  */
 export function workingSoloRow(
   section: string,
   thread: EnvironmentThreadShell,
   primaryEnvironmentId: EnvironmentId | null,
   hiddenTraits: string,
+  enabled: boolean,
 ) {
-  if (section !== "working" || thread.group) return null;
+  if (!enabled || section !== "working" || thread.group) return null;
   const remote = primaryEnvironmentId !== null && thread.environmentId !== primaryEnvironmentId;
   const hidden = hiddenTraits.split(",").filter((trait) => trait !== WRAP);
   const compact = visibleGroupDifferences(

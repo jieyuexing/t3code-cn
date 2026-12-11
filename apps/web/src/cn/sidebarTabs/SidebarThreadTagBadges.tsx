@@ -1,4 +1,5 @@
 import { activeDateLabel } from "@t3tools/client-runtime/active-date-cn";
+import type { ReactNode } from "react";
 
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { cn } from "~/lib/utils";
@@ -19,26 +20,27 @@ type TaggedThread = ThreadTagSource & {
   readonly latestUserAuthoredMessageAt?: string | null | undefined;
 };
 
-/** Whether the row has a date or tags to show, so it can reserve the second line they sit on. */
-export function useThreadHasTags(
+/**
+ * The row items 「活动日期」 and 「标签」, placed by the sidebar row layout like any other item.
+ * Null when the thread has nothing for one, so its line can fold.
+ */
+export function useCnRowItemNodes(
   thread: TaggedThread,
   projectTitle: string | null | undefined,
-): boolean {
+): { readonly activeDate: ReactNode; readonly tags: ReactNode } {
   const serverAutoTagRules = useServerAutoTagTitleRules();
-  return (
-    activeDateLabel(thread) !== null ||
-    getEffectiveThreadTags(thread, projectTitle, serverAutoTagRules).length > 0
-  );
+  const hasTags = getEffectiveThreadTags(thread, projectTitle, serverAutoTagRules).length > 0;
+  return {
+    activeDate: activeDateLabel(thread) === null ? null : <ActiveDateChip thread={thread} />,
+    tags: hasTags ? <ThreadTags thread={thread} projectTitle={projectTitle} /> : null,
+  };
 }
 
-/** The row's tags as a line of their own under the title, for rows with no meta line to share. */
-export function SidebarThreadTagLine(props: {
-  readonly thread: TaggedThread;
-  readonly projectTitle?: string | null | undefined;
-}) {
+/** The date and tags as a line of their own under the title, for rows with no meta line to share. */
+export function SidebarThreadTagLine(props: { readonly children: ReactNode }) {
   return (
     <div className="mt-0.5 flex min-h-4 min-w-0 items-center gap-1 overflow-x-clip">
-      <SidebarThreadTagBadges thread={props.thread} projectTitle={props.projectTitle} />
+      {props.children}
     </div>
   );
 }
@@ -54,18 +56,6 @@ function ActiveDateChip(props: { readonly thread: TaggedThread }) {
     >
       {label}
     </span>
-  );
-}
-
-export function SidebarThreadTagBadges(props: {
-  readonly thread: TaggedThread;
-  readonly projectTitle?: string | null | undefined;
-}) {
-  return (
-    <>
-      <ActiveDateChip thread={props.thread} />
-      <ThreadTags thread={props.thread} projectTitle={props.projectTitle} />
-    </>
   );
 }
 

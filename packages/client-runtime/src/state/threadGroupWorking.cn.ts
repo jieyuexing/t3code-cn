@@ -38,12 +38,20 @@ function needsAttention(thread: AttentionThread) {
 // 分组整组一起进出 Working（fork 有意偏离上游“整组留在原位”）。
 // Pinned 成员让整组留在 Pinned；其余按“组内有成员在跑且无人需要处理”决定整组去 Working。
 // 已休眠、已结案的成员不传入，它们仍按线程各自决定。
+// `joinWorking` 为 false 时回到上游做法：分组成员不进 Working，留在 Active（置顶的仍随组留在 Pinned）。
 export function placeWorkingGroups<T extends AttentionThread>(
   pinned: T[],
   active: T[],
   working: T[],
+  joinWorking = true,
 ) {
+  if (!joinWorking) {
+    const grouped = working.filter((thread) => thread.group);
+    working.splice(0, working.length, ...working.filter((thread) => !thread.group));
+    active.push(...grouped);
+  }
   placePinnedGroups(pinned, active);
+  if (!joinWorking) return;
   const pinnedGroups = new Set(threadGroups(pinned).keys());
   const workingGroups = new Set<string>();
   for (const thread of working) {

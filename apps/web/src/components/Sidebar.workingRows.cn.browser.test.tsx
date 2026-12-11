@@ -269,7 +269,8 @@ describe("Working 区的行（用户 12-11：只压 Working，其他区和外观
     // 行里除了行本身没有别的绝对定位的装饰，也就是没有连接线。
     expect(row.querySelector("[aria-hidden].absolute")).toBeNull();
     const title = row.querySelector("[data-sidebar-row] [dir=ltr]");
-    expect(Math.abs(left(title) - left(name))).toBeLessThan(1);
+    // 行在 content-visibility:auto 的 li 里，首帧前强制布局偶尔读到错位，等它稳定再比。
+    await vi.waitFor(() => expect(Math.abs(left(title) - left(name))).toBeLessThan(1));
   });
 
   // 用户 12-11：“要么你就往左移”“没有分组的会话应该在分组的上面 而不是穿插在中间”。
@@ -333,9 +334,12 @@ describe("Working 区的行（用户 12-11：只压 Working，其他区和外观
       "h",
     ]);
     const left = (element: Element | null) => element!.getBoundingClientRect().left;
-    const solo = left(rows[0]!.querySelector("[dir=ltr]"));
-    expect(Math.abs(left(rows[1]!.querySelector("span.truncate")) - solo)).toBeLessThan(1);
-    expect(Math.abs(left(rows[2]!.querySelector("[dir=ltr]")) - solo)).toBeLessThan(1);
+    // 同上：首帧前读到的位置偶尔不对，等它稳定再比。
+    await vi.waitFor(() => {
+      const solo = left(rows[0]!.querySelector("[dir=ltr]"));
+      expect(Math.abs(left(rows[1]!.querySelector("span.truncate")) - solo)).toBeLessThan(1);
+      expect(Math.abs(left(rows[2]!.querySelector("[dir=ltr]")) - solo)).toBeLessThan(1);
+    });
     // 组标题的箭头贴着区的左边缘，和常规区的分组一样。
     expect(Math.abs(left(rows[1]!) - left(toggle.element()))).toBeLessThan(4);
   });

@@ -105,6 +105,9 @@ import {
   DialogTrigger,
 } from "../ui/dialog";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
+import { SidebarListOptionsSection, SidebarTagsNote } from "./SidebarListOptionsSection.cn";
+import { useSidebarListOptionsOff } from "../sidebar/sidebarListOptions.cn";
+import { CN_ROW_ITEM_ICONS, cnRowItemLabel, withPreviewTags } from "../sidebar/sidebarRowItems.cn";
 import { useSearchableSetting } from "./settingsSearch";
 
 function saveLayout(layout: SidebarRowLayout) {
@@ -114,16 +117,25 @@ function saveLayout(layout: SidebarRowLayout) {
 function useItemLabel() {
   const m = useMessages();
   return (id: SidebarRowItemId) =>
-    m(SIDEBAR_ROW_ITEMS.find((item) => item.id === id)?.label ?? SIDEBAR_ROW_ITEMS[0].label);
+    m(
+      cnRowItemLabel(id) ??
+        SIDEBAR_ROW_ITEMS.find((item) => item.id === id)?.label ??
+        SIDEBAR_ROW_ITEMS[0].label,
+    );
 }
 
 export function SidebarRowLayoutRow() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
-  const isDefault = isDefaultSidebarRowLayout(
-    resolveSidebarRowLayout(useClientSettings((settings) => settings.sidebarRowLayout)),
-  );
-  const reset = () => saveLayout(DEFAULT_SIDEBAR_ROW_LAYOUT);
+  const [listOptionsOff, setListOptionsOff] = useSidebarListOptionsOff();
+  const isDefault =
+    isDefaultSidebarRowLayout(
+      resolveSidebarRowLayout(useClientSettings((settings) => settings.sidebarRowLayout)),
+    ) && listOptionsOff.length === 0;
+  const reset = () => {
+    saveLayout(DEFAULT_SIDEBAR_ROW_LAYOUT);
+    setListOptionsOff([]);
+  };
   const doneRef = useRef<HTMLButtonElement>(null);
   const sensorRef = useRef<SidebarPointerSensor | null>(null);
   return (
@@ -422,7 +434,9 @@ function SidebarRowLayoutEditor({
             hidden, the status stays at the end of the top line.
           </T>
         </p>
+        <SidebarTagsNote />
         <RowHeightChoice layout={layout} />
+        <SidebarListOptionsSection />
       </div>
       {/* The dialog animates with a transform, which would offset a fixed overlay inside it.
           Outside it, the overlay must let the release through, or the next click closes the dialog. */}
@@ -708,13 +722,14 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
   const [now] = useState(() => Date.now());
   if (environmentId === null) return null;
   const entries = providerEntries.get(environmentId) ?? EMPTY_PROVIDER_ENTRIES;
-  const threads = previewThreads({
+  const untaggedThreads = previewThreads({
     environmentId,
     providerInstanceId: ProviderInstanceId.make(entries.keys().next().value ?? "codex"),
     resolve: m,
     now,
     random: seed === null ? null : seededPreviewRandom(seed),
   });
+  const threads = withPreviewTags(untaggedThreads);
   // With several machines, some sample threads run on a second one.
   const showsEnvironments = several ?? spansEnvironments;
   const { layout } = props;
@@ -855,6 +870,7 @@ const ITEM_ICONS: Record<Exclude<SidebarRowItemId, "spacer">, typeof TypeIcon> =
   issues: IssueGlyph.issue,
   agents: CpuIcon,
   time: ClockIcon,
+  ...CN_ROW_ITEM_ICONS,
 };
 
 function ItemFace(props: { token: SidebarRowToken }) {

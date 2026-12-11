@@ -29,12 +29,14 @@ function thread(id: string, hour: number, overrides: Partial<EnvironmentThreadSh
 function partition(
   threads: EnvironmentThreadShell[],
   inboxReturnAt?: (thread: EnvironmentThreadShell) => number | undefined,
+  groupsJoinWorking?: boolean,
 ) {
   const { activeThreads, workingThreads, pinnedThreads } = partitionThreadList({
     threads,
     now: NOW,
     workingShelfEnabled: true,
     inboxReturnAt,
+    groupsJoinWorking,
   });
   const ids = (list: readonly EnvironmentThreadShell[]): string[] => list.map((entry) => entry.id);
   return {
@@ -79,5 +81,19 @@ describe("整组进 Working", () => {
     );
     expect(pinned.pinned).toEqual(["first", "second"]);
     expect(pinned.working).toEqual([]);
+  });
+
+  it("面板里关掉「整组进出工作中」后回到上游：分组成员在跑也留在 Active，单个会话照旧进 Working", () => {
+    const threads = [
+      thread("solo", 1, { runtime: running }),
+      thread("first", 2, { group, runtime: running }),
+      thread("second", 3, { group }),
+    ];
+    const off = partition(threads, undefined, false);
+    expect(off.working).toEqual(["solo"]);
+    expect(off.active).toEqual(expect.arrayContaining(["first", "second"]));
+
+    const on = partition(threads);
+    expect(on.working).toEqual(expect.arrayContaining(["solo", "first", "second"]));
   });
 });

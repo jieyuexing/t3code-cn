@@ -308,7 +308,12 @@ import {
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
 import { sortFolderThreadsByStatus, ungroupedFirstSections } from "./sidebar/folderStatusOrder-cn";
-import { searchThreadListByTitleDate as searchThreadList } from "./sidebarSearchByDate.cn";
+import {
+  listOptionOn,
+  useSidebarListOption,
+  useSidebarListOptionsOffKey,
+} from "./sidebar/sidebarListOptions.cn";
+import { useSearchThreadList } from "./sidebarSearchByDate.cn";
 import { SidebarBucketTabs } from "../cn/sidebarTabs/SidebarBucketTabs";
 import { ThreadTagsDialog } from "../cn/sidebarTabs/ThreadTagsDialog";
 import { useSidebarBucketAndTags } from "../cn/sidebarTabs/useSidebarBucketAndTags.cn";
@@ -385,11 +390,16 @@ function SidebarSortableContext({
   routeThreadKey,
   snoozedThreadCount,
 }: Required<
-  Omit<Parameters<typeof createSidebarSortingStrategy>[0], "cardHeight" | "slimHeight">
+  Omit<
+    Parameters<typeof createSidebarSortingStrategy>[0],
+    "cardHeight" | "slimHeight" | "ungroupedFirst"
+  >
 > & {
   children: ReactNode;
 }) {
+  const ungroupedFirst = useSidebarListOption("ungroupedFirst");
   const strategy = createSidebarSortingStrategy({
+    ungroupedFirst,
     items,
     enabled,
     settledOrder,
@@ -441,6 +451,8 @@ interface SidebarThreadPartitionInput {
   readonly workingShelfEnabled: boolean;
   /** Boring mode: folders list active threads by the user's latest message. */
   readonly sortActiveBySend: boolean;
+  /** fork：面板「列表与分组」里关掉的选项。 */
+  readonly listOff: string;
   // Snooze wakes, the queued-turn grace and the Working shelf's exit grace depend
   // on the clock, so the minute tick, the precise snooze-wake tick and the inbox
   // tracker's expiry version are inputs: a new key repartitions.
@@ -508,8 +520,11 @@ function useSidebarThreads(input: {
     keepEmptyFolders: keepEmpty,
   } = input;
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
-  // fork: allow the Working shelf in boring mode when sidebarWorkingShelfEnabled is true.
-  const workingShelfEnabled = useClientSettings((s) => s.sidebarWorkingShelfEnabled);
+  // fork: allow the Working shelf in boring mode unless the sidebar row panel turns it off.
+  const listOff = useSidebarListOptionsOffKey();
+  const workingShelfEnabled =
+    useClientSettings((s) => s.sidebarWorkingShelfEnabled) &&
+    (folderGroups === null || listOptionOn(listOff, "folderWorkingShelf"));
   const inboxReturnsVersion = useSyncExternalStore(
     inboxReturns.subscribe,
     inboxReturns.getSnapshot,
@@ -557,6 +572,7 @@ function useSidebarThreads(input: {
     optimisticDrop,
     workingShelfEnabled,
     sortActiveBySend: folderGroups !== null,
+    listOff,
     clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
 
@@ -709,6 +725,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     optimisticDrop,
     workingShelfEnabled,
     sortActiveBySend,
+    listOff,
   } = input;
   const preciseNow = new Date().toISOString();
   const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
@@ -721,6 +738,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     snoozeEnvironmentIds: serverConfigs,
     settlementEnvironmentIds: serverConfigs,
     workingShelfEnabled,
+    groupsJoinWorking: listOptionOn(listOff, "groupsJoinWorking"),
     sortActiveBySend,
     isWorking: inboxObservation.isWorking,
     inboxReturnAt: inboxObservation.returnedAt,
@@ -758,7 +776,9 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
                 ? "pinned"
                 : optimisticDrop.section === "settled"
                   ? "settled"
-                  : workingShelfEnabled && isThreadWorking(projected)
+                  : workingShelfEnabled &&
+                      (!grouped.group || listOptionOn(listOff, "groupsJoinWorking")) &&
+                      isThreadWorking(projected)
                     ? "working"
                     : "active";
             return {
@@ -775,14 +795,15 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     connectedEnvironmentIds: input.connectedEnvironmentIds,
   });
   // fork：按状态排序只在项目文件夹视图里生效。
-  const pinnedThreads = sortActiveBySend
+  const statusOrder = sortActiveBySend && listOptionOn(listOff, "folderStatusOrder");
+  const pinnedThreads = statusOrder
     ? sortFolderThreadsByStatus(partition.pinnedThreads)
     : partition.pinnedThreads;
-  const activeThreads = sortActiveBySend
+  const activeThreads = statusOrder
     ? sortFolderThreadsByStatus(partition.activeThreads)
     : partition.activeThreads;
   // fork：未分组排在分组前面，放在乐观拖放排序之后。
-  return ungroupedFirstSections(sortActiveBySend, {
+  return ungroupedFirstSections(listOptionOn(listOff, "ungroupedFirst"), sortActiveBySend, {
     pinnedThreads:
       optimisticDrop?.section !== "pinned" || optimisticDrop.order === null
         ? pinnedThreads
@@ -1262,6 +1283,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const rowLayout = resolveSidebarRowLayout(storedRowLayout);
   const hiddenGroupTraits = useHiddenGroupTraits();
+  const workingSoloRows = useSidebarListOption("workingSoloRow");
+  const ungroupedFirst = useSidebarListOption("ungroupedFirst");
+  const searchThreadList = useSearchThreadList();
   const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
@@ -2346,7 +2370,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   }, [listMotionPass, shelfLayoutKey]);
   const handleThreadDragOver = (event: DragOverEvent) => {
     const target = event.over
-      ? resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))
+      ? resolveSidebarDropTarget(
+          sidebarListItems,
+          String(event.active.id),
+          String(event.over.id),
+          ungroupedFirst,
+        )
       : null;
     const targetSection = target?.section ?? null;
     const targetGroup = target?.group ?? null;
@@ -2378,7 +2407,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const dragActivationY = dragState?.activationY;
   // What dropping the dragged row on `overId` does. Null when the drop changes nothing.
   const planDrop = (activeKey: string, overId: string) => {
-    const target = resolveSidebarDropTarget(sidebarListItems, activeKey, overId);
+    const target = resolveSidebarDropTarget(sidebarListItems, activeKey, overId, ungroupedFirst);
     if (target === null) return null;
     const outline = groupOutlines.get(activeKey);
     if (outline) {
@@ -3753,6 +3782,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         thread,
                         primaryEnvironmentId,
                         hiddenGroupTraits,
+                        workingSoloRows,
                       );
                       const groupRow =
                         solo?.differences ??

@@ -1,7 +1,7 @@
 import { ProviderInstanceId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { sortFolderThreadsByStatus } from "./folderStatusOrder-cn";
+import { sortFolderThreadsByStatus, ungroupedFirstSections } from "./folderStatusOrder-cn";
 
 const base = {
   hasActionableProposedPlan: false,
@@ -141,5 +141,25 @@ describe("sortFolderThreadsByStatus", () => {
       "new-1130",
       "bare",
     ]);
+  });
+});
+
+describe("ungroupedFirstSections", () => {
+  const group = { id: "g" };
+  const sections = {
+    pinnedThreads: [{ id: "pg", group }, { id: "p" }],
+    activeThreads: [{ id: "a1" }, { id: "ag", group }, { id: "a2" }],
+    workingThreads: [{ id: "wg", group }, { id: "w" }],
+  };
+  const ids = (threads: readonly { readonly id: string }[]) => threads.map((thread) => thread.id);
+
+  it("lists ungrouped threads above groups by default, and keeps the mixed order when turned off", () => {
+    const on = ungroupedFirstSections(true, false, sections);
+    expect(ids(on.pinnedThreads)).toEqual(["p", "pg"]);
+    expect(ids(on.activeThreads)).toEqual(["a1", "a2", "ag"]);
+    expect(ids(on.workingThreads)).toEqual(["w", "wg"]);
+
+    const off = ungroupedFirstSections(false, false, sections);
+    expect(off).toBe(sections);
   });
 });

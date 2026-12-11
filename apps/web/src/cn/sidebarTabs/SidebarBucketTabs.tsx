@@ -25,6 +25,8 @@ export interface SidebarBucketTabsProps {
   readonly onClearExcludedTags?: () => void;
   readonly canTagActiveThread?: boolean;
   readonly onOpenActiveThreadTags?: () => void;
+  /** 「侧边栏线程行」面板里关掉了标签过滤条。 */
+  readonly hidden?: boolean;
 }
 
 export function SidebarBucketTabs(props: SidebarBucketTabsProps) {
@@ -39,6 +41,7 @@ export function SidebarBucketTabs(props: SidebarBucketTabsProps) {
     canTagActiveThread = false,
     onOpenActiveThreadTags,
   } = props;
+  if (props.hidden) return null;
 
   const visibleTagCounts = withPinnedSidebarTags(
     tagCounts,

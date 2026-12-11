@@ -1,5 +1,9 @@
 import { msg } from "gt-i18n";
 
+import { CN_SIDEBAR_ROW_ITEM_IDS, type CnSidebarRowItemId } from "./threadRowLayout.cn.ts";
+
+export { CN_SIDEBAR_ROW_ITEM_IDS, type CnSidebarRowItemId };
+
 const SIDEBAR_ROW_LINES = ["top", "middle", "bottom", "hidden"] as const;
 export type SidebarRowLine = (typeof SIDEBAR_ROW_LINES)[number];
 
@@ -29,7 +33,7 @@ export const SIDEBAR_ROW_ITEMS = [
   { id: "spacer", label: msg({ context: "flexible empty space in a layout" })`Spacer` },
 ] as const;
 
-export type SidebarRowItemId = (typeof SIDEBAR_ROW_ITEMS)[number]["id"];
+export type SidebarRowItemId = (typeof SIDEBAR_ROW_ITEMS)[number]["id"] | CnSidebarRowItemId;
 export type SidebarRowItemForm = "wide" | "compact" | "truncate" | "wrap";
 
 /**
@@ -87,11 +91,15 @@ const DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
     "pullRequest",
     "issues",
     "agents",
+    ...CN_SIDEBAR_ROW_ITEM_IDS,
   ],
   hidden: ["branch:wide"],
 };
 
-const ITEM_IDS = new Set<string>(SIDEBAR_ROW_ITEMS.map((item) => item.id));
+const ITEM_IDS = new Set<string>([
+  ...SIDEBAR_ROW_ITEMS.map((item) => item.id),
+  ...CN_SIDEBAR_ROW_ITEM_IDS,
+]);
 
 function parseToken(stored: string): Omit<SidebarRowToken, "key"> | null {
   const [id, form] = stored.split(":");
