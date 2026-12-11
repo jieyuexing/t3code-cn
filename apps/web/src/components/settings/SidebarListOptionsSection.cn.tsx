@@ -10,7 +10,9 @@ import { Switch } from "../ui/switch";
 // fork 改动里不设开关的几项：修显示问题或跟随上面的布局，列在这里让人看得见。
 const FIXED_CHANGES = [
   msg("Hover buttons float over the end of a row, so its height never changes."),
-  msg("Group rows draw no connector line."),
+  msg(
+    "Group rows draw no connector line. In Working, a group is a small grey caption above its rows.",
+  ),
   msg("Group rows follow the hidden items and title wrapping above."),
   msg("Major tags, such as ETECH, have their own color and come first."),
 ] as const;

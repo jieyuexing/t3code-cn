@@ -211,6 +211,8 @@ export function SidebarThreadGroup(props: {
   const gt = useGT();
   const { group, active, collapsed, members, id, section } = props.outline;
   const settled = section === "settled";
+  // fork: Working lists the members like loose threads, so the group is only a small caption.
+  const caption = section === "working";
   const snoozed = section === "snoozed";
   // Pinning promotes snoozed and settled threads, so those sections do not offer it.
   const pinnable = !settled && !snoozed;
@@ -256,7 +258,10 @@ export function SidebarThreadGroup(props: {
       ref={setNodeRef}
       // The gap above is padding: the drag preview sums row heights and ignores margins.
       className={cn(
-        "flex h-9 shrink-0 list-none items-center gap-1 pt-1",
+        "flex shrink-0 list-none items-center gap-1",
+        caption
+          ? "h-6 pt-1.5 [&_[data-sidebar-action-for]]:opacity-0 hover:[&_[data-sidebar-action-for]]:opacity-100 [&_[data-sidebar-action-for]:focus-visible]:opacity-100 [&_[data-sidebar-action-for][data-popup-open]]:opacity-100"
+          : "h-9 pt-1",
         dragging && "relative z-20 rounded-md bg-sidebar shadow-lg",
       )}
       style={{
@@ -284,23 +289,33 @@ export function SidebarThreadGroup(props: {
     >
       <button
         type="button"
-        data-sidebar-row={id}
+        data-sidebar-row={caption ? undefined : id}
+        data-sidebar-group-caption={caption ? id : undefined}
+        disabled={caption}
         data-sidebar-parent={
           section === "active" || section === "pinned" ? undefined : `shelf:${section}`
         }
-        aria-expanded={!collapsed}
+        aria-expanded={caption ? undefined : !collapsed}
         onClick={props.onToggle}
         className={cn(
-          "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1.5 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          active
-            ? "text-sidebar-foreground"
-            : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
+          "flex h-full min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 text-left outline-none",
+          caption
+            ? "pointer-events-none ps-6.5 text-2xs font-normal text-muted-foreground"
+            : "cursor-pointer text-sm font-medium hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          !caption &&
+            (active
+              ? "text-sidebar-foreground"
+              : "text-sidebar-foreground/75 hover:text-sidebar-foreground"),
         )}
       >
-        <ChevronDownIcon
-          className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
-        />
-        <span className="min-w-0 flex-1 truncate">{group.name}</span>
+        {caption ? null : (
+          <ChevronDownIcon
+            className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
+          />
+        )}
+        <span className={cn("min-w-0 truncate", !caption && "flex-1")}>
+          {caption ? `${group.name} · ${members.length}` : group.name}
+        </span>
         {dot ? (
           <span
             className={cn(
@@ -321,10 +336,12 @@ export function SidebarThreadGroup(props: {
             {sharedWake}
           </span>
         ) : null}
-        <span className="text-xs font-normal text-secondary-label tabular-nums">
-          {members.length}
-          {props.outline.partial ? "+" : null}
-        </span>
+        {caption ? null : (
+          <span className="text-xs font-normal text-secondary-label tabular-nums">
+            {members.length}
+            {props.outline.partial ? "+" : null}
+          </span>
+        )}
       </button>
       <Menu
         open={menuOpen}

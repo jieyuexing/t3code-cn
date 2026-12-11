@@ -738,6 +738,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     snoozeEnvironmentIds: serverConfigs,
     settlementEnvironmentIds: serverConfigs,
     workingShelfEnabled,
+    groupsJoinWorking: listOptionOn(listOff, "groupsJoinWorking"),
     sortActiveBySend,
     isWorking: inboxObservation.isWorking,
     inboxReturnAt: inboxObservation.returnedAt,
@@ -775,7 +776,9 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
                 ? "pinned"
                 : optimisticDrop.section === "settled"
                   ? "settled"
-                  : workingShelfEnabled && !grouped.group && isThreadWorking(projected)
+                  : workingShelfEnabled &&
+                      (!grouped.group || listOptionOn(listOff, "groupsJoinWorking")) &&
+                      isThreadWorking(projected)
                     ? "working"
                     : "active";
             return {
@@ -3781,10 +3784,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         hiddenGroupTraits,
                         workingSoloRows,
                       );
+                      // Working lists a group's members like loose threads under a small caption.
                       const groupRow =
                         solo?.differences ??
-                        (outline &&
-                          visibleGroupDifferences(outline.differences, hiddenGroupTraits));
+                        (outline && section !== "working"
+                          ? visibleGroupDifferences(outline.differences, hiddenGroupTraits)
+                          : undefined);
                       const rowVariant = groupRow
                         ? "outline"
                         : folderRow

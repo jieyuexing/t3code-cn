@@ -14,6 +14,13 @@ export const SIDEBAR_LIST_OPTIONS = [
     ),
   },
   {
+    id: "groupsJoinWorking",
+    label: msg("Groups move into Working together"),
+    description: msg(
+      "When a member runs, the whole group moves into Working. Off, groups stay in place while members run.",
+    ),
+  },
+  {
     id: "workingSoloRow",
     label: msg("Compact rows in Working"),
     description: msg(

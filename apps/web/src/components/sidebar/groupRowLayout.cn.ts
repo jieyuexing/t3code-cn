@@ -103,9 +103,9 @@ export function visibleGroupDifferences(
 }
 
 /**
- * Working 里没分组的会话按只有一名成员的分组行排版（用户 12-11：工作中当作分组下沉的效果）：
+ * Working 里的会话按只有一名成员的分组行排版（用户 12-11：工作中当作分组下沉的效果）：
  * 项目名、机器名这类整组相同的项不显示，机器不是本机时才显示机器名。
- * 标题只占一行，外观里隐藏的项照旧隐藏。不在 Working 里、属于分组或面板里关掉了此项时返回 null。
+ * 标题只占一行，外观里隐藏的项照旧隐藏。Working 里的组员同样走这里；不在 Working 里或面板里关掉了此项时返回 null。
  */
 export function workingSoloRow(
   section: string,
@@ -114,7 +114,7 @@ export function workingSoloRow(
   hiddenTraits: string,
   enabled: boolean,
 ) {
-  if (!enabled || section !== "working" || thread.group) return null;
+  if (!enabled || section !== "working") return null;
   const remote = primaryEnvironmentId !== null && thread.environmentId !== primaryEnvironmentId;
   const hidden = hiddenTraits.split(",").filter((trait) => trait !== WRAP);
   const compact = visibleGroupDifferences(

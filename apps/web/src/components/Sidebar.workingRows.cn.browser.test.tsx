@@ -274,6 +274,89 @@ describe("Working 区的行（用户 12-11：只压 Working，其他区和外观
   });
 
   // 用户 12-11：“要么你就往左移”“没有分组的会话应该在分组的上面 而不是穿插在中间”。
+  it("Working 里的分组只是一行小灰字，组员行和未分组行同样排版、左边对齐，未分组排在前面", async () => {
+    using stack = new DisposableStack();
+    await setup(stack);
+    const proj = project("t3code");
+    const group = (id: string) => ({ id, name: `Group ${id}` });
+    const thread = (id: string, at: string, extra = {}) =>
+      makeThreadFixture({
+        environmentId: proj.environmentId,
+        id: ThreadId.make(`order-${id}`),
+        projectId: proj.id,
+        title: `Thread ${id}`,
+        createdAt: "2026-06-20T00:00:00.000Z",
+        ...running(`order-${id}-run`),
+        latestRun: { ...running(`order-${id}-run`).latestRun, requestedAt: at, startedAt: at },
+        ...extra,
+      });
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    // 发送序里 solo 夹在两组之间。
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      thread("g", "2026-06-20T00:03:00.000Z", { group: group("g") }),
+      thread("solo", "2026-06-20T00:02:00.000Z"),
+      thread("h", "2026-06-20T00:01:00.000Z", { group: group("h") }),
+    ]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [proj.environmentId, { environment: { environmentId: proj.environmentId } } as never],
+      ]),
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex h-[720px] w-72 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+    const toggle = screen.getByRole("button", { name: /^Working/ });
+    if (toggle.element().getAttribute("aria-expanded") === "false") await userEvent.click(toggle);
+    const rows = [
+      ...screen.container.querySelectorAll<HTMLElement>(
+        "[data-sidebar-group-caption], [data-sidebar-section=working] [data-sidebar-row]",
+      ),
+    ];
+    const label = (row: HTMLElement) =>
+      row.dataset.sidebarGroupCaption
+        ? "caption"
+        : row.dataset.sidebarRow?.replace(/^.*order-/, "");
+    expect(rows.map(label)).toEqual(["solo", "caption", "g", "caption", "h"]);
+    const [solo, caption, member] = rows as [HTMLElement, HTMLElement, HTMLElement];
+    // 组标题：小号灰字「组名 · 成员数」，没有折叠箭头，也不是可点的行。
+    expect(caption.textContent).toBe("Group g · 1");
+    expect(caption.querySelector("svg")).toBeNull();
+    expect(caption.hasAttribute("aria-expanded")).toBe(false);
+    expect(getComputedStyle(caption).fontSize).toBe("11px");
+    // 组员行和未分组行同一种紧凑行，标题左边对齐。
+    expect(member.dataset.testid).toBe(solo.dataset.testid);
+    const left = (element: Element | null) => element!.getBoundingClientRect().left;
+    // 同上：首帧前读到的位置偶尔不对，等它稳定再比。
+    await vi.waitFor(() => {
+      expect(
+        Math.abs(left(member.querySelector("[dir=ltr]")) - left(solo.querySelector("[dir=ltr]"))),
+      ).toBeLessThan(1);
+    });
+    // 组名文字与行标题左对齐。
+    expect(
+      Math.abs(left(caption.querySelector("span")) - left(solo.querySelector("[dir=ltr]"))),
+    ).toBeLessThan(1);
+    // 「···」菜单按钮悬停时才出现。
+    const actions = caption.parentElement!.querySelector<HTMLElement>("[data-sidebar-action-for]")!;
+    expect(getComputedStyle(actions).opacity).toBe("0");
+    await userEvent.hover(caption.parentElement!);
+    await vi.waitFor(() => expect(getComputedStyle(actions).opacity).toBe("1"));
+  });
+
   // 用户 12-11：“这部分鼠标移上移开会变动高度 视觉效果不好”。
   it("悬停分组行时按钮浮在行尾，标题宽度和行高都不变", async () => {
     using stack = new DisposableStack();
