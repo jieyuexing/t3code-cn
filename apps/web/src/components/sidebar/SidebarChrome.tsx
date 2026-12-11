@@ -310,7 +310,9 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleUsageClick}
             />
           ) : null}
-          <SidebarWebEntries onOpen={closeMobileSidebar} />
+          {!hiddenEntries.includes("browser") ? (
+            <SidebarWebEntries onOpen={closeMobileSidebar} />
+          ) : null}
         </>
       )}
       <SidebarThreadUndoNotice />
