@@ -210,6 +210,8 @@ describe("the answer read aloud", () => {
       ]),
     ).toBeNull();
     expect(finalReplyOf([user("上一个"), answer("旧回答"), user("新问题")])).toBeNull();
+    // Codex's progress notes are not the answer, even when one comes last.
+    expect(finalReplyOf([user("问题"), answer("先查一下。", { phase: "commentary" })])).toBeNull();
   });
 
   it("skips answers a fork inherited", () => {

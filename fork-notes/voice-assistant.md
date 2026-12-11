@@ -52,7 +52,7 @@ fork 自有，都在 `apps/mobile/src/features/voiceAssistant/`：
 
 ## 撤回
 
-- **整笔撤回**：`git revert --no-commit $(git log --format=%H -E --grep "语音对话 S2 改建在上游|voice-assistant (记下上游 main|补上游复查)")` 后提交（实现一笔加两笔文档，`git log` 新的在前，顺序正好）。这会连带恢复 S1 自有朗读模块；只想去掉对话、不恢复 S1 的话，按下面手工删。
+- **整笔撤回**：`git revert --no-commit $(git log --format=%H -E --grep "语音对话 S2 改建在上游|语音对话补|voice-assistant (记下上游 main|补上游复查)")` 后提交（实现、补测各一笔加两笔文档，`git log` 新的在前，顺序正好）。这会连带恢复 S1 自有朗读模块；只想去掉对话、不恢复 S1 的话，按下面手工删。
 - **手工**：删 `apps/mobile/src/features/voiceAssistant/`，`ThreadHeader.tsx` 去掉 import 与 `actions.push(...useVoiceConversationAction(...))`，`ThreadComposer.tsx` 去掉 import 与 `<VoiceConversationBar …/>`，各翻译文件删掉末尾 11 条（`vp run i18n:check` 会指出残留）。用户手机上 S1 残留的 `SharedPreferences`（`expo.modules.t3voiceassistantcn.SETTINGS`）无害。
 
 ## 同步上游时
