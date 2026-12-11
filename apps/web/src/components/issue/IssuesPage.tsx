@@ -60,9 +60,6 @@ import {
   writeIssueListPreferences,
   type IssueListPreferences,
 } from "~/components/issue/issueListPreferences";
-import "./issuePanelPolish.cn.css";
-import { shouldShowGroupEnvironmentLabel } from "./issueWorkspace.cn";
-import * as Cn from "./IssueWorkspaceChrome.cn";
 import { IssueGlyph, issueTrackerPresentation } from "~/components/issue/issuePresentation";
 import { PullRequestDetailPanel } from "~/components/pullRequest/PullRequestDetailPanel";
 import { PullRequestMarkdownPanelContext } from "~/components/pullRequest/PullRequestMarkdown";
@@ -357,7 +354,6 @@ export function IssuesPage() {
         )
       : held;
   const groups = groupIssues(shown, debouncedQuery, projects, search.order ?? "updated");
-  const ws = Cn.useIssueWorkspaceState(groups);
   const filterScopes = issueFilterScopes(
     shown,
     projects.filter((project) => !hiddenProjects.has(pullRequestProjectKey(project))),
@@ -623,7 +619,7 @@ export function IssuesPage() {
           </Button>
         </div>
       ) : null}
-      {ws.visibleGroups.map((group) => {
+      {groups.map((group) => {
         const presentation = issueTrackerPresentation(group.tracker.tracker);
         const showScope = new Set(group.rows.map((row) => row.scope.toLowerCase())).size > 1;
         return (
@@ -677,8 +673,7 @@ export function IssuesPage() {
                   selected={row === panelListEntry}
                   showScope={showScope}
                   showTracker={showTracker}
-                  {...(shouldShowGroupEnvironmentLabel(group.rows) &&
-                  environmentLabels.has(row.environmentId)
+                  {...(capableEnvironments.length > 1 && environmentLabels.has(row.environmentId)
                     ? { environmentLabel: environmentLabels.get(row.environmentId) }
                     : {})}
                   onSelect={selectEntry}
@@ -715,7 +710,6 @@ export function IssuesPage() {
           </section>
         );
       })}
-      <Cn.FoldedUnconfiguredTrackers groups={ws.foldedGroups} resolve={resolve} />
     </div>
   );
 
@@ -724,7 +718,7 @@ export function IssuesPage() {
       {...workspaceAreaProps("issues", 1)}
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
-      <div className="relative flex min-h-0 flex-1" {...ws.containerProps}>
+      <div className="relative flex min-h-0 flex-1">
         <div className="@container/issue-list flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
           <WorkspacePageHeader
             electron={isElectron}
@@ -840,9 +834,7 @@ export function IssuesPage() {
                 >
                   <RefreshIcon size="md" refreshing={list.isPending} />
                 </Button>
-                <Cn.IssueViewModeToggle value={ws.viewMode} onChange={ws.setViewMode} />
               </div>
-              <Cn.IssueScopeTabsBar {...ws.scopeBarProps} />
               {listBody}
             </WorkspacePageContainer>
           </div>

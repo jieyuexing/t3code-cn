@@ -98,13 +98,7 @@ import {
 } from "@t3tools/client-runtime/pull-request-editing";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
-import {
-  PanelTranslateButton,
-  PanelTranslateStatus,
-  TranslatableCommentBody,
-  translatedTextOrFallback,
-  type PanelTranslationController,
-} from "./PanelTranslateAction.cn";
+import { PullRequestCommentBody } from "./PullRequestCommentBody";
 import { PullRequestMoreReplies } from "./PullRequestMoreReplies";
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
 import {
@@ -221,7 +215,6 @@ interface CommentEditing {
   readonly viewKey: string;
   readonly cwd: string;
   readonly environmentId: EnvironmentId;
-  readonly projectId: string;
   readonly completionScope: PullRequestCompletionScope | null;
   readonly threadRef: ScopedThreadRef | null;
   readonly canEdit: (comment: PullRequestComment) => boolean;
@@ -258,18 +251,23 @@ function CommentBody({
     );
   }
   return (
-    <TranslatableCommentBody
-      key={comment.id}
-      expandedKey={`${editing.viewKey}:${comment.id}`}
-      className={className}
-      text={comment.body}
-      cwd={editing.cwd}
-      environmentId={editing.environmentId}
-      projectId={editing.projectId}
-      threadRef={editing.threadRef}
-      editLabel={gt`Edit comment`}
-      onEdit={editing.canEdit(comment) ? () => editing.onEdit(comment) : undefined}
-    />
+    <div className={cn("flex items-start gap-1", className)}>
+      <PullRequestCommentBody
+        key={comment.id}
+        expandedKey={`${editing.viewKey}:${comment.id}`}
+        className="min-w-0 flex-1"
+        text={comment.body}
+        cwd={editing.cwd}
+        environmentId={editing.environmentId}
+        threadRef={editing.threadRef}
+      />
+      {editing.canEdit(comment) ? (
+        <PullRequestEditButton
+          aria-label={gt`Edit comment`}
+          onClick={() => editing.onEdit(comment)}
+        />
+      ) : null}
+    </div>
   );
 }
 
@@ -542,7 +540,6 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   onAddToChat,
   onRefresh,
   onRefreshChecks = onRefresh,
-  translation,
 }: {
   /** A clicked link to scroll to, until onRevealSettled reports it shown. */
   revealUrl?: string | undefined;
@@ -565,7 +562,6 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   onAddToChat?: (subject: PullRequestChatSubject) => void;
   onRefresh: () => void;
   onRefreshChecks?: () => void;
-  translation?: PanelTranslationController | undefined;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -814,7 +810,6 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     viewKey,
     cwd: detail.workspaceRoot,
     environmentId,
-    projectId: reference.projectId,
     completionScope,
     threadRef,
     canEdit: (comment) => canEditPullRequestComment(detail, comment),
@@ -1119,16 +1114,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         title={gt`Description`}
         keepMounted
         revealCount={descriptionReveals}
-        actions={
-          !editingDescription && translation ? (
-            <PanelTranslateButton translation={translation} />
-          ) : null
-        }
       >
         <div className="group">
-          {!editingDescription && translation ? (
-            <PanelTranslateStatus translation={translation} />
-          ) : null}
           {editingDescription ? (
             <PullRequestMarkdownEditor
               allowEmpty
@@ -1161,27 +1148,16 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
             <div className="flex items-start gap-1" data-pr-description>
               <PullRequestMarkdown
                 className="min-w-0 flex-1"
-                text={translatedTextOrFallback(
-                  translation,
-                  description,
-                  gt`_No description provided._`,
-                )}
+                text={description.trim().length > 0 ? description : gt`_No description provided._`}
                 cwd={detail.workspaceRoot}
                 environmentId={environmentId}
                 threadRef={threadRef}
-                onTaskListChange={
-                  canEditDescription && translation?.status !== "translated"
-                    ? toggleTask
-                    : undefined
-                }
+                onTaskListChange={canEditDescription ? toggleTask : undefined}
               />
               {canEditDescription ? (
                 <PullRequestEditButton
                   aria-label={gt`Edit description`}
-                  onClick={() => {
-                    translation?.reset();
-                    setBodyScope({ url: detail.url, body: description });
-                  }}
+                  onClick={() => setBodyScope({ url: detail.url, body: description })}
                 />
               ) : null}
             </div>

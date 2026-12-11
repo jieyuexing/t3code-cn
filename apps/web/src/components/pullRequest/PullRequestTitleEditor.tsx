@@ -26,16 +26,12 @@ export function PullRequestTitleEditor({
   pullRequestKey,
   detail,
   canWriteSourceControl,
-  displayTitle,
-  onStartEdit,
 }: {
   environmentId: EnvironmentId;
   reference: PullRequestRef;
   pullRequestKey: string;
   detail: PullRequestDetail;
   canWriteSourceControl: boolean;
-  displayTitle?: string | undefined;
-  onStartEdit?: (() => void) | undefined;
 }) {
   const update = useAtomCommand(pullRequestEnvironment.update, { reportFailure: false });
   const [titleScope, setTitleScope] = useState<{
@@ -77,25 +73,21 @@ export function PullRequestTitleEditor({
   };
 
   if (titleDraft === null) {
-    const shownTitle = displayTitle ?? detail.title;
     return (
       <PullRequestDetailTitleRow className="group gap-1">
         <SharedTooltipTrigger
           render={
             <h1 className="min-w-0 flex-1 truncate text-base font-semibold leading-snug">
-              {shownTitle}
+              {detail.title}
             </h1>
           }
-          label={shownTitle}
+          label={detail.title}
         />
         {canEditPullRequestChangeRequest(detail) ? (
           <PullRequestEditButton
             ref={editButtonRef}
             aria-label={gt`Edit title`}
-            onClick={() => {
-              onStartEdit?.();
-              setTitleScope({ pullRequestKey, text: detail.title });
-            }}
+            onClick={() => setTitleScope({ pullRequestKey, text: detail.title })}
           />
         ) : null}
       </PullRequestDetailTitleRow>

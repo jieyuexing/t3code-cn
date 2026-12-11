@@ -52,7 +52,7 @@ export function IssueDetailGhost({ seed }: { seed?: IssueListEntry | null }) {
           {/* Leaves room for the edit button, so the title wraps the same once loaded. */}
           <h2 className="pr-7 text-base font-semibold leading-snug">{seed.title}</h2>
           <PullRequestMetaLine className="text-xs text-muted-foreground">
-            {seed.author !== null ? <PullRequestActorLabel actor={seed.author} /> : null}
+            <PullRequestActorLabel actor={seed.author} />
             <span>
               <T>
                 opened <Var>{formatRelativeTimeLabel(seed.createdAt, undefined, messages)}</Var>

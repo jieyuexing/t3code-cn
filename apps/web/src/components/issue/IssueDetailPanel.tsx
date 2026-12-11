@@ -63,6 +63,7 @@ import { PullRequestMetaRow, PullRequestSection } from "../pullRequest/PullReque
 import { holdScrollTop } from "../pullRequest/holdLinkedNodeInView";
 import { toastManager } from "../ui/toast";
 import { PullRequestCandidatePicker } from "../pullRequest/PullRequestCandidatePicker";
+import { PullRequestCommentBody } from "../pullRequest/PullRequestCommentBody";
 import { PullRequestDetailTitleRow } from "../pullRequest/PullRequestDetailLayout";
 import { PullRequestEditButton } from "../pullRequest/PullRequestEditButton";
 import {
@@ -70,13 +71,6 @@ import {
   PullRequestMarkdownPanelContext,
 } from "../pullRequest/PullRequestMarkdown";
 import { PullRequestMarkdownEditor } from "../pullRequest/PullRequestMarkdownEditor";
-import {
-  PanelTranslateActions,
-  PanelTranslateStatus,
-  TranslatableCommentBody,
-  translatedTextOrFallback,
-  usePanelTranslation,
-} from "../pullRequest/PanelTranslateAction.cn";
 import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
 import { pullRequestLabelColor } from "../pullRequest/pullRequestList.logic";
 import {
@@ -497,12 +491,6 @@ export function IssueDetailPanel({
   const editTitleButtonRef = useRef<HTMLButtonElement>(null);
   const titleFormRef = useRef<HTMLFormElement>(null);
   const editDescriptionButtonRef = useRef<HTMLButtonElement>(null);
-  const issueTranslation = usePanelTranslation({
-    environmentId,
-    projectId: reference.projectId,
-    title: detail?.title ?? "",
-    body: detail?.body ?? "",
-  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores the issue scroller before paint, including when detail loads after a remount
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
@@ -677,7 +665,7 @@ export function IssueDetailPanel({
     );
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col" data-cn-issue-detail="true">
+    <div className="relative flex h-full min-h-0 flex-col">
       <div
         ref={scrollRef}
         onScroll={(event) => {
@@ -692,7 +680,7 @@ export function IssueDetailPanel({
         className={cn(
           "min-h-0 flex-1 overflow-y-auto",
           // Room for the floating composer, so the last comment can scroll clear of it.
-          detail.capabilities.comment && canComment && "pb-32",
+          detail.capabilities.comment && "pb-32",
         )}
         data-pull-request-summary-scroll
       >
@@ -790,14 +778,13 @@ export function IssueDetailPanel({
           ) : (
             <PullRequestDetailTitleRow className="group mt-1 gap-1">
               <h2 className="min-w-0 flex-1 text-base font-semibold leading-snug">
-                {issueTranslation.translatedTitle ?? detail.title}
+                {detail.title}
               </h2>
               {canEdit ? (
                 <PullRequestEditButton
                   ref={editTitleButtonRef}
                   aria-label={gt`Edit title`}
                   onClick={() => {
-                    issueTranslation.reset();
                     setTitleDraft(detail.title);
                     setEditing("title");
                   }}
@@ -807,7 +794,7 @@ export function IssueDetailPanel({
           )}
 
           <PullRequestMetaLine className="mt-2 min-h-5 text-xs text-muted-foreground">
-            {detail.author !== null ? <PullRequestActorLabel actor={detail.author} /> : null}
+            <PullRequestActorLabel actor={detail.author} />
             <span>
               <T>
                 opened <Var>{formatRelativeTimeLabel(detail.createdAt, undefined, messages)}</Var>
@@ -852,7 +839,7 @@ export function IssueDetailPanel({
                     />
                   ))
                 )}
-                {detail.capabilities.labels && canLabel ? (
+                {detail.capabilities.labels ? (
                   <IssueLabelPicker
                     environmentId={environmentId}
                     reference={reference}
@@ -876,7 +863,7 @@ export function IssueDetailPanel({
                     <PullRequestActorLabel key={actor.login} actor={actor} />
                   ))
                 )}
-                {detail.capabilities.assignees && canAssign ? (
+                {detail.capabilities.assignees ? (
                   <IssueAssigneePicker
                     environmentId={environmentId}
                     reference={reference}
@@ -898,26 +885,16 @@ export function IssueDetailPanel({
           title={gt`Description`}
           keepMounted
           actions={
-            editing === "body" ? null : (
-              <PanelTranslateActions translation={issueTranslation}>
-                {canEdit ? (
-                  <PullRequestEditButton
-                    ref={editDescriptionButtonRef}
-                    aria-label={gt`Edit description`}
-                    onClick={() => {
-                      issueTranslation.reset();
-                      setEditing("body");
-                    }}
-                  />
-                ) : null}
-              </PanelTranslateActions>
-            )
+            canEdit && editing !== "body" ? (
+              <PullRequestEditButton
+                ref={editDescriptionButtonRef}
+                aria-label={gt`Edit description`}
+                onClick={() => setEditing("body")}
+              />
+            ) : null
           }
         >
           <div className="flex flex-col gap-2">
-            {editing !== "body" ? (
-              <PanelTranslateStatus translation={issueTranslation} className="mb-0" />
-            ) : null}
             {editing === "body" ? (
               <PullRequestMarkdownEditor
                 value={detail.body}
@@ -933,11 +910,7 @@ export function IssueDetailPanel({
               />
             ) : (
               <PullRequestMarkdown
-                text={translatedTextOrFallback(
-                  issueTranslation,
-                  detail.body,
-                  gt`_No description provided._`,
-                )}
+                text={detail.body.trim().length > 0 ? detail.body : gt`_No description provided._`}
                 cwd={cwd}
                 environmentId={environmentId}
                 threadRef={threadRef}
@@ -1017,7 +990,6 @@ export function IssueDetailPanel({
               item.kind === "comment" ? (
                 <article
                   key={`c:${item.comment.id}`}
-                  data-cn-comment-card="true"
                   className={cn(
                     "flex flex-col gap-2 rounded-lg border border-border/60 p-3",
                     item.comment.internal && "border-warning/32 bg-warning-surface",
@@ -1051,12 +1023,11 @@ export function IssueDetailPanel({
                       )}
                     </PullRequestMetaLine>
                   </h3>
-                  <TranslatableCommentBody
+                  <PullRequestCommentBody
                     expandedKey={`${scrollKey}:${item.comment.id}`}
                     text={item.comment.body}
                     cwd={cwd}
                     environmentId={environmentId}
-                    projectId={reference.projectId}
                     threadRef={threadRef}
                   />
                   {item.comment.reactions !== undefined ? (
@@ -1088,7 +1059,7 @@ export function IssueDetailPanel({
         </PullRequestSection>
       </div>
 
-      {detail.capabilities.comment && canComment ? (
+      {detail.capabilities.comment ? (
         <IssueCommentComposer
           environmentId={environmentId}
           reference={reference}

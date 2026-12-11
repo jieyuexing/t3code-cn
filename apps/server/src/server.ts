@@ -66,7 +66,6 @@ import { speechHttpApiLayer } from "./speech/http.ts";
 import * as OpenRouterSignIn from "./speech/OpenRouterSignIn.ts";
 import { speechStreamRouteLayer } from "./speech/stream.ts";
 import { promptRefinerRouteLayer } from "./http/promptRefinerHttp.cn.ts";
-import { textTranslateRouteLayer } from "./http/textTranslateHttp.cn.ts";
 import { cnRouteLayer } from "./http/cnRoutes.cn.ts";
 import * as SpeechSynthesisStreams from "./speech/synthesisStreams.ts";
 import * as PullRequestProviderRegistry from "./pullRequest/PullRequestProviderRegistry.ts";
@@ -971,7 +970,6 @@ const layerMakeRoutes = Layer.mergeAll(
     Ws.layer,
     speechStreamRouteLayer,
     promptRefinerRouteLayer.pipe(Layer.provide(ProjectionStoreV2.layer)),
-    textTranslateRouteLayer,
     cnRouteLayer,
     SpeechSynthesisStreams.speechSynthesisAudioRouteLayer,
   ),

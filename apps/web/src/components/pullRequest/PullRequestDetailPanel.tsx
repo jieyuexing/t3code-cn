@@ -125,7 +125,6 @@ import { PullRequestsUnavailableState } from "./PullRequestsUnavailableState";
 import type { PullRequestAgentSelectionInput } from "./PullRequestCodeTab";
 import { openOnHostLabel } from "./pullRequestLinkContextMenu";
 import { PullRequestMarkdownContext } from "./PullRequestMarkdown";
-import { usePanelTranslation } from "./PanelTranslateAction.cn";
 import { pullRequestMarkdownExtensions } from "./pullRequestMarkdown.logic";
 import { PullRequestComposer } from "./PullRequestComposer";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
@@ -518,13 +517,6 @@ export function PullRequestDetailPanel({
     detail,
     observedAt,
   } = usePullRequestDetail(environmentId, reference, matchingListEntry, { loadActivity });
-  const headerTranslation = usePanelTranslation({
-    environmentId,
-    projectId: reference.projectId,
-    title: detail?.title ?? "",
-    body: detail?.body ?? "",
-  });
-  const resetHeaderTranslation = useStableCallback(headerTranslation.reset);
   const codeTabAvailable = detail === null || detail.capabilities.diff;
   const isTabAvailable = (value: PullRequestDetailTab) =>
     (value !== "code" || codeTabAvailable) && (value !== "guide" || reviewGuidesEnabled);
@@ -2026,8 +2018,6 @@ export function PullRequestDetailPanel({
                     pullRequestKey={pullRequestKey}
                     detail={detail}
                     canWriteSourceControl={canWriteSourceControl}
-                    displayTitle={headerTranslation.translatedTitle}
-                    onStartEdit={resetHeaderTranslation}
                   />
                 }
                 author={
@@ -2376,7 +2366,6 @@ export function PullRequestDetailPanel({
                   {...(attachTarget === null ? {} : { onAddToChat: addCommentToChatStable })}
                   onRefresh={refreshDetail}
                   onRefreshChecks={refreshFromHostStable}
-                  translation={headerTranslation}
                 />
               </div>
             ) : null}

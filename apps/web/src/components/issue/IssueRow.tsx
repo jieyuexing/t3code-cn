@@ -16,8 +16,6 @@ import {
   PullRequestActorAvatar,
 } from "../pullRequest/pullRequestPresentation";
 import { IssueStateGlyph, issueTrackerPresentation } from "./issuePresentation";
-import { nonPriorityLabels } from "./issueWorkspace.cn";
-import { IssueRowStatusPriorityBadges } from "./IssueWorkspaceChrome.cn";
 
 export type IssueRowTarget = Pick<
   EnvironmentIssueEntry,
@@ -46,10 +44,8 @@ function IssueRowImpl({
   onIntent?: (entry: IssueRowTarget | null) => void;
 }) {
   const tracker = issueTrackerPresentation(entry.tracker);
-  const extraLabels = nonPriorityLabels(entry.labels);
   return (
     <div
-      data-cn-issue-row="true"
       className={cn(
         "flex items-center rounded-md [content-visibility:auto] [contain-intrinsic-block-size:56.5px]",
         // The browser anchors scrolling on the selected row; a write that moves it to the top
@@ -102,8 +98,7 @@ function IssueRowImpl({
           }
           meta={
             <>
-              {entry.author !== null ? <PullRequestRowAuthor actor={entry.author} /> : null}
-              <IssueRowStatusPriorityBadges state={entry.state} labels={entry.labels} />
+              <PullRequestRowAuthor actor={entry.author} />
               {showTracker ? (
                 <span className="inline-flex shrink-0 items-center gap-1">
                   <tracker.Icon aria-hidden className="size-3" />
@@ -112,12 +107,12 @@ function IssueRowImpl({
               ) : null}
               {showScope ? <span className="truncate">{entry.scope}</span> : null}
               {environmentLabel ? <span className="truncate">{environmentLabel}</span> : null}
-              {extraLabels.length > 0 ? (
+              {entry.labels.length > 0 ? (
                 <span className="hidden min-w-0 items-center gap-1 @xl/issue-row-meta:flex">
-                  {extraLabels.slice(0, 3).map((label, index) => (
+                  {entry.labels.slice(0, 3).map((label, index) => (
                     <PullRequestLabelChip key={label.name} label={label}>
-                      {index === 2 && extraLabels.length > 3 ? (
-                        <span className="shrink-0">+{extraLabels.length - 3}</span>
+                      {index === 2 && entry.labels.length > 3 ? (
+                        <span className="shrink-0">+{entry.labels.length - 3}</span>
                       ) : null}
                     </PullRequestLabelChip>
                   ))}

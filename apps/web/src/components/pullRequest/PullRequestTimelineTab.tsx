@@ -59,11 +59,6 @@ import {
 } from "./pullRequestDetail.logic";
 import { canEditPullRequestComment } from "@t3tools/client-runtime/pull-request-editing";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
-import {
-  PanelTranslateButton,
-  PanelTranslateStatus,
-  usePanelTranslation,
-} from "./PanelTranslateAction.cn";
 import { PullRequestMoreReplies } from "./PullRequestMoreReplies";
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
 import { PullRequestReactionBar } from "./PullRequestReactions";
@@ -275,11 +270,6 @@ function ConversationCard({
   const canReact = reactions.canReact(event);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
-  const translation = usePanelTranslation({
-    environmentId: reactions.environmentId,
-    projectId: reactions.reference.projectId,
-    body: event.body ?? "",
-  });
   const updateComment = useAtomCommand(pullRequestEnvironment.updateComment, {
     reportFailure: false,
   });
@@ -350,15 +340,8 @@ function ConversationCard({
               ) : null}
             </PullRequestMetaLine>
           </div>
-          {!editing && event.body ? <PanelTranslateButton translation={translation} /> : null}
           {editable !== null && !editing ? (
-            <PullRequestEditButton
-              aria-label={gt`Edit comment`}
-              onClick={() => {
-                translation.reset();
-                setEditing(true);
-              }}
-            />
+            <PullRequestEditButton aria-label={gt`Edit comment`} onClick={() => setEditing(true)} />
           ) : null}
           {resolveButton}
           {event.body && event.comment && !reply ? (
@@ -394,9 +377,8 @@ function ConversationCard({
         </div>
       ) : event.body ? (
         <div className="px-2 pb-2">
-          <PanelTranslateStatus translation={translation} className="mt-2" />
           <TimelineBody
-            body={translation.translatedBody ?? event.body}
+            body={event.body}
             markdown={event.markdown}
             cwd={cwd}
             environmentId={reactions.environmentId}
@@ -806,11 +788,6 @@ function ReviewVerdictEvent({
   const gt = useGT();
   const resolve = useMessages();
   const canReact = reactions.canReact(event);
-  const translation = usePanelTranslation({
-    environmentId: reactions.environmentId,
-    projectId: reactions.reference.projectId,
-    body: event.body ?? "",
-  });
   const isTarget =
     reactions.revealAnchor != null &&
     pullRequestAnchorMatchesUrl(reactions.revealAnchor, event.url);
@@ -873,7 +850,6 @@ function ReviewVerdictEvent({
             </PullRequestMetaLine>
           </div>
         </div>
-        {event.body ? <PanelTranslateButton translation={translation} /> : null}
         {event.body && event.comment ? (
           <AddToChatButton comment={event.comment} reactions={reactions} />
         ) : null}
@@ -890,10 +866,9 @@ function ReviewVerdictEvent({
         ) : null}
         <OpenOnHostButton url={event.url} onOpen={onOpen} />
       </div>
-      {event.body ? <PanelTranslateStatus translation={translation} className="mt-2" /> : null}
       {event.body ? (
         <TimelineBody
-          body={translation.translatedBody ?? event.body}
+          body={event.body}
           markdown={event.markdown}
           cwd={cwd}
           environmentId={reactions.environmentId}
