@@ -1,10 +1,16 @@
-import type { GroupDifferences } from "@t3tools/client-runtime/state/thread-groups";
+import {
+  groupDifferences,
+  type GroupDifferences,
+} from "@t3tools/client-runtime/state/thread-groups";
 import {
   moveSidebarRowToken,
   resolveSidebarRowLayout,
   setSidebarRowTokenForm,
   withoutSidebarRowItem,
 } from "@t3tools/client-runtime/thread-row-layout";
+
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type { EnvironmentId } from "@t3tools/contracts";
 
 import { useClientSettings } from "../../hooks/useSettings";
 
@@ -22,6 +28,9 @@ const visibleCache = new WeakMap<GroupDifferences, Map<string, GroupDifferences>
 
 // Marks a wrapping title among the hidden trait ids.
 const WRAP = "title:wrap";
+// 分组行不显示运行中的子代理数；Working 里单个会话的行显示，除非用户隐藏了它。
+const SUBAGENTS = "subagents";
+const withSubagents = new WeakMap<GroupDifferences, GroupDifferences>();
 
 /**
  * The group traits the user hid in the sidebar layout, plus whether the title wraps, as a string
@@ -36,8 +45,8 @@ export function useHiddenGroupTraits(): string {
       layout[line].some((token) => token.id === "title" && token.form === "wrap"),
     );
     return [
-      ...TRAIT_ITEMS.filter(([id]) => layout.hidden.some((token) => token.id === id)).map(
-        ([id]) => id,
+      ...[...TRAIT_ITEMS.map(([id]) => id), SUBAGENTS].filter((id) =>
+        layout.hidden.some((token) => token.id === id),
       ),
       ...(wraps ? [WRAP] : []),
     ].join();
@@ -84,4 +93,40 @@ export function visibleGroupDifferences(
   byHidden.set(key, visible);
   visibleCache.set(differences, byHidden);
   return visible;
+}
+
+/**
+ * Working 里没分组的会话按只有一名成员的分组行排版（用户 12-11：工作中当作分组下沉的效果）：
+ * 项目名、机器名这类整组相同的项不显示，机器不是本机时才显示机器名。
+ * 标题只占一行，外观里隐藏的项照旧隐藏。不在 Working 里或属于分组的行返回 null；`last` 表示这一行
+ * 是否结束一段连续的单个会话。
+ */
+export function workingSoloRow(
+  section: string,
+  thread: EnvironmentThreadShell,
+  workingThreads: readonly EnvironmentThreadShell[],
+  primaryEnvironmentId: EnvironmentId | null,
+  hiddenTraits: string,
+) {
+  if (section !== "working" || thread.group) return null;
+  const remote = primaryEnvironmentId !== null && thread.environmentId !== primaryEnvironmentId;
+  const hidden = hiddenTraits.split(",").filter((trait) => trait !== WRAP);
+  const compact = visibleGroupDifferences(
+    groupDifferences(
+      remote ? [thread, { ...thread, environmentId: primaryEnvironmentId }] : [thread],
+      (member) => member.projectId,
+    ),
+    // 这一区要紧凑：标题不跟外观换行，保持一行。
+    hidden.join(),
+  );
+  let differences = compact;
+  if (!hidden.includes(SUBAGENTS)) {
+    differences = withSubagents.get(compact) ?? {
+      ...compact,
+      layout: moveSidebarRowToken(compact.layout, SUBAGENTS, "top", Number.POSITIVE_INFINITY),
+    };
+    withSubagents.set(compact, differences);
+  }
+  const next = workingThreads[workingThreads.indexOf(thread) + 1];
+  return { differences, last: next === undefined || next.group != null };
 }

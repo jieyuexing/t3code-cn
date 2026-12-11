@@ -1947,8 +1947,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   ) : inFolder && topStatus ? (
                     // Folder rows have no status line, so the status takes the time slot.
                     // fork：只显示图标，给标题让宽度；文字已在行的 aria-label 里。
-                    <span className={cn("inline-flex items-center", topStatus.className)}>
+                    <span className={cn("inline-flex items-center gap-1", topStatus.className)}>
                       <TopStatusIcon icon={topStatus.icon} className="size-3.5" />
+                      {outline &&
+                      props.section === "working" &&
+                      (status === "preparing" || status === "working") ? (
+                        <span aria-hidden className="text-xs">
+                          <WorkingDuration
+                            environmentId={thread.environmentId}
+                            startedAt={resolveWorkingStartedAt(thread)}
+                          />
+                        </span>
+                      ) : null}
                     </span>
                   ) : outline ? null : (
                     <span className="text-xs">

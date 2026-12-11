@@ -1,0 +1,174 @@
+import appCss from "../index.css?inline";
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import { render } from "../../test/render";
+import { makeThreadFixture } from "../test-fixtures";
+import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
+import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
+import { useProjects, useQuietThreadShells, useServerConfigs } from "../state/entities";
+import type { Project } from "../types";
+import Sidebar from "./Sidebar";
+import { SidebarProvider } from "./ui/sidebar";
+
+vi.mock("../state/assets", { spy: true });
+vi.mock("../state/entities", { spy: true });
+vi.mock("../state/environments", { spy: true });
+vi.mock("../hooks/useHandleNewThread", { spy: true });
+vi.mock("../hooks/useNowMinute", { spy: true });
+vi.mock("../hooks/useThreadRouteTarget", { spy: true });
+vi.mock("../state/session", { spy: true });
+vi.mock("../state/use-orchestration-command", { spy: true });
+vi.mock("../localApi", { spy: true });
+vi.mock("../state/terminalSessions", { spy: true });
+vi.mock("./sidebar/SidebarChrome", () => ({
+  SidebarChromeHeader: () => null,
+  SidebarChromeFooter: () => null,
+}));
+
+function project(id: string): Project {
+  return {
+    id: ProjectId.make(id),
+    environmentId: EnvironmentId.make("local"),
+    title: id,
+    workspaceRoot: `/projects/${id}`,
+    repositoryIdentity: null,
+    defaultModelSelection: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    scripts: [],
+  };
+}
+
+// 用户的外观布局：Working 区的行不能因此变成 3–4 行的大卡片。
+const USER_LAYOUT = {
+  top: ["projectIcon", "projectName", "spacer", "time"],
+  middle: ["title:wrap"],
+  bottom: ["spacer", "environment:wide"],
+  hidden: ["agents", "pullRequest", "branch:wide", "subagents", "issues", "terminals"],
+};
+
+function running(id: string) {
+  return {
+    runtime: {
+      status: "running" as const,
+      activeRunId: RunId.make(id),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerName: "codex",
+      lastError: null,
+      updatedAt: "2026-06-20T00:05:00.000Z",
+    },
+    latestRun: {
+      runId: RunId.make(id),
+      status: "running" as const,
+      requestedAt: "2026-06-20T00:00:00.000Z",
+      startedAt: "2026-06-20T00:00:00.000Z",
+      completedAt: null,
+      assistantMessageId: null,
+    },
+  };
+}
+
+// 进出 Working 由模块级的跟踪器记着，所以每个用例用自己的会话 id。
+async function renderSidebar(input: { id: string; working: boolean; project: Project }) {
+  const proj = project("t3code");
+  const thread = (id: string, p: Project, extra = {}) =>
+    makeThreadFixture({
+      environmentId: p.environmentId,
+      id: ThreadId.make(`${input.id}-${id}`),
+      projectId: p.id,
+      title: "Fix flaky test in the sidebar rows",
+      createdAt: "2026-06-20T00:00:00.000Z",
+      ...extra,
+    });
+  vi.mocked(useProjects).mockReturnValue([proj, input.project]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    thread("probe", input.project, input.working ? running(`${input.id}-run`) : {}),
+    thread("filler", proj),
+  ]);
+  vi.mocked(useServerConfigs).mockReturnValue(
+    new Map([
+      [proj.environmentId, { environment: { environmentId: proj.environmentId } } as never],
+    ]),
+  );
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+  vi.mocked(useHandleNewThread).mockReturnValue({
+    activeDraftThread: null,
+    activeThread: null,
+    defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+    defaultProjectFallbackReady: true,
+    handleNewThread: vi.fn().mockResolvedValue(null),
+    routeDraftId: null,
+    routeThreadRef: null,
+  });
+  const screen = await render(
+    <SidebarProvider>
+      <div className="flex h-[720px] w-72 min-w-0 flex-col overflow-hidden">
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </div>
+    </SidebarProvider>,
+  );
+  if (input.working) {
+    const toggle = screen.getByRole("button", { name: /^Working/ });
+    if (toggle.element().getAttribute("aria-expanded") === "false") await userEvent.click(toggle);
+  }
+  const row = screen.container.querySelector<HTMLElement>(
+    `[data-thread-item$="${input.id}-probe"]`,
+  )!;
+  return { screen, row, surface: row.querySelector<HTMLElement>("[data-sidebar-row]")! };
+}
+
+describe("Working 区的行（用户 12-11：只压 Working，其他区和外观设置不动）", () => {
+  async function setup(stack: DisposableStack) {
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarRowLayout: USER_LAYOUT });
+    await page.viewport(1280, 900);
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+  }
+
+  it("没有标签的 Working 行只占一行，同一个会话在 Active 里仍是整张卡片", async () => {
+    using stack = new DisposableStack();
+    await setup(stack);
+    const untagged = project("misc");
+    const active = await renderSidebar({ id: "idle", working: false, project: untagged });
+    await using _active = active.screen;
+    expect(active.surface.dataset.testid).toBe("sidebar-row-card");
+    const cardHeight = active.surface.getBoundingClientRect().height;
+    expect(cardHeight).toBeGreaterThan(56);
+
+    const working = await renderSidebar({ id: "busy", working: true, project: untagged });
+    await using _working = working.screen;
+    expect(working.row.dataset.sidebarSection).toBe("working");
+    expect(working.surface.dataset.testid).toBe("sidebar-row-outline");
+    expect(working.surface.getBoundingClientRect().height).toBeLessThanOrEqual(40);
+  });
+
+  it("带标签的 Working 行多一行标签，行高与预留高度一致", async () => {
+    using stack = new DisposableStack();
+    await setup(stack);
+    const tagged = await renderSidebar({ id: "tagged", working: true, project: project("t3code") });
+    await using _tagged = tagged.screen;
+    const height = tagged.surface.getBoundingClientRect().height;
+    expect(height).toBeGreaterThan(40);
+    expect(height).toBeLessThanOrEqual(60);
+    // content-visibility 的预留高度要和渲染出来的内容一样，否则滚动会跳。
+    const reserved = parseFloat(
+      getComputedStyle(tagged.surface).containIntrinsicBlockSize.replace("auto", ""),
+    );
+    const padding = parseFloat(getComputedStyle(tagged.surface).paddingBlock) * 2;
+    expect(Math.abs(reserved + padding - height)).toBeLessThan(1);
+  });
+});

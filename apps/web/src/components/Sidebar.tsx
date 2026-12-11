@@ -271,7 +271,11 @@ import {
 } from "./sidebar/SidebarThreadGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
-import { useHiddenGroupTraits, visibleGroupDifferences } from "./sidebar/groupRowLayout.cn";
+import {
+  useHiddenGroupTraits,
+  visibleGroupDifferences,
+  workingSoloRow,
+} from "./sidebar/groupRowLayout.cn";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
@@ -3743,9 +3747,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       const isCard =
                         section === "active" || section === "pinned" || section === "working";
                       const outline = outlines.get(threadKey);
+                      const solo = workingSoloRow(
+                        section,
+                        thread,
+                        visibleWorkingThreads,
+                        primaryEnvironmentId,
+                        hiddenGroupTraits,
+                      );
                       const groupRow =
-                        outline && visibleGroupDifferences(outline.differences, hiddenGroupTraits);
-                      const rowVariant = outline
+                        solo?.differences ??
+                        (outline &&
+                          visibleGroupDifferences(outline.differences, hiddenGroupTraits));
+                      const rowVariant = groupRow
                         ? "outline"
                         : folderRow
                           ? folderRowsMultiline
@@ -3768,7 +3781,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           variant={rowVariant}
                           showsModelName={groupRow?.model}
                           lastInGroup={
-                            outline?.collapsed === true || outline?.members.at(-1) === thread
+                            solo?.last === true ||
+                            outline?.collapsed === true ||
+                            outline?.members.at(-1) === thread
                           }
                           followsGroupDrag={outline !== undefined && outline === draggedOutline}
                           dragInGroup={
