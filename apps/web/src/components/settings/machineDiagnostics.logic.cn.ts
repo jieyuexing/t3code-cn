@@ -1,13 +1,7 @@
 import type { MachineHistoryBucket } from "@t3tools/client-runtime/machine-resources-history-cn";
 import type { HostResourcesSnapshot, HostVolume } from "@t3tools/contracts";
 
-export type MachineSubtab =
-  | "overview"
-  | "cpu-memory"
-  | "storage"
-  | "network"
-  | "processes"
-  | "hardware";
+export type MachineSubtab = "overview" | "cpu-memory" | "storage" | "network" | "hardware";
 
 export interface MemorySegmentDescriptor {
   readonly id: "app" | "wired" | "compressed" | "available" | "kernel" | "cached" | "free";

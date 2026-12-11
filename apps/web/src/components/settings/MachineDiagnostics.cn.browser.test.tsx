@@ -5,7 +5,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
-import { MachineResourcesSection, MachineResourcesView } from "./MachineResourcesSection";
+import { MachineDiagnosticsButton, MachineDiagnosticsPanel } from "./MachineDiagnosticsDialog.cn";
 
 const GiB = 1024 ** 3;
 const ENV_A = EnvironmentId.make("env-diag-a");
@@ -14,6 +14,12 @@ const testState = vi.hoisted(() => ({
   snapshot: null as HostResourcesSnapshot | null,
   error: null as string | null,
   isPending: false,
+  canRead: true,
+  environment: {
+    label: "m3max",
+    entry: { enabled: true },
+    connection: { phase: "connected" },
+  } as { label: string; entry: { enabled: boolean }; connection: { phase: string } } | null,
   listeners: new Set<() => void>(),
 }));
 
@@ -26,8 +32,13 @@ function setLiveSnapshot(next: HostResourcesSnapshot | null) {
 
 vi.mock("~/state/session", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/state/session")>()),
-  useEnvironmentScope: () => true,
+  useEnvironmentScope: () => testState.canRead,
   readEnvironmentScope: () => true,
+}));
+
+vi.mock("~/state/environments", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/state/environments")>()),
+  useEnvironment: () => testState.environment as never,
 }));
 
 vi.mock("~/state/server", async (importOriginal) => {
@@ -86,7 +97,7 @@ vi.mock("~/state/query", async (importOriginal) => {
   };
 });
 
-describe("MachineResourcesSection C2 diagnostics", () => {
+describe("Machine diagnostics", () => {
   it("switches subtabs, inspects per-core user/system shares, freezes on pause while buffering, and clears history on unmount", async () => {
     setLiveSnapshot({
       sampledAt: 1_700_000_000_000,
@@ -128,7 +139,7 @@ describe("MachineResourcesSection C2 diagnostics", () => {
       },
     });
 
-    const screen = await render(<MachineResourcesSection environmentId={ENV_A} />);
+    const screen = await render(<MachineDiagnosticsPanel environmentId={ENV_A} />);
     await expect.element(screen.getByText("24.0%")).toBeInTheDocument();
     await expect.element(screen.getByText("Measuring…")).toBeInTheDocument();
 
@@ -168,7 +179,7 @@ describe("MachineResourcesSection C2 diagnostics", () => {
     expect(getEnvironmentMachineHistory(ENV_A)).toEqual([]);
   });
 
-  it("renders unavailable reasons instead of zeros and keeps legacy MachineResourcesView working", async () => {
+  it("renders unavailable reasons instead of zeros", async () => {
     setLiveSnapshot({
       sampledAt: 1_700_000_010_000,
       cpuUtilization: null,
@@ -188,12 +199,7 @@ describe("MachineResourcesSection C2 diagnostics", () => {
       },
     });
 
-    await using screen = await render(
-      <div>
-        <MachineResourcesSection environmentId={ENV_A} />
-        <MachineResourcesView snapshot={null} error={null} dataUpdatedAt={0} />
-      </div>,
-    );
+    await using screen = await render(<MachineDiagnosticsPanel environmentId={ENV_A} />);
 
     await userEvent.click(screen.getByRole("tab", { name: "CPU & memory" }));
     await expect.element(screen.getByText("vm_stat exited with code 1")).toBeInTheDocument();
@@ -205,5 +211,63 @@ describe("MachineResourcesSection C2 diagnostics", () => {
     await expect
       .element(screen.getByText("Native monitor is disabled in this container"))
       .toBeInTheDocument();
+  });
+
+  it("opens a machine's diagnostics from its button and says why an unreadable machine has none", async () => {
+    setLiveSnapshot({
+      sampledAt: 1_700_000_020_000,
+      cpuUtilization: 0.31,
+      cpuCount: 8,
+      availableMemoryBytes: 8 * GiB,
+      totalMemoryBytes: 16 * GiB,
+    });
+    testState.environment = {
+      label: "m3max",
+      entry: { enabled: true },
+      connection: { phase: "connected" },
+    };
+    testState.canRead = true;
+
+    await using screen = await render(<MachineDiagnosticsButton environmentId={ENV_A} />);
+    expect(screen.getByRole("tab").elements()).toHaveLength(0);
+
+    await userEvent.click(screen.getByRole("button", { name: "Machine diagnostics" }));
+    await expect.element(screen.getByRole("dialog", { name: /Diagnostics.*m3max/ })).toBeVisible();
+    await expect.element(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Processes" }).elements()).toHaveLength(0);
+    await expect.element(screen.getByText("31.0%")).toBeInTheDocument();
+
+    await userEvent.keyboard("{Escape}");
+    expect(getEnvironmentMachineHistory(ENV_A)).toEqual([]);
+
+    for (const [environment, canRead, reason] of [
+      [
+        { label: "etec2037", entry: { enabled: false }, connection: { phase: "offline" } },
+        true,
+        /Switched off/,
+      ],
+      [
+        { label: "etec2037", entry: { enabled: true }, connection: { phase: "reconnecting" } },
+        true,
+        /Still connecting/,
+      ],
+      [
+        { label: "etec2037", entry: { enabled: true }, connection: { phase: "offline" } },
+        true,
+        /Not connected/,
+      ],
+      [
+        { label: "etec2037", entry: { enabled: true }, connection: { phase: "connected" } },
+        false,
+        /may not read machine resources/,
+      ],
+    ] as const) {
+      testState.environment = environment;
+      testState.canRead = canRead;
+      await userEvent.click(screen.getByRole("button", { name: "Machine diagnostics" }));
+      await expect.element(screen.getByText(reason)).toBeInTheDocument();
+      expect(screen.getByRole("tab").elements()).toHaveLength(0);
+      await userEvent.keyboard("{Escape}");
+    }
   });
 });

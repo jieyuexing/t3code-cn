@@ -107,7 +107,7 @@ vi.mock(import("../../state/server"), async (original) => {
     ...actual,
     serverEnvironment: {
       ...actual.serverEnvironment,
-      machineResources: machineAtom as never,
+      liveHostResources: machineAtom as never,
     },
   };
 });

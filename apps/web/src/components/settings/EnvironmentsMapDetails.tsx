@@ -807,6 +807,7 @@ function NodeDetails({
         <EnvironmentNodeDiagnosticsBar
           environmentId={node.environmentId}
           connected={node.phase === "connected"}
+          hasRowEntry={saved !== null}
           hasInlineSummary={
             saved !== null && environment?.entry.enabled === true && node.phase === "connected"
           }

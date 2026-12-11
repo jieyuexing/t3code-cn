@@ -8,6 +8,7 @@ import {
   machineSummaryParts,
   machineVolumeTone,
   machineVolumeUsedShare,
+  withVolumesFromDisks,
 } from "./machineResources.ts";
 
 const GiB = 1024 ** 3;
@@ -142,5 +143,42 @@ describe("machineGpuMemory", () => {
       usedBytes: 2,
     });
     expect(machineGpuMemory({ name: "Intel" })).toEqual({ kind: "unreported" });
+  });
+});
+
+describe("withVolumesFromDisks", () => {
+  const light = {
+    sampledAt: 1,
+    cpuUtilization: 0.2,
+    cpuCount: 8,
+    availableMemoryBytes: 8 * GiB,
+    totalMemoryBytes: 16 * GiB,
+    disks: [
+      {
+        mount: "/",
+        label: "Macintosh HD",
+        freeBytes: 12 * GiB,
+        totalBytes: 500 * GiB,
+        isT3Storage: true,
+      },
+      { mount: "/Volumes/Data", freeBytes: 900 * GiB, totalBytes: 2_000 * GiB },
+    ],
+  };
+
+  it("lets a light read feed the summary with the T3 volume's free space", () => {
+    const parts = machineSummaryParts(withVolumesFromDisks(light));
+    expect(parts?.map((part) => part.text)).toEqual([
+      "CPU 20%",
+      "RAM 8.0 GB / 16 GB",
+      "12 GB free",
+    ]);
+    expect(parts?.[2]?.tone).toBe("warning");
+  });
+
+  it("keeps a machine read's own storage and leaves reads without disks alone", () => {
+    const machine = { ...light, storage: { sampledAt: 1, volumes: [] } };
+    expect(withVolumesFromDisks(machine)).toBe(machine);
+    const { disks: _disks, ...bare } = light;
+    expect(withVolumesFromDisks(bare)).toBe(bare);
   });
 });

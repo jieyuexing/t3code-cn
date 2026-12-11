@@ -22044,7 +22044,6 @@
   "db603f976002e0fd": "Mem high",
   "005c521c4dde824d": ["Disk ", ["free"]],
   "60f2819a91b552c1": "Not connected, so machine load cannot be read.",
-  "4a0ae8dbc94b14af": "Open diagnostics",
   "b172b7e97c46ddfe": "This session may not read machine resources.",
   "2c56541939e9541d": "컴퓨터 리소스 읽는 중…",
   "0be593a8e1f75056": ["Memory pressure: normal (", ["percent"], "% used)"],
@@ -22112,8 +22111,6 @@
   "5861603b1524955e": "다운로드 속도",
   "104a87739f6bbd04": "업로드 속도",
   "7ffa287d8e1b5ca6": "처리량은 연속된 두 번의 인터페이스 카운터 샘플이 필요합니다",
-  "498b5950211c3db9": "전체 머신 프로세스는 아래 T3 프로세스 트리와 별도로 구분되며, 전체 머신 프로세스 표는 아직 포함되지 않았습니다.",
-  "cc28f6308fbb2109": "T3 서버, 공급자, 터미널 및 데스크톱 하위 프로세스는 아래 실시간 프로세스 트리 섹션을 확인하세요.",
   "1bfe4c60386540ec": "프로세서 및 부하",
   "4eef1fc626aed4a8": "CPU 모델",
   "ff43170c7f281428": "이 서버에서 보고되지 않음",
@@ -22153,7 +22150,6 @@
   "f207a92a663e7ac5": "통합 메모리",
   "58fbaaad56009d4a": "이 서버는 GPU를 보고하지 않습니다. 확인하려면 서버를 업데이트하세요.",
   "491f92bb03138e38": "GPU를 찾을 수 없습니다.",
-  "44a7bd48e5681691": ["스왑 ", ["used"], " / ", ["total"]],
   "f2e83fd8b6b725e8": ["사용 가능 RAM ", ["bytes"]],
   "f20612d20775eb30": ["여유 디스크 ", ["bytes"]],
   "4475a1cf9973aa10": "호스트 연결 끊김 · 여유 알 수 없음",
@@ -22588,5 +22584,16 @@
   "4a259265b35f040f": "Thread send service unavailable",
   "b0c0ca6863bd5eb9": "Failed to send message to thread",
   "9e7efc7aa9e65225": "어시스턴트",
-  "1caed7dda02e07a6": "자기 검토"
+  "1caed7dda02e07a6": "자기 검토",
+  "16f6cc4155ecd597": "Switched off, so its machine cannot be read. Switch it on to see diagnostics.",
+  "3f42f37d88dcaa6a": "Still connecting. Diagnostics appear once this environment is connected.",
+  "2a95df99aad4eefd": "Not connected, so machine diagnostics cannot be read.",
+  "35b114014e9f742a": "Machine diagnostics",
+  "7df7acc53531a7f4": [
+    "Diagnostics · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ]
 }

@@ -108,6 +108,28 @@ export function machineCpuDetail(
     .join(" · ");
 }
 
+/**
+ * A light read lists mounted `disks`; the summary and warning helpers read `storage.volumes`.
+ * Lets one-line summaries skip the heavy machine read that only the diagnostics view needs.
+ */
+export function withVolumesFromDisks(snapshot: HostResourcesSnapshot): HostResourcesSnapshot {
+  if (snapshot.storage !== undefined || snapshot.disks === undefined) return snapshot;
+  return {
+    ...snapshot,
+    storage: {
+      sampledAt: snapshot.sampledAt,
+      volumes: snapshot.disks.map((disk) => ({
+        mountPoint: disk.mount,
+        name: disk.label ?? "",
+        fileSystem: "",
+        totalBytes: disk.totalBytes,
+        availableBytes: disk.freeBytes,
+        roles: disk.isT3Storage === true ? ["t3Home"] : [],
+      })),
+    },
+  };
+}
+
 /** Old servers send no `storage`; that reads as unsupported, never as an empty machine. */
 export function machineStorageState(snapshot: Pick<HostResourcesSnapshot, "storage">) {
   const storage = snapshot.storage;

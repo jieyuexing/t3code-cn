@@ -1,39 +1,18 @@
 import { msg, useGT, useMessages } from "gt-react";
 import {
-  machineCpuDetail,
   machineGpuMemory,
   machineGpuState,
-  machineMemoryUsedShare,
-  machineStorageState,
   machineVolumeLabel,
   machineVolumeTone,
   machineVolumeUsedShare,
   type MachineVolumeTone,
 } from "@t3tools/client-runtime/machine-resources";
-import {
-  AuthOrchestrationReadScope,
-  type EnvironmentId,
-  type HostGpu,
-  type HostResourcesSnapshot,
-  type HostVolume,
-} from "@t3tools/contracts";
+import type { HostGpu, HostResourcesSnapshot, HostVolume } from "@t3tools/contracts";
 import type { ReactNode } from "react";
-import {
-  AlertTriangleIcon,
-  CpuIcon,
-  GpuIcon,
-  HardDriveIcon,
-  MemoryStickIcon,
-  MonitorIcon,
-} from "lucide-react";
+import { AlertTriangleIcon, GpuIcon } from "lucide-react";
 
 import { formatBytes } from "../../lib/formatBytes";
 import { cn } from "../../lib/utils";
-import { useEnvironmentQuery } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
-import { useEnvironmentScope } from "../../state/session";
-import { useMachineDiagnostics } from "./MachineDiagnostics.cn";
-import { SettingsSection } from "./settingsLayout";
 
 const ROLE_LABELS = {
   t3Home: msg("T3 data"),
@@ -235,121 +214,5 @@ export function VolumeRow({ volume }: { volume: HostVolume }) {
         <span>{gt`${{ bytes: formatBytes(volume.totalBytes) }} total`}</span>
       </div>
     </li>
-  );
-}
-
-export function MachineResourcesView({
-  snapshot,
-  error,
-  dataUpdatedAt,
-}: {
-  snapshot: HostResourcesSnapshot | null;
-  error: string | null;
-  dataUpdatedAt: number;
-}) {
-  const gt = useGT();
-  const m = useMessages();
-  if (!snapshot) {
-    return (
-      <div className="px-4 py-4 text-xs text-muted-foreground sm:px-5">
-        {error ?? gt`Reading machine resources…`}
-      </div>
-    );
-  }
-  const memoryShare = machineMemoryUsedShare(snapshot);
-  const storageState = machineStorageState(snapshot);
-  return (
-    <div className="overflow-hidden rounded-[inherit]">
-      {error ? (
-        <p role="status" className="px-4 py-3 text-xs text-warning-foreground sm:px-5">
-          {error}{" "}
-          <time dateTime={new Date(dataUpdatedAt).toISOString()}>
-            {new Date(dataUpdatedAt).toLocaleTimeString()}
-          </time>
-        </p>
-      ) : null}
-      <div className="grid grid-cols-1 divide-y divide-border/55 sm:grid-cols-2 sm:divide-x sm:divide-y-0">
-        <MachineStat
-          icon={<CpuIcon className="size-3.5" />}
-          label="CPU"
-          value={
-            snapshot.cpuUtilization === null
-              ? gt`Unavailable`
-              : formatPercent(snapshot.cpuUtilization)
-          }
-          detail={machineCpuDetail(snapshot, m)}
-        >
-          {snapshot.cpuUtilization === null ? null : <UsageBar share={snapshot.cpuUtilization} />}
-          <CoreStrip cores={snapshot.cpuCoreUtilization} />
-        </MachineStat>
-        <MachineStat
-          icon={<MemoryStickIcon className="size-3.5" />}
-          label={gt`Memory`}
-          value={`${formatBytes(snapshot.totalMemoryBytes - snapshot.availableMemoryBytes)} / ${formatBytes(snapshot.totalMemoryBytes)}`}
-          detail={[
-            gt`${{ bytes: formatBytes(snapshot.availableMemoryBytes) }} available`,
-            snapshot.swap && snapshot.swap.totalBytes > 0
-              ? gt`swap ${{ used: formatBytes(snapshot.swap.usedBytes) }} / ${{ total: formatBytes(snapshot.swap.totalBytes) }}`
-              : undefined,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        >
-          <UsageBar share={memoryShare} />
-        </MachineStat>
-      </div>
-      <GpuSection snapshot={snapshot} />
-      <div className="border-t border-border/60">
-        <div className="flex items-center gap-2 px-4 pt-3 text-3xs font-semibold uppercase tracking-widest text-muted-foreground/70 sm:px-5">
-          <HardDriveIcon className="size-3.5 text-muted-foreground/55" />
-          {gt`Disks`}
-        </div>
-        {storageState.kind === "unsupported" ? (
-          <p className="px-4 py-3 text-xs text-muted-foreground sm:px-5">
-            {gt`This server is too old to report disk usage. Update it to see its volumes.`}
-          </p>
-        ) : (
-          <>
-            {storageState.notice ? (
-              <p className="flex items-start gap-1.5 px-4 pt-2 text-3xs text-muted-foreground sm:px-5">
-                <AlertTriangleIcon className="mt-px size-3 shrink-0 text-warning" />
-                {storageState.notice}
-              </p>
-            ) : null}
-            {storageState.kind === "empty" ? (
-              <p className="px-4 py-3 text-xs text-muted-foreground sm:px-5">
-                {gt`No volumes reported.`}
-              </p>
-            ) : (
-              <ul className="divide-y divide-border/45">
-                {storageState.volumes.map((volume) => (
-                  <VolumeRow key={volume.mountPoint} volume={volume} />
-                ))}
-              </ul>
-            )}
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/** Whole-machine CPU, memory, GPU and disks of the selected environment's host. Polls while mounted. */
-export function MachineResourcesSection({ environmentId }: { environmentId: EnvironmentId }) {
-  const gt = useGT();
-  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
-  const query = useEnvironmentQuery(
-    canRead ? serverEnvironment.machineResources({ environmentId, input: {} }) : null,
-  );
-  const diagnostics = useMachineDiagnostics({ environmentId, canRead, query });
-  if (!canRead) return null;
-  return (
-    <SettingsSection
-      title={gt`Machine`}
-      icon={<MonitorIcon className="size-4 text-muted-foreground" />}
-      headerAction={diagnostics.headerAction}
-    >
-      {diagnostics.content}
-    </SettingsSection>
   );
 }

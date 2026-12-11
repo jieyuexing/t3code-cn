@@ -1,5 +1,8 @@
 import { useGT, useMessages } from "gt-react";
-import { machineSummaryParts } from "@t3tools/client-runtime/machine-resources";
+import {
+  machineSummaryParts,
+  withVolumesFromDisks,
+} from "@t3tools/client-runtime/machine-resources";
 import { AuthOrchestrationReadScope, type EnvironmentId } from "@t3tools/contracts";
 
 import { cn } from "../../lib/utils";
@@ -11,8 +14,8 @@ import { SettingsRow } from "./settingsLayout";
 type SummaryLayout = "line" | "row";
 
 /**
- * CPU, memory and T3 volume free space for a connected environment. The query polls only while
- * mounted, so render this only in visible rows of connected environments.
+ * CPU, memory and T3 volume free space for a connected environment, from the light read. The
+ * query polls only while mounted, so render this only in visible rows of connected environments.
  */
 export function EnvironmentMachineSummary({
   environmentId,
@@ -36,10 +39,10 @@ function EnvironmentMachineSummaryLine({
   const gt = useGT();
   const m = useMessages();
   const resources = useEnvironmentQuery(
-    serverEnvironment.machineResources({ environmentId, input: {} }),
+    serverEnvironment.liveHostResources({ environmentId, input: {} }),
   );
   if (resources.data === null) return null;
-  const parts = machineSummaryParts(resources.data, m);
+  const parts = machineSummaryParts(withVolumesFromDisks(resources.data), m);
   const line =
     parts === null
       ? gt`Not reported`

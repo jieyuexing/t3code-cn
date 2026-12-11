@@ -38,17 +38,22 @@ function setup() {
   testState.mountedCount.clear();
 }
 
-vi.mock("~/state/session", () => ({
+vi.mock("~/state/session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/state/session")>()),
   useEnvironmentScope: (environmentId: string) => !testState.forbidden.has(environmentId),
 }));
 
-vi.mock("~/state/server", () => ({
-  serverEnvironment: {
-    machineResources: ({ environmentId }: { environmentId: string }) => ({
-      __mockEnvId: environmentId,
-    }),
-  },
-}));
+vi.mock("~/state/server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("~/state/server")>();
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      liveHostResources: ({ environmentId }: { environmentId: string }) =>
+        ({ __mockEnvId: environmentId }) as never,
+    },
+  };
+});
 
 vi.mock("~/state/query", async () => {
   const React = await import("react");
@@ -141,19 +146,15 @@ describe("EnvironmentsMapLoad components", () => {
         cpuCount: 8,
         availableMemoryBytes: 3.2 * GiB,
         totalMemoryBytes: 64 * GiB,
-        storage: {
-          sampledAt: 1,
-          volumes: [
-            {
-              mountPoint: "/",
-              name: "Macintosh HD",
-              fileSystem: "apfs",
-              totalBytes: 500 * GiB,
-              availableBytes: 11 * GiB,
-              roles: ["t3Home"],
-            },
-          ],
-        },
+        disks: [
+          {
+            mount: "/",
+            label: "Macintosh HD",
+            totalBytes: 500 * GiB,
+            freeBytes: 11 * GiB,
+            isT3Storage: true,
+          },
+        ],
       },
       isPending: false,
       error: null,
@@ -179,7 +180,7 @@ describe("EnvironmentsMapLoad components", () => {
     await expect.element(screen.getByText("No permission to read load")).toBeVisible();
     await expect.element(screen.getByText("Not connected · load unavailable")).toBeVisible();
 
-    // Disconnected and forbidden nodes never mount machineResources queries.
+    // Disconnected and forbidden nodes never mount host resource queries.
     expect(testState.mountedCount.get(ENV_OFFLINE) ?? 0).toBe(0);
     expect(testState.mountedCount.get(ENV_FORBIDDEN) ?? 0).toBe(0);
     expect(testState.mountedCount.get(ENV_NORMAL)).toBe(1);
@@ -188,7 +189,7 @@ describe("EnvironmentsMapLoad components", () => {
     expect(testState.mountedCount.get(ENV_NORMAL)).toBe(0);
   });
 
-  it("renders machine summary and diagnostics link in FleetDetails independently of the toolbar toggle", async () => {
+  it("renders machine summary and one diagnostics entry in FleetDetails independently of the toolbar toggle", async () => {
     setup();
     testState.queries.set(ENV_WARN, {
       data: {
@@ -216,13 +217,34 @@ describe("EnvironmentsMapLoad components", () => {
     });
 
     await using screen = await render(
-      <EnvironmentNodeDiagnosticsBar environmentId={ENV_WARN} connected hasInlineSummary={false} />,
+      <EnvironmentNodeDiagnosticsBar
+        environmentId={ENV_WARN}
+        connected
+        hasRowEntry={false}
+        hasInlineSummary={false}
+      />,
     );
 
     await expect.element(screen.getByText(/CPU 84%/)).toBeVisible();
     await expect.element(screen.getByText(/Memory pressure: high/)).toBeVisible();
     await expect.element(screen.getByText(/Low disk space/)).toBeVisible();
-    const link = screen.getByRole("link", { name: "Open diagnostics" });
-    await expect.element(link).toHaveAttribute("href", `/settings/diagnostics?machine=${ENV_WARN}`);
+    await expect.element(screen.getByRole("button", { name: "Machine diagnostics" })).toBeVisible();
+  });
+
+  it("leaves the diagnostics button to the saved-environment row when the row has one", async () => {
+    setup();
+    await using screen = await render(
+      <EnvironmentNodeDiagnosticsBar
+        environmentId={ENV_WARN}
+        connected={false}
+        hasRowEntry
+        hasInlineSummary={false}
+      />,
+    );
+
+    await expect.element(screen.getByText(/Not connected/)).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Machine diagnostics" }))
+      .not.toBeInTheDocument();
   });
 });

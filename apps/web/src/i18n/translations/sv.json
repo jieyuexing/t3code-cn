@@ -23080,7 +23080,6 @@
   "db603f976002e0fd": "Mem high",
   "005c521c4dde824d": ["Disk ", ["free"]],
   "60f2819a91b552c1": "Not connected, so machine load cannot be read.",
-  "4a0ae8dbc94b14af": "Open diagnostics",
   "b172b7e97c46ddfe": "This session may not read machine resources.",
   "2c56541939e9541d": "Läser datorns resurser…",
   "0be593a8e1f75056": ["Memory pressure: normal (", ["percent"], "% used)"],
@@ -23149,8 +23148,6 @@
   "5861603b1524955e": "Nedladdningshastighet",
   "104a87739f6bbd04": "Uppladdningshastighet",
   "7ffa287d8e1b5ca6": "Genomströmning kräver två på varandra följande gränssnittsmätningar",
-  "498b5950211c3db9": "Hela maskinens processer är skilda från T3-processträdet nedan; en tabell över hela maskinens processer ingår inte ännu.",
-  "cc28f6308fbb2109": "Se avsnittet Live-processträd nedan för T3-serverns, leverantörernas, terminalernas och skrivbordsappens processer.",
   "1bfe4c60386540ec": "Processor och belastning",
   "4eef1fc626aed4a8": "CPU-modell",
   "ff43170c7f281428": "Rapporteras inte av den här servern",
@@ -23191,7 +23188,6 @@
   "f207a92a663e7ac5": "Enhetligt minne",
   "58fbaaad56009d4a": "Den här servern rapporterar inte GPU:er. Uppdatera den för att se dem.",
   "491f92bb03138e38": "Ingen GPU hittades.",
-  "44a7bd48e5681691": ["växlingsminne ", ["used"], " / ", ["total"]],
   "f2e83fd8b6b725e8": ["Ledigt RAM ", ["bytes"]],
   "f20612d20775eb30": ["Ledigt diskutrymme ", ["bytes"]],
   "4475a1cf9973aa10": "Värd frånkopplad · Utrymme okänt",
@@ -23626,5 +23622,16 @@
   "4a259265b35f040f": "Thread send service unavailable",
   "b0c0ca6863bd5eb9": "Failed to send message to thread",
   "9e7efc7aa9e65225": "Assistent",
-  "1caed7dda02e07a6": "självgranskning"
+  "1caed7dda02e07a6": "självgranskning",
+  "16f6cc4155ecd597": "Switched off, so its machine cannot be read. Switch it on to see diagnostics.",
+  "3f42f37d88dcaa6a": "Still connecting. Diagnostics appear once this environment is connected.",
+  "2a95df99aad4eefd": "Not connected, so machine diagnostics cannot be read.",
+  "35b114014e9f742a": "Machine diagnostics",
+  "7df7acc53531a7f4": [
+    "Diagnostics · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ]
 }

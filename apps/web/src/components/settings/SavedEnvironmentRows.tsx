@@ -35,6 +35,7 @@ import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { cn } from "../../lib/utils";
 import { SettingsRow } from "./settingsLayout";
 import { EnvironmentMachineSummary } from "./EnvironmentMachineSummary";
+import { MachineDiagnosticsButton } from "./MachineDiagnosticsDialog.cn";
 import { useSearchableSetting } from "./settingsSearch";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
 import {
@@ -439,6 +440,7 @@ export function SavedBackendListRow({
           appearance="icon"
         />
       ) : null}
+      <MachineDiagnosticsButton environmentId={environmentId} />
       <span className="group/pin inline-flex">
         <SharedTooltipTrigger
           render={

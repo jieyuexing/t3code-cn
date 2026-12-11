@@ -23346,7 +23346,6 @@
   "db603f976002e0fd": "Mem high",
   "005c521c4dde824d": ["Disk ", ["free"]],
   "60f2819a91b552c1": "Not connected, so machine load cannot be read.",
-  "4a0ae8dbc94b14af": "Open diagnostics",
   "b172b7e97c46ddfe": "This session may not read machine resources.",
   "2c56541939e9541d": "Lecture des ressources de la machine…",
   "0be593a8e1f75056": ["Memory pressure: normal (", ["percent"], "% used)"],
@@ -23415,8 +23414,6 @@
   "5861603b1524955e": "Débit descendant",
   "104a87739f6bbd04": "Débit montant",
   "7ffa287d8e1b5ca6": "Le calcul du débit nécessite deux échantillons consécutifs",
-  "498b5950211c3db9": "Les processus de toute la machine sont distincts de l’arbre de processus T3 ci-dessous ; la table globale des processus n’est pas encore incluse.",
-  "cc28f6308fbb2109": "Consultez l’arbre des processus en direct ci-dessous pour les processus serveur, fournisseur, terminal et bureau de T3.",
   "1bfe4c60386540ec": "Processeur et charge",
   "4eef1fc626aed4a8": "Modèle de CPU",
   "ff43170c7f281428": "Non indiqué par ce serveur",
@@ -23457,7 +23454,6 @@
   "f207a92a663e7ac5": "Mémoire unifiée",
   "58fbaaad56009d4a": "Ce serveur ne signale pas les GPU. Mettez-le à jour pour les afficher.",
   "491f92bb03138e38": "Aucun GPU détecté.",
-  "44a7bd48e5681691": ["swap ", ["used"], " / ", ["total"]],
   "f2e83fd8b6b725e8": ["RAM libre ", ["bytes"]],
   "f20612d20775eb30": ["Disque libre ", ["bytes"]],
   "4475a1cf9973aa10": "Hôte déconnecté · Marge inconnue",
@@ -23892,5 +23888,16 @@
   "4a259265b35f040f": "Thread send service unavailable",
   "b0c0ca6863bd5eb9": "Failed to send message to thread",
   "9e7efc7aa9e65225": "Assistant",
-  "1caed7dda02e07a6": "auto-relecture"
+  "1caed7dda02e07a6": "auto-relecture",
+  "16f6cc4155ecd597": "Switched off, so its machine cannot be read. Switch it on to see diagnostics.",
+  "3f42f37d88dcaa6a": "Still connecting. Diagnostics appear once this environment is connected.",
+  "2a95df99aad4eefd": "Not connected, so machine diagnostics cannot be read.",
+  "35b114014e9f742a": "Machine diagnostics",
+  "7df7acc53531a7f4": [
+    "Diagnostics · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ]
 }

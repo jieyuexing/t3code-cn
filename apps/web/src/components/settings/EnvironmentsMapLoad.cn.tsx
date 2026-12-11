@@ -1,15 +1,15 @@
-import { Link } from "@tanstack/react-router";
-import { machineSummaryParts } from "@t3tools/client-runtime/machine-resources";
+import {
+  machineSummaryParts,
+  withVolumesFromDisks,
+} from "@t3tools/client-runtime/machine-resources";
 import { AuthOrchestrationReadScope, type EnvironmentId } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
-import { ActivityIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 import type { EnvironmentPresentation } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
-import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { FleetEnvironmentNode } from "./environmentsMap.logic";
@@ -19,6 +19,7 @@ import {
   formatCompactLoadMemory,
   type EnvironmentLoadUnavailableReason,
 } from "./environmentsMapLoad.logic.cn";
+import { MachineDiagnosticsButton } from "./MachineDiagnosticsDialog.cn";
 
 type GT = ReturnType<typeof useGT>;
 
@@ -75,7 +76,7 @@ export function EnvironmentsMapLoadToggle({
 
 /**
  * Compact load overlay rendered inside a visible environment card when the map load toggle is on.
- * Mounts the machineResources query only for connected environments with read permission.
+ * Mounts the light host-resources query only for connected environments with read permission.
  */
 export function EnvironmentNodeLoadRow({
   node,
@@ -129,9 +130,9 @@ function ConnectedEnvironmentNodeLoadRow({
 }) {
   const gt = useGT();
   const query = useEnvironmentQuery(
-    serverEnvironment.machineResources({ environmentId, input: {} }),
+    serverEnvironment.liveHostResources({ environmentId, input: {} }),
   );
-  const state = evaluateEnvironmentLoad(query.data, {
+  const state = evaluateEnvironmentLoad(query.data && withVolumesFromDisks(query.data), {
     connected: true,
     enabled,
     canRead: true,
@@ -225,10 +226,13 @@ function LoadRowFrame({
 export function EnvironmentNodeDiagnosticsBar({
   environmentId,
   connected,
+  hasRowEntry,
   hasInlineSummary,
 }: {
   readonly environmentId: EnvironmentId;
   readonly connected: boolean;
+  /** The saved-environment row already carries the diagnostics button. */
+  readonly hasRowEntry: boolean;
   readonly hasInlineSummary: boolean;
 }) {
   const gt = useGT();
@@ -244,14 +248,7 @@ export function EnvironmentNodeDiagnosticsBar({
           />
         )}
       </div>
-      <Button
-        size="xs"
-        variant="outline"
-        render={<Link to="/settings/diagnostics" search={{ machine: environmentId }} />}
-      >
-        <ActivityIcon aria-hidden className="size-3.5" />
-        {gt`Open diagnostics`}
-      </Button>
+      {hasRowEntry ? null : <MachineDiagnosticsButton environmentId={environmentId} />}
     </div>
   );
 }
@@ -286,9 +283,9 @@ function ConnectedNodeDiagnosticsSummary({
   const gt = useGT();
   const m = useMessages();
   const query = useEnvironmentQuery(
-    serverEnvironment.machineResources({ environmentId, input: {} }),
+    serverEnvironment.liveHostResources({ environmentId, input: {} }),
   );
-  const state = evaluateEnvironmentLoad(query.data, {
+  const state = evaluateEnvironmentLoad(query.data && withVolumesFromDisks(query.data), {
     connected: true,
     enabled: true,
     canRead: true,
@@ -303,7 +300,7 @@ function ConnectedNodeDiagnosticsSummary({
     return <span>{unavailableLoadLabel(state.reason, state.errorMessage, gt)}</span>;
   }
 
-  const parts = query.data ? machineSummaryParts(query.data, m) : null;
+  const parts = query.data ? machineSummaryParts(withVolumesFromDisks(query.data), m) : null;
   const showSummary = !hasInlineSummary && parts !== null;
   const hasAlerts = state.memoryPressureHigh || state.diskWarning !== null;
 

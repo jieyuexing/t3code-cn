@@ -49,7 +49,6 @@ import {
   formatShortProcessName,
 } from "./DiagnosticsSettings.logic";
 import { ExpandableText } from "./ExpandableText";
-import { MachineResourcesSection } from "./MachineResourcesSection";
 import { ResourceTelemetryDiagnostics } from "./ResourceTelemetryDiagnostics";
 import {
   formatCpuPercent,
@@ -964,7 +963,6 @@ function DiagnosticsSettingsBody() {
 
   return (
     <SettingsPageContainer width="expanded" className="gap-10">
-      {environmentId === null ? null : <MachineResourcesSection environmentId={environmentId} />}
       <ResourceTelemetryDiagnostics environmentId={environmentId} />
 
       <SettingsSection

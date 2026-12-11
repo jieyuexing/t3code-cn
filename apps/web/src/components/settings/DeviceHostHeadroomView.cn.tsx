@@ -1,10 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { Link } from "@tanstack/react-router";
+import { withVolumesFromDisks } from "@t3tools/client-runtime/machine-resources";
 import { AuthOrchestrationReadScope, type EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react";
 import { AlertTriangleIcon } from "lucide-react";
+import { useState } from "react";
 
 import { formatBytes } from "../../lib/formatBytes";
 import { cn } from "../../lib/utils";
@@ -23,10 +24,11 @@ import {
   type HeadroomHostTarget,
   type HostHeadroomSummary,
 } from "./deviceHostHeadroom.cn";
+import { MachineDiagnosticsDialog } from "./MachineDiagnosticsDialog.cn";
 
 const hostMachineResourcesAtom = environmentAtomList(
   "web-device-host-machine-resources",
-  (environmentId) => serverEnvironment.machineResources({ environmentId, input: {} }),
+  (environmentId) => serverEnvironment.liveHostResources({ environmentId, input: {} }),
 );
 
 /**
@@ -61,7 +63,7 @@ export function useDeviceHostHeadroom(
       canRead: readableIds.has(host.environmentId),
       isPending: result ? result.waiting : false,
       error,
-      snapshot,
+      snapshot: snapshot && withVolumesFromDisks(snapshot),
     });
   });
 
@@ -71,9 +73,20 @@ export function useDeviceHostHeadroom(
 export function DeviceHostHeadroomWarnings({ summary }: { readonly summary: HostHeadroomSummary }) {
   const gt = useGT();
   const m = useMessages();
+  // Held here, not in the popover: pressing inside the dialog would close the popover and unmount it.
+  const [diagnosticsFor, setDiagnosticsFor] = useState<EnvironmentId | null>(null);
   if (summary.alerts.length === 0) return null;
   return (
     <>
+      {diagnosticsFor === null ? null : (
+        <MachineDiagnosticsDialog
+          environmentId={diagnosticsFor}
+          open
+          onOpenChange={(open) => {
+            if (!open) setDiagnosticsFor(null);
+          }}
+        />
+      )}
       {summary.alerts.map((alert) => (
         <p
           key={alert.environmentId}
@@ -106,9 +119,7 @@ export function DeviceHostHeadroomWarnings({ summary }: { readonly summary: Host
                 <Button
                   size="xs"
                   variant="outline"
-                  render={
-                    <Link to="/settings/diagnostics" search={{ machine: alert.environmentId }} />
-                  }
+                  onClick={() => setDiagnosticsFor(alert.environmentId)}
                 >
                   <T>View diagnostics</T>
                 </Button>

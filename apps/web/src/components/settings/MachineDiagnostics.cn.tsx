@@ -42,7 +42,13 @@ import { cn } from "~/lib/utils";
 import type { EnvironmentQueryView } from "~/state/query";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { CoreStrip, GpuSection, MachineStat, UsageBar, VolumeRow } from "./MachineResourcesSection";
+import {
+  CoreStrip,
+  GpuSection,
+  MachineStat,
+  UsageBar,
+  VolumeRow,
+} from "./MachineResourceWidgets.cn";
 import {
   DetailRow,
   HISTORY_WINDOWS,
@@ -991,22 +997,6 @@ function NetworkSubtab({
   );
 }
 
-function ProcessesSubtab() {
-  const gt = useGT();
-  return (
-    <div className="px-4 py-5 sm:px-5">
-      <div className="rounded-lg border border-dashed border-primary/35 bg-primary/5 px-4 py-4 text-xs leading-relaxed text-foreground">
-        <span className="font-medium">
-          {gt`Whole-machine processes are separate from the T3 process tree below; a whole-machine process table is not included yet.`}
-        </span>{" "}
-        <span className="text-muted-foreground">
-          {gt`Inspect the Live process tree section below for T3 server, provider, terminal, and desktop child processes.`}
-        </span>
-      </div>
-    </div>
-  );
-}
-
 function HardwareAndPowerSubtab({
   environmentId,
   snapshot,
@@ -1126,11 +1116,9 @@ function HardwareAndPowerSubtab({
 
 export function useMachineDiagnostics({
   environmentId,
-  canRead,
   query,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly canRead: boolean;
   readonly query: EnvironmentQueryView<HostResourcesSnapshot>;
 }): {
   readonly headerAction: ReactNode;
@@ -1164,9 +1152,9 @@ export function useMachineDiagnostics({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors incoming machineResources poll samples into the external bounded ring buffer while mounted, including while the UI view is paused
   useEffect(() => {
-    if (!canRead || !query.data) return;
+    if (!query.data) return;
     recordEnvironmentMachineSample(environmentId, query.data);
-  }, [canRead, environmentId, query.data]);
+  }, [environmentId, query.data]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the in-memory ring buffer for this environment when the diagnostics section unmounts or switches environment
   useEffect(() => {
@@ -1274,7 +1262,6 @@ export function useMachineDiagnostics({
     { id: "cpu-memory", label: gt`CPU & memory` },
     { id: "storage", label: gt`Storage` },
     { id: "network", label: gt`Network` },
-    { id: "processes", label: gt`Processes` },
     { id: "hardware", label: gt`Hardware & power` },
   ];
 
@@ -1367,9 +1354,6 @@ export function useMachineDiagnostics({
             buckets={buckets}
             windowLabel={formatHistoryWindowLabel(selectedWindow.windowMs, messages)}
           />
-        </Tabs.Panel>
-        <Tabs.Panel value="processes">
-          <ProcessesSubtab />
         </Tabs.Panel>
         <Tabs.Panel value="hardware">
           <HardwareAndPowerSubtab environmentId={environmentId} snapshot={activeSnapshot} />
