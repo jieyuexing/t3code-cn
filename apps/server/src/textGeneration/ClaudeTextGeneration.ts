@@ -491,9 +491,8 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     );
   });
 
-  return TextGenerationOperations.fromRunner(
-    "ClaudeTextGeneration",
-    <S extends Schema.Top>(request: TextGenerationOperations.Request<S>) =>
-      Effect.scoped(runClaudeJson(request)),
-  );
+  const runJson = <S extends Schema.Top>(request: TextGenerationOperations.Request<S>) =>
+    Effect.scoped(runClaudeJson(request));
+  // fork(cn): the prompt advisor sends its own prompts through the same isolated call.
+  return { ...TextGenerationOperations.fromRunner("ClaudeTextGeneration", runJson), runJson };
 });

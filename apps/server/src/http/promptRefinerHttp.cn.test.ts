@@ -41,7 +41,10 @@ import {
   targetSignature,
 } from "../textGeneration/promptAdvisorConfig.cn.ts";
 import { stubPromptAdvisorRuntime } from "../textGeneration/promptAdvisor.testkit.cn.ts";
-import { registerPromptAdvisor } from "../textGeneration/promptAdvisorRegistry.cn.ts";
+import {
+  registerPromptAdvisor,
+  resolvePromptAdvisor,
+} from "../textGeneration/promptAdvisorRegistry.cn.ts";
 import {
   recordAdvisorSnapshot,
   resetAdvisorSnapshotsForTest,
@@ -238,7 +241,7 @@ it.live("refuses unauthenticated and under-scoped callers", () =>
 it.live("rejects malformed requests with 400", () =>
   withWorkspace((root) =>
     Effect.gen(function* () {
-      yield* registerPromptAdvisor("test", advisor(reply("x")));
+      yield* registerPromptAdvisor("antigravity", advisor(reply("x")));
       const post = yield* serve({ root });
       for (const body of [
         { draft: "   " },
@@ -271,7 +274,7 @@ it.live("refines with the project's workspace context, defaulting to structured"
   withWorkspace((root) =>
     Effect.gen(function* () {
       const prompts: Array<string> = [];
-      yield* registerPromptAdvisor("test", advisor(reply("更清晰的版本"), prompts));
+      yield* registerPromptAdvisor("antigravity", advisor(reply("更清晰的版本"), prompts));
       const result = yield* (yield* serve({ root }))({ draft: "看一下架构", projectId: "p1" });
       expect(result).toEqual({
         status: 200,
@@ -287,7 +290,7 @@ it.live("adds the thread tail and workspace for a thread id and honours mode and
   withWorkspace((root) =>
     Effect.gen(function* () {
       const prompts: Array<string> = [];
-      yield* registerPromptAdvisor("test", advisor(reply("替换段"), prompts));
+      yield* registerPromptAdvisor("antigravity", advisor(reply("替换段"), prompts));
       const result = yield* (yield* serve({ root }))({
         draft: "前文看架构后文",
         selection: { start: 2, end: 5 },
@@ -305,7 +308,7 @@ it.live("adds the thread tail and workspace for a thread id and honours mode and
 it.live("reports no workspace context for a draft without project or thread", () =>
   withWorkspace((root) =>
     Effect.gen(function* () {
-      yield* registerPromptAdvisor("test", advisor(reply("好")));
+      yield* registerPromptAdvisor("antigravity", advisor(reply("好")));
       const result = yield* (yield* serve({ root }))({ draft: "你好", projectId: null });
       expect(result.json.usedWorkspaceContext).toBe(false);
     }),
@@ -316,7 +319,7 @@ it.live("answers 502 when sampling fails", () =>
   withWorkspace((root) =>
     Effect.gen(function* () {
       yield* registerPromptAdvisor(
-        "test",
+        "antigravity",
         advisor(() =>
           Effect.fail(
             new TextGenerationError({
@@ -401,7 +404,7 @@ it.live("saves a valid config, reports it back and applies it to the next refine
   withWorkspace((root) =>
     Effect.gen(function* () {
       const prompts: Array<string> = [];
-      yield* registerPromptAdvisor("test", advisor(reply("改好了"), prompts));
+      yield* registerPromptAdvisor("antigravity", advisor(reply("改好了"), prompts));
       const api = yield* serve({ root });
       const saved = yield* api.request("PUT", PROMPT_ADVISOR_CONFIG_PATH, {
         config: CUSTOM_CONFIG,
@@ -417,7 +420,10 @@ it.live("saves a valid config, reports it back and applies it to the next refine
         previews: { advisorPromptPreview: string; refinerModePreviews: Record<string, string> };
       };
       expect(body.config).toEqual(CUSTOM_CONFIG);
-      expect(body.status.advisor).toMatchObject({ state: "idle", resolvedInstanceId: "test" });
+      expect(body.status.advisor).toMatchObject({
+        state: "idle",
+        resolvedInstanceId: "antigravity",
+      });
       expect(body.previews.advisorPromptPreview).toContain("多关注回归风险。");
       expect(body.previews.refinerModePreviews.structured).toContain("只把草稿改成三句话。");
       expect((yield* api({ draft: "看一下架构" })).status).toBe(200);
@@ -522,7 +528,7 @@ it.live("keeps the test run behind the same authentication and validates its bod
       expect((yield* readOnly.request("POST", TEST_RUN_PATH, { role: "refiner" })).status).toBe(
         403,
       );
-      yield* registerPromptAdvisor("test", advisor(reply("x")));
+      yield* registerPromptAdvisor("antigravity", advisor(reply("x")));
       const api = yield* serve({ root });
       for (const body of [
         {},
@@ -557,7 +563,7 @@ it.live("runs each advisor scenario on the effective config and reports what it 
     Effect.gen(function* () {
       const seen: Array<{ texts: Array<string>; hasExplicitChoices: boolean }> = [];
       yield* registerPromptAdvisor(
-        "test",
+        "antigravity",
         stubPromptAdvisorRuntime({
           sample: (input) =>
             Effect.sync(() => {
@@ -576,7 +582,7 @@ it.live("runs each advisor scenario on the effective config and reports what it 
         expect(result.json).toMatchObject({
           role: "advisor",
           items: [{ kind: "challenge", label: "盲点", fill: "你验证过吗？" }],
-          status: { advisor: { resolvedInstanceId: "test" } },
+          status: { advisor: { resolvedInstanceId: "antigravity" } },
         });
         expect(typeof result.json.durationMs).toBe("number");
       }
@@ -594,7 +600,7 @@ it.live("runs each advisor scenario on the effective config and reports what it 
 it.live("returns an empty item list when the advisor finds nothing worth saying", () =>
   withWorkspace((root) =>
     Effect.gen(function* () {
-      yield* registerPromptAdvisor("test", stubPromptAdvisorRuntime());
+      yield* registerPromptAdvisor("antigravity", stubPromptAdvisorRuntime());
       const result = yield* (yield* serve({ root })).request("POST", TEST_RUN_PATH, {
         role: "advisor",
         scenario: "vague",
@@ -609,7 +615,7 @@ it.live("runs the refiner sample in the chosen mode with its saved directive", (
   withWorkspace((root) =>
     Effect.gen(function* () {
       const prompts: Array<string> = [];
-      yield* registerPromptAdvisor("test", advisor(reply("改写后的草稿"), prompts));
+      yield* registerPromptAdvisor("antigravity", advisor(reply("改写后的草稿"), prompts));
       const api = yield* serve({ root });
       yield* api.request("PUT", PROMPT_ADVISOR_CONFIG_PATH, { config: CUSTOM_CONFIG });
       const bold = yield* api.request("POST", TEST_RUN_PATH, { role: "refiner", mode: "bold" });
@@ -631,7 +637,7 @@ it.live("answers 502 with a readable error and the latest status when the run fa
         detail: "Antigravity advisor timed out.",
       });
       yield* registerPromptAdvisor(
-        "test",
+        "antigravity",
         stubPromptAdvisorRuntime({
           sample: () => Effect.fail(failing),
           runPrompt: () => Effect.fail(failing),
@@ -645,7 +651,9 @@ it.live("answers 502 with a readable error and the latest status when the run fa
         const result = yield* api.request("POST", TEST_RUN_PATH, body);
         expect(result.status).toBe(502);
         expect(result.json.error).toBe("Antigravity advisor timed out.");
-        expect(result.json.status).toMatchObject({ refiner: { resolvedInstanceId: "test" } });
+        expect(result.json.status).toMatchObject({
+          refiner: { resolvedInstanceId: "antigravity" },
+        });
       }
     }),
   ),
@@ -683,7 +691,7 @@ describe("saving a config restarts only the helpers whose wording changed", () =
     withWorkspace((root) =>
       Effect.gen(function* () {
         const releases: Array<ReadonlyArray<string>> = [];
-        yield* registerPromptAdvisor("test", releasing(releases));
+        yield* registerPromptAdvisor("antigravity", releasing(releases));
         const api = yield* serve({ root });
         yield* api.request("PUT", PROMPT_ADVISOR_CONFIG_PATH, { config: apart({}) });
         expect(releases).toEqual([]);
@@ -699,7 +707,7 @@ describe("saving a config restarts only the helpers whose wording changed", () =
     withWorkspace((root) =>
       Effect.gen(function* () {
         const releases: Array<ReadonlyArray<string>> = [];
-        yield* registerPromptAdvisor("test", releasing(releases));
+        yield* registerPromptAdvisor("antigravity", releasing(releases));
         const api = yield* serve({ root });
         yield* api.request("PUT", PROMPT_ADVISOR_CONFIG_PATH, { config: apart({}) });
         yield* api.request("PUT", PROMPT_ADVISOR_CONFIG_PATH, {
@@ -714,9 +722,9 @@ describe("saving a config restarts only the helpers whose wording changed", () =
     withWorkspace((root) =>
       Effect.gen(function* () {
         const releases: Array<ReadonlyArray<string>> = [];
-        yield* registerPromptAdvisor("test", releasing(releases));
+        yield* registerPromptAdvisor("antigravity", releasing(releases));
         const api = yield* serve({ root });
-        const sharedSignature = targetSignature({ model: null, thinking: null });
+        const sharedSignature = targetSignature({ model: "gemini-4-neon", thinking: null });
         yield* api.request("PUT", PROMPT_ADVISOR_CONFIG_PATH, {
           config: {
             ...DEFAULT_PROMPT_ADVISOR_CONFIG,
@@ -742,7 +750,7 @@ describe("saving a config restarts only the helpers whose wording changed", () =
     withWorkspace((root) =>
       Effect.gen(function* () {
         const releases: Array<ReadonlyArray<string>> = [];
-        yield* registerPromptAdvisor("test", releasing(releases));
+        yield* registerPromptAdvisor("antigravity", releasing(releases));
         const api = yield* serve({ root });
         yield* api.request("PUT", PROMPT_ADVISOR_CONFIG_PATH, { config: CUSTOM_CONFIG });
         releases.length = 0;
@@ -815,7 +823,7 @@ describe("test runs of an unsaved draft", () => {
               items: [{ kind: "next", label: "先复现", fill: "先复现这个失败。" }],
             }),
           );
-          yield* registerPromptAdvisor("test", runtime);
+          yield* registerPromptAdvisor("antigravity", runtime);
           const api = yield* serve({ root });
           const result = yield* api.request("POST", TEST_RUN_PATH, {
             role: "advisor",
@@ -827,7 +835,7 @@ describe("test runs of an unsaved draft", () => {
             role: "advisor",
             draft: true,
             ran: {
-              resolvedInstanceId: "test",
+              resolvedInstanceId: "antigravity",
               activeModel: "gemini-4-carbon",
               activeThinking: "high",
             },
@@ -851,7 +859,7 @@ describe("test runs of an unsaved draft", () => {
     withWorkspace((root) =>
       Effect.gen(function* () {
         const { calls, runtime } = watched('{"refined":"草稿改写"}');
-        yield* registerPromptAdvisor("test", runtime);
+        yield* registerPromptAdvisor("antigravity", runtime);
         const api = yield* serve({ root });
         const result = yield* api.request("POST", TEST_RUN_PATH, {
           role: "refiner",
@@ -872,7 +880,7 @@ describe("test runs of an unsaved draft", () => {
     withWorkspace((root) =>
       Effect.gen(function* () {
         const { calls, runtime } = watched("{}");
-        yield* registerPromptAdvisor("test", runtime);
+        yield* registerPromptAdvisor("antigravity", runtime);
         const api = yield* serve({ root });
         for (const config of [{}, null, { ...DRAFT_CONFIG, version: 3 }]) {
           const result = yield* api.request("POST", TEST_RUN_PATH, { role: "refiner", config });
@@ -886,11 +894,24 @@ describe("test runs of an unsaved draft", () => {
   it.live("a saved-config run reports draft false and the slot it ran on", () =>
     withWorkspace((root) =>
       Effect.gen(function* () {
-        yield* registerPromptAdvisor("test", advisor(reply("改好了")));
+        yield* registerPromptAdvisor("antigravity", advisor(reply("改好了")));
+        yield* registerPromptAdvisor("claudeAgent", advisor(reply("改好了")));
+        // The last real review went to Claude; a test run has no thread and runs on Neon.
+        const reviewer = Option.getOrThrow(
+          yield* resolvePromptAdvisor({ instanceId: "antigravity", model: "gemini-4-neon" }),
+        );
+        yield* reviewer.sample({
+          messages: [{ role: "user", text: "hi" }],
+          hasExplicitChoices: false,
+        });
         const result = yield* (yield* serve({ root })).request("POST", TEST_RUN_PATH, {
           role: "refiner",
         });
-        expect(result.json).toMatchObject({ draft: false, ran: { resolvedInstanceId: "test" } });
+        expect(result.json).toMatchObject({
+          draft: false,
+          ran: { resolvedInstanceId: "antigravity", activeModel: "gemini-4-neon" },
+          status: { advisor: { resolvedInstanceId: "claudeAgent" } },
+        });
       }),
     ),
   );
@@ -904,7 +925,7 @@ describe("test runs tell broken output from an empty answer", () => {
     withWorkspace((root) =>
       Effect.gen(function* () {
         yield* registerPromptAdvisor(
-          "test",
+          "antigravity",
           reading({ _tag: "Unparseable", excerpt: "我觉得可以先看看" }),
         );
         const result = yield* (yield* serve({ root })).request("POST", TEST_RUN_PATH, {
@@ -925,7 +946,7 @@ describe("test runs tell broken output from an empty answer", () => {
       Effect.gen(function* () {
         const long = "说".repeat(500);
         yield* registerPromptAdvisor(
-          "test",
+          "antigravity",
           stubPromptAdvisorRuntime({
             runIsolated: () => Effect.succeed({ output: long, live: LIVE }),
           }),
@@ -948,7 +969,7 @@ describe("test runs tell broken output from an empty answer", () => {
     withWorkspace((root) =>
       Effect.gen(function* () {
         yield* registerPromptAdvisor(
-          "test",
+          "antigravity",
           reading({ _tag: "Parsed", encoded: null, received: 3, dropped: 3 }),
         );
         const api = yield* serve({ root });
@@ -966,7 +987,7 @@ describe("test runs tell broken output from an empty answer", () => {
     withWorkspace((root) =>
       Effect.gen(function* () {
         yield* registerPromptAdvisor(
-          "test",
+          "antigravity",
           reading({ _tag: "Parsed", encoded: null, received: 0, dropped: 0 }),
         );
         const result = yield* (yield* serve({ root })).request("POST", TEST_RUN_PATH, {
@@ -1023,7 +1044,7 @@ describe("session sprite HTTP routes and config compatibility", () => {
         resetAdvisorSnapshotsForTest();
         const { sprite: _omitted, ...legacy } = DEFAULT_PROMPT_ADVISOR_CONFIG;
         yield* registerPromptAdvisor(
-          "test",
+          "antigravity",
           advisor(() =>
             Effect.succeed(
               JSON.stringify({

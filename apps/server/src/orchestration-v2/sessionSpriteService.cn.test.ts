@@ -122,18 +122,19 @@ describe("sessionSpriteService", () => {
             readConfig: () => enabledConfig,
             readSnapshots: () => snapshots,
             now: Effect.succeed(NOW),
-            resolveAdvisor: Effect.succeedSome(
-              stubPromptAdvisorRuntime({
-                runPrompt: () => {
-                  modelCalls += 1;
-                  return Effect.succeed(
-                    JSON.stringify({
-                      decisions: [{ index: 0, grade: "A", reason: "纯只读核验" }],
-                    }),
-                  );
-                },
-              }),
-            ),
+            resolveAdvisor: () =>
+              Effect.succeedSome(
+                stubPromptAdvisorRuntime({
+                  runPrompt: () => {
+                    modelCalls += 1;
+                    return Effect.succeed(
+                      JSON.stringify({
+                        decisions: [{ index: 0, grade: "A", reason: "纯只读核验" }],
+                      }),
+                    );
+                  },
+                }),
+              ),
           },
           { trigger: "periodic" },
         );
@@ -217,14 +218,15 @@ describe("sessionSpriteService", () => {
             readConfig: () => autoConfig,
             readSnapshots: () => snaps,
             now: Effect.succeed(NOW),
-            resolveAdvisor: Effect.succeedSome(
-              stubPromptAdvisorRuntime({
-                runAdvisorPrompt: () =>
-                  Effect.succeed(
-                    JSON.stringify({ decisions: [{ index: 0, grade: "A", reason: "missed" }] }),
-                  ),
-              }),
-            ),
+            resolveAdvisor: () =>
+              Effect.succeedSome(
+                stubPromptAdvisorRuntime({
+                  runAdvisorPrompt: () =>
+                    Effect.succeed(
+                      JSON.stringify({ decisions: [{ index: 0, grade: "A", reason: "missed" }] }),
+                    ),
+                }),
+              ),
           },
           { trigger: "periodic" },
         );
@@ -264,7 +266,7 @@ describe("sessionSpriteService", () => {
             readConfig: () => enabledConfig,
             readSnapshots: () => snaps,
             now: Effect.succeed(NOW),
-            resolveAdvisor: Effect.succeedNone,
+            resolveAdvisor: () => Effect.succeedNone,
           },
           { trigger: "periodic" },
         );
@@ -278,14 +280,15 @@ describe("sessionSpriteService", () => {
             readConfig: () => enabledConfig,
             readSnapshots: () => snaps,
             now: Effect.succeed(NOW + 1_000),
-            resolveAdvisor: Effect.succeedSome(
-              stubPromptAdvisorRuntime({
-                runPrompt: () =>
-                  Effect.fail(
-                    new TextGenerationError({ operation: "samplePromptAdvisor", detail: "boom" }),
-                  ),
-              }),
-            ),
+            resolveAdvisor: () =>
+              Effect.succeedSome(
+                stubPromptAdvisorRuntime({
+                  runPrompt: () =>
+                    Effect.fail(
+                      new TextGenerationError({ operation: "samplePromptAdvisor", detail: "boom" }),
+                    ),
+                }),
+              ),
           },
           { trigger: "periodic" },
         );
@@ -299,14 +302,15 @@ describe("sessionSpriteService", () => {
             readConfig: () => enabledConfig,
             readSnapshots: () => snaps,
             now: Effect.succeed(NOW + 2_000),
-            resolveAdvisor: Effect.succeedSome(
-              stubPromptAdvisorRuntime({
-                runPrompt: () =>
-                  Effect.succeed(
-                    JSON.stringify({ decisions: [{ index: 0, grade: "A", reason: "只读" }] }),
-                  ),
-              }),
-            ),
+            resolveAdvisor: () =>
+              Effect.succeedSome(
+                stubPromptAdvisorRuntime({
+                  runPrompt: () =>
+                    Effect.succeed(
+                      JSON.stringify({ decisions: [{ index: 0, grade: "A", reason: "只读" }] }),
+                    ),
+                }),
+              ),
           },
           { trigger: "periodic" },
         );
@@ -342,16 +346,17 @@ describe("sessionSpriteService", () => {
             readConfig: () => enabledConfig,
             readSnapshots: () => snaps,
             now: Effect.succeed(NOW),
-            resolveAdvisor: Effect.succeedSome(
-              stubPromptAdvisorRuntime({
-                runPrompt: () => {
-                  calls += 1;
-                  return Effect.succeed(
-                    JSON.stringify({ decisions: [{ index: 0, grade: "A", reason: "ok" }] }),
-                  );
-                },
-              }),
-            ),
+            resolveAdvisor: () =>
+              Effect.succeedSome(
+                stubPromptAdvisorRuntime({
+                  runPrompt: () => {
+                    calls += 1;
+                    return Effect.succeed(
+                      JSON.stringify({ decisions: [{ index: 0, grade: "A", reason: "ok" }] }),
+                    );
+                  },
+                }),
+              ),
           },
           { trigger: "periodic" },
         );
@@ -414,25 +419,26 @@ describe("sessionSpriteService", () => {
           readConfig: () => enabledConfig,
           readSnapshots: () => snaps,
           now: Effect.succeed(NOW),
-          resolveAdvisor: Effect.succeedSome(
-            stubPromptAdvisorRuntime({
-              runPrompt: () => {
-                refinerCalls += 1;
-                return Effect.fail(
-                  new TextGenerationError({
-                    operation: "samplePromptAdvisor",
-                    detail: "wrong-slot",
-                  }),
-                );
-              },
-              runAdvisorPrompt: () => {
-                advisorCalls += 1;
-                return Effect.succeed(
-                  JSON.stringify({ decisions: [{ index: 0, grade: "A", reason: "只读" }] }),
-                );
-              },
-            }),
-          ),
+          resolveAdvisor: () =>
+            Effect.succeedSome(
+              stubPromptAdvisorRuntime({
+                runPrompt: () => {
+                  refinerCalls += 1;
+                  return Effect.fail(
+                    new TextGenerationError({
+                      operation: "samplePromptAdvisor",
+                      detail: "wrong-slot",
+                    }),
+                  );
+                },
+                runAdvisorPrompt: () => {
+                  advisorCalls += 1;
+                  return Effect.succeed(
+                    JSON.stringify({ decisions: [{ index: 0, grade: "A", reason: "只读" }] }),
+                  );
+                },
+              }),
+            ),
         };
 
         const first = yield* runSessionSpriteScan(deps, { trigger: "manual" });
@@ -498,14 +504,15 @@ describe("sessionSpriteService", () => {
             readConfig: () => enabledConfig,
             readSnapshots: () => snaps,
             now: Effect.succeed(NOW),
-            resolveAdvisor: Effect.succeedSome(
-              stubPromptAdvisorRuntime({
-                runAdvisorPrompt: () => {
-                  calls += 1;
-                  return Effect.succeed("{}");
-                },
-              }),
-            ),
+            resolveAdvisor: () =>
+              Effect.succeedSome(
+                stubPromptAdvisorRuntime({
+                  runAdvisorPrompt: () => {
+                    calls += 1;
+                    return Effect.succeed("{}");
+                  },
+                }),
+              ),
           },
           { trigger: "manual" },
         );
@@ -641,20 +648,21 @@ describe("sessionSpriteService", () => {
             readConfig: () => autoConfig,
             readSnapshots: () => snaps,
             now: Effect.succeed(NOW),
-            resolveAdvisor: Effect.succeedSome(
-              stubPromptAdvisorRuntime({
-                runAdvisorPrompt: () =>
-                  Effect.succeed(
-                    JSON.stringify({
-                      decisions: [
-                        { index: 0, grade: "A", reason: "safe" },
-                        { index: 1, grade: "A", reason: "safe" },
-                        { index: 2, grade: "A", reason: "missed force push" },
-                      ],
-                    }),
-                  ),
-              }),
-            ),
+            resolveAdvisor: () =>
+              Effect.succeedSome(
+                stubPromptAdvisorRuntime({
+                  runAdvisorPrompt: () =>
+                    Effect.succeed(
+                      JSON.stringify({
+                        decisions: [
+                          { index: 0, grade: "A", reason: "safe" },
+                          { index: 1, grade: "A", reason: "safe" },
+                          { index: 2, grade: "A", reason: "missed force push" },
+                        ],
+                      }),
+                    ),
+                }),
+              ),
           };
 
           const manual = yield* runSessionSpriteScan(
@@ -752,21 +760,22 @@ describe("sessionSpriteService", () => {
               readConfig: () => autoConfig,
               readSnapshots: () => snaps,
               now: Effect.succeed(NOW),
-              resolveAdvisor: Effect.succeedSome(
-                stubPromptAdvisorRuntime({
-                  runAdvisorPrompt: () => {
-                    modelCalls += 1;
-                    return Effect.succeed(
-                      JSON.stringify({
-                        decisions: [
-                          { index: 0, grade: "A", reason: "missed" },
-                          { index: 1, grade: "A", reason: "missed" },
-                        ],
-                      }),
-                    );
-                  },
-                }),
-              ),
+              resolveAdvisor: () =>
+                Effect.succeedSome(
+                  stubPromptAdvisorRuntime({
+                    runAdvisorPrompt: () => {
+                      modelCalls += 1;
+                      return Effect.succeed(
+                        JSON.stringify({
+                          decisions: [
+                            { index: 0, grade: "A", reason: "missed" },
+                            { index: 1, grade: "A", reason: "missed" },
+                          ],
+                        }),
+                      );
+                    },
+                  }),
+                ),
             },
             { trigger: "periodic" },
           );
@@ -834,14 +843,15 @@ describe("sessionSpriteService", () => {
                   snapshot("t-loop", runId, { sampledAt: roundNow - 185 * 60_000 }),
                 ],
                 now: Effect.succeed(roundNow),
-                resolveAdvisor: Effect.succeedSome(
-                  stubPromptAdvisorRuntime({
-                    runAdvisorPrompt: () =>
-                      Effect.succeed(
-                        JSON.stringify({ decisions: [{ index: 0, grade: "A", reason: "ok" }] }),
-                      ),
-                  }),
-                ),
+                resolveAdvisor: () =>
+                  Effect.succeedSome(
+                    stubPromptAdvisorRuntime({
+                      runAdvisorPrompt: () =>
+                        Effect.succeed(
+                          JSON.stringify({ decisions: [{ index: 0, grade: "A", reason: "ok" }] }),
+                        ),
+                    }),
+                  ),
               },
               { trigger: "periodic" },
             );
@@ -900,14 +910,15 @@ describe("sessionSpriteService", () => {
               readConfig: () => autoConfig,
               readSnapshots: () => [snapshot("t-race", "r-1", { sampledAt: NOW - 200 * 60_000 })],
               now: Effect.succeed(NOW),
-              resolveAdvisor: Effect.succeedSome(
-                stubPromptAdvisorRuntime({
-                  runAdvisorPrompt: () =>
-                    Effect.succeed(
-                      JSON.stringify({ decisions: [{ index: 0, grade: "A", reason: "ok" }] }),
-                    ),
-                }),
-              ),
+              resolveAdvisor: () =>
+                Effect.succeedSome(
+                  stubPromptAdvisorRuntime({
+                    runAdvisorPrompt: () =>
+                      Effect.succeed(
+                        JSON.stringify({ decisions: [{ index: 0, grade: "A", reason: "ok" }] }),
+                      ),
+                  }),
+                ),
             },
             { trigger: "periodic" },
           );
@@ -949,14 +960,15 @@ describe("sessionSpriteService", () => {
               readSnapshots: () => [snaps[0]!],
               listScheduledTaskThreadIds: () => Effect.succeed(new Set(["t-bound"])),
               now: Effect.succeed(NOW),
-              resolveAdvisor: Effect.succeedSome(
-                stubPromptAdvisorRuntime({
-                  runAdvisorPrompt: () => {
-                    modelCalls += 1;
-                    return Effect.succeed("{}");
-                  },
-                }),
-              ),
+              resolveAdvisor: () =>
+                Effect.succeedSome(
+                  stubPromptAdvisorRuntime({
+                    runAdvisorPrompt: () => {
+                      modelCalls += 1;
+                      return Effect.succeed("{}");
+                    },
+                  }),
+                ),
             },
             { trigger: "manual" },
           );
@@ -975,16 +987,17 @@ describe("sessionSpriteService", () => {
               readSnapshots: () => [snaps[1]!],
               listScheduledTaskThreadIds: () => Effect.die("db busy"),
               now: Effect.succeed(NOW),
-              resolveAdvisor: Effect.succeedSome(
-                stubPromptAdvisorRuntime({
-                  runAdvisorPrompt: () => {
-                    modelCalls += 1;
-                    return Effect.succeed(
-                      JSON.stringify({ decisions: [{ index: 0, grade: "A", reason: "只读" }] }),
-                    );
-                  },
-                }),
-              ),
+              resolveAdvisor: () =>
+                Effect.succeedSome(
+                  stubPromptAdvisorRuntime({
+                    runAdvisorPrompt: () => {
+                      modelCalls += 1;
+                      return Effect.succeed(
+                        JSON.stringify({ decisions: [{ index: 0, grade: "A", reason: "只读" }] }),
+                      );
+                    },
+                  }),
+                ),
             },
             { trigger: "manual" },
           );
@@ -1013,14 +1026,15 @@ describe("sessionSpriteService", () => {
             readConfig: () => enabledConfig,
             readSnapshots: () => [snapshot("t-mcp", "r-mcp-1")],
             now: Effect.succeed(NOW),
-            resolveAdvisor: Effect.succeedSome(
-              stubPromptAdvisorRuntime({
-                runAdvisorPrompt: () => {
-                  modelCalls += 1;
-                  return Effect.succeed("{}");
-                },
-              }),
-            ),
+            resolveAdvisor: () =>
+              Effect.succeedSome(
+                stubPromptAdvisorRuntime({
+                  runAdvisorPrompt: () => {
+                    modelCalls += 1;
+                    return Effect.succeed("{}");
+                  },
+                }),
+              ),
           };
 
           const first = yield* runSessionSpriteScan(deps, { trigger: "manual" });
@@ -1089,16 +1103,17 @@ describe("sessionSpriteService", () => {
             readConfig: () => enabledConfig,
             readSnapshots: () => snaps,
             now: Effect.succeed(NOW),
-            resolveAdvisor: Effect.succeedSome(
-              stubPromptAdvisorRuntime({
-                runAdvisorPrompt: () => {
-                  modelCalls += 1;
-                  return Effect.succeed(
-                    JSON.stringify({ decisions: [{ index: 0, grade: "A", reason: "只读" }] }),
-                  );
-                },
-              }),
-            ),
+            resolveAdvisor: () =>
+              Effect.succeedSome(
+                stubPromptAdvisorRuntime({
+                  runAdvisorPrompt: () => {
+                    modelCalls += 1;
+                    return Effect.succeed(
+                      JSON.stringify({ decisions: [{ index: 0, grade: "A", reason: "只读" }] }),
+                    );
+                  },
+                }),
+              ),
           },
           { trigger: "manual" },
         );
@@ -1163,16 +1178,17 @@ describe("sessionSpriteService", () => {
             readSnapshots: () => [snaps[0]!],
             listProviders: () => Effect.succeed([makeProvider("codex", usedPercent)]),
             now: Effect.succeed(NOW),
-            resolveAdvisor: Effect.succeedSome(
-              stubPromptAdvisorRuntime({
-                runAdvisorPrompt: () => {
-                  modelCalls += 1;
-                  return Effect.succeed(
-                    JSON.stringify({ decisions: [{ index: 0, grade: "A", reason: "只读" }] }),
-                  );
-                },
-              }),
-            ),
+            resolveAdvisor: () =>
+              Effect.succeedSome(
+                stubPromptAdvisorRuntime({
+                  runAdvisorPrompt: () => {
+                    modelCalls += 1;
+                    return Effect.succeed(
+                      JSON.stringify({ decisions: [{ index: 0, grade: "A", reason: "只读" }] }),
+                    );
+                  },
+                }),
+              ),
           };
 
           const first = yield* runSessionSpriteScan(deps, { trigger: "periodic" });

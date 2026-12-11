@@ -194,6 +194,19 @@ describe("status text", () => {
       ),
     ).toBe("Idle, starts on demand · antigravity · auto / auto (preset) · reused 0/20");
     expect(describeRoleStatus(status({ state: "unavailable" }))).toBe("Unavailable");
+    expect(
+      describeRoleStatus(
+        status({
+          resolvedInstanceId: "claudeAgent",
+          activeModel: "claude-opus-5-5",
+          activeThinking: "low",
+          modelSource: "live",
+          selfReview: true,
+        }),
+      ),
+    ).toBe(
+      "Idle, starts on demand · claudeAgent · claude-opus-5-5 / low (measured) · self-review · reused 0/20",
+    );
   });
 
   it("tells whether the refiner shares a process", () => {

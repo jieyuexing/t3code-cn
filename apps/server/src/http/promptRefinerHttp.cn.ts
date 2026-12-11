@@ -47,8 +47,9 @@ import {
   getPromptAdvisorConfig,
   loadPromptAdvisorConfig,
   type PromptAdvisorConfig,
-  resolveRoleTarget,
+  type RoleModelSelection,
   rolesWithChangedPrompts,
+  targetSignature,
   savePromptAdvisorConfig,
   setPromptAdvisorConfig,
 } from "../textGeneration/promptAdvisorConfig.cn.ts";
@@ -290,6 +291,7 @@ const runAdvisorScenario = Effect.fn("PromptAdvisorConfigHttp.runAdvisor")(funct
   runtime: PromptAdvisorRuntime,
   scenario: (typeof PROMPT_ADVISOR_TEST_SCENARIOS)[number],
   config: PromptAdvisorConfig,
+  target: RoleModelSelection,
   draft: boolean,
 ) {
   const messages = TEST_CONVERSATIONS[scenario];
@@ -303,7 +305,7 @@ const runAdvisorScenario = Effect.fn("PromptAdvisorConfigHttp.runAdvisor")(funct
           hasExplicitChoices: input.hasExplicitChoices,
           config: config.advisor,
         }),
-        resolveRoleTarget(config, "advisor"),
+        target,
       )
     : undefined;
   const reading =
@@ -327,10 +329,10 @@ const runRefinerSample = Effect.fn("PromptAdvisorConfigHttp.runRefiner")(functio
   runtime: PromptAdvisorRuntime,
   mode: PromptRefineMode,
   config: PromptAdvisorConfig,
+  target: RoleModelSelection,
   draft: boolean,
 ) {
   let live: PromptAdvisorLiveOptions | undefined;
-  const target = resolveRoleTarget(config, "refiner");
   const source: PromptAdvisorRuntime = draft
     ? {
         ...runtime,
@@ -370,18 +372,22 @@ const handleTestRun = Effect.fn("PromptAdvisorConfigHttp.testRun")(function* () 
     );
   const resolved = yield* resolvePromptRole(request.role, config);
   if (Option.isNone(resolved)) return yield* failure(503, "No prompt advisor is available.");
-  const { runtime, instanceId } = resolved.value;
+  const { runtime, instanceId, target } = resolved.value;
 
   const started = yield* Clock.currentTimeMillis;
   const run: Effect.Effect<TestRunOutcome, TextGenerationError> =
     request.role === "advisor"
-      ? runAdvisorScenario(runtime, request.scenario, config, draft)
-      : runRefinerSample(runtime, request.mode ?? "structured", config, draft);
+      ? runAdvisorScenario(runtime, request.scenario, config, target, draft)
+      : runRefinerSample(runtime, request.mode ?? "structured", config, target, draft);
   const outcome = yield* Effect.result(run);
   if (outcome._tag === "Failure") return yield* failure(502, outcome.failure.detail);
   const { live, ...result } = outcome.success;
   const status = yield* describePromptAdvisors(saved);
-  const warm = status[request.role];
+  // The status follows the last reviewed thread; this run had none, so read its own slot.
+  const slot = (yield* runtime.inspect).slots.find(
+    ({ signature }) => signature === targetSignature(target),
+  );
+  const ran = live ?? slot?.live;
   return HttpServerResponse.jsonUnsafe(
     {
       role: request.role,
@@ -389,8 +395,8 @@ const handleTestRun = Effect.fn("PromptAdvisorConfigHttp.testRun")(function* () 
       draft,
       ran: {
         resolvedInstanceId: instanceId,
-        activeModel: live === undefined ? warm.activeModel : live.activeModel,
-        activeThinking: live === undefined ? warm.activeThinking : live.activeThinking,
+        activeModel: ran?.activeModel ?? target.model,
+        activeThinking: ran?.activeThinking ?? target.thinking,
       },
       ...result,
       status,

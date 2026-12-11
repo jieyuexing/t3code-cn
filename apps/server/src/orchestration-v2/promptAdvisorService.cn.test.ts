@@ -88,7 +88,8 @@ const makeHarness = Effect.fn("makePromptAdvisorHarness")(function* (setup: Setu
   };
   const deps: PromptAdvisorServiceDeps = {
     enabled: Effect.succeed(setup.enabled ?? true),
-    resolveAdvisor: Effect.succeed(setup.advisor === false ? Option.none() : Option.some(sampler)),
+    resolveAdvisor: () =>
+      Effect.succeed(setup.advisor === false ? Option.none() : Option.some(sampler)),
     eventSink: {
       latestSequence: () => Effect.succeed(0),
       stream: () => Stream.fromQueue(events),

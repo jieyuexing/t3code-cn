@@ -80,7 +80,10 @@ function conversation(rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>) {
 export interface PromptAdvisorServiceDeps {
   /** The Labs flag, read live. */
   readonly enabled: Effect.Effect<boolean>;
-  readonly resolveAdvisor: Effect.Effect<Option.Option<PromptAdvisorSampler>>;
+  /** The advisor for a turn written by `reviewed`; without it, the default pick. */
+  readonly resolveAdvisor: (
+    reviewed?: OrchestrationV2Run["modelSelection"],
+  ) => Effect.Effect<Option.Option<PromptAdvisorSampler>>;
   readonly eventSink: Pick<EventSinkV2Shape, "stream" | "latestSequence">;
   readonly projectionStore: Pick<
     ProjectionStoreV2Shape,
@@ -107,7 +110,7 @@ export const makePromptAdvisorService = Effect.fn("PromptAdvisorService.make")(f
     run: OrchestrationV2Run,
   ) {
     if (!(yield* deps.enabled)) return;
-    const advisor = yield* deps.resolveAdvisor;
+    const advisor = yield* deps.resolveAdvisor(run.modelSelection);
     if (Option.isNone(advisor)) return;
     const { threadId } = run;
     const thread = yield* deps.projectionStore.findThread(threadId);
@@ -215,7 +218,7 @@ export const makePromptAdvisorService = Effect.fn("PromptAdvisorService.make")(f
   return {
     /** Whether the providers' own next-prompt prediction should run: on, and no advisor to replace it. */
     nativeSuggestions: Effect.flatMap(deps.enabled, (enabled) =>
-      enabled ? Effect.map(deps.resolveAdvisor, Option.isNone) : Effect.succeed(false),
+      enabled ? Effect.map(deps.resolveAdvisor(), Option.isNone) : Effect.succeed(false),
     ),
   };
 });

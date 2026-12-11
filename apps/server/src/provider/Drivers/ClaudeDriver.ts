@@ -17,6 +17,8 @@ import { ChildProcessSpawner } from "effect/process";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 
 import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGeneration.ts";
+import { makeClaudePromptAdvisorRuntime } from "../../textGeneration/claudePromptAdvisor.cn.ts";
+import { registerPromptAdvisor } from "../../textGeneration/promptAdvisorRegistry.cn.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
@@ -452,6 +454,19 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       ),
     );
     readCurrentSnapshot = snapshot.getSnapshot;
+    // fork(cn): the user's own Claude subscription is a tier-1 candidate for the prompt advisor.
+    if (enabled) {
+      yield* registerPromptAdvisor(
+        instanceId,
+        makeClaudePromptAdvisorRuntime({
+          instanceId,
+          cwd: homeDirectory,
+          runJson: textGeneration.runJson,
+          snapshot: snapshot.getSnapshot,
+        }),
+        snapshot.getSnapshot,
+      );
+    }
 
     const auth = yield* makeClaudeAuth({
       instanceId,

@@ -4,9 +4,9 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 export interface RoleModelSelection {
-  /** null = automatic: the default Antigravity instance first. */
+  /** null = automatic: a tier-1 candidate picked for the reviewed thread. */
   readonly instanceId: string | null;
-  /** null = automatic: Neon, Hydrogen, 3.8 Flash, then the instance default. */
+  /** null = automatic: Gemini 4 Neon on Antigravity, Claude Opus 5.5 on Claude. */
   readonly model: string | null;
   /** null = automatic: low, minimal, off, none, medium. */
   readonly thinking: string | null;

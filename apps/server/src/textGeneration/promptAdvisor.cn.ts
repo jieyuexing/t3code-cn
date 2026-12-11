@@ -55,11 +55,8 @@ export interface PromptAdvisorMessage {
 /** Wire format shared with apps/web/src/cn/promptAssistant/choices/promptAdvisorPayload.cn.ts. */
 export const PROMPT_ADVISOR_PREFIX = "\u001et3cn-advisor:v1:";
 
-const PROMPT_ADVISOR_MODEL_PREFERENCE = [
-  "gemini-4-neon",
-  "gemini-4-hydrogen",
-  "gemini-3.8-flash",
-] as const;
+// User 12-11: automatic choice stays on tier 1, never a lesser model or the instance default.
+const PROMPT_ADVISOR_MODEL_PREFERENCE = ["gemini-4-neon"] as const;
 const THINKING_PREFERENCE = ["low", "minimal", "off", "none", "medium"] as const;
 /** What a cold slot offers before a helper has reported its real options. */
 export const PROMPT_ADVISOR_PRESET_MODELS = [
@@ -104,15 +101,14 @@ const isUsageLimit = (error: unknown) =>
   error.cause.class === "usage_limit";
 const isNativeSessionId = Schema.is(Schema.String.check(Schema.isUUID(4)));
 
-/** The requested model when the helper offers it, otherwise the automatic preference. */
+/** The requested model when the helper offers it, otherwise the automatic preference, else none. */
 export function selectPromptAdvisorModel(
   configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
-  currentModel: string | null | undefined,
   requested?: string | null,
-): string | null | undefined {
+): string | undefined {
   const available = new Set(antigravityModelOptions(configOptions).map((option) => option.value));
   if (requested != null && available.has(requested)) return requested;
-  return PROMPT_ADVISOR_MODEL_PREFERENCE.find((model) => available.has(model)) ?? currentModel;
+  return PROMPT_ADVISOR_MODEL_PREFERENCE.find((model) => available.has(model));
 }
 
 export function selectPromptAdvisorThinking(
@@ -324,8 +320,24 @@ export interface PromptAdvisorSampler {
   readonly available: Effect.Effect<boolean>;
   readonly sample: (
     input: PromptAdvisorSampleInput,
+    target?: RoleModelSelection,
   ) => Effect.Effect<string | null, TextGenerationError>;
 }
+
+/** `sample` over `sampleDetailed`: unreadable output is no suggestion, and the status says why. */
+export const sampleFrom =
+  (
+    sampleDetailed: PromptAdvisorRuntime["sampleDetailed"],
+    noteError: (detail: string) => void,
+  ): PromptAdvisorRuntime["sample"] =>
+  (input, target) =>
+    input.messages.length === 0
+      ? Effect.succeed(null)
+      : Effect.map(sampleDetailed(input, target), (reading) => {
+          if (reading._tag === "Parsed") return reading.encoded;
+          noteError(UNPARSEABLE_OUTPUT_MESSAGE);
+          return null;
+        });
 
 export interface PromptAdvisorRoleActivity {
   readonly lastSampleAt: number | null;
@@ -353,16 +365,25 @@ export interface PromptAdvisorInspection {
   readonly available: boolean;
   readonly slots: ReadonlyArray<PromptAdvisorSlotInspection>;
   readonly activity: Readonly<Record<PromptAdvisorRole, PromptAdvisorRoleActivity>>;
+  /** What a cold slot offers when it is not the Antigravity list. */
+  readonly presetModels?: ReadonlyArray<string>;
+  readonly presetThinking?: ReadonlyArray<string>;
 }
 
 /**
  * The sampler plus the raw one-prompt entry other features borrow. `sample` runs the advisor role,
- * `runPrompt` the refiner role, each on the model and thinking level its config asks for.
+ * `runPrompt` the refiner role, each on `target`, else on what its config asks for.
  */
 export interface PromptAdvisorRuntime extends PromptAdvisorSampler {
-  readonly runPrompt: (prompt: string) => Effect.Effect<string, TextGenerationError>;
+  readonly runPrompt: (
+    prompt: string,
+    target?: RoleModelSelection,
+  ) => Effect.Effect<string, TextGenerationError>;
   /** Runs an auxiliary prompt on the advisor slot without overwriting role activity. */
-  readonly runAdvisorPrompt: (prompt: string) => Effect.Effect<string, TextGenerationError>;
+  readonly runAdvisorPrompt: (
+    prompt: string,
+    target?: RoleModelSelection,
+  ) => Effect.Effect<string, TextGenerationError>;
   /** Memory only: reading it never starts a helper. */
   readonly inspect: Effect.Effect<PromptAdvisorInspection>;
   /** Releases every slot whose signature is not in `keep`; a slot mid-prompt goes when it ends. */
@@ -372,6 +393,7 @@ export interface PromptAdvisorRuntime extends PromptAdvisorSampler {
   /** `sample` that says how the reply was read, so a caller can tell broken output from an empty one. */
   readonly sampleDetailed: (
     input: PromptAdvisorSampleInput,
+    target?: RoleModelSelection,
   ) => Effect.Effect<PromptAdvisorOutputReading, TextGenerationError>;
   /**
    * One prompt on a throwaway helper that is closed afterwards: it neither uses nor disturbs the
@@ -616,9 +638,13 @@ export const makeAntigravityPromptAdvisorSampler = Effect.fn("makeAntigravityPro
         return yield* fail("Antigravity returned an invalid advisor session ID.");
       }
       yield* runtime.setMode("default");
+      const model = selectPromptAdvisorModel(yield* runtime.getConfigOptions, target.model);
+      if (model === undefined) {
+        return yield* fail("Antigravity does not offer Gemini 4 Neon for the advisor.");
+      }
       yield* applyAntigravityAcpModelSelection({
         runtime,
-        model: selectPromptAdvisorModel(yield* runtime.getConfigOptions, undefined, target.model),
+        model,
         defaultModel: yield* options.defaultModel ?? Effect.undefined,
         mapError: (cause) => fail("Could not select the Antigravity advisor model.", cause),
       });
@@ -806,9 +832,10 @@ export const makeAntigravityPromptAdvisorSampler = Effect.fn("makeAntigravityPro
     const run = Effect.fn("PromptAdvisor.run")(function* (
       role: PromptAdvisorRole,
       prompt: string,
-      recordActivity = true,
+      recordActivity: boolean,
+      requested: RoleModelSelection | undefined,
     ) {
-      const target = resolveRoleTarget(readConfig(), role);
+      const target = requested ?? resolveRoleTarget(readConfig(), role);
       const signature = targetSignature(target);
       const slot = yield* claim(signature);
       const started = yield* Clock.currentTimeMillis;
@@ -878,6 +905,7 @@ export const makeAntigravityPromptAdvisorSampler = Effect.fn("makeAntigravityPro
 
     const sampleDetailed = Effect.fn("PromptAdvisor.sampleDetailed")(function* (
       input: PromptAdvisorSampleInput,
+      target?: RoleModelSelection,
     ) {
       const raw = yield* run(
         "advisor",
@@ -885,28 +913,25 @@ export const makeAntigravityPromptAdvisorSampler = Effect.fn("makeAntigravityPro
           hasExplicitChoices: input.hasExplicitChoices,
           config: readConfig().advisor,
         }),
+        true,
+        target,
       );
       return readPromptAdvisorOutput(raw, input);
     });
 
-    return {
+    const runtime: PromptAdvisorRuntime = {
       available,
       inspect,
       retain,
       release,
-      runPrompt: (prompt) => run("refiner", prompt),
-      runAdvisorPrompt: (prompt) => run("advisor", prompt, false),
+      runPrompt: (prompt, target) => run("refiner", prompt, true, target),
+      runAdvisorPrompt: (prompt, target) => run("advisor", prompt, false, target),
       runIsolated,
       sampleDetailed,
-      sample: Effect.fn("PromptAdvisorSampler.sample")(function* (input: PromptAdvisorSampleInput) {
-        if (input.messages.length === 0) return null;
-        const reading = yield* sampleDetailed(input);
-        if (reading._tag === "Unparseable") {
-          activity.advisor = { ...activity.advisor, lastError: UNPARSEABLE_OUTPUT_MESSAGE };
-          return null;
-        }
-        return reading.encoded;
+      sample: sampleFrom(sampleDetailed, (lastError) => {
+        activity.advisor = { ...activity.advisor, lastError };
       }),
-    } satisfies PromptAdvisorRuntime;
+    };
+    return runtime;
   },
 );

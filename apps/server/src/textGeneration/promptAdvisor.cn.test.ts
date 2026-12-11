@@ -10,6 +10,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import type * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -17,7 +18,15 @@ import type * as AcpSchema from "effect-acp/compat";
 import { describe, expect } from "vite-plus/test";
 
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+  TextGenerationError,
+} from "@t3tools/contracts";
+import type * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import type { AntigravityTextGenerationOptions } from "./AntigravityTextGeneration.ts";
+import { makeClaudePromptAdvisorRuntime } from "./claudePromptAdvisor.cn.ts";
 import {
   PROMPT_ADVISOR_PREFIX,
   buildPromptAdvisorPrompt,
@@ -207,21 +216,15 @@ describe("上下文顾问：提示词", () => {
 });
 
 describe("上下文顾问：模型与思考档位", () => {
-  it("按 Neon、Hydrogen、3.8 Flash 的顺序选模型，都没有时回退实例默认", () => {
+  it("自动只选 Neon，没有 Neon 时不退到次一档模型或实例默认", () => {
     const options = (values: ReadonlyArray<string>) => [modelOption(values[0] ?? "x", values)];
     expect(
-      selectPromptAdvisorModel(
-        options(["gemini-4-hydrogen", "gemini-4-neon", "gemini-3.8-flash"]),
-        undefined,
-      ),
+      selectPromptAdvisorModel(options(["gemini-4-hydrogen", "gemini-4-neon", "gemini-3.8-flash"])),
     ).toBe("gemini-4-neon");
     expect(
-      selectPromptAdvisorModel(options(["gemini-3.8-flash", "gemini-4-hydrogen"]), undefined),
-    ).toBe("gemini-4-hydrogen");
-    expect(selectPromptAdvisorModel(options(["gemini-3.8-flash"]), undefined)).toBe(
-      "gemini-3.8-flash",
-    );
-    expect(selectPromptAdvisorModel(options(["other"]), undefined)).toBeUndefined();
+      selectPromptAdvisorModel(options(["gemini-3.8-flash", "gemini-4-hydrogen"])),
+    ).toBeUndefined();
+    expect(selectPromptAdvisorModel(options(["other"]))).toBeUndefined();
   });
 
   it("思考档位优先 low，其次 minimal、off、none、medium；已在目标档位则不改", () => {
@@ -675,9 +678,9 @@ describe("上下文顾问：目标模型选择", () => {
   ];
 
   it("请求的模型可用时优先，不可用或为空时回到自动优选", () => {
-    expect(selectPromptAdvisorModel(options, undefined, "gemini-4-carbon")).toBe("gemini-4-carbon");
-    expect(selectPromptAdvisorModel(options, undefined, "gemini-9")).toBe("gemini-4-neon");
-    expect(selectPromptAdvisorModel(options, undefined, null)).toBe("gemini-4-neon");
+    expect(selectPromptAdvisorModel(options, "gemini-4-carbon")).toBe("gemini-4-carbon");
+    expect(selectPromptAdvisorModel(options, "gemini-9")).toBe("gemini-4-neon");
+    expect(selectPromptAdvisorModel(options, null)).toBe("gemini-4-neon");
   });
 
   it("请求的思考档可用时优先（忽略大小写），否则回到自动优选", () => {
@@ -1291,4 +1294,118 @@ describe("上下文顾问：一次性隔离运行", () => {
       }).pipe(Effect.scoped),
     );
   });
+});
+
+describe("上下文顾问：Claude 通道", () => {
+  const claudeSnapshot = (usedPercent: number): ServerProvider => ({
+    instanceId: ProviderInstanceId.make("claudeAgent"),
+    driver: ProviderDriverKind.make("claudeAgent"),
+    enabled: true,
+    installed: true,
+    status: "ready",
+    auth: { status: "authenticated" },
+    version: null,
+    checkedAt: "1970-01-01T00:00:00Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+    usageLimits: {
+      checkedAt: "1970-01-01T00:00:00Z",
+      windows: [
+        {
+          id: "five_hour",
+          kind: "session",
+          label: "Session",
+          usedPercent,
+          resetsAt: "2099-01-01T05:00:00Z",
+        },
+      ],
+    },
+  });
+  type AnyRequest = TextGenerationOperations.Request<Schema.Top>;
+  const runtimeWith = (
+    reply: (request: AnyRequest) => Effect.Effect<unknown, TextGenerationError>,
+    usedPercent = 20,
+    patch: Partial<ServerProvider> = {},
+  ) => {
+    const requests: Array<AnyRequest> = [];
+    const runJson: TextGenerationOperations.Runner = (request) =>
+      Effect.suspend(() => (requests.push(request), reply(request))) as Effect.Effect<
+        never,
+        TextGenerationError
+      >;
+    const runtime = makeClaudePromptAdvisorRuntime({
+      instanceId: "claudeAgent",
+      cwd: "/tmp",
+      runJson,
+      snapshot: Effect.succeed({ ...claudeSnapshot(usedPercent), ...patch }),
+    });
+    return { runtime, requests };
+  };
+  const input = {
+    messages: [{ role: "user" as const, text: "要不要加缓存？" }],
+    hasExplicitChoices: false,
+  };
+
+  it.effect("一次性调用：按目标模型与思考档发出，套壳 JSON 拆出后照常解析", () =>
+    Effect.gen(function* () {
+      const { runtime, requests } = runtimeWith(() =>
+        Effect.succeed({ output: advisorJson("先量命中率") }),
+      );
+      const encoded = yield* runtime.sample(input, {
+        instanceId: "claudeAgent",
+        model: "claude-opus-5-5",
+        thinking: null,
+      });
+      expect(encoded).toContain("先量命中率");
+      expect(requests[0]?.modelSelection).toMatchObject({
+        model: "claude-opus-5-5",
+        options: [{ id: "effort", value: "low" }],
+      });
+      expect(requests[0]?.prompt).toContain('in the "output" field');
+      const { slots, activity } = yield* runtime.inspect;
+      expect(slots).toMatchObject([{ warm: false, live: { activeModel: "claude-opus-5-5" } }]);
+      expect(activity.advisor.lastError).toBeNull();
+    }),
+  );
+
+  it.effect("未安装或未登录的 Claude 不算可用顾问", () =>
+    Effect.gen(function* () {
+      const answer = () => Effect.succeed({ output: "{}" });
+      expect(yield* runtimeWith(answer).runtime.available).toBe(true);
+      expect(
+        yield* runtimeWith(answer, 20, { auth: { status: "unauthenticated" } }).runtime.available,
+      ).toBe(false);
+      expect(yield* runtimeWith(answer, 20, { installed: false }).runtime.available).toBe(false);
+    }),
+  );
+
+  it.effect("CLI 报用量上限时报成额度用尽并带恢复时间，不报成 JSON 无效", () =>
+    Effect.gen(function* () {
+      const limit = new TextGenerationError({
+        operation: "generateThreadTitle",
+        detail:
+          "Claude CLI command failed: You've hit your session limit · resets 5:20pm (Europe/Berlin)",
+      });
+      const { runtime } = runtimeWith(() => Effect.fail(limit), 100);
+      const failure = yield* Effect.flip(runtime.sample(input));
+      expect(failure.detail).toBe(
+        "Claude usage limit reached: You've hit your session limit · resets 5:20pm (Europe/Berlin). Resets at 2099-01-01T05:00:00Z.",
+      );
+      expect((yield* runtime.inspect).activity.advisor.lastError).toBe(failure.detail);
+
+      const unread = new TextGenerationError({
+        operation: "generateThreadTitle",
+        detail: "Claude CLI returned unexpected output format.",
+      });
+      const limited = runtimeWith(() => Effect.fail(unread), 100);
+      expect((yield* Effect.flip(limited.runtime.sample(input))).detail).toMatch(
+        /^Claude usage limit reached: .* Resets at 2099-01-01T05:00:00Z\.$/,
+      );
+      const plain = runtimeWith(() => Effect.fail(unread), 20);
+      expect((yield* Effect.flip(plain.runtime.sample(input))).detail).toBe(
+        "Claude CLI returned unexpected output format.",
+      );
+    }),
+  );
 });

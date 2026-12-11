@@ -116,6 +116,7 @@ const RoleStatusSchema = Schema.Struct({
   uses: Schema.Number,
   maxUses: Schema.Number,
   sharesSlot: Schema.Boolean,
+  selfReview: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   lastSampleAt: Schema.NullOr(Schema.Number),
   lastDurationMs: Schema.NullOr(Schema.Number),
   lastError: Schema.NullOr(Schema.String),
@@ -455,6 +456,13 @@ export function describeRoleStatus(status: RoleStatus, resolve: MessageResolver 
     state,
     status.resolvedInstanceId ?? "",
     `${model} / ${thinking} (${source})`,
+    status.selfReview
+      ? resolve(
+          msg({
+            context: "the advisor model is of the same family as the session it reviews",
+          })`self-review`,
+        )
+      : "",
     resolve(msg`reused ${{ uses: status.uses }}/${{ max: status.maxUses }}`),
   ].filter((part) => part !== "");
   if (status.lastDurationMs !== null) {

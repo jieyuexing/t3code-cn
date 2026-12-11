@@ -22,10 +22,15 @@ import {
 } from "./promptAdvisorConfig.cn.ts";
 import {
   describePromptAdvisors,
+  exhaustedWindowFor,
+  pickAdvisorCandidate,
+  PROMPT_ADVISOR_CANDIDATES,
   registerPromptAdvisor,
   resolvePromptAdvisor,
   resolvePromptRefiner,
+  resolvePromptRole,
   retainPromptAdvisorSlots,
+  reviewedFamily,
 } from "./promptAdvisorRegistry.cn.ts";
 
 const withRuntimes = (config: Partial<PromptAdvisorConfig["advisor"]>): PromptAdvisorConfig => ({
@@ -254,7 +259,7 @@ describe("提示词顾问配置：实例解析与状态", () => {
   );
 
   it.effect(
-    "自动优选跳过模型额度已用尽的实例，全部用尽时暂停而不退回原生建议，点名的实例不换",
+    "自动优选跳过模型额度已用尽的实例，异源可用时交给异源，全部用尽时暂停而不退回原生建议，点名的实例不换",
     () =>
       Effect.gen(function* () {
         const snapshot = (usedPercent: number): ServerProvider => ({
@@ -296,23 +301,23 @@ describe("提示词顾问配置：实例解析与状态", () => {
         const resolvedOf = (config: PromptAdvisorConfig) =>
           Effect.map(describePromptAdvisors(config), ({ advisor }) => advisor.resolvedInstanceId);
         const paused =
-          "Prompt advisor paused: every Antigravity account is out of quota for gemini-4-neon. Resumes at 2026-12-13T00:00:00Z.";
+          "Prompt advisor paused: every trusted advisor model is out of quota (gemini-4-neon). Resumes at 2026-12-13T00:00:00Z.";
         const status = yield* describePromptAdvisors(DEFAULT_PROMPT_ADVISOR_CONFIG);
         expect(status.advisor).toMatchObject({
           resolvedInstanceId: "antigravity",
           lastError: paused,
         });
-        const advisor = Option.getOrThrow(yield* resolvePromptAdvisor);
+        const advisor = Option.getOrThrow(yield* resolvePromptAdvisor());
         const failure = yield* Effect.flip(
           advisor.sample({ messages: [{ role: "user", text: "hi" }], hasExplicitChoices: false }),
         );
         expect(failure.detail).toBe(paused);
         yield* registerPromptAdvisor(
-          "pro",
+          "claudeAgent",
           stubPromptAdvisorRuntime(),
           Effect.succeed(snapshot(40)),
         );
-        expect(yield* resolvedOf(DEFAULT_PROMPT_ADVISOR_CONFIG)).toBe("pro");
+        expect(yield* resolvedOf(DEFAULT_PROMPT_ADVISOR_CONFIG)).toBe("claudeAgent");
         expect(yield* resolvedOf(split({ instanceId: "antigravity" }, {}))).toBe("antigravity");
         ultra = 40;
         expect(yield* resolvedOf(DEFAULT_PROMPT_ADVISOR_CONFIG)).toBe("antigravity");
@@ -328,7 +333,7 @@ describe("提示词顾问配置：实例解析与状态", () => {
       const status = yield* describePromptAdvisors(DEFAULT_PROMPT_ADVISOR_CONFIG);
       expect(status.advisor.state).toBe("unavailable");
       expect(status.refiner.state).toBe("unavailable");
-      expect(Option.isNone(yield* resolvePromptAdvisor)).toBe(true);
+      expect(Option.isNone(yield* resolvePromptAdvisor())).toBe(true);
       expect(Option.isNone(yield* resolvePromptRefiner)).toBe(true);
     }).pipe(Effect.scoped),
   );
@@ -349,7 +354,7 @@ describe("提示词顾问配置：实例解析与状态", () => {
       expect(cold.advisor).toMatchObject({
         state: "idle",
         modelSource: "preset",
-        activeModel: null,
+        activeModel: "gemini-4-neon",
         uses: 0,
         maxUses: 20,
         sharesSlot: true,
@@ -436,6 +441,194 @@ describe("提示词顾问配置：实例解析与状态", () => {
         split({ model: "gemini-4-neon" }, { model: "gemini-4-carbon" }),
       );
       expect(kept.a).toEqual([[carbon, neon].toSorted()]);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("提示词顾问：按被审会话挑 T1 候选", () => {
+  const [ultra, pro, opus] = PROMPT_ADVISOR_CANDIDATES;
+  const open = (candidate: (typeof PROMPT_ADVISOR_CANDIDATES)[number]) => ({
+    ...candidate,
+    exhausted: undefined,
+  });
+  const spent = (candidate: (typeof PROMPT_ADVISOR_CANDIDATES)[number], resetsAt: string) => ({
+    ...candidate,
+    exhausted: { resetsAt },
+  });
+
+  it("候选池只有 T1 官方渠道：Antigravity 的 Neon 与 claudeAgent 的 Opus", () => {
+    expect(
+      PROMPT_ADVISOR_CANDIDATES.map(({ instanceId, model }) => `${instanceId}/${model}`),
+    ).toEqual([
+      "antigravity/gemini-4-neon",
+      "antigravity_2/gemini-4-neon",
+      "claudeAgent/claude-opus-5-5",
+    ]);
+  });
+
+  it("按实例与模型认家族", () => {
+    expect(reviewedFamily({ instanceId: "claudeAgent", model: "opus" })).toBe("claude");
+    expect(reviewedFamily({ instanceId: "antigravity", model: "claude-opus-5-5" })).toBe("claude");
+    expect(reviewedFamily({ instanceId: "opencode", model: "anthropic/claude-sonnet-4" })).toBe(
+      "claude",
+    );
+    expect(reviewedFamily({ instanceId: "antigravity_2", model: "gemini-4-neon" })).toBe("gemini");
+    expect(reviewedFamily({ instanceId: "opencode", model: "google/gemini-4-neon" })).toBe(
+      "gemini",
+    );
+    expect(reviewedFamily({ instanceId: "grok", model: "grok-5" })).toBe("other");
+    expect(reviewedFamily(undefined)).toBeUndefined();
+  });
+
+  it("Claude 会话交给 Neon，Gemini 会话交给 Opus，其他家或未知先 Neon", () => {
+    const all = [open(ultra!), open(pro!), open(opus!)];
+    expect(pickAdvisorCandidate(all, "claude")).toEqual({
+      _tag: "Run",
+      candidate: all[0],
+      selfReview: false,
+    });
+    expect(pickAdvisorCandidate(all, "gemini")).toEqual({
+      _tag: "Run",
+      candidate: all[2],
+      selfReview: false,
+    });
+    expect(pickAdvisorCandidate(all, "other")).toMatchObject({
+      candidate: all[0],
+      selfReview: false,
+    });
+    expect(pickAdvisorCandidate(all, undefined)).toMatchObject({
+      candidate: all[0],
+      selfReview: false,
+    });
+  });
+
+  it("异源全部用尽或不可用时转同家自审", () => {
+    expect(
+      pickAdvisorCandidate(
+        [open(ultra!), open(pro!), spent(opus!, "2026-12-12T00:00:00Z")],
+        "gemini",
+      ),
+    ).toEqual({ _tag: "Run", candidate: open(ultra!), selfReview: true });
+    expect(
+      pickAdvisorCandidate(
+        [spent(ultra!, "2026-12-13T00:00:00Z"), spent(pro!, "2026-12-14T00:00:00Z"), open(opus!)],
+        "claude",
+      ),
+    ).toEqual({ _tag: "Run", candidate: open(opus!), selfReview: true });
+    expect(pickAdvisorCandidate([open(pro!)], "gemini")).toEqual({
+      _tag: "Run",
+      candidate: open(pro!),
+      selfReview: true,
+    });
+  });
+
+  it("Claude 按模型的周窗口只挡它自己的模型", () => {
+    const claude = (id: string): ServerProvider => ({
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      enabled: true,
+      installed: true,
+      status: "ready",
+      auth: { status: "authenticated" },
+      version: null,
+      checkedAt: "1970-01-01T00:00:00Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+      usageLimits: {
+        checkedAt: "1970-01-01T00:00:00Z",
+        windows: [
+          {
+            id,
+            kind: "weekly",
+            label: id,
+            usedPercent: 100,
+            resetsAt: "2099-01-01T00:00:00Z",
+          },
+        ],
+      },
+    });
+    expect(exhaustedWindowFor(claude("seven_day_sonnet"), 0, "claude-opus-5-5")).toBeUndefined();
+    expect(exhaustedWindowFor(claude("seven_day_opus"), 0, "claude-opus-5-5")).toMatchObject({
+      id: "seven_day_opus",
+    });
+    expect(exhaustedWindowFor(claude("seven_day"), 0, "claude-opus-5-5")).toMatchObject({
+      id: "seven_day",
+    });
+  });
+
+  it("全部用尽时暂停，写最早恢复时间；一个候选都没有时为空", () => {
+    const all = [
+      spent(ultra!, "2026-12-14T00:00:00Z"),
+      spent(pro!, "2026-12-13T00:00:00Z"),
+      spent(opus!, "2026-12-15T00:00:00Z"),
+    ];
+    expect(pickAdvisorCandidate(all, "gemini")).toEqual({
+      _tag: "Paused",
+      candidate: all[2],
+      resumesAt: "2026-12-13T00:00:00Z",
+    });
+    expect(pickAdvisorCandidate([], "claude")).toBeUndefined();
+  });
+
+  it.effect("注册表按被审会话解析：Gemini 线程落到 claudeAgent 的 Opus，状态标出自审", () =>
+    Effect.gen(function* () {
+      const asked: Array<string | null> = [];
+      const recording = stubPromptAdvisorRuntime({
+        runPrompt: (_prompt, target) =>
+          Effect.sync(() => (asked.push(target?.model ?? null), "{}")),
+      });
+      yield* registerPromptAdvisor("antigravity", recording);
+      yield* registerPromptAdvisor("antigravity_2", stubPromptAdvisorRuntime());
+      yield* registerPromptAdvisor("claudeAgent", recording);
+      const gemini = { instanceId: "antigravity", model: "gemini-4-neon" };
+      const claude = { instanceId: "claudeAgent", model: "claude-opus-5-5" };
+
+      const forGemini = Option.getOrThrow(
+        yield* resolvePromptRole("advisor", DEFAULT_PROMPT_ADVISOR_CONFIG, gemini),
+      );
+      expect(forGemini).toMatchObject({
+        instanceId: "claudeAgent",
+        target: { instanceId: "claudeAgent", model: "claude-opus-5-5" },
+        selfReview: false,
+      });
+      const forClaude = Option.getOrThrow(
+        yield* resolvePromptRole("advisor", DEFAULT_PROMPT_ADVISOR_CONFIG, claude),
+      );
+      expect(forClaude).toMatchObject({
+        instanceId: "antigravity",
+        target: { model: "gemini-4-neon" },
+        selfReview: false,
+      });
+      yield* forGemini.runtime.runAdvisorPrompt("{}");
+      yield* forClaude.runtime.runAdvisorPrompt("{}");
+      expect(asked).toEqual(["claude-opus-5-5", "gemini-4-neon"]);
+
+      const named = Option.getOrThrow(
+        yield* resolvePromptRole(
+          "advisor",
+          withRuntimes({ runtime: { instanceId: "antigravity_2", model: null, thinking: null } }),
+          claude,
+        ),
+      );
+      expect(named).toMatchObject({ instanceId: "antigravity_2", selfReview: false });
+
+      const self = Option.getOrThrow(yield* resolvePromptAdvisor(claude));
+      yield* self.sample({ messages: [{ role: "user", text: "hi" }], hasExplicitChoices: false });
+      expect((yield* describePromptAdvisors(DEFAULT_PROMPT_ADVISOR_CONFIG)).advisor).toMatchObject({
+        resolvedInstanceId: "antigravity",
+        selfReview: false,
+      });
+      const fromGemini = Option.getOrThrow(yield* resolvePromptAdvisor(gemini));
+      yield* fromGemini.sample({
+        messages: [{ role: "user", text: "hi" }],
+        hasExplicitChoices: false,
+      });
+      expect((yield* describePromptAdvisors(DEFAULT_PROMPT_ADVISOR_CONFIG)).advisor).toMatchObject({
+        resolvedInstanceId: "claudeAgent",
+        activeModel: "claude-opus-5-5",
+        selfReview: false,
+      });
     }).pipe(Effect.scoped),
   );
 });

@@ -7,10 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 
-import {
-  decodePromptAdvisorItems,
-  type PromptAdvisorRuntime,
-} from "../textGeneration/promptAdvisor.cn.ts";
+import { decodePromptAdvisorItems } from "../textGeneration/promptAdvisor.cn.ts";
 import {
   getPromptAdvisorConfig,
   type PromptAdvisorConfig,
@@ -56,7 +53,7 @@ export interface SessionSpriteServiceDeps {
     Partial<Pick<ProjectionStoreV2Shape, "getThreadProviderContext">>;
   readonly ledgerPath: string;
   readonly sendToThread?: (input: ThreadManagementSendInput) => Effect.Effect<unknown, Error>;
-  readonly resolveAdvisor?: Effect.Effect<Option.Option<PromptAdvisorRuntime>>;
+  readonly resolveAdvisor?: typeof resolvePromptAdvisor;
   readonly readConfig?: () => PromptAdvisorConfig;
   readonly readSnapshots?: () => ReadonlyArray<SessionSpriteAdvisorSnapshot>;
   readonly getProjectRoot?: (projectId: ProjectId) => Effect.Effect<string | undefined>;
@@ -367,7 +364,7 @@ export const runSessionSpriteScan = Effect.fn("SessionSprite.scan")(function* (
     }
 
     const startedAt = yield* readNow;
-    const runtime = yield* deps.resolveAdvisor ?? resolvePromptAdvisor;
+    const runtime = yield* (deps.resolveAdvisor ?? resolvePromptAdvisor)(thread.modelSelection);
     if (Option.isNone(runtime)) {
       const finishedAt = yield* readNow;
       yield* record({

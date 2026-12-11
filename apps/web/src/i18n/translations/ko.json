@@ -22587,5 +22587,6 @@
   "96568ccf4c6dae9b": "Thread is not in default interaction mode (e.g. plan mode)",
   "4a259265b35f040f": "Thread send service unavailable",
   "b0c0ca6863bd5eb9": "Failed to send message to thread",
-  "9e7efc7aa9e65225": "어시스턴트"
+  "9e7efc7aa9e65225": "어시스턴트",
+  "1caed7dda02e07a6": "자기 검토"
 }

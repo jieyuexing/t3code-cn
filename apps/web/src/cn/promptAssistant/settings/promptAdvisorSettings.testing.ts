@@ -38,6 +38,7 @@ export const roleStatus = (patch: Partial<RoleStatus> = {}): RoleStatus => ({
   uses: 0,
   maxUses: 20,
   sharesSlot: true,
+  selfReview: false,
   lastSampleAt: null,
   lastDurationMs: null,
   lastError: null,
