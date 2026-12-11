@@ -25273,5 +25273,61 @@
       "v": "v"
     }
   ],
-  "44d9250fe1562bfa": "No prompt advisor available (needs a signed-in Antigravity with Gemini 4 Neon, or Claude with Opus 5.5)."
+  "44d9250fe1562bfa": "No prompt advisor available (needs a signed-in Antigravity with Gemini 4 Neon, or Claude with Opus 5.5).",
+  "d325532f293bf965": ["All requests ", ["rate"], " tok/s · "],
+  "7a5cf9dc67175233": "Output speed",
+  "8b8eb7a1aeb26c77": [
+    "Output tokens, thinking included, divided by the wall-clock time of one model request, measured on this machine. Time to first token, network and queueing count. The bar is the median of requests with at least ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "output tokens; latency is the median of requests with 100 to 300."
+  ],
+  "c62210608c0069d1": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "+ long requests"
+  ],
+  "b13e97dc7b7fc873": "Few samples, or none long: bar shows every request",
+  "c0beddfa1f2c9a0b": "Channel",
+  "984f43a5a8d239a7": "Long output",
+  "cf2f6da9e01bd364": "tok/s",
+  "8e757f4a5ac21e08": "Short latency",
+  "d34263b6160d1ebb": "Requests",
+  "44ed88882730d514": "Dispatch success",
+  "8b1b20eb716b2431": "Successful dispatches over all dispatches of this model, all time, from the configured score file.",
+  "12cb0dca8ab3a822": "No timed requests in this window.",
+  "be72e958ffe2882b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " output tokens ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " to",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "17b49f4c457cc070": "Hide rows with few samples",
+  "73cd818c30ea035f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " more row with few samples"],
+        "other": [["count"], " more rows with few samples"]
+      }
+    ]
+  ]
 }

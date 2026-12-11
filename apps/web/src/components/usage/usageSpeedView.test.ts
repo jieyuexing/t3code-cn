@@ -3,8 +3,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   foldSpeedRows,
-  foldToggleLabel,
   formatRate,
+  modelDisplayName,
   speedBarShares,
   speedBarValue,
   speedModelLabel,
@@ -78,11 +78,26 @@ describe("usage speed view", () => {
     const rows = [ranking({ lowSample: true }), ranking({ model: "x", lowSample: true })];
     expect(foldSpeedRows(rows, false)).toEqual({ rows, folded: 0 });
   });
+});
 
-  it("words the toggle in both languages", () => {
-    expect(foldToggleLabel(4, false, "zh")).toBe("另有 4 个样本少的行");
-    expect(foldToggleLabel(4, true, "zh")).toBe("收起样本少的行");
-    expect(foldToggleLabel(1, false, "en")).toBe("1 more row with few samples");
-    expect(foldToggleLabel(4, false, "en")).toBe("4 more rows with few samples");
+describe("modelDisplayName", () => {
+  it.each([
+    ["claude-opus-5-5", "Claude Opus 5.5"],
+    ["claude-sonnet-5", "Claude Sonnet 5"],
+    ["claude-fable-5-2", "Claude Fable 5.2"],
+    ["claude-haiku-4-5-20251001", "Claude Haiku 4.5"],
+    ["gpt-6.1-sol", "GPT-6.1 Sol"],
+    ["gpt-6-astra", "GPT-6 Astra"],
+    ["gpt-5.6-terra", "GPT-5.6 Terra"],
+    ["gpt-oss-120b-medium", "GPT-OSS 120B (medium)"],
+    ["gemini-4-argon-high", "Gemini 4 Argon (high)"],
+    ["gemini-3.8-flash-high", "Gemini 3.8 Flash (high)"],
+    ["claude-sonnet-5-5-high", "Claude Sonnet 5.5 (high)"],
+    ["deepseek-flash", "DeepSeek V4.1 Flash"],
+    ["deepseek-v4-pro", "DeepSeek V4 Pro"],
+    ["grok-4.6-build", "Grok 4.6"],
+    ["deepseek/deepseek-flash", "DeepSeek V4.1 Flash"],
+  ])("turns %s into %s", (id, name) => {
+    expect(modelDisplayName(id)).toBe(name);
   });
 });

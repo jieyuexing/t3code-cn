@@ -1,3 +1,4 @@
+import { part, plural, T, useGT, Var } from "gt-react";
 import { useState } from "react";
 import { formatCount, formatDayShort, formatTokens } from "@t3tools/shared/usageFormat";
 import type { SpeedRanking } from "@t3tools/shared/usageSpeed";
@@ -7,16 +8,12 @@ import {
   speedRowKey,
 } from "@t3tools/shared/usageSpeed";
 
-import { getI18nSnapshot } from "../../i18n/runtime";
 import { cn } from "../../lib/utils";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
-import { UsageShareImage } from "./UsageShareImage";
-import { defaultShareLang } from "./usageShareModel";
 import {
   foldSpeedRows,
-  foldToggleLabel,
   formatRate,
   formatSeconds,
   speedBarShares,
@@ -37,14 +34,13 @@ function presentationOf(provider: string) {
 export function UsageSpeed({
   ranking,
   timeZone,
-  period,
   loading,
 }: {
   readonly ranking: readonly SpeedRanking[];
   readonly timeZone: string;
-  readonly period: { readonly sinceDay: string; readonly untilDay: string };
   readonly loading: boolean;
 }) {
+  const gt = useGT();
   const [expanded, setExpanded] = useState(false);
   const { rows, folded } = foldSpeedRows(ranking, expanded);
   const shares = speedBarShares(rows);
@@ -53,19 +49,24 @@ export function UsageSpeed({
     <section aria-busy={loading} className="flex flex-col gap-3">
       <div className="flex flex-col gap-1">
         <div className="flex items-center justify-between gap-3">
-          <h2 className="text-sm font-medium text-foreground">Output speed</h2>
-          <UsageShareImage ranking={ranking} period={period} />
+          <h2 className="text-sm font-medium text-foreground">
+            <T>Output speed</T>
+          </h2>
         </div>
         <p className="max-w-3xl text-xs text-muted-foreground">
-          Output tokens, thinking included, divided by the wall-clock time of one model request,
-          measured on this machine. Time to first token, network and queueing count. The bar is the
-          median of requests with at least {formatCount(SPEED_LONG_OUTPUT_TOKENS)} output tokens;
-          latency is the median of requests with 100 to 300.
+          <T>
+            Output tokens, thinking included, divided by the wall-clock time of one model request,
+            measured on this machine. Time to first token, network and queueing count. The bar is
+            the median of requests with at least <Var>{formatCount(SPEED_LONG_OUTPUT_TOKENS)}</Var>{" "}
+            output tokens; latency is the median of requests with 100 to 300.
+          </T>
         </p>
         <p className="flex items-center gap-4 text-xs text-muted-foreground">
           <span className="flex items-center gap-1.5">
             <span aria-hidden className="h-1.5 w-6 rounded-full bg-muted-foreground" />
-            {SPEED_LOW_SAMPLE_LONG_REQUESTS}+ long requests
+            <T>
+              <Var>{SPEED_LOW_SAMPLE_LONG_REQUESTS}</Var>+ long requests
+            </T>
           </span>
           <span className="flex items-center gap-1.5">
             <span
@@ -73,7 +74,7 @@ export function UsageSpeed({
               className="h-1.5 w-6 rounded-full"
               style={{ backgroundImage: HATCH("var(--muted-foreground)") }}
             />
-            Few samples, or none long: bar shows every request
+            <T>Few samples, or none long: bar shows every request</T>
           </span>
         </p>
       </div>
@@ -81,19 +82,35 @@ export function UsageSpeed({
         <thead>
           <tr className="border-b border-border text-right text-xs text-muted-foreground">
             <th className="py-2 pr-3 pl-2 text-left font-normal">#</th>
-            <th className="py-2 text-left font-normal">Model</th>
-            <th className="hidden py-2 pl-4 text-left font-normal md:table-cell">Channel</th>
-            <th className="w-full py-2 pl-6 text-left font-normal">Long output</th>
-            <th className="py-2 pl-4 font-normal">tok/s</th>
-            <th className="hidden py-2 pl-6 font-normal sm:table-cell">Short latency</th>
-            <th className={cn("py-2 pl-6 font-normal", !showDispatch && "pr-2")}>Requests</th>
+            <th className="py-2 text-left font-normal">
+              <T>Model</T>
+            </th>
+            <th className="hidden py-2 pl-4 text-left font-normal md:table-cell">
+              <T>Channel</T>
+            </th>
+            <th className="w-full py-2 pl-6 text-left font-normal">
+              <T>Long output</T>
+            </th>
+            <th className="py-2 pl-4 font-normal">
+              <T>tok/s</T>
+            </th>
+            <th className="hidden py-2 pl-6 font-normal sm:table-cell">
+              <T>Short latency</T>
+            </th>
+            <th className={cn("py-2 pl-6 font-normal", !showDispatch && "pr-2")}>
+              <T>Requests</T>
+            </th>
             {showDispatch ? (
               <th className="py-2 pr-2 pl-6 font-normal">
                 <Tooltip>
-                  <TooltipTrigger render={<span />}>Dispatch success</TooltipTrigger>
+                  <TooltipTrigger render={<span />}>
+                    <T>Dispatch success</T>
+                  </TooltipTrigger>
                   <TooltipPopup>
-                    Successful dispatches over all dispatches of this model, all time, from the
-                    configured score file.
+                    <T>
+                      Successful dispatches over all dispatches of this model, all time, from the
+                      configured score file.
+                    </T>
                   </TooltipPopup>
                 </Tooltip>
               </th>
@@ -104,7 +121,7 @@ export function UsageSpeed({
           {ranking.length === 0 ? (
             <tr>
               <td colSpan={8} className="py-6 text-center text-muted-foreground">
-                No timed requests in this window.
+                <T>No timed requests in this window.</T>
               </td>
             </tr>
           ) : (
@@ -135,10 +152,12 @@ export function UsageSpeed({
                       <TooltipPopup>
                         {row.allRate === null
                           ? null
-                          : `All requests ${formatRate(row.allRate)} tok/s · `}
-                        {formatTokens(row.outputTokens)} output tokens ·{" "}
-                        {formatDayShort(speedDay(row.firstMs, timeZone))} to{" "}
-                        {formatDayShort(speedDay(row.lastMs, timeZone))}
+                          : gt`All requests ${{ rate: formatRate(row.allRate) }} tok/s · `}
+                        <T>
+                          <Var>{formatTokens(row.outputTokens)}</Var> output tokens ·{" "}
+                          <Var>{formatDayShort(speedDay(row.firstMs, timeZone))}</Var> to{" "}
+                          <Var>{formatDayShort(speedDay(row.lastMs, timeZone))}</Var>
+                        </T>
                       </TooltipPopup>
                     </Tooltip>
                   </td>
@@ -187,7 +206,15 @@ export function UsageSpeed({
                   className="text-muted-foreground transition-colors hover:text-foreground"
                   onClick={() => setExpanded((previous) => !previous)}
                 >
-                  {foldToggleLabel(folded, expanded, defaultShareLang(getI18nSnapshot().locale))}
+                  {expanded
+                    ? gt`Hide rows with few samples`
+                    : gt`${plural(
+                        { count: folded },
+                        {
+                          one: part`${{ count: folded }} more row with few samples`,
+                          other: part`${{ count: folded }} more rows with few samples`,
+                        },
+                      )}`}
                 </button>
               </td>
             </tr>

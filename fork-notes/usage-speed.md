@@ -31,7 +31,7 @@
 
 ## 上游文件改动
 
-约 268 行插入、32 行改行（含分享图在 `UsagePage.tsx` 的 1 行）（含 `CommandPalette.tsx` 一个词的改动被格式化成多行）：
+约 268 行插入、32 行改行（含 `CommandPalette.tsx` 一个词的改动被格式化成多行）：
 
 | 文件                                                                                                                                         | 挂的是什么                                                                            |
 | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
@@ -42,17 +42,11 @@
 | `apps/server/src/provider/Drivers/{claudeUsage,codexUsage,antigravityUsageReader}.ts`、`packages/provider-{opencode,pi}/src/server/usage.ts` | 各家耗时（上表）                                                                      |
 | `apps/web/src/components/usage/{UsagePage,usageShortcuts,usagePagePreferences}.tsx`、`CommandPalette.tsx`                                    | Speed 分段、偏好枚举、命令面板搜索词                                                  |
 
-fork 自有新文件：`contracts/src/usageSpeed.ts`、`shared/src/usageSpeed.ts`、`provider-pi/src/server/usageRequestSpan.cn.ts`、`server/src/usage/{usageSpeedRows,dispatchScores}.ts`、`web/src/components/usage/{UsageSpeed.tsx,usageSpeedView.ts,usageShareChoices.ts}` 及各自测试。
+fork 自有新文件：`contracts/src/usageSpeed.ts`、`shared/src/usageSpeed.ts`、`provider-pi/src/server/usageRequestSpan.cn.ts`、`server/src/usage/{usageSpeedRows,dispatchScores}.ts`、`web/src/components/usage/{UsageSpeed.tsx,usageSpeedView.ts}` 及各自测试。
 
-## 分享图
+## 分享图（已移出）
 
-Speed 分段标题行右侧的「Share image」按钮：一键把当前排行画成适合发 X 的深色 PNG（1200 CSS 像素宽、2 倍像素输出），弹窗里预览，可下载或复制到剪贴板，弹窗内小切换选中文／EN。默认语言取界面语言（`getI18nSnapshot().locale` 以 zh 开头为中文，否则英文）；文件名 `model-speed-<日期>-<zh|en>.png`。副标题写页面当前时段，有行没进图时末尾写“未列出 N 个（样本 <20 次的）模型”，免得读者以为图里就是全部；派发成功的脚注写全成功公式的五个条件（与「口径」一节一致）；换行时开括号不落行尾、闭标点不落行首。署名只写“由 T3 Code 生成”／“Generated with T3 Code”。
-
-- 版式照参考成品（总仓 `.local/tmp/model-speed/x-post-*.html`、`make_x.py`），直接用 canvas 绘制，不引依赖，字体用系统字体栈。没有长输出样本的行不进图；图里出现的样本 <20 的条用斜纹（默认只勾样本足够的行，见下）。条形色按模型厂商（Anthropic #d95926、Google #4a90f0、OpenAI #199e70、DeepSeek #c060c0、xAI #d4a017，未识别的厂商用中性灰），通道标签色按通道所属厂商，OpenCode 等第三方客户端用 #8a93a3。图例只列图里出现的厂商；没有派发评分时整列、“—”图例和相应口径一句都不出。
-- 与参考成品的差别：行是按页面当前时段与通道自动汇总的，不是手工挑的 18 行；Codex 的 fast 与标准档单列；脚注第二句不再写协调模型名与数据时段（时段在副标题）；署名不写具体模型。
-- 展示名规则在 `usageShareModel.ts` 的 `modelDisplayName`：`claude-opus-5-5`→Claude Opus 5.5、`gpt-6.1-sol`→GPT-6.1 Sol、`gemini-4-argon-high`→Gemini 4 Argon (high)（Antigravity 行的模型 id 在排名前已归一，列表与图里实际写作 Gemini 4 Argon；其他通道带 effort 的 id 仍保留后缀），速度档保留成 “(fast)”；`deepseek-flash` 是网关别名，写死为 DeepSeek V4.1 Flash（沿用参考成品）。
-- 选行：弹窗里每行一个勾选（行名 · 通道 + 长输出样本数），改动即时重画预览。没动过的行按默认：长输出样本 ≥20 的勾选、不足的不勾（全都不足时全勾），所以样本攒够的行自动回来。只记用户动过的行：localStorage `t3code:usage-share-rows:v1`，值是 `{行键: 勾选与否}`，行键是 `[provider, 归一后 model, tier]` 的 JSON（`speedRowKey`）；读写包 try/catch，失败退回默认。图不会空：只剩一行勾选时它的勾选框禁用；存下的选择在行变化后一个都不剩时，退回默认。`buildShareData` 接收被剔除的行键集合，排名按剩余行重新编号，厂商图例、斜纹图例、派发成功列按剩余行计算。
-- 文件：`UsageShareImage.tsx`（按钮与弹窗）、`usageShareModel.ts`（数据、文案、展示名、选行规则，纯函数）、`usageShareChoices.ts`（选择的存取）、`usageShareCanvas.ts`（绘制与换行）及各自测试，均为 fork 自有。上游文件只有 `UsagePage.tsx` 多 1 行（把时段传给 `UsageSpeed`）。下载走与聊天附件、计划导出相同的 `<a download>`（Electron 里由已有的下载处理接住），复制用 `navigator.clipboard.write` 的 `ClipboardItem`。
+分享图已从 fork 移出（用户 12-11：“用量页的分享图 很久不分享了 可以做成 skill 存在哪里 算是 T3 数据分享的一部分”），现在由 `modelpace speed --format png` 出，数据可经 `--source t3` 读本机 T3 的用量，用法与撤回办法见总仓 `host/docs/FORKS.md` 分享图条。页面表格仍用的展示名规则 `modelDisplayName` 留在 `usageSpeedView.ts`。
 
 ## 速度开销
 
@@ -75,7 +69,7 @@ Speed 分段标题行右侧的「Share image」按钮：一键把当前排行画
 
 ## 已知局限
 
-`npx vp run check:changed` 的 lint 在 main 上对 Speed 页面文件已有 30 条 `no-untranslated-copy`（Speed 文案一直是英文字面量，`zh.json` 没有条目），本次新增的页面文案（折叠开关的英文分支、弹窗选行说明）同类再加 2 条；是否把 Speed 整页接进 `gt()` 与 `i18n:generate` 要单独做。折叠开关与分享图选行的语言按 `getI18nSnapshot().locale` 取，不随界面语言实时切换。`antigravityRateModel` 的变体后缀表里没有 `-trial`，Cost 对 Argon Trial 记录怎么查价没核实，本次不动 Cost 与服务端扫描口径。
+Speed 段的页面文案（含折叠开关）已走 `<T>`／`gt`，词表只在 11 个语言文件末尾追加，中文已译，其余语言是英文种子。`antigravityRateModel` 的变体后缀表里没有 `-trial`，Cost 对 Argon Trial 记录怎么查价没核实，本次不动 Cost 与服务端扫描口径。
 
 ## 未做
 
