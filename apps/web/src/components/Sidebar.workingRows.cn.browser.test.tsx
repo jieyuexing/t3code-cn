@@ -166,9 +166,56 @@ describe("Working 区的行（用户 12-11：只压 Working，其他区和外观
     expect(height).toBeLessThanOrEqual(60);
     // content-visibility 的预留高度要和渲染出来的内容一样，否则滚动会跳。
     const reserved = parseFloat(
-      getComputedStyle(tagged.surface).containIntrinsicBlockSize.replace("auto", ""),
+      getComputedStyle(tagged.row).containIntrinsicBlockSize.replace("auto", ""),
     );
-    const padding = parseFloat(getComputedStyle(tagged.surface).paddingBlock) * 2;
-    expect(Math.abs(reserved + padding - height)).toBeLessThan(1);
+    expect(Math.abs(reserved - tagged.row.getBoundingClientRect().height)).toBeLessThan(1);
+  });
+
+  it("分组行没有连接竖线，组员标题与组名左边缘对齐", async () => {
+    using stack = new DisposableStack();
+    await setup(stack);
+    const proj = project("t3code");
+    const group = { id: "g1", name: "Sidebar Group Rework" };
+    const thread = (id: string, extra = {}) =>
+      makeThreadFixture({
+        environmentId: proj.environmentId,
+        id: ThreadId.make(`aligned-${id}`),
+        projectId: proj.id,
+        title: `Thread ${id}`,
+        createdAt: "2026-06-20T00:00:00.000Z",
+        group,
+        ...extra,
+      });
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([thread("a"), thread("b")]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [proj.environmentId, { environment: { environmentId: proj.environmentId } } as never],
+      ]),
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex h-[720px] w-72 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+    const left = (element: Element | null) => element!.getBoundingClientRect().left;
+    const name = screen.container.querySelector("[data-sidebar-row^='group:active'] span.truncate");
+    const row = screen.container.querySelector<HTMLElement>("[data-thread-item$='aligned-a']")!;
+    // 行里除了行本身没有别的绝对定位的装饰，也就是没有连接线。
+    expect(row.querySelector("[aria-hidden].absolute")).toBeNull();
+    const title = row.querySelector("[data-sidebar-row] span.truncate");
+    expect(Math.abs(left(title) - left(name))).toBeLessThan(1);
   });
 });

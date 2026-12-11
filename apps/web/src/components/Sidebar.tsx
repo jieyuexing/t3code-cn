@@ -3750,7 +3750,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       const solo = workingSoloRow(
                         section,
                         thread,
-                        visibleWorkingThreads,
                         primaryEnvironmentId,
                         hiddenGroupTraits,
                       );
@@ -3780,11 +3779,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           thread={thread}
                           variant={rowVariant}
                           showsModelName={groupRow?.model}
-                          lastInGroup={
-                            solo?.last === true ||
-                            outline?.collapsed === true ||
-                            outline?.members.at(-1) === thread
-                          }
+                          nested={outline !== undefined && section === "working"}
                           followsGroupDrag={outline !== undefined && outline === draggedOutline}
                           dragInGroup={
                             dragState?.activeKey === threadKey && !isContextDrag
@@ -3792,7 +3787,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 dragState.targetGroup !== null
                               : null
                           }
-                          activeGroup={outline?.active}
                           layout={groupRow?.layout ?? rowLayout}
                           section={section}
                           navigationParent={

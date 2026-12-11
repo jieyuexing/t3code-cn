@@ -104,7 +104,6 @@ export function visibleGroupDifferences(
 export function workingSoloRow(
   section: string,
   thread: EnvironmentThreadShell,
-  workingThreads: readonly EnvironmentThreadShell[],
   primaryEnvironmentId: EnvironmentId | null,
   hiddenTraits: string,
 ) {
@@ -127,6 +126,5 @@ export function workingSoloRow(
     };
     withSubagents.set(compact, differences);
   }
-  const next = workingThreads[workingThreads.indexOf(thread) + 1];
-  return { differences, last: next === undefined || next.group != null };
+  return { differences };
 }
