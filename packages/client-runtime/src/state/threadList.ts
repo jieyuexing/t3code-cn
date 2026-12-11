@@ -15,7 +15,8 @@ import {
   threadSearchSubject,
   type ThreadSearchShell,
 } from "./threadSearch.ts";
-import { adjacentGroupMembers, placePinnedGroups } from "./threadGroups.ts";
+import { adjacentGroupMembers } from "./threadGroups.ts";
+import { adjacentWorkingGroups, placeWorkingGroups } from "./threadGroupWorking.cn.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 import { isShownUnderParent, movedThreadCopyKeys } from "./threadShell.ts";
 import {
@@ -257,19 +258,12 @@ export function partitionThreadList<T extends PartitionableThread>(
       snoozed: isSnoozed,
       settled: isSettled,
       pinned: isPinned,
-      // A group stays in place while its members work, so its threads never wait in Working.
-      working:
-        !isSnoozed &&
-        !isSettled &&
-        !isPinned &&
-        workingShelfEnabled &&
-        !thread.group &&
-        checkWorking(thread),
+      working: !isSnoozed && !isSettled && !isPinned && workingShelfEnabled && checkWorking(thread),
     });
     pushToSection(section, thread, pinned, active, working, snoozed, settled);
   }
 
-  placePinnedGroups(pinned, active);
+  placeWorkingGroups(pinned, active, working);
   const pinnedThreads = adjacentGroupMembers(sortPinnedThreadsByOrderKey(pinned));
   const activeThreads = adjacentGroupMembers(
     input.sortActiveBySend
@@ -278,7 +272,9 @@ export function partitionThreadList<T extends PartitionableThread>(
         ? sortInboxThreadsByReturn(active, input.inboxReturnAt, visibleThreads)
         : sortActiveThreadsByOrderKey(active, undefined, visibleThreads),
   );
-  const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working));
+  const workingThreads = adjacentWorkingGroups(sortWorkingThreadsBySend(working), (members) =>
+    sortInboxThreadsByReturn(members, input.inboxReturnAt, visibleThreads),
+  );
   const snoozedThreads = adjacentGroupMembers(sortSnoozedThreads(snoozed));
   // Settled stays in settled order: the shelf pages by thread, then gathers each page's groups.
   const settledThreads = (input.sortSettled ?? sortSettledThreads)(settled);
