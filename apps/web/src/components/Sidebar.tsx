@@ -738,7 +738,6 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     snoozeEnvironmentIds: serverConfigs,
     settlementEnvironmentIds: serverConfigs,
     workingShelfEnabled,
-    groupsJoinWorking: listOptionOn(listOff, "groupsJoinWorking"),
     sortActiveBySend,
     isWorking: inboxObservation.isWorking,
     inboxReturnAt: inboxObservation.returnedAt,
@@ -776,9 +775,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
                 ? "pinned"
                 : optimisticDrop.section === "settled"
                   ? "settled"
-                  : workingShelfEnabled &&
-                      (!grouped.group || listOptionOn(listOff, "groupsJoinWorking")) &&
-                      isThreadWorking(projected)
+                  : workingShelfEnabled && !grouped.group && isThreadWorking(projected)
                     ? "working"
                     : "active";
             return {

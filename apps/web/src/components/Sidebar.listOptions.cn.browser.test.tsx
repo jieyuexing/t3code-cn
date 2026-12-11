@@ -214,28 +214,21 @@ describe("「列表与分组」的开关", () => {
     ).toBe("sidebar-row-card");
   });
 
-  it("分组整组进出工作中、未分组在前：关掉后分组留在原位，单个会话不再排到分组前", async () => {
+  it("分组成员在跑时整组留在原位，不进「工作中」，单个会话照常进", async () => {
     using stack = new DisposableStack();
     const group = { id: "gj", name: "Group gj" };
-    const threads = (suffix: string) => [
-      thread(`gj-a-${suffix}`, { group, ...running(`gj-a-${suffix}`) }),
-      thread(`gj-b-${suffix}`, { group }),
-      thread(`gj-solo-${suffix}`),
-    ];
-    const on = await renderSidebar(stack, { threads: threads("on"), excludedTags: ["bugfix"] });
-    await using _on = on.screen;
-    expect(on.row("gj-a-on").dataset.sidebarSection).toBe("working");
-    expect(on.row("gj-b-on").dataset.sidebarSection).toBe("working");
-    await on.screen[Symbol.asyncDispose]();
-
-    using offStack = new DisposableStack();
-    const off = await renderSidebar(offStack, {
-      threads: threads("off"),
-      off: ["groupsJoinWorking"],
+    const { screen, row } = await renderSidebar(stack, {
+      threads: [
+        thread("gj-a", { group, ...running("gj-a") }),
+        thread("gj-b", { group }),
+        thread("gj-solo", running("gj-solo")),
+      ],
+      excludedTags: ["bugfix"],
     });
-    await using _off = off.screen;
-    expect(off.row("gj-a-off").dataset.sidebarSection).not.toBe("working");
-    expect(off.row("gj-b-off").dataset.sidebarSection).not.toBe("working");
+    await using _screen = screen;
+    expect(row("gj-a").dataset.sidebarSection).toBe("active");
+    expect(row("gj-b").dataset.sidebarSection).toBe("active");
+    expect(row("gj-solo").dataset.sidebarSection).toBe("working");
   });
 
   it("未分组在前：默认单个会话排在分组前，关掉后按原来的顺序穿插", async () => {
