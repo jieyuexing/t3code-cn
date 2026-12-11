@@ -186,7 +186,7 @@ function userItem(threadId: ThreadId, runId: RunId, id: string, ordinal: number,
   } satisfies OrchestrationV2TurnItem;
 }
 
-function assistantItem(
+export function assistantItem(
   threadId: ThreadId,
   runId: RunId,
   id: string,

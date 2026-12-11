@@ -66,6 +66,7 @@ describe("SideThreadPane", () => {
       title: "Subagent: Keep full top-level title",
       latestUserMessageAt: null,
       deletedAt: null,
+      modelSelection: { instanceId: "codex", model: "gpt-5.5" },
       lineage: {
         rootThreadId: NORMAL_ID,
         parentThreadId: null,
@@ -99,6 +100,7 @@ describe("SideThreadPane", () => {
       title: "Subagent: Side discussion",
       latestUserMessageAt: null,
       deletedAt: null,
+      modelSelection: { instanceId: "codex", model: "gpt-5.5" },
       lineage: {
         rootThreadId: PARENT_ID,
         parentThreadId: PARENT_ID,

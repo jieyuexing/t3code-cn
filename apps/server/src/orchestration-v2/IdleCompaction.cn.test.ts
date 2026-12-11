@@ -22,6 +22,7 @@ import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as IdleCompactionService from "./IdleCompactionService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -303,8 +304,12 @@ describe("IdleCompactionService (antigravity)", () => {
               return { sequence: 1, storedEvents: [] };
             }),
         }),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+          findSettled: () => Effect.succeed(null),
+        }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThread: () => Effect.succeed(input.data.thread),
+          getMessagesById: () => Effect.succeed(new Map()),
           getThreadRecords: () =>
             Effect.sync(() => {
               historyReads++;
