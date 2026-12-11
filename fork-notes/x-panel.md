@@ -21,6 +21,7 @@
 - **注入时机**：安卓的 `injectedJavaScriptBeforeContentLoaded` 在 `onPageStarted` 里用 `evaluateJavascript` 补跑，不一定赶在页面脚本前，所以同一份包也给 `injectedJavaScript`（加载完再注一次），靠 window 标记去重。文档开始时 `documentElement` 往往还是 null，`document-start` 脚本要等它出现再跑（真 Chromium 实测，x-native-translator 依赖它）。
 - **链接**：库对 `originWhitelist` 以外的地址会直接 `Linking.openURL`，`twitter://` 一类地址会因此拉起 X 客户端。所以白名单放成 `*`，由 `xPanelAllowsLoad` 自己判断：http(s)、about、data、blob 放行，其余拦下不直接开（邮件、电话与 `intent://` 的处理见「外部地址」）。安卓事件不带 `isTopFrame`，按域名外跳会把 iframe 里的验证码一类跳转也踢出去，所以页内导航不按域名分流。新窗口（X 的外链都是 `target=_blank` 的 `t.co`）走 `onOpenWindow`，http(s) 一律在面板内开新标签，其余忽略；要交给系统浏览器用溢出菜单。不传 `onOpenWindow` 时库会把新窗口链接吞掉。
 - **全屏视频**：库的全屏视图不接返回键，所以注入脚本在 `fullscreenchange` 时上报，返回键先退出全屏（网页假报全屏时只多吞一次返回）。
+- **深色主题不闪白**：切标签、新建标签、桌面版切换都会重挂 WebView（`key` 带标签 id），新 WebView 首帧前是系统白底。所以每次挂载先盖一层主题屏幕色（`bg-screen`）遮罩，页内脚本在 DOMContentLoaded 后再过两帧上报 `painted`，或 `onLoadEnd` 时揭开并淡出 150ms；`about:` 空白页不揭开。WebView 自身底色不改：它就是网页基底色，设成深色会让没写背景色的网页变成深底黑字（无头 Chromium 核实）。页面本身没有深色样式时揭开后整页是白的，不在此列。
 - **返回键**：根屏的 `useHardwareBack` 对 X 让出（条件里多 `tab !== "x"`），因为 `BackHandler` 后注册的先调用，而子组件的 effect 先于根屏注册，切回 X 时根屏会抢先。X 页自己处理：网页能后退就后退，退到头再回「聊天」（聊天被隐藏时不拦）。SPA 内跳转靠库的 `doUpdateVisitedHistory` 发出导航事件更新 `canGoBack`。
 - **平台**：`xPanelAvailable.cn.android.ts` 为 true，`xPanelAvailable.cn.ts`（iOS 与单测）为 false。iOS 的排序、隐藏与下拉都与上游一致，X 只出现在类型里。
 
@@ -35,7 +36,7 @@ App 文档目录下的 `t3cn-browser/`（`expo-file-system` 同步读、原子�
 fork 自有（`apps/mobile/src/features/xPanel/`）：
 
 - 导航：`xPanelTab.cn.ts`（常量与类型，不 import，供上游导航文件引用而不成环）、`xPanelAvailable.cn{,.android}.ts`、`xPanelNavigation.cn.ts`（排序插入、三选一隐藏、选中时写哪些偏好、下拉隐藏项）。
-- 浏览器：`XPanelScreen.cn.tsx`、`BrowserSheets.cn.tsx`（标签、书签、AI、长按菜单四个面板）、`xPanelLinks.cn.ts`（放行、新窗口、地址补全）、`mediaCapture.cn.ts`（摄像头与麦克风的判定与排队询问）、`browserTabs.cn.ts`、`browserBookmarks.cn.ts`、`browserQuote.cn.ts`、`browserAi.cn.ts`（写进会话草稿）、`browserHub.cn.ts`（调电脑接口）、`browserStorage.cn.ts`、`pageScripts.cn.ts`（注入网页的字符串脚本与消息解析，含长按、UA 上报、暂停与桌面视口；Hermes 拿不到函数源码，所以写成字符串）、`browserDownload.cn.ts`（下载并分享）。
+- 浏览器：`XPanelScreen.cn.tsx`、`BrowserSheets.cn.tsx`（标签、书签、AI、长按菜单四个面板）、`xPanelLinks.cn.ts`（放行、新窗口、地址补全）、`mediaCapture.cn.ts`（摄像头与麦克风的判定与排队询问）、`browserTabs.cn.ts`、`browserBookmarks.cn.ts`、`browserQuote.cn.ts`、`browserAi.cn.ts`（写进会话草稿）、`browserHub.cn.ts`（调电脑接口）、`browserStorage.cn.ts`、`pageScripts.cn.ts`（注入网页的字符串脚本与消息解析，含长按、UA 上报、首屏画出上报、暂停与桌面视口；Hermes 拿不到函数源码，所以写成字符串）、`browserDownload.cn.ts`（下载并分享）。
 - 学英语：`StudySheet.cn.tsx`、`studyLogic.cn.ts`。
 - 油猴：`userscripts.cn.ts`（元数据、匹配、注入包与 GM 垫片）、`userscriptStore.cn.ts`（同步与缓存）、`userscriptXhr.cn.ts`（代发请求）、`ScriptsSheet.cn.tsx`。
 - 各自的 `.cn.test.ts`；共用顶栏的投栏行为（`trailing`、弹层不抢栏）测在 `apps/mobile/src/components/ui/WorkspaceAppBar.cn.test.tsx`。
@@ -72,6 +73,7 @@ fork 自有（`apps/mobile/src/features/xPanel/`）：
 - 安卓 cookie 全应用共用：设置里的法律文档页用 `incognito` WebView，打开它会 `removeAllCookies`（库源码 `RNCWebViewManagerImpl.kt` 的 `setIncognito`），X 随之掉登录。这一刀不动上游。
 - 打开 PR 或问题的深链（`AdaptiveWorkspaceLayout.tsx` 发 `select`）会把 `xPanelSlotTab` 一并记成该项，之后第二格停在 PR 或问题，要在下拉里手动切回 X；上游 `sharedSlotTab` 同样如此。
 - 切走暂停只管主框架：iframe 里的播放器（如嵌入视频）切走后可能继续出声。
+- **深色主题不闪白没上真机验**：只在无头 Chromium 验了首屏上报的时机，遮罩本身要装机看：深色下切标签、新建标签、点桌面版、冷启动进面板都不再先白一下；揭开时是否看得出淡出；网页加载很慢时遮罩一直盖着、看到的是深色空屏（面板没有进度条），直到首帧或加载结束。同一标签内跳到新网址不重盖，若那时闪白属系统 WebView 行为，没处理。
 - **摄像头、麦克风的确认没上真机验**：补丁只证明能打上、能编过。要装机确认：首次弹确认、允许后再弹系统权限框、拒绝后网页拿到 `NotAllowedError`、同站同设备第二次不再问；iframe 里的请求 `getOrigin()` 给的是 iframe 还是顶层网站没有核实，弹窗显示的就是它给的那个。已知边界：超时（2 分钟）后再点允许只记住设备，这次请求已拒，网页要重新申请；原生侧每个请求起一个等待线程，网页连发请求会排队并各占一个线程直到回复或超时；补丁只接了新架构，若哪天回到旧架构则所有网页一律拒绝（安全一侧）；接线任何一环不通的表现都是每次申请等 2 分钟后被拒，所以装机先看事件有没有到 JS。2 分钟从请求到达原生时算，排在后面的请求若前一个弹窗答得慢，可能已被原生拒掉却仍弹一次无效询问；媒体弹窗显示时 App 别处弹出对话框顶掉它，若队列里还有请求，下一个询问又会顶掉那个对话框。补丁也改了 iOS 共用的 codegen 类型文件，iOS 没编译过。上游最新 v17.1.0 安卓仍直接 grant，`mediaCapturePermissionGrantType` 只管 iOS（12-12 查过），所以自己补。
 - 下载：网页自己触发的 `blob:`、`data:` 下载库交给 `DownloadManager` 时被拒，静默失败；要登录才能下的文件，长按「下载并分享」与 `GM_download` 不带 cookie，会失败（系统下载管理器那条路带 cookie）。
 - 桌面版只换 UA 字符串，WebView 照发 `Sec-CH-UA-Mobile: ?1` 等客户端提示，按客户端提示判断的站点（如部分谷歌页面）仍出手机版；改它要 androidx.webkit 的 UA 元数据接口，库没接。
@@ -94,6 +96,7 @@ fork 自有（`apps/mobile/src/features/xPanel/`）：
 - **开关（首选）**：`xPanelAvailable.cn.android.ts` 改为 `false`，安卓即走上游排序、隐藏与下拉规则，X 不出现（单测「没有 X 面板的平台沿用上游规则」覆盖该分支），重出包即可。
 - **只撤浏览器升级**：按倒序 revert 本轮四笔：`feat(mobile): 浏览器面板加油猴脚本库…`、`feat(mobile): 浏览器面板加划词学英语…`、`feat(mobile): 安卓 X 面板升级为通用浏览器…`、`feat(server): 新增托管油猴脚本下发与网页翻译转发接口`，回到纯 X 面板（图标随浏览器那笔一起还原）。服务端那笔可单独保留，不影响桌面。
 - **只撤兼容性补强**：revert `feat(mobile): 浏览器面板对齐主流浏览器的 WebView 兼容处理`（WebView 配置、长按、外部地址、桌面版、暂停、摄像头询问、新 GM 接口一起撤）；电脑端 `feat(server): 手机脚本库列表多下发 @include` 可留可撤，旧手机忽略该字段。只想撤 `textZoom` 一项时删 `XPanelScreen.cn.tsx` 里那一行即可。
+- **只撤深色不闪白**：revert `fix(mobile): 浏览器面板深色主题下切标签不再先闪白屏`，纯 JS，不用重编原生。
 - **只撤摄像头硬修**：revert `feat(mobile): 浏览器面板摄像头、麦克风改为原生按网站确认`，补丁、锁文件与页内询问一起回到软拦截版，需重出包（原生改动）。
 - **只撤顶栏按钮与藏 FAB**：revert 提交 `fix(mobile): 安卓浏览器面板顶栏补回星标、AI 与更多…`，回到按钮不出、弹层顶掉标题、「新建会话」盖网页的旧状。
 - **整笔撤回**：再 `git revert dea5857203`，或按下面手工还原。
