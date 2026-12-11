@@ -1,9 +1,10 @@
-import type {
-  OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2Run,
-  OrchestrationV2PromptSuggestion,
-  RunId,
-  ThreadId,
+import {
+  isDelegatedAppThread,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2Run,
+  type OrchestrationV2PromptSuggestion,
+  type RunId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -114,14 +115,14 @@ export const makePromptAdvisorService = Effect.fn("PromptAdvisorService.make")(f
     if (Option.isNone(advisor)) return;
     const { threadId } = run;
     const thread = yield* deps.projectionStore.findThread(threadId);
-    if (
-      thread === null ||
-      thread.deletedAt !== null ||
-      thread.lineage.relationshipToParent === "subagent" ||
-      thread.delegatedFrom !== undefined
-    ) {
-      return;
-    }
+    if (thread === null || thread.deletedAt !== null || isDelegatedAppThread(thread)) return;
+    // A thread a scheduled task opened has nobody typing in it; its first message says so.
+    const opening = yield* deps.projectionStore.getTimelinePage(threadId, {
+      view: "messages",
+      limit: 1,
+    });
+    const first = opening.items[0]?.item;
+    if (first?.type === "user_message" && first.scheduledTaskId !== undefined) return;
     const isLatest = Effect.map(
       deps.projectionStore.getThreadShell(threadId),
       (shell) =>
@@ -142,7 +143,10 @@ export const makePromptAdvisorService = Effect.fn("PromptAdvisorService.make")(f
     if (
       trigger === undefined ||
       trigger.scheduledTaskId !== undefined ||
-      (trigger.createdBy === "agent" && trigger.creationSource === "provider") ||
+      (trigger.createdBy === "agent" &&
+        (trigger.creationSource === "provider" ||
+          // An agent-launched thread driven from another thread; in the user's own thread it is a notice.
+          (trigger.senderThreadId !== undefined && thread.createdBy === "agent"))) ||
       COMPACT_COMMAND.test(trigger.text.trim())
     ) {
       return;

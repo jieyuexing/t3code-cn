@@ -334,7 +334,7 @@ describe("提示词顾问配置：实例解析与状态", () => {
       expect(status.advisor.state).toBe("unavailable");
       expect(status.refiner.state).toBe("unavailable");
       expect(Option.isNone(yield* resolvePromptAdvisor())).toBe(true);
-      expect(Option.isNone(yield* resolvePromptRefiner)).toBe(true);
+      expect(Option.isNone(yield* resolvePromptRefiner())).toBe(true);
     }).pipe(Effect.scoped),
   );
 

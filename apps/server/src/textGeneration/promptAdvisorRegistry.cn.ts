@@ -265,9 +265,10 @@ export const resolvePromptAdvisor = (
   reviewed?: ReviewedModel,
 ): Effect.Effect<Option.Option<PromptAdvisorRuntime>> => runtimeOf("advisor", reviewed);
 
-/** The runtime that rewrites a draft. */
-export const resolvePromptRefiner: Effect.Effect<Option.Option<PromptAdvisorRuntime>> =
-  runtimeOf("refiner");
+/** The runtime that rewrites a draft, paired against the model of the thread it is written in. */
+export const resolvePromptRefiner = (
+  reviewed?: ReviewedModel,
+): Effect.Effect<Option.Option<PromptAdvisorRuntime>> => runtimeOf("refiner", reviewed);
 
 const ROLES = ["advisor", "refiner"] as const;
 

@@ -24883,7 +24883,6 @@
   "3b23e9677b20a105": "Draft changed and could not be replaced; refine again.",
   "28a1a0c6501d8108": "Refinement failed. Try again.",
   "f07785372632d4d1": ["Refine prompt (", ["shortcut"], ")"],
-  "89348aae639c5b5c": "No prompt advisor available (requires a signed-in Antigravity account).",
   "9d956d1d0804e4ee": "Refinement timed out or failed. Try again.",
   "a63a84b878176a53": "This session does not have permission to refine prompts.",
   "20436c43d6a3815f": "Draft or selection is invalid. Adjust and try again.",
@@ -25273,5 +25272,6 @@
       "i": 1,
       "v": "v"
     }
-  ]
+  ],
+  "44d9250fe1562bfa": "No prompt advisor available (needs a signed-in Antigravity with Gemini 4 Neon, or Claude with Opus 5.5)."
 }

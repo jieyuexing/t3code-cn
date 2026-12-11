@@ -302,7 +302,9 @@ export function configFailureMessage(status: number, resolve: MessageResolver = 
   switch (status) {
     case 503:
       return resolve(
-        msg("No prompt advisor available (requires a signed-in Antigravity account)."),
+        msg(
+          "No prompt advisor available (needs a signed-in Antigravity with Gemini 4 Neon, or Claude with Opus 5.5).",
+        ),
       );
     case 401:
       return resolve(PROMPT_ADVISOR_COPY.sessionExpired);

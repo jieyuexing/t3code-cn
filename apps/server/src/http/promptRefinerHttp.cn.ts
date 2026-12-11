@@ -139,7 +139,7 @@ const threadTailFor = Effect.fn("PromptRefinerHttp.threadTail")(
 );
 
 const handle = Effect.fn("PromptRefinerHttp.handle")(function* (
-  projection: Pick<ProjectionStore.ProjectionStoreV2Shape, "getTimelinePage">,
+  projection: Pick<ProjectionStore.ProjectionStoreV2Shape, "findThread" | "getTimelinePage">,
 ) {
   yield* authenticateMediaRequest(AuthOrchestrationOperateScope);
   const body = Option.flatMap(yield* readBody(MAX_BODY_BYTES), decodeRequest);
@@ -155,7 +155,15 @@ const handle = Effect.fn("PromptRefinerHttp.handle")(function* (
   ) {
     return refusal(400, "The draft or its selection is not valid.");
   }
-  const advisor = yield* resolvePromptRefiner;
+  // The draft is for the thread's own model, so the advisor pairs against it as it does for turns.
+  const reviewed =
+    threadId === undefined
+      ? undefined
+      : yield* projection.findThread(ThreadId.make(threadId)).pipe(
+          Effect.map((thread) => thread?.modelSelection),
+          Effect.orElseSucceed(() => undefined),
+        );
+  const advisor = yield* resolvePromptRefiner(reviewed);
   if (Option.isNone(advisor)) return refusal(503, "No prompt advisor is available.");
 
   const root = yield* workspaceRootFor(projectId, threadId);

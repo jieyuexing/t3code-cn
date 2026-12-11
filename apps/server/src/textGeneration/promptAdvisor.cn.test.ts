@@ -1369,6 +1369,22 @@ describe("上下文顾问：Claude 通道", () => {
     }),
   );
 
+  it.effect("与 Antigravity 共用的思考档：Claude 没有的档位按 low 发，合法档位原样发", () =>
+    Effect.gen(function* () {
+      const { runtime, requests } = runtimeWith(() =>
+        Effect.succeed({ output: advisorJson("先量命中率") }),
+      );
+      for (const thinking of ["minimal", "off", "xhigh"]) {
+        yield* runtime.sample(input, { instanceId: "claudeAgent", model: null, thinking });
+      }
+      expect(requests.map((request) => request.modelSelection.options)).toEqual([
+        [{ id: "effort", value: "low" }],
+        [{ id: "effort", value: "low" }],
+        [{ id: "effort", value: "xhigh" }],
+      ]);
+    }),
+  );
+
   it.effect("未安装或未登录的 Claude 不算可用顾问", () =>
     Effect.gen(function* () {
       const answer = () => Effect.succeed({ output: "{}" });

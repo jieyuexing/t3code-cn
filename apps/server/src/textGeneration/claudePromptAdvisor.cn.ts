@@ -28,7 +28,8 @@ import {
 import { exhaustedWindowFor } from "./promptAdvisorRegistry.cn.ts";
 
 const CLAUDE_ADVISOR_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5"] as const;
-const CLAUDE_ADVISOR_THINKING = ["low", "medium", "high"] as const;
+// `claude --effort` accepts exactly these.
+const CLAUDE_ADVISOR_THINKING = ["low", "medium", "high", "xhigh", "max"] as const;
 const OPERATION = "samplePromptAdvisor";
 const TIMEOUT = Duration.seconds(60);
 const CLI_FAILURE_PREFIX = "Claude CLI command failed: ";
@@ -43,6 +44,10 @@ const EMPTY_ACTIVITY: PromptAdvisorRoleActivity = {
 // Structured output keeps nested JSON as text only when the schema asks for text.
 const Envelope = Schema.Struct({ output: Schema.String });
 const ENVELOPE_INSTRUCTION = 'Put that JSON object, serialized as text, in the "output" field.';
+
+/** The thinking setting is shared with Antigravity, whose minimal/off/none sit below Claude's lowest. */
+const claudeAdvisorEffort = (thinking: string | null): string =>
+  CLAUDE_ADVISOR_THINKING.find((level) => level === thinking) ?? CLAUDE_ADVISOR_THINKING[0];
 
 export interface ClaudePromptAdvisorOptions {
   readonly instanceId: string;
@@ -90,7 +95,7 @@ export const makeClaudePromptAdvisorRuntime = (
     target: RoleModelSelection,
   ) {
     const model = target.model ?? CLAUDE_ADVISOR_MODELS[0];
-    const thinking = target.thinking ?? CLAUDE_ADVISOR_THINKING[0];
+    const thinking = claudeAdvisorEffort(target.thinking);
     const { output } = yield* options
       .runJson({
         // Title runs share one working folder, so the advisor leaves no project entry per call.

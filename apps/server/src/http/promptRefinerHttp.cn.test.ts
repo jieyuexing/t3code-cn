@@ -305,6 +305,23 @@ it.live("adds the thread tail and workspace for a thread id and honours mode and
   ),
 );
 
+it.live("pairs the refiner against the model of the thread the draft is written in", () =>
+  withWorkspace((root) =>
+    Effect.gen(function* () {
+      yield* registerPromptAdvisor("antigravity", advisor(reply("Neon 改写")));
+      yield* registerPromptAdvisor("claudeAgent", advisor(reply("Opus 改写")));
+      const sessions: Record<string, unknown> = {
+        t1: { modelSelection: { instanceId: "antigravity", model: "gemini-4-neon" } },
+        t2: { modelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-5" } },
+      };
+      const post = yield* serve({ root, findThread: (threadId) => sessions[threadId] });
+      expect((yield* post({ draft: "看一下", threadId: "t1" })).json.refined).toBe("Opus 改写");
+      expect((yield* post({ draft: "看一下", threadId: "t2" })).json.refined).toBe("Neon 改写");
+      expect((yield* post({ draft: "看一下" })).json.refined).toBe("Neon 改写");
+    }),
+  ),
+);
+
 it.live("reports no workspace context for a draft without project or thread", () =>
   withWorkspace((root) =>
     Effect.gen(function* () {

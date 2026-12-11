@@ -123,7 +123,10 @@ const makeHarness = Effect.fn("makePromptAdvisorHarness")(function* (setup: Setu
         ),
       getTimelinePage: (_threadId, options) =>
         Effect.succeed({
-          items: (setup.rows ?? defaultRows).slice(-options.limit),
+          items:
+            options.beforePosition === undefined
+              ? (setup.rows ?? defaultRows).slice(0, options.limit)
+              : (setup.rows ?? defaultRows).slice(-options.limit),
           totalItems: 2,
           hasMore: false,
           hasEarlier: false,
@@ -264,7 +267,7 @@ describe("上下文顾问服务", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("续跑、委派任务、定时任务、唤醒、/compact 触发的 run 不采样", () =>
+  it.effect("续跑、委派任务、定时任务、唤醒、别的线程代发、/compact 触发的 run 不采样", () =>
     Effect.gen(function* () {
       const skipped = [
         { runExtra: { restartContinuationOfRunId: "run-0" }, rows: undefined },
@@ -288,14 +291,60 @@ describe("上下文顾问服务", () => {
             assistantItem("收到"),
           ],
         },
+        {
+          runExtra: {},
+          rows: [
+            userItem("run-0", "每日巡检", { scheduledTaskId: "sched-1" }),
+            assistantItem("巡检完毕"),
+            userItem("run-1", "再查一遍"),
+            assistantItem("查完了"),
+          ],
+        },
+        {
+          runExtra: {},
+          thread: { deletedAt: null, lineage: { relationshipToParent: null }, createdBy: "agent" },
+          rows: [
+            userItem("run-1", "按任务书实现", {
+              createdBy: "agent",
+              creationSource: "mcp",
+              senderThreadId: "thread-parent",
+            }),
+            assistantItem("已提交"),
+          ],
+        },
       ];
-      for (const { runExtra, rows } of skipped) {
-        const harness = yield* makeHarness(rows === undefined ? {} : { rows });
+      for (const { runExtra, rows, thread } of skipped as ReadonlyArray<{
+        runExtra: object;
+        rows: Setup["rows"];
+        thread?: Setup["thread"];
+      }>) {
+        const harness = yield* makeHarness({
+          ...(rows === undefined ? {} : { rows }),
+          ...(thread === undefined ? {} : { thread }),
+        });
         yield* harness.emit(run("run-1", "thread-1", runExtra as Partial<OrchestrationV2Run>));
         yield* Effect.yieldNow;
         expect(harness.calls).toHaveLength(0);
         expect(yield* Queue.size(harness.published)).toBe(0);
       }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("用户自己开的线程里收到别的线程 agent 的知会，照常采样", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        thread: { deletedAt: null, lineage: { relationshipToParent: null }, createdBy: "user" },
+        rows: [
+          userItem("run-1", "事故知会：误提交已回滚", {
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: "thread-other",
+          }),
+          assistantItem("收到，已核对"),
+        ],
+      });
+      yield* harness.emit(run("run-1", "thread-1"));
+      expect((yield* Queue.take(harness.published)).runId).toBe("run-1");
     }).pipe(Effect.scoped),
   );
 
