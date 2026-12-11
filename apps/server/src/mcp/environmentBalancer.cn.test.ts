@@ -300,6 +300,17 @@ describe("environmentBalancer.cn", () => {
         }).pipe(Effect.provide(layers));
         expect(etechTagRes).toBeNull();
 
+        const inheritedCompanyRes = yield* selectBalancedEnvironment({
+          scope: MOCK_SCOPE,
+          projectId: PROJECT_ID,
+          parentTags: ["cn:company"],
+          taskText: "Check logs",
+          role: "research",
+          stateDir: onDir,
+          nowMs: NOW,
+        }).pipe(Effect.provide(layers));
+        expect(inheritedCompanyRes).toBeNull();
+
         const etechTextRes = yield* selectBalancedEnvironment({
           scope: MOCK_SCOPE,
           projectId: PROJECT_ID,

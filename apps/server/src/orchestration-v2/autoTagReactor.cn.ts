@@ -32,6 +32,9 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 export const AUTO_TAGS_FILE = "cn-auto-tags.json";
 const AUTO_TAG_MARKER_PREFIX = "cn:auto:";
 const AUTO_TAG_UNTAG_PREFIX = "cn:untag:";
+const COMPANY_TAG = "etech";
+// Hidden, copied to later children: keeps dispatch checks working once the visible ETECH is not inherited.
+const COMPANY_MARKER_TAG = "cn:company";
 
 const MAX_TAG_LENGTH = 64;
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
@@ -1083,6 +1086,54 @@ function autoTagTargetsForThread(
   return [thread.id];
 }
 
+function isDelegatedChildThread(
+  thread: Pick<OrchestrationV2AppThread, "lineage" | "delegatedFrom">,
+): boolean {
+  return thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom != null;
+}
+
+/**
+ * A delegated child is created with a copy of its parent's tags. It keeps only manual tags (and
+ * `cn:company`, added first so company-data checks never see a gap); ETECH, auto tags with their
+ * markers and `cn:untag:*` belong to the parent's own work.
+ */
+function planInheritedTagCleanup(tags: ReadonlyArray<string>): {
+  readonly addCompanyMarker: boolean;
+  readonly drop: ReadonlyArray<string>;
+} {
+  const lower = (tag: string) => tag.trim().toLowerCase();
+  const autoKeys = new Set(
+    tags
+      .filter((tag) => lower(tag).startsWith(AUTO_TAG_MARKER_PREFIX))
+      .map((tag) => lower(tag).slice(AUTO_TAG_MARKER_PREFIX.length)),
+  );
+  const drop = tags.filter((tag) => {
+    const key = lower(tag);
+    return (
+      key === COMPANY_TAG ||
+      key.startsWith(AUTO_TAG_MARKER_PREFIX) ||
+      key.startsWith(AUTO_TAG_UNTAG_PREFIX) ||
+      autoKeys.has(key)
+    );
+  });
+  return {
+    addCompanyMarker:
+      tags.some((tag) => lower(tag) === COMPANY_TAG) &&
+      !tags.some((tag) => lower(tag) === COMPANY_MARKER_TAG),
+    drop,
+  };
+}
+
+/** `#标签` only counts as a whole word: after the start, whitespace or punctuation, and not followed by a letter, digit or `-`. */
+function findHashtaggedRuleTags(
+  text: string,
+  ruleTags: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  return ruleTags.filter((tag) =>
+    new RegExp(`(?<![^\\s\\p{P}])#${escapeRegExp(tag)}(?![A-Za-z0-9-])`, "iu").test(text),
+  );
+}
+
 export class AutoTagReactor extends Context.Service<
   AutoTagReactor,
   {
@@ -1133,6 +1184,7 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
     targetThreadId: ThreadId,
     tag: string,
     itemId: string,
+    manual = false,
   ) {
     if (isRuleSatisfiedOnThread(targetThreadId, tag)) return;
     yield* threadLocks.run(
@@ -1163,7 +1215,7 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
           tag,
           tagged: true,
         });
-        if (!existingLowerTags.has(markerTag)) {
+        if (!manual && !existingLowerTags.has(markerTag)) {
           yield* engine.dispatch({
             type: "thread.tag.set",
             commandId: CommandId.make(
@@ -1189,11 +1241,69 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
     );
   });
 
+  const dropInheritedTags = Effect.fnUntraced(function* (threadId: ThreadId, eventId: string) {
+    yield* threadLocks.run(
+      threadId,
+      Effect.gen(function* () {
+        const thread = yield* projections.findThread(threadId);
+        if (thread === null || thread.deletedAt !== null) return;
+        const { addCompanyMarker, drop } = planInheritedTagCleanup(thread.tags ?? []);
+        const changes = [
+          ...(addCompanyMarker ? [{ tag: COMPANY_MARKER_TAG, tagged: true }] : []),
+          ...drop.map((tag) => ({ tag, tagged: false })),
+        ];
+        for (const { tag, tagged } of changes) {
+          const suffix = yield* random.uuidV4();
+          yield* engine.dispatch({
+            type: "thread.tag.set",
+            commandId: CommandId.make(
+              `server:cn-auto-tag:${threadId}:${eventId}:inherit:${suffix}`,
+            ),
+            threadId,
+            tag,
+            tagged,
+          });
+        }
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("cn inherited tag cleanup failed", { threadId, cause }),
+        ),
+      ),
+    );
+  });
+
+  const tagFromFirstMessage = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    item: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>,
+  ) {
+    if (item.runId === null || !item.text.includes("#")) return;
+    const ruleTags = deps.loadDocument().rules.map((rule) => rule.tag);
+    const tags = findHashtaggedRuleTags(item.text, ruleTags);
+    if (tags.length === 0) return;
+
+    const run = yield* projections.getRun(threadId, item.runId);
+    if (run === undefined || run.ordinal !== 1 || run.userMessageId !== item.messageId) return;
+    const thread = yield* projections.findThread(threadId);
+    if (thread === null || thread.deletedAt !== null) return;
+
+    for (const tag of tags) {
+      for (const targetThreadId of autoTagTargetsForThread(thread)) {
+        yield* applyRuleToTarget(targetThreadId, tag, item.id, true);
+      }
+    }
+  });
+
   const handle: AutoTagReactor["Service"]["handle"] = Effect.fn("AutoTagReactor.handle")(
     function* (event) {
       if (event.type === "thread.tags-updated") {
         satisfiedTagsByThread.delete(event.threadId);
         return;
+      }
+
+      if (event.type === "thread.created" && isDelegatedChildThread(event.payload)) {
+        yield* dropInheritedTags(event.threadId, event.id);
       }
 
       if (event.type === "thread.created" || event.type === "thread.metadata-updated") {
@@ -1234,6 +1344,10 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
       if (event.type !== "turn-item.updated") return;
 
       const item = event.payload;
+      if (item.type === "user_message") {
+        yield* tagFromFirstMessage(event.threadId, item);
+        return;
+      }
       if (
         item.type !== "file_change" &&
         item.type !== "file_search" &&

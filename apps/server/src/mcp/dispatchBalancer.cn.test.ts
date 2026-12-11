@@ -747,4 +747,54 @@ describe("dispatch authority and company data tiers (cn)", () => {
       expect(t3).toBeNull();
     }),
   );
+
+  it.effect("treats an inherited cn:company marker as company data", () =>
+    Effect.gen(function* () {
+      const { stateDir } = setupTierDir();
+      const inherited = yield* Effect.flip(
+        guardCompanyDataTarget({
+          operation: "delegate_task",
+          target: selection("opencode", "google-ai-plan/gemini-4-neon"),
+          context: Effect.succeed({
+            workspaceRoot: null,
+            worktreePath: null,
+            threadTags: ["cn:company"],
+          }),
+          stateDir,
+        }),
+      );
+      expect(inherited.message).toContain("只给 T0–T3");
+      expect(inherited.message).toContain("继承");
+
+      const rerouted = yield* guardCompanyDataTarget({
+        operation: "delegate_task",
+        target: selection("opencode", "google-ai-plan/gemini-4-neon"),
+        context: Effect.succeed({
+          workspaceRoot: null,
+          worktreePath: null,
+          threadTags: ["cn:company"],
+        }),
+        reroute: { taskText: "slice", providers, nowMs: NOW },
+        stateDir,
+      });
+      expect(rerouted?.target.providerInstanceId).toBe("antigravity");
+    }),
+  );
+
+  it.effect("lets a cn:company thread through when it also carries cn:untag:etech", () =>
+    Effect.gen(function* () {
+      const { stateDir } = setupTierDir();
+      const untagged = yield* guardCompanyDataTarget({
+        operation: "delegate_task",
+        target: selection("opencode", "google-ai-plan/gemini-4-neon"),
+        context: Effect.succeed({
+          workspaceRoot: null,
+          worktreePath: null,
+          threadTags: ["cn:company", "cn:untag:etech"],
+        }),
+        stateDir,
+      });
+      expect(untagged).toBeNull();
+    }),
+  );
 });

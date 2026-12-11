@@ -330,7 +330,7 @@ function isEtechTask(input: {
   readonly taskText: string;
   readonly etechPatterns: ReadonlyArray<string>;
 }): boolean {
-  if (input.parentTags?.some((tag) => tag.toLowerCase() === "etech")) {
+  if (input.parentTags?.some((tag) => ["etech", "cn:company"].includes(tag.toLowerCase()))) {
     return true;
   }
   for (const pattern of input.etechPatterns) {

@@ -522,6 +522,7 @@ export const balanceScheduledModelSelection = (
 // 主控上限是 slots.lead.maxTier；口径见总仓 host/docs/TASK-TEMPLATES.md「公司资料交给 AI 的条件与档位」。
 const COMPANY_DATA_TAG = "etech";
 const COMPANY_DATA_UNTAG = `cn:untag:${COMPANY_DATA_TAG}`;
+const COMPANY_DATA_INHERITED = "cn:company";
 const COMPANY_DATA_MAX_TIER = "T3";
 const TEXT_PATH_RE = /(?:^|[^\w./~:-])(~?\/[^\s`'"<>()（）「」【】，。；、]+)/gu;
 const TRAILING_PUNCTUATION_RE = /[.,;:!?：！？]+$/u;
@@ -656,6 +657,7 @@ const findCompanyData = Effect.fn("cn.dispatchAuthority.findCompanyData")(functi
   const tags = (context.threadTags ?? []).map((tag) => tag.trim().toLowerCase());
   if (tags.includes(COMPANY_DATA_UNTAG)) return null;
   if (tags.includes(COMPANY_DATA_TAG)) return "发起线程带 ETECH 标签";
+  if (tags.includes(COMPANY_DATA_INHERITED)) return "发起线程带继承的公司资料标记 cn:company";
   const filePath = NodePath.join(yield* resolveStateDir(explicitStateDir), AUTO_TAGS_FILE);
   let load = autoTagLoaders.get(filePath);
   if (load === undefined) {
