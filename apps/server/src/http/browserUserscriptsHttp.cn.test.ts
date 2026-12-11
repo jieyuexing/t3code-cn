@@ -101,13 +101,14 @@ describe("parseUserscriptHeader", () => {
   it("reads repeated tags and drops grant none", () => {
     expect(
       parseUserscriptHeader(
-        "// ==UserScript==\n// @name  A\n// @match https://a/*\n// @match https://b/*\n// @exclude https://a/x\n// @grant none\n// @run-at document-start\n// ==/UserScript==",
+        "// ==UserScript==\n// @name  A\n// @match https://a/*\n// @match https://b/*\n// @include http://c.com/*\n// @exclude https://a/x\n// @grant none\n// @run-at document-start\n// ==/UserScript==",
       ),
     ).toEqual({
       name: "A",
       version: null,
       description: null,
       matches: ["https://a/*", "https://b/*"],
+      includes: ["http://c.com/*"],
       excludes: ["https://a/x"],
       grants: [],
       runAt: "document-start",

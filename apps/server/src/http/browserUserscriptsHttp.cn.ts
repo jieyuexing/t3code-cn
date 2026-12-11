@@ -45,6 +45,8 @@ export interface UserscriptSummary {
   readonly version: string | null;
   readonly description: string | null;
   readonly matches: ReadonlyArray<string>;
+  /** Legacy glob form that many published scripts still use instead of `@match`; the phone matches it. */
+  readonly includes: ReadonlyArray<string>;
   readonly excludes: ReadonlyArray<string>;
   readonly grants: ReadonlyArray<string>;
   readonly runAt: string | null;
@@ -90,7 +92,7 @@ export function parseUserscriptHeader(
   source: string,
 ): Pick<
   UserscriptSummary,
-  "name" | "version" | "description" | "matches" | "excludes" | "grants" | "runAt"
+  "name" | "version" | "description" | "matches" | "includes" | "excludes" | "grants" | "runAt"
 > {
   const block = /\/\/\s*==UserScript==([\s\S]*?)\/\/\s*==\/UserScript==/.exec(source)?.[1] ?? "";
   const all = (tag: string) =>
@@ -103,6 +105,7 @@ export function parseUserscriptHeader(
     version: one("version"),
     description: one("description"),
     matches: all("match"),
+    includes: all("include"),
     excludes: all("exclude"),
     grants: all("grant").filter((grant) => grant !== "none"),
     runAt: one("run-at"),
