@@ -12,6 +12,8 @@ import {
 export function SidebarThreadTagBadges(props: {
   readonly thread: ThreadTagSource;
   readonly projectTitle?: string | null | undefined;
+  /** Caps the badges' share of a line whose title would otherwise shrink to its minimum. */
+  readonly className?: string | undefined;
 }) {
   const serverAutoTagRules = useServerAutoTagTitleRules();
   const isolatedWorkTag = resolveIsolatedWorkTag(serverAutoTagRules);
@@ -27,7 +29,10 @@ export function SidebarThreadTagBadges(props: {
         <span
           data-sidebar-thread-tags
           aria-label={allTagsTitle}
-          className="inline-flex min-w-0 shrink-[10] items-center gap-1 overflow-hidden"
+          className={cn(
+            "inline-flex min-w-0 shrink-[10] items-center gap-1 overflow-hidden",
+            props.className,
+          )}
         />
       }
     >

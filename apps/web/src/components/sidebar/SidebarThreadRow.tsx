@@ -1867,7 +1867,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               titleLineItems
             ) : null}
             {multiline && metaLine !== null ? null : (
-              <SidebarThreadTagBadges thread={thread} projectTitle={props.projectDisplayName} />
+              <SidebarThreadTagBadges
+                thread={thread}
+                projectTitle={props.projectDisplayName}
+                className={outline ? "max-w-[35%]" : undefined}
+              />
             )}
             {pinIndicator}
             {hostPressureIcon}
