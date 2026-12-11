@@ -5,7 +5,7 @@
 ## 现行形态
 
 - **默认项**：共用格三选一，正在看的那项占格，否则取上次在这一格选的。上次的记录存在 fork 自有偏好键 `xPanelSlotTab`，为空时取 X。上游键 `sharedSlotTab` 只在选 PR 或问题时写，旧版装过的手机往往已存了 `pullRequests`；若沿用它，升级后看到的仍是 PR。所以 X 另用一个键，升级后第一次一定先看到 X。之后在下拉里切到 PR 或问题会被记住，App 启动仍进「聊天」。占格项被用户在设置里隐藏时让给 X。
-- **页面**：`XPanelScreen.cn.tsx` 是一页（不分栏），顶部 `AppBar` 的标题仍是 `SharedSlotTitle`，所以能从浏览器切回 PR 或问题；右上是星标收藏与 AI，溢出菜单有「书签」「油猴脚本」「在系统浏览器打开」。标题下一行是工具栏：后退、前进、地址栏（`resolveAddressBarInput`，与电脑同一套补全，非网址走 DuckDuckGo 搜索）、刷新、标签数。WebView 底部按安全区与键盘高度取大留白（`KeyboardProvider` 让窗口不随键盘缩小，否则登录框会被键盘挡住），浮动底栏不会盖住 x.com 自己的底部导航。首次点到这一格才挂载 WebView，之后与其他 tab 一样常驻。
+- **页面**：`XPanelScreen.cn.tsx` 是一页（不分栏），顶部 `AppBar` 的标题仍是 `SharedSlotTitle`，所以能从浏览器切回 PR 或问题；右上是星标收藏、AI 与「更多」（书签、油猴脚本、在系统浏览器打开）。安卓手机上各 tab 共用一条顶栏（上游 `WorkspaceAppBar`），它只有搜索、筛选两个固定槽，`AppBar` 的 `actions` 投不进去，所以这三个按钮由 X 自己画好、经 `trailing` 叠在栏尾（盖住两个空槽，多出的一格由标题区 `paddingRight` 让出）。X 里的弹层（标签、书签、AI、脚本、学英语）用的 `Sheet` 带 `sheet` 栏，不投进共用顶栏，各画各的头。标题下一行是工具栏：后退、前进、地址栏（`resolveAddressBarInput`，与电脑同一套补全，非网址走 DuckDuckGo 搜索）、刷新、标签数。这一格不显示「新建会话」悬浮按钮（上游 `useSuppressAndroidHomeFab`，只藏这一格的），WebView 底部按安全区与键盘高度取大留白（`KeyboardProvider` 让窗口不随键盘缩小，否则登录框会被键盘挡住）：普通底栏时网页直接贴到底栏上沿；浮动底栏时仍让出浮动底栏那一行，不会盖住 x.com 自己的底部导航。首次点到这一格才挂载 WebView，之后与其他 tab 一样常驻。
 - **登录态**：用 `react-native-webview` 默认的系统 WebView，cookie 与本地存储由系统 WebView 落盘。以下已在库源码核实（14.0.1）：`domStorageEnabled` 在安卓默认开（`RNCWebViewManagerImpl.kt` 建实例时设 true）；`thirdPartyCookiesEnabled` 默认 true，这里仍显式写上；cookie 只在 `onPageFinished` 时 `CookieManager.flush()`（`RNCWebViewClient.java`）。UA 用系统默认值（带 `wv`），没有改。
 - **标签**：最多 8 个，满了新页面在当前标签打开；状态存本机文件（见「本机存储」）。只挂一个 WebView（`key` 为标签 id），后台标签只记网址与标题，切换即重新加载，所以后台标签的滚动位置与表单内容不保留。页内导航只改标签记录，不改 WebView 的 `source`，否则每跳一次都会整页重载。
 - **书签**：读写电脑上的 `/api/cn/browser/bookmarks`（与桌面同一份，见 [browser-bookmarks.md](browser-bookmarks.md)）。PUT 是整份替换，所以每次改前先 GET 最新一份再改；电脑回 `degraded` 时只读；连不上时显示上次缓存并禁止修改。
@@ -31,7 +31,7 @@ fork 自有（`apps/mobile/src/features/xPanel/`）：
 - 浏览器：`XPanelScreen.cn.tsx`、`BrowserSheets.cn.tsx`（标签、书签、AI 三个面板）、`xPanelLinks.cn.ts`（放行、新窗口、地址补全）、`browserTabs.cn.ts`、`browserBookmarks.cn.ts`、`browserQuote.cn.ts`、`browserAi.cn.ts`（写进会话草稿）、`browserHub.cn.ts`（调电脑接口）、`browserStorage.cn.ts`、`pageScripts.cn.ts`（注入网页的字符串脚本与消息解析；Hermes 拿不到函数源码，所以写成字符串）。
 - 学英语：`StudySheet.cn.tsx`、`studyLogic.cn.ts`。
 - 油猴：`userscripts.cn.ts`（元数据、匹配、注入包与 GM 垫片）、`userscriptStore.cn.ts`（同步与缓存）、`userscriptXhr.cn.ts`（代发请求）、`ScriptsSheet.cn.tsx`。
-- 各自的 `.cn.test.ts`。
+- 各自的 `.cn.test.ts`；共用顶栏的投栏行为（`trailing`、弹层不抢栏）测在 `apps/mobile/src/components/ui/WorkspaceAppBar.cn.test.tsx`。
 
 原生图标 `modules/t3-native-controls/android/src/main/res/drawable/t3_x.xml`：文件名沿用，内容是 Material「language」地球图标（Apache-2.0），所以上游 `T3WorkspaceNavigationModule.kt` 不用改。
 
@@ -39,7 +39,7 @@ fork 自有（`apps/mobile/src/features/xPanel/`）：
 
 ## 上游接线
 
-浏览器、学英语与油猴三刀没有新增上游改动，下表仍是全部接线。
+下表是全部接线。
 
 | 文件                                                               | 改动                                                                                                                                                          |
 | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -53,6 +53,9 @@ fork 自有（`apps/mobile/src/features/xPanel/`）：
 | `persistence/mobile-preferences.ts`                                | 偏好类型与清洗多 `xPanelSlotTab`；+5                                                                                                                          |
 | `T3WorkspaceNavigationModule.kt`                                   | `tabIconPainter` 多 `"x" -> R.drawable.t3_x`；+1                                                                                                              |
 | `layout/workspace/workspace-tabs-state.test.ts`                    | mock 掉 `XPanelScreen.cn`（它引入 WebView，测试环境解析不了）；+1                                                                                             |
+| `components/ui/AppBar.android.tsx`                                 | 共用顶栏分支把 `trailing` 转给 `WorkspaceAppBar`；带 `sheet` 的栏不投共用顶栏（否则弹层标题顶掉 tab 标题，关掉后栏变空，首页标签弹层同样受影响）；+3/-1       |
+| `components/ui/WorkspaceAppBar.android.tsx`                        | 新增 `trailing`，与筛选按钮放在同一个叠在栏尾的绝对定位行里；+5/-2                                                                                            |
+| `apps/mobile/vite.config.ts`                                       | `reactTests` 登记 `WorkspaceAppBar.cn.test.tsx`（DOM 测试只能在这里选环境）；+1                                                                               |
 
 ## 局限
 
@@ -69,11 +72,14 @@ fork 自有（`apps/mobile/src/features/xPanel/`）：
 - 只在真 Chromium（无头、严格 CSP 桩页）与单测里验证过：注入包与 GM 垫片、x-native-translator 的菜单与存值、划词与引文脚本。真 WebView 的注入时机、x-native 在已登录 x.com 上的真实翻译都没在真机走过。
 - 只过了类型检查、从未实际执行过：手机调电脑的书签读写、AI 引文写进会话草稿、学英语卡片请求、脚本库同步与翻译代发。电脑端接口本身已用真服务端 curl 验证。
 - 平板与折叠屏的分栏布局下 X 只在内容区显示，侧栏列为空；`apps/mobile-nitro` 与 iOS 没有接。
+- 共用顶栏的三个按钮是叠在 Compose 栏上的 React Native 视图（与上游筛选按钮同一做法），只在单测里验证过渲染与不被弹层顶掉；真机上的位置、点按与「更多」菜单锚点要装机看。
+- 浮动底栏模式下「新建会话」也由同一个 FAB 层画在浮动底栏旁，同样会藏掉；藏掉后那一块是否显得空、网页底部是否正好让出浮动底栏，都要装机看。
 
 ## 撤回
 
 - **开关（首选）**：`xPanelAvailable.cn.android.ts` 改为 `false`，安卓即走上游排序、隐藏与下拉规则，X 不出现（单测「没有 X 面板的平台沿用上游规则」覆盖该分支），重出包即可。
 - **只撤浏览器升级**：按倒序 revert 本轮四笔：`feat(mobile): 浏览器面板加油猴脚本库…`、`feat(mobile): 浏览器面板加划词学英语…`、`feat(mobile): 安卓 X 面板升级为通用浏览器…`、`feat(server): 新增托管油猴脚本下发与网页翻译转发接口`，回到纯 X 面板（图标随浏览器那笔一起还原）。服务端那笔可单独保留，不影响桌面。
+- **只撤顶栏按钮与藏 FAB**：revert 提交 `fix(mobile): 安卓浏览器面板顶栏补回星标、AI 与更多…`，回到按钮不出、弹层顶掉标题、「新建会话」盖网页的旧状。
 - **整笔撤回**：再 `git revert dea5857203`，或按下面手工还原。
 
 删 `apps/mobile/src/features/xPanel/` 与 `t3_x.xml`，把上表各文件改回上游版本（同步时冲突直接取上游）。用户手机上残留的 `xPanelSlotTab` 会被清洗函数丢掉，无需迁移。

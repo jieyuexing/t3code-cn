@@ -30,6 +30,8 @@ const ACTION_END_INSET = 4;
 export interface WorkspaceAppBarProps {
   readonly title: string;
   readonly titleContent?: ReactNode;
+  /** Buttons over the bar's end, left of the filter; they cover the search slot, so not with search. */
+  readonly trailing?: ReactNode;
   readonly search?: {
     readonly accessibilityLabel: string;
     readonly active: boolean;
@@ -226,11 +228,12 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
               </>
             }
           />
-          {filter ? (
+          {filter || props.trailing ? (
             <View
-              className="absolute"
+              className="absolute flex-row"
               style={{ right: ACTION_END_INSET, top: (height - ACTION_SIZE) / 2 }}
             >
+              {props.trailing}
               {filterMenu}
             </View>
           ) : null}

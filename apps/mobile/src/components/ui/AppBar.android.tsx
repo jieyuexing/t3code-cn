@@ -119,13 +119,15 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       />
     ) : null;
 
-  if (inWorkspace) {
+  // A sheet's bar is its own: projecting it would replace the tab's title until the tab redraws.
+  if (inWorkspace && !props.sheet) {
     const menu = props.menus?.[0];
     const icon = typeof menu?.icon === "string" ? menu.icon : menu?.icon.android;
     return (
       <WorkspaceAppBar
         title={props.title}
         titleContent={props.titleContent}
+        trailing={props.trailing}
         search={
           search
             ? {

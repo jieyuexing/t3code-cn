@@ -6,6 +6,8 @@ import { useKeyboardState } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
+import { AndroidAnchoredMenu } from "../../components/ui/AndroidAnchoredMenu.android";
+import { AndroidHeaderIconButton } from "../../components/ui/AndroidScreenHeader.android";
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
@@ -14,6 +16,7 @@ import { useHardwareBack } from "../../lib/backHandler";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { uuidv4 } from "../../lib/uuid";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
+import { useSuppressAndroidHomeFab } from "../home/FabScrollContext";
 import { WorkspaceConnectionTitle } from "../home/WorkspaceConnectionTitle";
 import { SharedSlotTitle } from "../layout/workspace/SharedSlotTitle";
 import { useEnabledNavigationTabs } from "../layout/workspace/navigation-tabs";
@@ -69,6 +72,8 @@ import {
 const TABS_FILE = "tabs.json";
 const BOOKMARKS_FILE = "bookmarks.json";
 const QUOTE_TIMEOUT_MS = 3000;
+// 共享顶栏尾部留两个 48dp 空槽，顶栏三个按钮多出的一格从标题区让出。
+const BAR_EXTRA_ACTION_WIDTH = 48;
 
 type SheetName = "tabs" | "bookmarks" | "ai" | "study" | "scripts" | null;
 
@@ -99,6 +104,8 @@ export function XPanelScreen() {
   const openThread = useOpenThread();
   const selectTab = useSelectWorkspaceTab();
   const threadsEnabled = useEnabledNavigationTabs().includes("threads");
+  // 「新建会话」按钮会盖住网页；藏掉后底部只按安全区留白。
+  useSuppressAndroidHomeFab(true);
 
   const [tabs, setTabsState] = useState(loadTabs);
   const current = activeTab(tabs);
@@ -356,50 +363,57 @@ export function XPanelScreen() {
       <AppBar
         title="浏览器"
         titleContent={
-          <WorkspaceConnectionTitle
-            grow
-            onPress={() => openSettings(navigation, "SettingsEnvironments")}
-            brand={<SharedSlotTitle tab="x" />}
-          />
+          // 标题用 grow（flex: 1），包裹层也要 flex: 1，否则在不定高的父级里塌成 0 高。
+          <View style={{ flex: 1, paddingRight: BAR_EXTRA_ACTION_WIDTH }}>
+            <WorkspaceConnectionTitle
+              grow
+              onPress={() => openSettings(navigation, "SettingsEnvironments")}
+              brand={<SharedSlotTitle tab="x" />}
+            />
+          </View>
         }
-        actions={[
-          {
-            accessibilityLabel: bookmarked ? "取消收藏" : "收藏此页",
-            icon: bookmarked ? "star.fill" : "star",
-            disabled: !isWebUrl(current.url),
-            onPress: () =>
-              void changeBookmarks((doc) =>
-                toggleBookmark(doc, { url: current.url, title: current.title }, uuidv4()),
-              ),
-          },
-          {
-            accessibilityLabel: "AI",
-            icon: "robot",
-            disabled: !isWebUrl(current.url),
-            onPress: () => setSheet("ai"),
-          },
-          {
-            accessibilityLabel: "书签",
-            icon: "doc.text",
-            overflowOnly: true,
-            onPress: () => {
-              setSheet("bookmarks");
-              void refreshBookmarks();
-            },
-          },
-          {
-            accessibilityLabel: "油猴脚本",
-            icon: "wrench.and.screwdriver",
-            overflowOnly: true,
-            onPress: () => setSheet("scripts"),
-          },
-          {
-            accessibilityLabel: "在系统浏览器打开",
-            icon: "safari",
-            overflowOnly: true,
-            onPress: () => void tryOpenExternalUrl(current.url),
-          },
-        ]}
+        // 安卓共享顶栏不接 actions，按钮由这里自己画；它叠在栏尾，比两个空槽多占一格。
+        trailing={
+          <>
+            <AndroidHeaderIconButton
+              accessibilityLabel={bookmarked ? "取消收藏" : "收藏此页"}
+              icon={bookmarked ? "star.fill" : "star"}
+              disabled={!isWebUrl(current.url)}
+              onPress={() =>
+                void changeBookmarks((doc) =>
+                  toggleBookmark(doc, { url: current.url, title: current.title }, uuidv4()),
+                )
+              }
+            />
+            <AndroidHeaderIconButton
+              accessibilityLabel="AI"
+              icon="robot"
+              disabled={!isWebUrl(current.url)}
+              onPress={() => setSheet("ai")}
+            />
+            <AndroidAnchoredMenu
+              actions={[
+                { id: "bookmarks", title: "书签" },
+                { id: "scripts", title: "油猴脚本" },
+                { id: "external", title: "在系统浏览器打开" },
+              ]}
+              onPressAction={({ nativeEvent }) => {
+                if (nativeEvent.event === "bookmarks") {
+                  setSheet("bookmarks");
+                  void refreshBookmarks();
+                } else if (nativeEvent.event === "scripts") {
+                  setSheet("scripts");
+                } else if (nativeEvent.event === "external") {
+                  void tryOpenExternalUrl(current.url);
+                }
+              }}
+            >
+              {(open) => (
+                <AndroidHeaderIconButton accessibilityLabel="更多" icon="ellipsis" onPress={open} />
+              )}
+            </AndroidAnchoredMenu>
+          </>
+        }
       />
       <View className="flex-row items-center gap-1 border-b border-border px-2 py-1.5">
         <IconButton
