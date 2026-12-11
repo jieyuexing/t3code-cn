@@ -269,7 +269,7 @@ describe("Working 区的行（用户 12-11：只压 Working，其他区和外观
     // 行里除了行本身没有别的绝对定位的装饰，也就是没有连接线。
     expect(row.querySelector("[aria-hidden].absolute")).toBeNull();
     const title = row.querySelector("[data-sidebar-row] [dir=ltr]");
-    // 行在 content-visibility:auto 的 li 里，首帧前强制布局偶尔读到错位，等它稳定再比。
+    // 偶发首次读到的位置偏 34px、立即重读即正确；推测与行所在 li 的 content-visibility:auto 有关，未证实，故等它稳定再比。
     await vi.waitFor(() => expect(Math.abs(left(title) - left(name))).toBeLessThan(1));
   });
 
