@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the tests run real servers to see how fetch connects.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- fork(cn): the proxy tests run real HTTP servers.
 import * as NodeHttp from "node:http";
 import * as NodeHttp2 from "node:http2";
 import * as NodeNet from "node:net";
