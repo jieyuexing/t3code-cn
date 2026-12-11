@@ -81,11 +81,11 @@ function fileChipMeta(node: Nodes, base: LinkBase): MarkdownFileLinkMeta | null 
 }
 
 /**
- * The text ChatMarkdown shows for `markdown`, one line per block, as find reads it from the DOM.
- * File chips are included; other labels that components add are missing, and a mounted piece's
- * own count corrects that.
+ * The text ChatMarkdown shows for `markdown`, as find reads it from the DOM. Blocks are joined by
+ * "\0", not whitespace, so query spaces never match across blocks. File chips are included; other
+ * labels components add are missing, and a mounted piece's own count corrects that.
  */
-function renderedMarkdownText(
+export function renderedMarkdownText(
   markdown: string,
   math: boolean,
   base: LinkBase,
@@ -137,6 +137,12 @@ function renderedMarkdownText(
     if (node.type !== "element" && node.type !== "root") return;
     const tag = node.type === "element" ? node.tagName : "";
     if (tag === "svg") return;
+    // Text only screen readers get, such as the footnotes heading, is not shown, so find skips it.
+    const className = node.type === "element" ? node.properties.className : undefined;
+    if (Array.isArray(className) && className.includes("sr-only")) {
+      flush();
+      return;
+    }
     const meta = chips.get(node);
     if (meta) {
       const chip = chipLabel(meta);
@@ -160,7 +166,7 @@ function renderedMarkdownText(
   };
   visit(root, false);
   flush();
-  return blocks.join("\n");
+  return blocks.join("\0");
 }
 
 // A piece's shown text for find, parsed once. Splitting a file again makes new chunk and
