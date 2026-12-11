@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 
 import {
   ProviderDriverKind,
@@ -28,28 +29,16 @@ const NOW = Date.parse("2026-12-09T02:00:00.000Z");
 const hoursLater = (h: number) => new Date(NOW + h * 3600_000).toISOString();
 const freshAt = new Date(NOW - 60_000).toISOString();
 
+// 测试文件在 code/<fork 检出>/apps/server/src/mcp，往上 5 级是 code/，modelpace 是它的兄弟仓。
 const MODELPACE_ENTRY = NodePath.resolve(
-  process.cwd(),
-  "..",
-  "..",
-  "..",
-  "..",
-  "..",
-  "code",
-  "modelpace",
-  "src",
-  "index.mjs",
+  NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
+  "../../../../..",
+  "modelpace/src/index.mjs",
 );
 
 function resolveModelpaceEntry(): string {
-  const candidates = [
-    MODELPACE_ENTRY,
-    "/Users/jieyuexing/jieyuexing-universe/code/modelpace/src/index.mjs",
-  ];
-  for (const candidate of candidates) {
-    if (NodeFS.existsSync(candidate)) return candidate;
-  }
-  throw new Error("modelpace entry not found for dispatchBalancer.cn.test.ts");
+  if (NodeFS.existsSync(MODELPACE_ENTRY)) return MODELPACE_ENTRY;
+  throw new Error(`modelpace entry not found for dispatchBalancer.cn.test.ts: ${MODELPACE_ENTRY}`);
 }
 
 function makeProvider(

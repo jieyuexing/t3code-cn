@@ -330,7 +330,9 @@ function matchesAutoTagBlockedRule(
 
   for (const rule of rules) {
     const tagKey = rule.tag.trim().toLowerCase();
-    if (tagKey.length > 0 && rawTags.has(tagKey) && !rawTags.has(`cn:untag:${tagKey}`)) {
+    // 委派子会话不显示 ETECH，只带继承来的隐藏标记 cn:company，拦截口径与派活检查一致。
+    const hasTag = rawTags.has(tagKey) || (tagKey === "etech" && rawTags.has("cn:company"));
+    if (tagKey.length > 0 && hasTag && !rawTags.has(`cn:untag:${tagKey}`)) {
       return true;
     }
     if (

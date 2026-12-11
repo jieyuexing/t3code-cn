@@ -238,6 +238,28 @@ describe("闸门 2：线程资格硬门", () => {
     ).toEqual({ ok: true });
   });
 
+  it("子会话只带继承的 cn:company 也按 ETECH 规则拦截；同线程撤过 ETECH 则放行", () => {
+    const autoTagRules = [{ tag: "ETECH", titlePatterns: [], projectNamePatterns: [] }];
+    expect(
+      evaluateThreadEligibility(
+        baseCandidate({ threadTitle: "普通标题", tags: ["cn:company"] }),
+        DEFAULT_SESSION_SPRITE_CONFIG,
+        [],
+        NOW,
+        { autoTagRules },
+      ),
+    ).toEqual({ ok: false, reason: "company_or_blocked_scope" });
+    expect(
+      evaluateThreadEligibility(
+        baseCandidate({ threadTitle: "普通标题", tags: ["cn:company", "cn:untag:etech"] }),
+        DEFAULT_SESSION_SPRITE_CONFIG,
+        [],
+        NOW,
+        { autoTagRules },
+      ),
+    ).toEqual({ ok: true });
+  });
+
   it("拦截冷却不足，支持 bypassIdle；拦截重复非 error run（error 允许重测）", () => {
     const fresh = baseCandidate({ sampledAt: NOW - 2 * 60_000 });
     expect(evaluateThreadEligibility(fresh, DEFAULT_SESSION_SPRITE_CONFIG, [], NOW)).toEqual({
