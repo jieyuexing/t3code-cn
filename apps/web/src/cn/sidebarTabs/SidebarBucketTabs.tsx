@@ -85,7 +85,7 @@ export function SidebarBucketTabs(props: SidebarBucketTabsProps) {
                         "inline-flex h-5 max-w-full cursor-pointer items-center gap-1 rounded-full border px-1.5 text-2xs leading-none transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70",
                         isSelected
                           ? (tone?.chipSelected ??
-                              "border-primary/40 bg-primary/12 font-medium text-primary")
+                              "border-foreground bg-foreground font-medium text-background")
                           : isExcluded
                             ? "border-destructive/30 bg-transparent text-destructive/70 line-through hover:bg-sidebar-row-hover"
                             : (tone?.chip ??
