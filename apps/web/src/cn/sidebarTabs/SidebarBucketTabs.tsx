@@ -82,7 +82,8 @@ export function SidebarBucketTabs(props: SidebarBucketTabsProps) {
                         onToggleExcludedTag?.(item.tag);
                       }}
                       className={cn(
-                        "inline-flex h-5 max-w-full cursor-pointer items-center gap-1 rounded-full border px-1.5 text-2xs leading-none transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70",
+                        "inline-flex h-5 max-w-full cursor-pointer items-center gap-1 rounded-full border px-1.5 text-2xs leading-none transition-[color,background-color,border-color,opacity] outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70",
+                        selectedTag !== null && !isSelected && "opacity-45 hover:opacity-100",
                         isSelected
                           ? (tone?.chipSelected ??
                               "border-foreground bg-foreground font-medium text-background")
