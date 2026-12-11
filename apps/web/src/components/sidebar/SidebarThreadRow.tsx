@@ -686,8 +686,6 @@ type SidebarThreadRowProps = {
   followsGroupDrag?: boolean | undefined;
   /** While this row is dragged: whether the drop puts it in a group. Null when it is not dragged. */
   dragInGroup?: boolean | null | undefined;
-  /** Outline rows of a group inside Working: the group sits one level below the section's rows. */
-  nested?: boolean | undefined;
   layout: SidebarRowLayout;
   navigationParent?: string | undefined;
   /** Read by the list motion, which fades a row that moves into or out of Working. */
@@ -1253,6 +1251,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     (["top", "middle", "bottom"] as const).some((line) =>
       props.layout[line].some((token) => token.id === "title" && token.form === "wrap"),
     );
+  // fork: in folder and outline rows the hover controls float over the end of the line instead of
+  // taking room, so what they cover fades rather than the title rewrapping. A working duration is
+  // as wide as the controls and leaves nothing covered.
+  const coveredByControlsClassName =
+    variant !== "card" &&
+    !(
+      variant === "outline" &&
+      props.section === "working" &&
+      (status === "preparing" || status === "working")
+    ) &&
+    (snoozeMenuOpen
+      ? "[mask-image:linear-gradient(to_left,transparent_2.25rem,black_3.25rem)]"
+      : "group-any-hover/sidebar-row:[mask-image:linear-gradient(to_left,transparent_2.25rem,black_3.25rem)] group-has-[:focus-visible]/sidebar-row:[mask-image:linear-gradient(to_left,transparent_2.25rem,black_3.25rem)]");
   const title = isRenaming ? (
     <ThreadRenameInput
       title={renamingTitle}
@@ -1268,6 +1279,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       className={cn(
         "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
         sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
+        coveredByControlsClassName,
         shouldRecede ? "font-normal" : "font-medium",
         isRegeneratingTitle
           ? "relative truncate text-muted-foreground"
@@ -1760,9 +1772,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         ? "[contain-intrinsic-size:auto_--spacing(13.5)]"
         : "[contain-intrinsic-size:auto_--spacing(9)]",
     );
-    // Outline rows show no time, so the hover controls take their own room instead of covering
-    // the traits at the end of the line.
-    const controlsTakeRoom = outline && "group-any-hover/sidebar-row:static";
+    // fork（用户 12-11 悬停不跳高）：悬停按钮始终浮在行尾、不占排版，状态只切透明度，标题宽度不变；
+    // 被按钮盖住的标题尾部由 coveredByControlsClassName 淡出。Woke 标签常显，按钮常驻在它后面占位。
+    const controlsFloat = isWoke ? "static" : "absolute inset-y-0 right-0";
     return (
       <li
         data-thread-item={threadKey}
@@ -1776,7 +1788,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           props.followsGroupDrag && "z-20 bg-sidebar",
           // A dragged row sits at the depth the drop gives it.
           props.dragInGroup && "ps-4",
-          props.nested && "ms-5",
           outline && "relative",
         )}
       >
@@ -1842,7 +1853,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {title}
             {outline ? (
               // The title keeps most of the line: a long machine or model name truncates first.
-              <span className="flex max-w-[40%] min-w-0 items-center gap-1.5">
+              <span
+                className={cn(
+                  "flex max-w-[40%] min-w-0 items-center gap-1.5",
+                  coveredByControlsClassName,
+                )}
+              >
                 {titleLineItems}
               </span>
             ) : multiline ? (
@@ -1871,15 +1887,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 <span
                   className={cn(
                     "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
-                    !isWoke && "group-any-hover/sidebar-row:opacity-0",
-                    // Snooze and Settle are wider than the time, so they take its place instead of
-                    // covering the title. Hidden, it must not take their clicks.
-                    ((variantAction === "settle" && showSnoozeButton) || outline) &&
-                      !isWoke &&
-                      "group-any-hover/sidebar-row:pointer-events-none group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0",
+                    // Hidden, it must not take the buttons' clicks.
+                    !isWoke &&
+                      "group-any-hover/sidebar-row:pointer-events-none group-any-hover/sidebar-row:opacity-0 group-has-[:focus-visible]/sidebar-row:opacity-0",
                     // The open menu takes the row's hover, so it holds the label where hover put it.
-                    // A Woke label stays in the layout, or the buttons slide from under the pointer.
-                    snoozeMenuOpen && !isWoke && "pointer-events-none absolute right-0 opacity-0",
+                    snoozeMenuOpen && !isWoke && "pointer-events-none opacity-0",
                   )}
                 >
                   {pendingSync ? (
@@ -1953,9 +1965,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       onClick={handleUnsnoozeClick}
                       onPointerDown={handleActionPointerDown}
                       className={cn(
-                        "pointer-events-none absolute inset-y-0 right-0 -mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
-                        isWoke && "group-any-hover/sidebar-row:static",
-                        controlsTakeRoom,
+                        "pointer-events-none -mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
+                        controlsFloat,
                       )}
                     >
                       <AlarmClockOffIcon className="mb-px size-3" />
@@ -1973,9 +1984,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         onClick={handleUnsettleClick}
                         onPointerDown={handleActionPointerDown}
                         className={cn(
-                          "pointer-events-none absolute inset-y-0 right-0 -mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
-                          isWoke && "group-any-hover/sidebar-row:static",
-                          controlsTakeRoom,
+                          "pointer-events-none -mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
+                          controlsFloat,
                         )}
                       />
                     }
@@ -1990,11 +2000,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 ) : (
                   <span
                     className={cn(
-                      "pointer-events-none absolute inset-y-0 right-0 -mr-2 flex items-stretch self-stretch opacity-0 transition-opacity has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
-                      (isWoke || showSnoozeButton) && "group-any-hover/sidebar-row:static",
-                      controlsTakeRoom,
-                      showSnoozeButton && "has-[:focus-visible]:static",
-                      snoozeMenuOpen && "pointer-events-auto static opacity-100",
+                      "pointer-events-none -mr-2 flex items-stretch self-stretch opacity-0 transition-opacity has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
+                      controlsFloat,
+                      snoozeMenuOpen && "pointer-events-auto opacity-100",
                     )}
                   >
                     {showSnoozeButton ? (

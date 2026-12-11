@@ -69,3 +69,29 @@ export function sortFolderThreadsByStatus<T extends FolderThread>(
     )
     .map(({ thread }) => thread);
 }
+
+type Grouped = { readonly group?: unknown };
+
+/**
+ * 用户 12-11：置顶、常规、「工作中」三个区里未分组的会话排在所有分组前面，两部分内部各自保持原顺序。
+ * 只改显示顺序，不改 order key；拖放算 key 时按同类邻居取边界（见 Sidebar.logic.ts 的 `lead`）。
+ * 文件夹视图里常规区不显示分组，不动。
+ */
+export function ungroupedFirstSections<
+  T extends {
+    readonly pinnedThreads: readonly Grouped[];
+    readonly activeThreads: readonly Grouped[];
+    readonly workingThreads: readonly Grouped[];
+  },
+>(folderView: boolean, sections: T): T {
+  const ungroupedFirst = <R extends Grouped>(threads: readonly R[]) => [
+    ...threads.filter((thread) => !thread.group),
+    ...threads.filter((thread) => thread.group),
+  ];
+  return {
+    ...sections,
+    pinnedThreads: ungroupedFirst(sections.pinnedThreads),
+    activeThreads: folderView ? sections.activeThreads : ungroupedFirst(sections.activeThreads),
+    workingThreads: ungroupedFirst(sections.workingThreads),
+  };
+}

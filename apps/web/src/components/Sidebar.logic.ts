@@ -377,7 +377,11 @@ export function resolveSidebarDropTarget(
         ? lead(index + step, step)
         : null;
     }
-    if (item.kind === "thread" && item.group === undefined) return item.key;
+    // fork: a section lists ungrouped rows above its groups, so keys only run in order within each
+    // kind. A loose row takes its bounds from loose rows, a group from groups.
+    const loose = item.kind === "thread" && item.group === undefined;
+    if (loose !== (active.kind === "thread" && group === null)) return lead(index + step, step);
+    if (loose) return item.key;
     let first = index;
     while (inGroup(moved[first - 1], item.group!)) first -= 1;
     if (item.kind === "group") first += 1;

@@ -684,7 +684,12 @@ describe("Working shelf (beta)", () => {
           const members = sorted.filter((other) => groups.get(other) === id);
           return members[0] === key ? members : [];
         });
-        expect(listed).toEqual(target.activeOrder);
+        // fork: the section lists ungrouped rows above its groups, so the keys need only order each part.
+        const looseFirst = (order: readonly string[]) => [
+          ...order.filter((key) => !groups.has(key)),
+          ...order.filter((key) => groups.has(key)),
+        ];
+        expect(looseFirst(listed)).toEqual(looseFirst(target.activeOrder));
       });
 
       it("drops at the visible edges of a collapsed group that shows only the open thread", () => {
@@ -751,6 +756,8 @@ describe("Working shelf (beta)", () => {
         expect(resolveSidebarDropTarget(grouped, "heading:G", "s1")).toBeNull();
         const target = resolveSidebarDropTarget(grouped, "heading:G", "heading:H")!;
         expect(target.activeOrder).toEqual(["a", "b", "h1", "g1", "g2", "c"]);
+        // fork: ungrouped rows list above the groups, so a group takes its bounds from groups only.
+        expect(target.bounds).toEqual({ before: "h1", after: null });
         const assignments = planSidebarGroupMove({
           members: ["g1", "g2"],
           target,
@@ -758,7 +765,7 @@ describe("Working shelf (beta)", () => {
           reorderableKeys: writable,
         })!;
         const [first, second] = assignments.map(({ orderKey }) => orderKey);
-        expect("m" < first! && first! < second! && second! < "t").toBe(true);
+        expect("m" < first! && first! < second!).toBe(true);
         expect(
           planSidebarGroupMove({
             members: ["g1", "g2"],
@@ -856,14 +863,15 @@ describe("Working shelf (beta)", () => {
         const top = sidebarMarkerId("active-placeholder");
         const target = resolveSidebarDropTarget(listed, "heading:G", top)!;
         expect(target.activeOrder).toEqual(["g1", "g2", "a", "b", "h1", "c"]);
-        expect(target.bounds).toEqual({ before: null, after: "a" });
+        // fork: a group's bound is the next group, not the ungrouped row listed above it.
+        expect(target.bounds).toEqual({ before: null, after: "h1" });
         const [first, second] = planSidebarGroupMove({
           members: ["g1", "g2"],
           target,
           keysById,
           reorderableKeys: writable,
         })!.map(({ orderKey }) => orderKey);
-        expect(first! < second! && second! < keysById.get("a")!).toBe(true);
+        expect(first! < second! && second! < keysById.get("h1")!).toBe(true);
         // A single row uses the same bounds while the section lists a group.
         expect(resolveSidebarDropTarget(listed, "c", top)!.bounds).toEqual({
           before: null,

@@ -307,7 +307,7 @@ import {
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
-import { sortFolderThreadsByStatus } from "./sidebar/folderStatusOrder-cn";
+import { sortFolderThreadsByStatus, ungroupedFirstSections } from "./sidebar/folderStatusOrder-cn";
 import { searchThreadListByTitleDate as searchThreadList } from "./sidebarSearchByDate.cn";
 import { SidebarBucketTabs } from "../cn/sidebarTabs/SidebarBucketTabs";
 import { ThreadTagsDialog } from "../cn/sidebarTabs/ThreadTagsDialog";
@@ -781,7 +781,8 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const activeThreads = sortActiveBySend
     ? sortFolderThreadsByStatus(partition.activeThreads)
     : partition.activeThreads;
-  return {
+  // fork：未分组排在分组前面，放在乐观拖放排序之后。
+  return ungroupedFirstSections(sortActiveBySend, {
     pinnedThreads:
       optimisticDrop?.section !== "pinned" || optimisticDrop.order === null
         ? pinnedThreads
@@ -805,7 +806,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     visibleThreads: partition.visibleThreads,
     snoozeNow: preciseNow,
     inboxReturnAt: inboxObservation.returnedAt,
-  };
+  });
 }
 
 function isOptimisticDropReleased(input: {
@@ -3779,7 +3780,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           thread={thread}
                           variant={rowVariant}
                           showsModelName={groupRow?.model}
-                          nested={outline !== undefined && section === "working"}
                           followsGroupDrag={outline !== undefined && outline === draggedOutline}
                           dragInGroup={
                             dragState?.activeKey === threadKey && !isContextDrag
