@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import { NotificationSettings } from "./NotificationSettings";
+import * as CnSlots from "../../cn/settings/SettingsSlots.cn";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
@@ -1282,6 +1283,7 @@ export function GeneralSettingsPanel() {
             </Select>
           }
         />
+        <CnSlots.TurnSpeedSetting />
       </SettingsSection>
     </SettingsPageContainer>
   );
@@ -1512,6 +1514,7 @@ export function ChatSettingsPanel() {
 
       <SettingsSection id="activity" title={gt`Activity`}>
         <ToolCallVisibilityRow />
+        <CnSlots.LiveStepDigestSetting />
       </SettingsSection>
 
       <SettingsSection id="screen-reader" title={gt`Screen reader`}>
@@ -1904,6 +1907,7 @@ function ScopedCompactIdleThreadsRow() {
       mixed={idleCompaction.mixed}
       {...setting("compact-idle-threads")}
       description={gt`When to compact an idle Claude thread over 200,000 tokens: after you return, just before its prompt cache expires, or never. Each Claude provider can override this.`}
+      status={<CnSlots.IdleCompactionAntigravityNote />}
       resetAction={
         globalIdleCompaction(settings) !== globalIdleCompaction(DEFAULT_UNIFIED_SETTINGS) ? (
           <SettingResetButton

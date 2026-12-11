@@ -233,6 +233,20 @@ function readClientLoadBalancingSettings(stateDir: string): ClientLoadBalancingS
   }
 }
 
+/** Multi-device balancing as the Assistant settings page shows it. */
+export function multiDeviceStatusCn(stateDir: string): {
+  readonly enabled: boolean;
+  readonly respectClientSettings: boolean | null;
+  readonly clientLoadBalancing: boolean;
+} {
+  const policy = readMultiDevicePolicy(stateDir);
+  return {
+    enabled: policy !== null,
+    respectClientSettings: policy?.respectClientSettings ?? null,
+    clientLoadBalancing: readClientLoadBalancingSettings(stateDir).loadBalancingEnabled,
+  };
+}
+
 function pruneAndCountEnvLeases(nowMs: number): Record<string, number> {
   const counts: Record<string, number> = {};
   for (const [envId, timestamps] of inFlightEnvLeases.entries()) {

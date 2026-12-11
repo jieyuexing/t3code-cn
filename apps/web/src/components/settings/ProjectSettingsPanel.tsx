@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { ProjectCheckpointsStatus } from "../../cn/settings/ProjectCheckpointsStatus.cn";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
 import { m as resolveMessage } from "../../i18n/messages";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -700,6 +701,7 @@ function ProjectDetail({
         <ProjectActionsSettings />
         <ProjectRepositoriesSettings members={group.memberProjects} />
         <ProjectWorktreeLayoutSettings members={group.memberProjects} />
+        <ProjectCheckpointsStatus members={group.memberProjects} />
         {checkoutChoices}
         <SettingsSection title={gt`Danger`}>
           <SettingsRow

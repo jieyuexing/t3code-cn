@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useLocale } from "gt-react";
 
+import { turnSpeedPref } from "../../cn/settings/displayPrefs.cn";
 import { useQuietThreadShell } from "../../state/entities";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { UsageRow } from "./ThreadDetailsUsage";
@@ -9,7 +10,8 @@ import { formatThreadSpeedCopy, threadSpeedSummaryAtom } from "./turnSpeed.cn";
 
 export function ThreadDetailsSpeed({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const shell = useQuietThreadShell(threadRef);
-  const summary = useAtomValue(threadSpeedSummaryAtom(shell === null ? null : threadRef));
+  const shown = turnSpeedPref.useValue();
+  const summary = useAtomValue(threadSpeedSummaryAtom(shown && shell !== null ? threadRef : null));
   const locale = useLocale();
   if (summary === null) return null;
 

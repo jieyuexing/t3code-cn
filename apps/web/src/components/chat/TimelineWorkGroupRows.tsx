@@ -67,6 +67,7 @@ import {
 import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 import { liveStepDigest } from "./liveStepDigest-cn";
+import { liveStepDigestPref } from "../../cn/settings/displayPrefs.cn";
 import { useThreadPlan } from "../../cn/threadPlan/useThreadPlan";
 
 export const WorkGroupSection = memo(function WorkGroupSection({
@@ -622,6 +623,7 @@ export function LiveWorkEntryTimelineRow({
   const threadLabel = threadReadLabel(label, row.entry, threadTarget, m);
   // A live todo list already tracks the steps, so only a run without one gets the tally.
   const planIsLive = useThreadPlan(ctx.threadRef)?.live === true;
+  const digestShown = liveStepDigestPref.useValue();
 
   const item = row.entry.projectedItem?.item;
   const pendingApproval =
@@ -634,7 +636,9 @@ export function LiveWorkEntryTimelineRow({
       ? liveThoughtLine(sliceThoughtPreviewSource(row.thought.detail ?? ""))
       : "";
   const digest =
-    row.active && !row.expanded && !planIsLive ? liveStepDigest(row.groupedEntries, m) : null;
+    row.active && !row.expanded && !planIsLive && digestShown
+      ? liveStepDigest(row.groupedEntries, m)
+      : null;
   const thoughtIsStatus = thoughtLine !== "" && row.entry === row.thought;
 
   return (

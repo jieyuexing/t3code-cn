@@ -46,6 +46,7 @@ import "~/index.css";
 import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
 import { render } from "../../../test/render";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
+import { turnSpeedPref } from "../../cn/settings/displayPrefs.cn";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { AssistantTurnSpeed } from "./AssistantTurnSpeed.cn";
 import { TimelineRowCtx, type TimelineRowSharedState } from "./timelineRowContext";
@@ -218,6 +219,33 @@ describe("AssistantTurnSpeed", () => {
     await expect
       .element(page.getByText("Measured across the full turn (including thinking and tool waits)"))
       .toBeVisible();
+  });
+
+  it("hides the speed once the Display setting turns it off, and shows it again when back on", async () => {
+    using fixture = setup();
+    const projectedItem = makeAssistantProjectedItem();
+    const ctx = makeTimelineCtx({ environmentId: ENVIRONMENT_ID, threadId: THREAD_ID });
+    expect(turnSpeedPref.get()).toBe(true);
+
+    await using screen = await render(
+      <RegistryContext value={fixture.registry}>
+        <SharedTooltipProvider>
+          <TimelineRowCtx value={ctx}>
+            <AssistantTurnSpeed projectedItem={projectedItem} streaming={false} />
+          </TimelineRowCtx>
+        </SharedTooltipProvider>
+      </RegistryContext>,
+    );
+    await expect.element(screen.getByText("· 65.1 tok/s")).toBeVisible();
+
+    try {
+      turnSpeedPref.set(false);
+      await expect.element(screen.getByText("· 65.1 tok/s")).not.toBeInTheDocument();
+      turnSpeedPref.set(true);
+      await expect.element(screen.getByText("· 65.1 tok/s")).toBeVisible();
+    } finally {
+      turnSpeedPref.set(true);
+    }
   });
 
   it("does not re-render completed rows when streamed text or another turn updates", async () => {

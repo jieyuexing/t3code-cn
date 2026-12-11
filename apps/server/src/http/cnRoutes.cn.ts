@@ -7,6 +7,7 @@ import { browserBookmarksRouteLayer } from "./browserBookmarksHttp.cn.ts";
 import { browserStudyRouteLayer } from "./browserStudyHttp.cn.ts";
 import { browserUserscriptsRouteLayer } from "./browserUserscriptsHttp.cn.ts";
 import { cnRailRouteLayer } from "./cnRailHttp.cn.ts";
+import { cnStatusRouteLayer } from "./cnStatusHttp.cn.ts";
 import { fileUploadRouteLayer } from "./fileUploadHttp.cn.ts";
 import { hostPowerRouteLayer } from "./hostPowerHttp.cn.ts";
 
@@ -17,6 +18,7 @@ export const cnRouteLayer = Layer.mergeAll(
   browserStudyRouteLayer,
   browserUserscriptsRouteLayer,
   cnRailRouteLayer,
+  cnStatusRouteLayer,
   autoTagRulesRouteLayer,
   autoTagReactorLayer.pipe(Layer.provide(ProjectionStore.layer)),
 );

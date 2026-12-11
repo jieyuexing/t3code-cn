@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { m } from "~/i18n/messages";
-import { isMacPlatform } from "~/lib/utils";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { primaryServerKeybindingsAtom } from "~/state/server";
 
 import { requestPromptRefine } from "./promptRefinerClient";
 import {
@@ -176,7 +177,7 @@ export function usePromptRefiner(options: {
         target.isContentEditable &&
         target.closest("[data-chat-composer-form]") !== null;
       if (!typing || event.isComposing || event.keyCode === 229) return;
-      if (isRefineShortcut(event, isMacPlatform(navigator.platform))) startStable();
+      if (isRefineShortcut(event, appAtomRegistry.get(primaryServerKeybindingsAtom))) startStable();
       else if (event.key === "Escape" && active) cancelStable();
       else return;
       event.preventDefault();

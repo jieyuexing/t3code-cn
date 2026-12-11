@@ -1,6 +1,8 @@
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
+import { resolveShortcutCommand } from "~/keybindings";
 
 const PROMPT_REFINE_PATH = "/prompt-refine";
 /** The fork-only route family the refiner's HTTP base path points at. */
@@ -169,8 +171,10 @@ export const PROMPT_REFINER_COPY = {
   selectionChanged: msg("Selection changed; select again and retry."),
   replaceRefused: msg("Draft changed and could not be replaced; refine again."),
   failed: msg("Refinement failed. Try again."),
-  tooltip: (shortcut: string, resolve: MessageResolver = m) =>
-    resolve(msg`Refine prompt (${{ shortcut }})`),
+  tooltip: (shortcut: string | null, resolve: MessageResolver = m) =>
+    shortcut === null
+      ? resolve(msg("Refine prompt"))
+      : resolve(msg`Refine prompt (${{ shortcut }})`),
 } as const;
 
 export function refineFailureMessage(status: number, resolve: MessageResolver = m): string {
@@ -202,9 +206,15 @@ export const refineUrl = (access: {
   return `${access.httpBase}${PROMPT_REFINE_PATH}${search === "" ? "" : `?${search}`}`;
 };
 
-// Not E: mod+shift+e is the composer.effort default.
-export const isRefineShortcut = (event: KeyboardEvent, isMac: boolean): boolean =>
-  event.key.toLowerCase() === "y" &&
-  event.shiftKey &&
-  !event.altKey &&
-  (isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey);
+export const PROMPT_REFINE_COMMAND = "composer.refine";
+
+/** Bound in the keybindings settings; the default is mod+shift+y. */
+export const isRefineShortcut = (
+  event: KeyboardEvent,
+  keybindings: ResolvedKeybindingsConfig,
+  platform?: string,
+): boolean =>
+  resolveShortcutCommand(event, keybindings, {
+    ...(platform === undefined ? {} : { platform }),
+    matchCommand: (command) => command === PROMPT_REFINE_COMMAND,
+  }) === PROMPT_REFINE_COMMAND;

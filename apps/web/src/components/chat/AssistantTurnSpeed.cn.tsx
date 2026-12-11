@@ -3,6 +3,7 @@ import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
 import { useLocale } from "gt-react";
 import { use } from "react";
 
+import { turnSpeedPref } from "../../cn/settings/displayPrefs.cn";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { assistantTurnSpeedAtom, formatTurnSpeedCopy } from "./turnSpeed.cn";
@@ -16,10 +17,11 @@ export function AssistantTurnSpeed({
 }) {
   const ctx = use(TimelineRowCtx);
   const locale = useLocale();
+  const shown = turnSpeedPref.useValue();
   const threadRef = ctx?.threadRef ?? null;
   const speed = useAtomValue(
     assistantTurnSpeedAtom(
-      !streaming && threadRef !== null && projectedItem !== undefined
+      shown && !streaming && threadRef !== null && projectedItem !== undefined
         ? {
             environmentId: threadRef.environmentId,
             threadId: projectedItem.sourceThreadId,

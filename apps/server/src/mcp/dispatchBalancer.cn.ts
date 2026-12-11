@@ -565,6 +565,25 @@ const readTierPolicy = Effect.fn("cn.dispatchAuthority.readTierPolicy")(function
   } satisfies TierPolicy;
 });
 
+/** What the Assistant settings page shows; `universe render` writes these files, so it is read-only. */
+export const dispatchBalancerStatusCn = Effect.fn("cn.dispatchBalancer.status")(function* (
+  stateDir: string,
+) {
+  const bridge = readBridgeConfig(stateDir);
+  const policy = yield* readTierPolicy(stateDir);
+  const leadTiers =
+    policy === null || policy.leadMaxTier === null || !policy.tiers.includes(policy.leadMaxTier)
+      ? null
+      : policy.tiers.slice(0, policy.tiers.indexOf(policy.leadMaxTier) + 1);
+  return {
+    bridgeFile: NodePath.join(stateDir, CN_DISPATCH_BALANCER_FILE),
+    configured: bridge !== null,
+    enabled: bridge?.enabled === true,
+    configPath: bridge?.configPath ?? null,
+    leadTiers,
+  };
+});
+
 function tierOf(policy: TierPolicy, selection: DispatchSelection): string | null {
   const modelTiers = asRecord(asRecord(policy.instances[selection.instanceId])?.modelTiers);
   if (modelTiers === undefined) return null;

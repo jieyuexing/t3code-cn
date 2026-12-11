@@ -1,3 +1,8 @@
+import {
+  compileResolvedKeybindingsConfig,
+  DEFAULT_KEYBINDINGS,
+  DEFAULT_RESOLVED_KEYBINDINGS,
+} from "@t3tools/shared/keybindings";
 import { describe, expect, it } from "vite-plus/test";
 
 import { m } from "~/i18n/messages";
@@ -176,6 +181,7 @@ describe("isRefineShortcut", () => {
   const key = (init: Partial<KeyboardEvent>) =>
     ({
       key: "y",
+      code: "KeyY",
       shiftKey: true,
       metaKey: false,
       ctrlKey: false,
@@ -183,14 +189,34 @@ describe("isRefineShortcut", () => {
       ...init,
     }) as KeyboardEvent;
 
-  it("uses Cmd+Shift+Y on macOS and Ctrl+Shift+Y elsewhere", () => {
-    expect(isRefineShortcut(key({ metaKey: true }), true)).toBe(true);
-    expect(isRefineShortcut(key({ ctrlKey: true }), true)).toBe(false);
-    expect(isRefineShortcut(key({ ctrlKey: true }), false)).toBe(true);
-    expect(isRefineShortcut(key({ metaKey: true }), false)).toBe(false);
-    expect(isRefineShortcut(key({ metaKey: true, key: "Y" }), true)).toBe(true);
-    expect(isRefineShortcut(key({ metaKey: true, shiftKey: false }), true)).toBe(false);
-    expect(isRefineShortcut(key({ metaKey: true, altKey: true }), true)).toBe(false);
+  it("defaults to Cmd+Shift+Y on macOS and Ctrl+Shift+Y elsewhere", () => {
+    const defaults = DEFAULT_RESOLVED_KEYBINDINGS;
+    expect(isRefineShortcut(key({ metaKey: true }), defaults, "MacIntel")).toBe(true);
+    expect(isRefineShortcut(key({ ctrlKey: true }), defaults, "MacIntel")).toBe(false);
+    expect(isRefineShortcut(key({ ctrlKey: true }), defaults, "Win32")).toBe(true);
+    expect(isRefineShortcut(key({ metaKey: true }), defaults, "Win32")).toBe(false);
+    expect(isRefineShortcut(key({ metaKey: true, key: "Y" }), defaults, "MacIntel")).toBe(true);
+    expect(isRefineShortcut(key({ metaKey: true, shiftKey: false }), defaults, "MacIntel")).toBe(
+      false,
+    );
+    expect(isRefineShortcut(key({ metaKey: true, altKey: true }), defaults, "MacIntel")).toBe(
+      false,
+    );
+  });
+
+  it("follows a rebinding from the keybindings settings", () => {
+    const rebound = compileResolvedKeybindingsConfig([
+      ...DEFAULT_KEYBINDINGS.filter((rule) => rule.command !== "composer.refine"),
+      { key: "mod+alt+r", command: "composer.refine" },
+    ]);
+    expect(isRefineShortcut(key({ metaKey: true }), rebound, "MacIntel")).toBe(false);
+    expect(
+      isRefineShortcut(
+        key({ key: "r", code: "KeyR", metaKey: true, altKey: true, shiftKey: false }),
+        rebound,
+        "MacIntel",
+      ),
+    ).toBe(true);
   });
 });
 

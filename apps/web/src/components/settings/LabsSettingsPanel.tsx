@@ -1,4 +1,5 @@
 import { msg } from "gt-react";
+import { PromptSuggestionsNote } from "../../cn/settings/SettingsSlots.cn";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { useAuth } from "@clerk/react";
 import { Link } from "@tanstack/react-router";
@@ -305,6 +306,7 @@ function PromptSuggestionsRow() {
       {...searchableSetting("prompt-suggestions-beta")}
       settingKeys={["promptSuggestionsEnabled"]}
       description={gt`Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.`}
+      status={<PromptSuggestionsNote />}
       control={
         <ScopedSwitch
           settingKeys={["promptSuggestionsEnabled"]}

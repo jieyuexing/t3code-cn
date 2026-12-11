@@ -1,12 +1,18 @@
+import { useAtomValue } from "@effect/atom-react";
 import { useMessages } from "gt-react";
 import { WandIcon } from "lucide-react";
 
 import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
-import { isMacPlatform } from "~/lib/utils";
+import { shortcutLabelForCommand } from "~/keybindings";
+import { primaryServerKeybindingsAtom } from "~/state/server";
 
-import { PROMPT_REFINE_MODE_META, PROMPT_REFINER_COPY } from "./promptRefiner.logic";
+import {
+  PROMPT_REFINE_COMMAND,
+  PROMPT_REFINE_MODE_META,
+  PROMPT_REFINER_COPY,
+} from "./promptRefiner.logic";
 import type { usePromptRefiner } from "./usePromptRefiner";
 
 export type PromptRefiner = ReturnType<typeof usePromptRefiner>;
@@ -15,7 +21,8 @@ export type PromptRefiner = ReturnType<typeof usePromptRefiner>;
 export function PromptRefinerButton(props: { readonly refiner: PromptRefiner }) {
   const { refiner } = props;
   const resolve = useMessages();
-  const shortcut = isMacPlatform(navigator.platform) ? "⌘⇧Y" : "Ctrl+Shift+Y";
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const shortcut = shortcutLabelForCommand(keybindings, PROMPT_REFINE_COMMAND);
   const tooltip = PROMPT_REFINER_COPY.tooltip(shortcut, resolve);
   return (
     <>

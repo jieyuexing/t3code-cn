@@ -130,4 +130,5 @@ Limits 分段每个周窗口卡片（`PoolWindowCard`）在满足条件时追加
 ## 上游改动与未做
 
 - 上游文件仅 2 处 4 行薄接线：`apps/web/src/components/chat/TimelineAssistantRows.tsx`（+2）、`apps/web/src/components/chat/ThreadDetailsPanel.tsx`（+2）；全部逻辑、组件与测试在 `apps/web/src/components/chat/{turnSpeed.cn.ts,turnSpeed.cn.test.ts,AssistantTurnSpeed.cn.tsx,AssistantTurnSpeed.cn.browser.test.tsx,ThreadDetailsSpeed.cn.tsx,ThreadDetailsSpeed.cn.browser.test.tsx}`。
+- 开关：设置 › 通用 › Display「显示回合速率」（本机 `localStorage` 的 `t3code-cn:show-turn-speed:v1`，默认开），关掉后两处都不显示；开关在 `apps/web/src/cn/settings/`，上游只多 1 行挂载。
 - 未做：移动端（`apps/mobile`）会话界面未做；只读访客页（无 `threadRef`）不显示；未做生成中字符估算与模型选择器历史中位徽章。
