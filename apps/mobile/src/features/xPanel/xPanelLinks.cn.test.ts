@@ -3,6 +3,7 @@ import {
   desktopUserAgent,
   externalLinkAction,
   resolveBrowserAddress,
+  revealsWebView,
   xPanelAllowsLoad,
   xPanelNewWindowAction,
 } from "./xPanelLinks.cn";
@@ -57,6 +58,14 @@ describe("浏览器面板链接", () => {
     expect(externalLinkAction("intent://a#Intent;scheme=app;package=com.app;end")).toBeNull();
     expect(externalLinkAction("twitter://user?screen_name=x")).toBeNull();
     expect(externalLinkAction("https://x.com/")).toBeNull();
+  });
+
+  it("首屏画出后揭开主题色遮罩，about: 空白页继续盖着", () => {
+    expect(revealsWebView("https://x.com/home")).toBe(true);
+    expect(revealsWebView("http://192.168.1.2:3000/")).toBe(true);
+    expect(revealsWebView("data:text/html,x")).toBe(true);
+    expect(revealsWebView("about:blank")).toBe(false);
+    expect(revealsWebView("ABOUT:srcdoc")).toBe(false);
   });
 
   it("桌面版 UA 由系统 WebView UA 换掉安卓段与 Mobile，版本号保留", () => {

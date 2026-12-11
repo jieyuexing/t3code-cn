@@ -23,6 +23,7 @@ export type PageMessage =
     }
   | { readonly type: "ua"; readonly ua: string }
   | { readonly type: "fullscreen"; readonly on: boolean }
+  | { readonly type: "painted"; readonly url: string }
   | {
       readonly type: "gm-set";
       readonly scriptId: string;
@@ -105,6 +106,8 @@ export function parsePageMessage(data: string): PageMessage | null {
       return { type: "ua", ua: str("ua") };
     case "fullscreen":
       return { type: "fullscreen", on: message.on === true };
+    case "painted":
+      return { type: "painted", url: str("url") };
     case "gm-set":
       return {
         type: "gm-set",
@@ -214,12 +217,15 @@ window.ReactNativeWebView.postMessage(JSON.stringify({__t3cn:1,type:"selection",
 
 /**
  * 库在安卓不给长按菜单与 hit-test、全屏视图不接返回键，
- * 所以每页注入：长按链接或图片（只拦这两种）、全屏进出、默认 UA 都上报 RN。
+ * 所以每页注入：长按链接或图片（只拦这两种）、全屏进出、默认 UA 都上报 RN；
+ * 首屏画出（DOMContentLoaded 后再过两帧）也上报，RN 据此揭开挡白屏的主题色遮罩。
  */
 export const PAGE_HELPER_SCRIPT = `(function(){
 if(window.top!==window||window.__t3cnHelper)return;window.__t3cnHelper=1;
 var post=function(m){m.__t3cn=1;try{window.ReactNativeWebView.postMessage(JSON.stringify(m));}catch(e){}};
 post({type:"ua",ua:navigator.userAgent});
+var painted=function(){requestAnimationFrame(function(){requestAnimationFrame(function(){post({type:"painted",url:location.href});});});};
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",painted);else painted();
 var fs=function(){post({type:"fullscreen",on:!!(document.fullscreenElement||document.webkitFullscreenElement)});};
 document.addEventListener("fullscreenchange",fs);document.addEventListener("webkitfullscreenchange",fs);
 document.addEventListener("contextmenu",function(e){

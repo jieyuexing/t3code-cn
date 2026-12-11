@@ -106,6 +106,11 @@ export function desktopUserAgent(mobileUserAgent: string | null): string {
     .replace(/ Mobile(?= |$)/, "");
 }
 
+/** 新挂的 WebView 先盖主题色遮罩，画出的是 about: 空白页时继续盖着（深色主题下不露白）。 */
+export function revealsWebView(url: string) {
+  return !/^about:/i.test(url);
+}
+
 export function isWebUrl(url: string) {
   const protocol = parse(url)?.protocol;
   return protocol === "https:" || protocol === "http:";

@@ -3,6 +3,7 @@ import { StackActions, useIsFocused, useNavigation } from "@react-navigation/nat
 import * as Clipboard from "expo-clipboard";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Pressable, Share, TextInput, View } from "react-native";
+import Animated, { FadeOut } from "react-native-reanimated";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
@@ -101,6 +102,7 @@ import {
   isWebUrl,
   resolveBrowserAddress,
   xPanelAllowsLoad,
+  revealsWebView,
   xPanelNewWindowAction,
 } from "./xPanelLinks.cn";
 
@@ -198,6 +200,13 @@ export function XPanelScreen() {
     ),
   );
   const desktop = current.desktop === true;
+  // 切标签、新建标签、桌面版切换都会重挂 WebView，新 WebView 首帧前是系统白底，
+  // 所以每次挂载先盖一层主题色，网页画出首帧或加载结束再揭开。
+  const webViewKey = `${source.tabId}:${mountNonce}:${desktop ? "desktop" : "mobile"}`;
+  const [revealedKey, setRevealedKey] = useState<string | null>(null);
+  const reveal = (url: string) => {
+    if (revealsWebView(url)) setRevealedKey(webViewKey);
+  };
   // 注入包在每次页面加载时读取；改开关或存值只影响下一次加载，当前页里脚本自己持有最新值。
   const injected = useMemo(
     () =>
@@ -482,6 +491,9 @@ export function XPanelScreen() {
       case "fullscreen":
         setFullscreen(message.on);
         return;
+      case "painted":
+        reveal(message.url);
+        return;
       case "gm-open":
         if (scriptMay(message, OPEN_TAB_GRANTS) && isWebUrl(message.url)) {
           openInNewTab(message.url, message.background);
@@ -665,58 +677,69 @@ export function XPanelScreen() {
           <Text className="text-xs font-semibold text-foreground">{tabs.tabs.length}</Text>
         </Pressable>
       </View>
-      <WebView<MediaCaptureProps>
-        // 桌面版切换要换 UA，重挂 WebView 重新加载。
-        key={`${source.tabId}:${mountNonce}:${desktop ? "desktop" : "mobile"}`}
-        ref={webView}
-        style={{ flex: 1 }}
-        source={{ uri: source.url }}
-        // 只有用户在这个标签点了「桌面版网站」才换 UA，默认 UA 不动。
-        {...(desktop ? { userAgent: desktopUserAgent(mobileUserAgent) } : {})}
-        // 不在白名单的地址库会直接交给系统打开（会拉起 X 客户端），所以放开后自己判断。
-        originWhitelist={["*"]}
-        onShouldStartLoadWithRequest={(request) => {
-          if (xPanelAllowsLoad(request.url)) return true;
-          promptExternal(request.url);
-          return false;
-        }}
-        onOpenWindow={({ nativeEvent }) => {
-          if (xPanelNewWindowAction(nativeEvent.targetUrl) === "tab") {
-            openInNewTab(nativeEvent.targetUrl);
-          }
-        }}
-        onNavigationStateChange={(state) => {
-          setNav({ canGoBack: state.canGoBack, canGoForward: state.canGoForward });
-          commitTabs((prev) =>
-            updateTab(prev, source.tabId, {
-              url: state.url,
-              ...(state.title && !state.loading ? { title: state.title } : {}),
-            }),
-          );
-        }}
-        onMessage={onMessage}
-        hasOnMediaCaptureRequest
-        onMediaCaptureRequest={({ nativeEvent }) => mediaGate(nativeEvent)}
-        onLoadStart={() => {
-          setSelection(null);
-          setFullscreen(false);
-          setMenuCommands([]);
-        }}
-        injectedJavaScriptBeforeContentLoaded={injected}
-        // 安卓的文档开始注入在 onPageStarted 里补跑，偶尔赶不上；加载完再注入一次，脚本自己去重。
-        injectedJavaScript={injected}
-        thirdPartyCookiesEnabled
-        sharedCookiesEnabled
-        domStorageEnabled
-        // 不传时系统 WebView 按系统字号放大网页文字，定高布局（如 V2EX 顶栏）会叠字；同 Fulguris 默认 100，靠双指缩放。
-        textZoom={100}
-        allowsFullscreenVideo
-        // 与 Chrome、Fulguris 一致：https 页里的 http 图片、媒体可加载或自动升级，脚本仍拦。
-        mixedContentMode="compatibility"
-        downloadingMessage="开始下载，进度见通知栏"
-        lackPermissionToDownloadMessage="没有存储权限，下载不了"
-        decelerationRate={webViewDecelerationRate}
-      />
+      <View style={{ flex: 1 }}>
+        <WebView<MediaCaptureProps>
+          // 桌面版切换要换 UA，重挂 WebView 重新加载。
+          key={webViewKey}
+          ref={webView}
+          style={{ flex: 1 }}
+          source={{ uri: source.url }}
+          // 只有用户在这个标签点了「桌面版网站」才换 UA，默认 UA 不动。
+          {...(desktop ? { userAgent: desktopUserAgent(mobileUserAgent) } : {})}
+          // 不在白名单的地址库会直接交给系统打开（会拉起 X 客户端），所以放开后自己判断。
+          originWhitelist={["*"]}
+          onShouldStartLoadWithRequest={(request) => {
+            if (xPanelAllowsLoad(request.url)) return true;
+            promptExternal(request.url);
+            return false;
+          }}
+          onOpenWindow={({ nativeEvent }) => {
+            if (xPanelNewWindowAction(nativeEvent.targetUrl) === "tab") {
+              openInNewTab(nativeEvent.targetUrl);
+            }
+          }}
+          onNavigationStateChange={(state) => {
+            setNav({ canGoBack: state.canGoBack, canGoForward: state.canGoForward });
+            commitTabs((prev) =>
+              updateTab(prev, source.tabId, {
+                url: state.url,
+                ...(state.title && !state.loading ? { title: state.title } : {}),
+              }),
+            );
+          }}
+          onMessage={onMessage}
+          hasOnMediaCaptureRequest
+          onMediaCaptureRequest={({ nativeEvent }) => mediaGate(nativeEvent)}
+          onLoadEnd={({ nativeEvent }) => reveal(nativeEvent.url)}
+          onLoadStart={() => {
+            setSelection(null);
+            setFullscreen(false);
+            setMenuCommands([]);
+          }}
+          injectedJavaScriptBeforeContentLoaded={injected}
+          // 安卓的文档开始注入在 onPageStarted 里补跑，偶尔赶不上；加载完再注入一次，脚本自己去重。
+          injectedJavaScript={injected}
+          thirdPartyCookiesEnabled
+          sharedCookiesEnabled
+          domStorageEnabled
+          // 不传时系统 WebView 按系统字号放大网页文字，定高布局（如 V2EX 顶栏）会叠字；同 Fulguris 默认 100，靠双指缩放。
+          textZoom={100}
+          allowsFullscreenVideo
+          // 与 Chrome、Fulguris 一致：https 页里的 http 图片、媒体可加载或自动升级，脚本仍拦。
+          mixedContentMode="compatibility"
+          downloadingMessage="开始下载，进度见通知栏"
+          lackPermissionToDownloadMessage="没有存储权限，下载不了"
+          decelerationRate={webViewDecelerationRate}
+        />
+        {revealedKey === webViewKey ? null : (
+          // WebView 自身底色就是网页的基底色，设成深色会让没写背景的网页变成深底黑字，所以只盖不改。
+          <Animated.View
+            exiting={FadeOut.duration(150)}
+            pointerEvents="none"
+            className="absolute inset-0 bg-screen"
+          />
+        )}
+      </View>
       {scriptNotice !== null ? (
         <Pressable
           accessibilityRole="button"
