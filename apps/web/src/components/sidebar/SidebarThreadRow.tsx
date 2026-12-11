@@ -1245,8 +1245,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         props.layout[line].some((token) => token.id === "spacer"),
     );
   // Cards can let a long title wrap onto a second line; slim and folder rows stay one line.
+  // fork：分组行也跟随外观里的「换行至两行」（布局见 groupRowLayout.cn.ts）。
   const titleWraps =
-    variant === "card" &&
+    (variant === "card" || variant === "outline") &&
     (["top", "middle", "bottom"] as const).some((line) =>
       props.layout[line].some((token) => token.id === "title" && token.form === "wrap"),
     );
@@ -1837,7 +1838,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           }
         >
           {/* `contents` keeps one-line rows a single flex row. */}
-          <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
+          <div className={multiline ? "flex min-h-6 min-w-0 items-center gap-2.5" : "contents"}>
             {inFolder ? null : (
               <span
                 className={cn(

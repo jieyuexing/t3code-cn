@@ -38,4 +38,14 @@ describe("visibleGroupDifferences", () => {
     const sameModel = differencesOf(member("opus"), member("opus"));
     expect(visibleGroupDifferences(sameModel, "agents")).toBe(sameModel);
   });
+
+  it("wraps the title when the user's title wraps", () => {
+    const differences = differencesOf(member("opus"), member("opus"));
+    const title = (layout: SidebarRowLayout) =>
+      [...layout.top, ...layout.middle, ...layout.bottom].find((token) => token.id === "title");
+    expect(title(differences.layout)?.form).not.toBe("wrap");
+    const visible = visibleGroupDifferences(differences, "title:wrap");
+    expect(title(visible.layout)?.form).toBe("wrap");
+    expect(visibleGroupDifferences(differences, "title:wrap")).toBe(visible);
+  });
 });

@@ -2,6 +2,7 @@ import type { GroupDifferences } from "@t3tools/client-runtime/state/thread-grou
 import {
   moveSidebarRowToken,
   resolveSidebarRowLayout,
+  setSidebarRowTokenForm,
   withoutSidebarRowItem,
 } from "@t3tools/client-runtime/thread-row-layout";
 
@@ -19,23 +20,34 @@ const TRAIT_ITEMS = [
 // when their traits change.
 const visibleCache = new WeakMap<GroupDifferences, Map<string, GroupDifferences>>();
 
+// Marks a wrapping title among the hidden trait ids.
+const WRAP = "title:wrap";
+
 /**
- * The group traits the user hid in the sidebar layout, as a string so that a row's props stay
- * equal until the hidden set changes. A hook that reads the settings itself, so the layout never
- * reaches a plain call on both sides of another hook, which would stop the compiler caching.
+ * The group traits the user hid in the sidebar layout, plus whether the title wraps, as a string
+ * so that a row's props stay equal until they change. A hook that reads the settings itself, so
+ * the layout never reaches a plain call on both sides of another hook, which would stop the
+ * compiler caching.
  */
 export function useHiddenGroupTraits(): string {
   return useClientSettings((settings) => {
-    const { hidden } = resolveSidebarRowLayout(settings.sidebarRowLayout);
-    return TRAIT_ITEMS.filter(([id]) => hidden.some((token) => token.id === id))
-      .map(([id]) => id)
-      .join();
+    const layout = resolveSidebarRowLayout(settings.sidebarRowLayout);
+    const wraps = (["top", "middle", "bottom"] as const).some((line) =>
+      layout[line].some((token) => token.id === "title" && token.form === "wrap"),
+    );
+    return [
+      ...TRAIT_ITEMS.filter(([id]) => layout.hidden.some((token) => token.id === id)).map(
+        ([id]) => id,
+      ),
+      ...(wraps ? [WRAP] : []),
+    ].join();
   });
 }
 
 /**
- * A group row's differences without the traits the user hid in the sidebar layout. Upstream
- * builds them from the group alone, so a hidden provider still showed its model name there.
+ * A group row's differences without the traits the user hid in the sidebar layout, and with the
+ * title wrapping when the user's title wraps. Upstream builds them from the group alone, so a
+ * hidden provider still showed its model name there and a long title never wrapped.
  */
 export function visibleGroupDifferences(
   differences: GroupDifferences,
@@ -43,8 +55,9 @@ export function visibleGroupDifferences(
 ): GroupDifferences {
   const hiddenIds = hiddenTraits.split(",");
   const hidden = TRAIT_ITEMS.filter(([id, trait]) => differences[trait] && hiddenIds.includes(id));
-  if (hidden.length === 0) return differences;
-  const key = hidden.map(([id]) => id).join();
+  const wraps = hiddenIds.includes(WRAP);
+  if (hidden.length === 0 && !wraps) return differences;
+  const key = [...hidden.map(([id]) => id), ...(wraps ? [WRAP] : [])].join();
   const cached = visibleCache.get(differences)?.get(key);
   if (cached) return cached;
   const traits = {
@@ -65,6 +78,7 @@ export function visibleGroupDifferences(
     );
     layout = { ...layout, keepLines: [] };
   }
+  if (wraps) layout = setSidebarRowTokenForm(layout, "title", "wrap");
   const visible = { ...differences, ...traits, multiline, layout };
   const byHidden = visibleCache.get(differences) ?? new Map<string, GroupDifferences>();
   byHidden.set(key, visible);
