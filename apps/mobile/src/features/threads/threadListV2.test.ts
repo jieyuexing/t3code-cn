@@ -1181,7 +1181,7 @@ describe("Working section beta", () => {
   const ids = (layout: ReturnType<typeof buildThreadListV2Items>) =>
     layout.items.map((item) => item.thread.id);
 
-  it("moves a group to Working with its running member and back in place, and new members join", () => {
+  it("moves only a group's running member to Working and back in place, and new members join", () => {
     const group = { id: "g", name: "Group" };
     const modelSelection = makeRawThreadShell({}).modelSelection;
     const member = (id: string, createdAt: string, input: Partial<EnvironmentThreadShell> = {}) =>
@@ -1210,7 +1210,7 @@ describe("Working section beta", () => {
       completedAt: status === "completed" ? NOW : null,
       assistantMessageId: null,
     });
-    // 用户 12-11：组里有成员在跑，整组进 Working；有人要输入或全部结束，整组回原位。
+    // 用户 12-11：分组规则「只进在跑的」：在跑的成员进 Working，其余留在原位；有人要输入或跑完，它回原位。
     const phases = [
       { runtime: running, latestRun: run("running"), working: true },
       { runtime: running, latestRun: run("running"), hasPendingApprovals: true, working: false },
@@ -1219,9 +1219,11 @@ describe("Working section beta", () => {
     ];
     for (const { working, ...phase } of phases) {
       const layout = build({ threads: [older, { ...child, ...phase }, newer, remote, origin] });
-      expect(layout.workingCount).toBe(working ? 3 : 0);
+      expect(layout.workingCount).toBe(working ? 1 : 0);
       expect(ids(layout)).toEqual(
-        working ? ["newer", "older"] : ["newer", "origin", "child", "remote", "older"],
+        working
+          ? ["newer", "origin", "remote", "older"]
+          : ["newer", "origin", "child", "remote", "older"],
       );
     }
     const listed = build({

@@ -15,9 +15,9 @@ export const SIDEBAR_LIST_OPTIONS = [
   },
   {
     id: "groupsJoinWorking",
-    label: msg("Groups move into Working together"),
+    label: msg("Running group members move into Working"),
     description: msg(
-      "When a member runs, the whole group moves into Working. Off, groups stay in place while members run.",
+      "A running member of a group moves into Working under a small group caption; the others stay in the group above. Off, members stay in their group while running.",
     ),
   },
   {

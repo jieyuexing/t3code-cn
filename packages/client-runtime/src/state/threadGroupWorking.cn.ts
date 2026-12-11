@@ -1,45 +1,14 @@
 import type { ThreadGroup } from "@t3tools/contracts";
 
-import type { EnvironmentThreadShell } from "./models.ts";
 import { placePinnedGroups, threadGroups } from "./threadGroups.ts";
-import { hasUnseenRunFailure } from "./threadSettled.ts";
 
 type Grouped = { readonly group?: ThreadGroup | null | undefined };
 
-type AttentionThread = Grouped &
-  Pick<
-    EnvironmentThreadShell,
-    | "hasActionableProposedPlan"
-    | "hasPendingApprovals"
-    | "hasPendingUserInput"
-    | "interactionMode"
-    | "latestRun"
-    | "pendingSubagentRequest"
-    | "runtime"
-  > & {
-    readonly pendingGuestMessageCount?: number | undefined;
-    readonly lastVisitedAt?: string | null | undefined;
-  };
-
-function needsAttention(thread: AttentionThread) {
-  return (
-    thread.hasPendingApprovals ||
-    thread.hasPendingUserInput ||
-    thread.pendingSubagentRequest != null ||
-    (thread.pendingGuestMessageCount ?? 0) > 0 ||
-    hasUnseenRunFailure(thread) ||
-    // A usage limit, or a failure with no failed run to date it, stays until the user acts.
-    (thread.runtime?.status === "failed" &&
-      (thread.runtime.lastErrorClass === "usage_limit" || thread.latestRun?.status !== "failed")) ||
-    (thread.interactionMode === "plan" && thread.hasActionableProposedPlan)
-  );
-}
-
-// 分组整组一起进出 Working（fork 有意偏离上游“整组留在原位”）。
-// Pinned 成员让整组留在 Pinned；其余按“组内有成员在跑且无人需要处理”决定整组去 Working。
-// 已休眠、已结案的成员不传入，它们仍按线程各自决定。
+// 分组成员和单个会话用同一条规则进出 Working（fork 有意偏离上游“整组留在原位”）：
+// 在跑的成员进 Working，其余留在 Active，同一组可以在两个区各有一个组头。
+// Pinned 成员仍让整组留在 Pinned，包括它在跑的成员。已休眠、已结案的成员不传入，它们仍按线程各自决定。
 // `joinWorking` 为 false 时回到上游做法：分组成员不进 Working，留在 Active（置顶的仍随组留在 Pinned）。
-export function placeWorkingGroups<T extends AttentionThread>(
+export function placeWorkingGroups<T extends Grouped>(
   pinned: T[],
   active: T[],
   working: T[],
@@ -51,35 +20,10 @@ export function placeWorkingGroups<T extends AttentionThread>(
     active.push(...grouped);
   }
   placePinnedGroups(pinned, active);
-  if (!joinWorking) return;
-  const pinnedGroups = new Set(threadGroups(pinned).keys());
-  const workingGroups = new Set<string>();
-  for (const thread of working) {
-    if (thread.group && !pinnedGroups.has(thread.group.id)) workingGroups.add(thread.group.id);
-  }
-  for (const shelf of [active, working]) {
-    for (const thread of shelf) {
-      if (thread.group && needsAttention(thread)) workingGroups.delete(thread.group.id);
-    }
-  }
-  const shelves = [pinned, active, working];
-  for (const [index, threads] of shelves.map((shelf) => shelf.splice(0)).entries()) {
-    for (const thread of threads) {
-      const id = thread.group?.id;
-      const shelf =
-        id === undefined
-          ? shelves[index]!
-          : pinnedGroups.has(id)
-            ? pinned
-            : workingGroups.has(id)
-              ? working
-              : active;
-      shelf.push(thread);
-    }
-  }
+  placePinnedGroups(pinned, working);
 }
 
-// Working 里整组成员的顺序与它们在 Active 里的一致（首条在前、新成员排尾），整组位置仍取发送序里最靠前的成员。
+// Working 里同一组的成员挨在一起，顺序与它们在 Active 里的一致（首条在前、新成员排尾），组位置取发送序里最靠前的成员。
 export function adjacentWorkingGroups<T extends Grouped>(
   threads: readonly T[],
   orderMembers: (members: T[]) => T[],

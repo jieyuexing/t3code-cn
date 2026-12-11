@@ -112,7 +112,8 @@ function sidebarOutlines(
         partial:
           section === "settled" && (settledGroups.get(groupId)?.length ?? 0) > members.length,
         active: activeKey !== null && keys.includes(activeKey),
-        collapsed: collapsed.has(collapseKey(section, groupId)),
+        // Working 的组名没有折叠箭头，在跑的成员必须一直可见。
+        collapsed: section !== "working" && collapsed.has(collapseKey(section, groupId)),
         differences: groupDifferences(members, projectKey),
         sharedWakeAt:
           section === "snoozed" && members.every((t) => t.snoozedUntil === members[0]!.snoozedUntil)

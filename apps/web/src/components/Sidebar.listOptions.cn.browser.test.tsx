@@ -95,6 +95,7 @@ async function renderSidebar(
     off?: SidebarListOptionId[];
     settings?: Partial<typeof DEFAULT_CLIENT_SETTINGS>;
     excludedTags?: string[];
+    collapsedGroups?: string[];
   },
 ) {
   const previousSettings = getClientSettings();
@@ -104,6 +105,7 @@ async function renderSidebar(
     memoryLocalStorage(realUseLocalStorage, {
       [OFF_KEY]: input.off ?? [],
       [SIDEBAR_EXCLUDED_TAGS_KEY]: input.excludedTags ?? [],
+      "t3code:sidebar:collapsed-groups": input.collapsedGroups ?? [],
     }),
   );
   await page.viewport(1280, 900);
@@ -214,7 +216,7 @@ describe("「列表与分组」的开关", () => {
     ).toBe("sidebar-row-card");
   });
 
-  it("分组整组进出工作中、未分组在前：关掉后分组留在原位，单个会话不再排到分组前", async () => {
+  it("分组成员只有在跑的进工作中：关掉后分组留在原位", async () => {
     using stack = new DisposableStack();
     const group = { id: "gj", name: "Group gj" };
     const threads = (suffix: string) => [
@@ -225,9 +227,9 @@ describe("「列表与分组」的开关", () => {
     const on = await renderSidebar(stack, { threads: threads("on"), excludedTags: ["bugfix"] });
     await using _on = on.screen;
     expect(on.row("gj-a-on").dataset.sidebarSection).toBe("working");
-    expect(on.row("gj-b-on").dataset.sidebarSection).toBe("working");
+    expect(on.row("gj-b-on").dataset.sidebarSection).not.toBe("working");
     const caption = on.screen.container.querySelector("[data-sidebar-group-caption]");
-    expect(caption?.textContent).toBe("Group gj · 2");
+    expect(caption?.textContent).toBe("Group gj · 1");
     expect(on.row("gj-a-on").querySelector<HTMLElement>("[data-sidebar-row]")!.dataset.testid).toBe(
       "sidebar-row-outline",
     );
@@ -244,7 +246,7 @@ describe("「列表与分组」的开关", () => {
       cards.row("gj-a-card").querySelector<HTMLElement>("[data-sidebar-row]")!.dataset.testid,
     ).toBe("sidebar-row-card");
     expect(cards.screen.container.querySelector("[data-sidebar-group-caption]")?.textContent).toBe(
-      "Group gj · 2",
+      "Group gj · 1",
     );
     await cards.screen[Symbol.asyncDispose]();
 
@@ -257,6 +259,26 @@ describe("「列表与分组」的开关", () => {
     expect(off.row("gj-a-off").dataset.sidebarSection).not.toBe("working");
     expect(off.row("gj-b-off").dataset.sidebarSection).not.toBe("working");
     expect(off.screen.container.querySelector("[data-sidebar-group-caption]")).toBeNull();
+  });
+
+  it("在 Active 里折起一个组，Working 里在跑的成员仍然可见；旧版留下的 Working 折叠记录不会把它藏起来", async () => {
+    using stack = new DisposableStack();
+    const group = { id: "gc", name: "Group gc" };
+    const threads = [
+      thread("gc-run", { group, ...running("gc-run") }),
+      thread("gc-idle", { group }),
+    ];
+    const collapsed = await renderSidebar(stack, {
+      threads,
+      excludedTags: ["bugfix"],
+      collapsedGroups: ["gc", "group:working:gc"],
+    });
+    await using _collapsed = collapsed.screen;
+    const idle = collapsed.row("gc-idle");
+    expect(idle === null || idle.getBoundingClientRect().height === 0).toBe(true);
+    const run = collapsed.row("gc-run");
+    expect(run.dataset.sidebarSection).toBe("working");
+    expect(run.getBoundingClientRect().height).toBeGreaterThan(0);
   });
 
   it("未分组在前：默认单个会话排在分组前，关掉后按原来的顺序穿插", async () => {
