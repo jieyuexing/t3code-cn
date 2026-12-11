@@ -8,6 +8,8 @@ export interface BrowserTab {
   readonly id: string;
   readonly url: string;
   readonly title: string;
+  /** 按标签请求桌面版网站（桌面 UA 与 980 宽视口），默认 UA 不变。 */
+  readonly desktop?: boolean;
 }
 
 export interface BrowserTabsState {
@@ -26,12 +28,20 @@ export function activeTab(state: BrowserTabsState): BrowserTab {
   return state.tabs.find((tab) => tab.id === state.activeId) ?? state.tabs[0]!;
 }
 
-/** 满 8 个时不再开新标签，改在当前标签打开。 */
-export function openTab(state: BrowserTabsState, url: string, id: string): BrowserTabsState {
+/** 满 8 个时不再开新标签，改在当前标签打开（后台打开的就丢掉）。 */
+export function openTab(
+  state: BrowserTabsState,
+  url: string,
+  id: string,
+  background = false,
+): BrowserTabsState {
   if (state.tabs.length >= MAX_BROWSER_TABS) {
-    return updateTab(state, state.activeId, { url, title: url });
+    return background ? state : updateTab(state, state.activeId, { url, title: url });
   }
-  return { tabs: [...state.tabs, { id, url, title: url }], activeId: id };
+  return {
+    tabs: [...state.tabs, { id, url, title: url }],
+    activeId: background ? state.activeId : id,
+  };
 }
 
 /** 关掉最后一个标签时留一个首页标签，面板不会空着。 */
@@ -48,7 +58,7 @@ export function closeTab(state: BrowserTabsState, id: string, freshId: string): 
 export function updateTab(
   state: BrowserTabsState,
   id: string,
-  patch: Partial<Pick<BrowserTab, "url" | "title">>,
+  patch: Partial<Pick<BrowserTab, "url" | "title" | "desktop">>,
 ): BrowserTabsState {
   let changed = false;
   const tabs = state.tabs.map((tab) => {
@@ -57,8 +67,9 @@ export function updateTab(
       ...tab,
       ...(patch.url !== undefined ? { url: patch.url.slice(0, MAX_URL_CHARS) } : {}),
       ...(patch.title !== undefined ? { title: patch.title.slice(0, MAX_TITLE_CHARS) } : {}),
+      ...(patch.desktop !== undefined ? { desktop: patch.desktop } : {}),
     };
-    changed ||= next.url !== tab.url || next.title !== tab.title;
+    changed ||= next.url !== tab.url || next.title !== tab.title || next.desktop !== tab.desktop;
     return next;
   });
   return changed ? { ...state, tabs } : state;
@@ -72,10 +83,15 @@ export function parseTabsState(raw: unknown): BrowserTabsState | null {
   const seen = new Set<string>();
   const valid: BrowserTab[] = [];
   for (const item of tabs.slice(0, MAX_BROWSER_TABS)) {
-    const { id, url, title } = (item ?? {}) as Record<string, unknown>;
+    const { id, url, title, desktop } = (item ?? {}) as Record<string, unknown>;
     if (typeof id !== "string" || typeof url !== "string" || seen.has(id)) continue;
     seen.add(id);
-    valid.push({ id, url, title: typeof title === "string" ? title : url });
+    valid.push({
+      id,
+      url,
+      title: typeof title === "string" ? title : url,
+      ...(desktop === true ? { desktop } : {}),
+    });
   }
   if (valid.length === 0) return null;
   return { tabs: valid, activeId: seen.has(activeId) ? activeId : valid[0]!.id };

@@ -16,6 +16,20 @@ export type PageMessage =
       readonly block: string;
     }
   | {
+      readonly type: "context";
+      readonly link: string;
+      readonly image: string;
+      readonly text: string;
+    }
+  | { readonly type: "ua"; readonly ua: string }
+  | { readonly type: "fullscreen"; readonly on: boolean }
+  | {
+      readonly type: "media-request";
+      readonly requestId: string;
+      readonly audio: boolean;
+      readonly video: boolean;
+    }
+  | {
       readonly type: "gm-set";
       readonly scriptId: string;
       readonly token: string;
@@ -27,6 +41,35 @@ export type PageMessage =
       readonly scriptId: string;
       readonly token: string;
       readonly commands: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+    }
+  | {
+      readonly type: "gm-open";
+      readonly scriptId: string;
+      readonly token: string;
+      readonly url: string;
+      readonly background: boolean;
+    }
+  | {
+      readonly type: "gm-clipboard";
+      readonly scriptId: string;
+      readonly token: string;
+      readonly text: string;
+    }
+  | {
+      readonly type: "gm-notify";
+      readonly scriptId: string;
+      readonly token: string;
+      readonly notifyId: string;
+      readonly title: string;
+      readonly text: string;
+    }
+  | {
+      readonly type: "gm-download";
+      readonly scriptId: string;
+      readonly token: string;
+      readonly requestId: string;
+      readonly url: string;
+      readonly name: string;
     }
   | {
       readonly type: "gm-xhr";
@@ -58,6 +101,23 @@ export function parsePageMessage(data: string): PageMessage | null {
       };
     case "selection":
       return { type: "selection", text: str("text"), block: str("block") };
+    case "context": {
+      const web = (key: string) => (/^https?:\/\//i.test(str(key)) ? str(key) : "");
+      const link = web("link");
+      const image = web("image");
+      return link || image ? { type: "context", link, image, text: str("text") } : null;
+    }
+    case "ua":
+      return { type: "ua", ua: str("ua") };
+    case "fullscreen":
+      return { type: "fullscreen", on: message.on === true };
+    case "media-request":
+      return {
+        type: "media-request",
+        requestId: str("requestId"),
+        audio: message.audio === true,
+        video: message.video === true,
+      };
     case "gm-set":
       return {
         type: "gm-set",
@@ -77,6 +137,39 @@ export function parsePageMessage(data: string): PageMessage | null {
               return typeof id === "string" && typeof name === "string" ? [{ id, name }] : [];
             })
           : [],
+      };
+    case "gm-open":
+      return {
+        type: "gm-open",
+        scriptId: str("scriptId"),
+        token: str("token"),
+        url: str("url"),
+        background: message.background === true,
+      };
+    case "gm-clipboard":
+      return {
+        type: "gm-clipboard",
+        scriptId: str("scriptId"),
+        token: str("token"),
+        text: str("text"),
+      };
+    case "gm-notify":
+      return {
+        type: "gm-notify",
+        scriptId: str("scriptId"),
+        token: str("token"),
+        notifyId: str("notifyId"),
+        title: str("title").slice(0, 200),
+        text: str("text").slice(0, 1000),
+      };
+    case "gm-download":
+      return {
+        type: "gm-download",
+        scriptId: str("scriptId"),
+        token: str("token"),
+        requestId: str("requestId"),
+        url: str("url"),
+        name: str("name"),
       };
     case "gm-xhr":
       return typeof message.details === "object" && message.details !== null
@@ -130,4 +223,57 @@ document.addEventListener("selectionchange",function(){clearTimeout(timer);timer
 try{var r=read();var text=r.text.trim();if(text===last)return;last=text;
 window.ReactNativeWebView.postMessage(JSON.stringify({__t3cn:1,type:"selection",text:text.slice(0,4000),block:r.block.slice(0,3000)}));}catch(e){}
 },350);},true);
+})();`;
+
+/**
+ * 库在安卓不给长按菜单与 hit-test、全屏视图不接返回键、App 有相机录音权限时直接放行网页取用，
+ * 所以每页注入：长按链接或图片（只拦这两种）、全屏进出、默认 UA 都上报 RN，`getUserMedia` 先问 RN。
+ * 摄像头询问只是页内缓解：注入晚于页面脚本或请求来自 iframe 时拦不到。
+ */
+export const PAGE_HELPER_SCRIPT = `(function(){
+if(window.top!==window||window.__t3cnHelper)return;window.__t3cnHelper=1;
+var post=function(m){m.__t3cn=1;try{window.ReactNativeWebView.postMessage(JSON.stringify(m));}catch(e){}};
+post({type:"ua",ua:navigator.userAgent});
+var fs=function(){post({type:"fullscreen",on:!!(document.fullscreenElement||document.webkitFullscreenElement)});};
+document.addEventListener("fullscreenchange",fs);document.addEventListener("webkitfullscreenchange",fs);
+document.addEventListener("contextmenu",function(e){
+var t=e.target;if(!t||!t.closest)return;
+var a=t.closest("a[href]"),img=t.closest("img");
+var web=function(u){return /^https?:/i.test(u||"")?u:"";};
+var link=web(a&&a.href),image=web(img&&(img.currentSrc||img.src));
+if(!link&&!image)return;
+e.preventDefault();
+post({type:"context",link:link,image:image,text:String((a&&a.innerText)||(img&&img.alt)||"").trim().slice(0,200)});
+},true);
+var md=navigator.mediaDevices;
+if(md&&typeof md.getUserMedia==="function"){
+var gum=md.getUserMedia.bind(md),waits={},seq=0;
+window.__t3cnMedia=function(id,ok){var w=waits[id];if(w){delete waits[id];w(ok);}};
+md.getUserMedia=function(c){seq+=1;var id="m"+seq;return new Promise(function(ok,no){
+waits[id]=function(allowed){if(allowed)gum(c).then(ok,no);else no(new DOMException("Permission denied","NotAllowedError"));};
+post({type:"media-request",requestId:id,audio:!!(c&&c.audio),video:!!(c&&c.video)});});};}
+})();`;
+
+export const EXIT_FULLSCREEN_SCRIPT = `(function(){var d=document;
+if(d.exitFullscreen&&d.fullscreenElement)d.exitFullscreen();else if(d.webkitExitFullscreen)d.webkitExitFullscreen();})();true;`;
+
+export const mediaReplyScript = (requestId: string, allowed: boolean) =>
+  `window.__t3cnMedia&&window.__t3cnMedia(${JSON.stringify(requestId)},${allowed});true;`;
+
+/** 面板切走、被会话页盖住或 App 进后台时停掉网页里的音视频（只管主框架）。 */
+export const PAUSE_MEDIA_SCRIPT = `(function(){var list=document.querySelectorAll("video,audio");
+for(var i=0;i<list.length;i++){try{list[i].pause();}catch(e){}}})();true;`;
+
+/**
+ * 桌面版标签：换桌面 UA 之外，再把网页的 `width=device-width` 视口换成 980 宽（Chrome 桌面模式的
+ * 视口宽度），否则响应式站点照样出手机版。思路参考 Fulguris 的 SetMetaViewport（CPAL，未抄代码）。
+ */
+export const DESKTOP_VIEWPORT_SCRIPT = `(function(){
+if(window.top!==window||window.__t3cnDesktop)return;window.__t3cnDesktop=1;
+var apply=function(){if(!document.head)return;
+var metas=document.querySelectorAll('meta[name="viewport"]');
+for(var i=0;i<metas.length;i++){if(!metas[i].hasAttribute("data-t3cn"))metas[i].remove();}
+if(!document.querySelector("meta[data-t3cn]")){var m=document.createElement("meta");m.name="viewport";
+m.setAttribute("data-t3cn","1");m.content="width=980";document.head.appendChild(m);}};
+apply();document.addEventListener("DOMContentLoaded",apply);window.addEventListener("load",apply);
 })();`;

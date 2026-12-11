@@ -7,6 +7,7 @@ export interface UserscriptMeta {
   readonly version: string | null;
   readonly description: string | null;
   readonly matches: ReadonlyArray<string>;
+  readonly includes: ReadonlyArray<string>;
   readonly excludes: ReadonlyArray<string>;
   readonly grants: ReadonlyArray<string>;
   readonly runAt: string | null;
@@ -48,6 +49,7 @@ export function parseUserscriptList(raw: unknown): ReadonlyArray<UserscriptMeta>
         version: text("version"),
         description: text("description"),
         matches: strings(value.matches),
+        includes: strings(value.includes),
         excludes: strings(value.excludes),
         grants: strings(value.grants),
         runAt: text("runAt"),
@@ -89,9 +91,12 @@ export interface CompiledPatterns {
   readonly excludes: ReadonlyArray<string>;
 }
 
-export function compilePatterns(meta: Pick<UserscriptMeta, "matches" | "excludes">) {
+export function compilePatterns(meta: Pick<UserscriptMeta, "matches" | "includes" | "excludes">) {
   return {
-    matches: meta.matches.flatMap((pattern) => matchPatternSource(pattern) ?? []),
+    matches: [
+      ...meta.matches.flatMap((pattern) => matchPatternSource(pattern) ?? []),
+      ...meta.includes.map(globSource),
+    ],
     excludes: meta.excludes.flatMap((pattern) => [
       matchPatternSource(pattern) ?? globSource(pattern),
     ]),
@@ -110,6 +115,10 @@ export function patternsMatch(patterns: CompiledPatterns, url: string): boolean 
 }
 
 export const XHR_GRANTS = ["GM_xmlhttpRequest", "GM.xmlHttpRequest"];
+export const OPEN_TAB_GRANTS = ["GM_openInTab", "GM.openInTab"];
+export const CLIPBOARD_GRANTS = ["GM_setClipboard", "GM.setClipboard"];
+export const NOTIFICATION_GRANTS = ["GM_notification", "GM.notification"];
+export const DOWNLOAD_GRANTS = ["GM_download", "GM.download"];
 
 export interface InjectableScript {
   readonly meta: UserscriptMeta;
@@ -123,14 +132,18 @@ export interface InjectableScript {
 const RUNTIME = `
 var rn=window.ReactNativeWebView,stringify=JSON.stringify,post=function(m){m.__t3cn=1;m.token=TOKEN;try{rn.postMessage(stringify(m));}catch(e){}};
 var pending={},menus={},seq=0;
+var web=function(u){try{var x=new URL(String(u),location.href);return /^https?:$/.test(x.protocol)?x.href:"";}catch(e){return "";}};
 window.__t3cnGm={
 xhr:function(id,r){var d=pending[id];if(!d)return;delete pending[id];
 var res={status:r.status||0,statusText:r.statusText||"",responseText:r.responseText||"",responseHeaders:r.responseHeaders||"",finalUrl:r.finalUrl||d.url,readyState:4,context:d.context};
 res.response=res.responseText;if(d.responseType==="json"){try{res.response=JSON.parse(res.responseText);}catch(e){res.response=null;}}
 var fire=function(n,a){if(typeof d[n]==="function"){try{d[n](a);}catch(e){console.error(e);}}};
 if(r.error){fire(r.error==="timeout"?"ontimeout":"onerror",res);}else{fire("onreadystatechange",res);fire("onload",res);}fire("onloadend",res);},
-menu:function(sid,cid){var m=menus[sid]&&menus[sid][cid];if(m){try{m.fn();}catch(e){console.error(e);}}}
+menu:function(sid,cid){var m=menus[sid]&&menus[sid][cid];if(m){try{m.fn();}catch(e){console.error(e);}}},
+notify:function(id,ev){var n=notes[id];if(!n)return;var f=ev==="click"?n.onclick:n.ondone;if(ev!=="click")delete notes[id];if(typeof f==="function"){try{f();}catch(e){console.error(e);}}},
+download:function(id,r){var d=downloads[id];if(!d)return;delete downloads[id];var f=r.error?d.onerror:d.onload;if(typeof f==="function"){try{f(r.error?{error:r.error}:{});}catch(e){console.error(e);}}}
 };
+var notes={},downloads={};
 var makeApi=function(info,vals){
 var listeners={},lid=0,sid=info.id;
 var change=function(k,o,n){for(var i in listeners){var l=listeners[i];if(l.k===k){try{l.fn(k,o,n,false);}catch(e){console.error(e);}}}};
@@ -150,10 +163,23 @@ api.GM_xmlhttpRequest=function(d){seq+=1;var id=sid+":"+seq;pending[id]=d;
 var data=typeof d.data==="string"?d.data:d.data==null?undefined:stringify(d.data);
 post({type:"gm-xhr",scriptId:sid,requestId:id,details:{method:d.method||"GET",url:String(d.url),headers:d.headers||{},data:data,timeout:d.timeout||0}});
 return {abort:function(){if(pending[id]){delete pending[id];if(typeof d.onabort==="function")d.onabort({});}}};};
+api.GM_openInTab=function(url,o){var bg=typeof o==="boolean"?o:!!(o&&o.active===false);var u=web(url);
+if(u)post({type:"gm-open",scriptId:sid,url:u,background:bg});return {closed:false,close:function(){},onclose:null};};
+api.GM_setClipboard=function(data){post({type:"gm-clipboard",scriptId:sid,text:String(data)});};
+api.GM_notification=function(d,title,image,onclick){var n=typeof d==="object"&&d?d:{text:d,title:title,onclick:onclick};seq+=1;var id=sid+":"+seq;
+notes[id]={onclick:n.onclick,ondone:typeof title==="function"&&typeof d==="object"?title:n.ondone};
+post({type:"gm-notify",scriptId:sid,notifyId:id,title:String(n.title||info.name),text:String(n.text||"")});return {remove:function(){}};};
+api.GM_download=function(d,name){var x=typeof d==="object"&&d?d:{url:d,name:name};seq+=1;var id=sid+":"+seq;downloads[id]=x;
+var u=web(x.url);if(!u){delete downloads[id];if(typeof x.onerror==="function")x.onerror({error:"not_supported"});return;}
+post({type:"gm-download",scriptId:sid,requestId:id,url:u,name:String(x.name||"")});};
+api.GM_getResourceText=function(){return null;};
+api.GM_getResourceURL=api.GM_getResourceText;
 var promised=function(fn){return function(){var a=arguments;return new Promise(function(ok,no){try{ok(fn.apply(null,a));}catch(e){no(e);}});};};
 api.GM={info:api.GM_info,getValue:promised(api.GM_getValue),setValue:promised(api.GM_setValue),deleteValue:promised(api.GM_deleteValue),listValues:promised(api.GM_listValues),
 addValueChangeListener:promised(api.GM_addValueChangeListener),removeValueChangeListener:promised(api.GM_removeValueChangeListener),registerMenuCommand:promised(api.GM_registerMenuCommand),
 unregisterMenuCommand:promised(api.GM_unregisterMenuCommand),addStyle:promised(api.GM_addStyle),
+openInTab:promised(api.GM_openInTab),setClipboard:promised(api.GM_setClipboard),notification:promised(api.GM_notification),
+download:promised(api.GM_download),getResourceText:promised(api.GM_getResourceText),getResourceUrl:promised(api.GM_getResourceURL),
 xmlHttpRequest:function(d){return new Promise(function(ok,no){var c={};for(var k in d)c[k]=d[k];
 c.onload=function(r){if(d.onload)d.onload(r);ok(r);};c.onerror=function(r){if(d.onerror)d.onerror(r);no(r);};c.ontimeout=function(r){if(d.ontimeout)d.ontimeout(r);no(r);};api.GM_xmlhttpRequest(c);});}};
 return api;};
@@ -178,6 +204,12 @@ const API_NAMES = [
   "GM_unregisterMenuCommand",
   "GM_addStyle",
   "GM_xmlhttpRequest",
+  "GM_openInTab",
+  "GM_setClipboard",
+  "GM_notification",
+  "GM_download",
+  "GM_getResourceText",
+  "GM_getResourceURL",
   "GM",
 ] as const;
 
@@ -211,16 +243,23 @@ ${body}
 })();`;
 }
 
-/** RN 只替「当前页命中、已启用且声明了 xhr 权限」的脚本发请求，网页伪造的消息带不出正确的 token。 */
-export function xhrAllowed(input: {
+export interface GmCallContext {
   readonly meta: UserscriptMeta | undefined;
   readonly pageUrl: string;
-  readonly requestUrl: string;
   readonly token: string;
   readonly expectedToken: string;
-}): boolean {
+}
+
+/**
+ * RN 只替「当前页命中、已启用且声明了对应权限」的脚本办事（发请求、开标签、写剪贴板、通知、下载），
+ * 网页伪造的消息带不出正确的 token。
+ */
+export function gmAllowed(input: GmCallContext, grants: ReadonlyArray<string>): boolean {
   if (input.meta === undefined || input.token !== input.expectedToken) return false;
-  if (!input.meta.grants.some((grant) => XHR_GRANTS.includes(grant))) return false;
-  if (!patternsMatch(compilePatterns(input.meta), input.pageUrl)) return false;
-  return /^https?:\/\//i.test(input.requestUrl);
+  if (!input.meta.grants.some((grant) => grants.includes(grant))) return false;
+  return patternsMatch(compilePatterns(input.meta), input.pageUrl);
+}
+
+export function xhrAllowed(input: GmCallContext & { readonly requestUrl: string }): boolean {
+  return gmAllowed(input, XHR_GRANTS) && /^https?:\/\//i.test(input.requestUrl);
 }

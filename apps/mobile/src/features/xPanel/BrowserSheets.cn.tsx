@@ -195,3 +195,49 @@ export function BrowserAiSheet(props: {
     </Sheet>
   );
 }
+
+export type ContextAction =
+  | "open-link"
+  | "background-link"
+  | "copy-link"
+  | "share-link"
+  | "external-link"
+  | "open-image"
+  | "copy-image"
+  | "share-image";
+
+const LINK_ACTIONS: ReadonlyArray<readonly [ContextAction, string]> = [
+  ["open-link", "在新标签打开"],
+  ["background-link", "在后台标签打开"],
+  ["copy-link", "复制链接"],
+  ["share-link", "分享链接"],
+  ["external-link", "在系统浏览器打开"],
+];
+const IMAGE_ACTIONS: ReadonlyArray<readonly [ContextAction, string]> = [
+  ["open-image", "在新标签打开图片"],
+  ["copy-image", "复制图片地址"],
+  ["share-image", "下载并分享图片"],
+];
+
+/** 长按网页里的链接或图片弹出的菜单。 */
+export function BrowserContextSheet(props: {
+  readonly link: string;
+  readonly image: string;
+  readonly text: string;
+  readonly onAction: (action: ContextAction) => void;
+  readonly onDismiss: () => void;
+}) {
+  const actions = [...(props.link ? LINK_ACTIONS : []), ...(props.image ? IMAGE_ACTIONS : [])];
+  return (
+    <Sheet title={props.text || props.link || props.image} onClose={props.onDismiss}>
+      <ScrollView contentContainerStyle={listStyle}>
+        <Text numberOfLines={2} className="text-xs text-muted-foreground">
+          {props.link || props.image}
+        </Text>
+        {actions.map(([action, title]) => (
+          <Row key={action} title={title} onPress={() => props.onAction(action)} />
+        ))}
+      </ScrollView>
+    </Sheet>
+  );
+}

@@ -4,9 +4,12 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   BRIDGE_SENTINEL,
+  DOWNLOAD_GRANTS,
+  OPEN_TAB_GRANTS,
   buildInjectionBundle,
   compilePatterns,
   defaultEnabled,
+  gmAllowed,
   parseUserscriptList,
   patternsMatch,
   xhrAllowed,
@@ -20,6 +23,7 @@ const meta = (overrides: Partial<UserscriptMeta> = {}): UserscriptMeta => ({
   version: "1.0",
   description: null,
   matches: ["https://x.com/*"],
+  includes: [],
   excludes: [],
   grants: ["GM_getValue", "GM_setValue", "GM_registerMenuCommand", "GM_xmlhttpRequest"],
   runAt: "document-start",
@@ -46,8 +50,8 @@ describe("脚本元数据", () => {
         { id: "nobytes", fileName: "n.user.js", sha256: "s" },
       ],
     });
-    expect(list?.map((item) => [item.id, item.name, item.matches])).toEqual([
-      ["x-native-translator", "x-native-translator", []],
+    expect(list?.map((item) => [item.id, item.name, item.matches, item.includes])).toEqual([
+      ["x-native-translator", "x-native-translator", [], []],
     ]);
     expect(parseUserscriptList({ status: "error" })).toBeNull();
   });
@@ -72,6 +76,18 @@ describe("@match / @exclude", () => {
     expect(matches({ matches: ["*://*/*"] }, "https://any.site/path?q=1")).toBe(true);
     expect(matches({ matches: ["<all_urls>"] }, "https://any.site/")).toBe(true);
     expect(matches({ matches: ["not a pattern"] }, "https://x.com/")).toBe(false);
+  });
+
+  it("@include 按通配与正则写法匹配，排除项照样生效", () => {
+    const m = {
+      matches: [],
+      includes: ["http*://*.v2ex.com/*", "/^https:\\/\\/v2ex\\.com\\/t\\//"],
+      excludes: ["*://*.v2ex.com/settings*"],
+    };
+    expect(matches(m, "https://www.v2ex.com/t/1")).toBe(true);
+    expect(matches(m, "https://v2ex.com/t/2")).toBe(true);
+    expect(matches(m, "https://www.v2ex.com/settings/x")).toBe(false);
+    expect(matches(m, "https://example.com/")).toBe(false);
   });
 
   it("排除项既认 match 写法也认通配与正则写法", () => {
@@ -102,6 +118,19 @@ describe("GM_xmlhttpRequest 放行", () => {
     expect(xhrAllowed({ ...base, pageUrl: "https://other.site/" })).toBe(false);
     expect(xhrAllowed({ ...base, requestUrl: "file:///etc/passwd" })).toBe(false);
   });
+
+  it("开标签、下载等也各自要声明对应权限", () => {
+    const scoped = { ...base, meta: meta({ grants: ["GM_openInTab"] }) };
+    expect(gmAllowed(scoped, OPEN_TAB_GRANTS)).toBe(true);
+    expect(gmAllowed(scoped, DOWNLOAD_GRANTS)).toBe(false);
+    expect(gmAllowed({ ...scoped, token: "forged" }, OPEN_TAB_GRANTS)).toBe(false);
+    expect(
+      gmAllowed(
+        { ...base, meta: meta({ matches: [], includes: ["*x.com*"], grants: ["GM.download"] }) },
+        DOWNLOAD_GRANTS,
+      ),
+    ).toBe(true);
+  });
 });
 
 function runBundle(bundle: string, href: string) {
@@ -112,6 +141,7 @@ function runBundle(bundle: string, href: string) {
     appendChild: (node: unknown) => head.children.push(node),
   };
   const window: Record<string, unknown> = {
+    URL,
     location: { href },
     ReactNativeWebView: { postMessage: (data: string) => posted.push(JSON.parse(data)) },
     document: {
@@ -217,5 +247,51 @@ GM_xmlhttpRequest({ url: "https://api.example.com/v1", method: "POST", data: {a:
     expect(page.window.ran).toBeUndefined();
     page.ready();
     expect(page.window.ran).toBe(1);
+  });
+
+  it("开标签、剪贴板、通知、下载经 postMessage 交给 RN，回执触发回调", () => {
+    const gm = buildInjectionBundle(
+      [
+        {
+          meta: meta(),
+          source: `
+GM_openInTab("/i/bookmarks", { active: false });
+GM_openInTab("javascript:alert(1)");
+GM.openInTab("https://example.com/a");
+GM_setClipboard("复制的字");
+GM_notification({ text: "完成", title: "脚本", onclick: function(){ window.clicked = 1; } },
+  function(){ window.done = 1; });
+GM_download({ url: "https://cdn.example.com/a.png", name: "a.png",
+  onload: function(){ window.saved = 1; }, onerror: function(e){ window.failed = e.error; } });
+GM_download("blob:https://x.com/1", "b.png");
+window.resource = GM_getResourceText("css");
+`,
+          values: {},
+        },
+      ],
+      "t",
+    );
+    const { window, posted, context } = runBundle(gm, "https://x.com/home");
+    expect(posted.filter((m) => m.type === "gm-open")).toEqual([
+      expect.objectContaining({ url: "https://x.com/i/bookmarks", background: true, token: "t" }),
+      expect.objectContaining({ url: "https://example.com/a", background: false }),
+    ]);
+    expect(posted.find((m) => m.type === "gm-clipboard")).toMatchObject({ text: "复制的字" });
+    const note = posted.find((m) => m.type === "gm-notify") as { notifyId: string };
+    expect(note).toMatchObject({ title: "脚本", text: "完成" });
+    const downloads = posted.filter((m) => m.type === "gm-download") as Array<{
+      requestId: string;
+    }>;
+    expect(downloads).toEqual([
+      expect.objectContaining({ url: "https://cdn.example.com/a.png", name: "a.png" }),
+    ]);
+    expect(window.resource).toBeNull();
+    NodeVM.runInContext(
+      `window.__t3cnGm.notify(${JSON.stringify(note.notifyId)},"click");` +
+        `window.__t3cnGm.notify(${JSON.stringify(note.notifyId)},"done");` +
+        `window.__t3cnGm.download(${JSON.stringify(downloads[0]!.requestId)},{});`,
+      context,
+    );
+    expect([window.clicked, window.done, window.saved]).toEqual([1, 1, 1]);
   });
 });

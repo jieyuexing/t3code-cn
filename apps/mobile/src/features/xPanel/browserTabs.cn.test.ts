@@ -49,4 +49,24 @@ describe("浏览器标签", () => {
     expect(parseTabsState({ tabs: [], activeId: "a" })).toBeNull();
     expect(parseTabsState("junk")).toBeNull();
   });
+
+  it("后台打开不切标签，满了就丢掉", () => {
+    const state = openTab(initialTabsState("a"), "https://b.com/", "b", true);
+    expect(state.activeId).toBe("a");
+    expect(state.tabs.map((tab) => tab.id)).toEqual(["a", "b"]);
+    let full = initialTabsState("a");
+    for (let i = 1; i < MAX_BROWSER_TABS; i += 1)
+      full = openTab(full, `https://e.com/${i}`, `t${i}`);
+    expect(openTab(full, "https://e.com/over", "t8", true)).toBe(full);
+  });
+
+  it("桌面版按标签记住，读回时只认 true", () => {
+    const state = updateTab(initialTabsState("a"), "a", { desktop: true });
+    expect(activeTab(state).desktop).toBe(true);
+    expect(parseTabsState(JSON.parse(JSON.stringify(state)))).toEqual(state);
+    expect(
+      parseTabsState({ activeId: "a", tabs: [{ id: "a", url: "https://a.com/", desktop: "yes" }] })
+        ?.tabs[0],
+    ).not.toHaveProperty("desktop");
+  });
 });

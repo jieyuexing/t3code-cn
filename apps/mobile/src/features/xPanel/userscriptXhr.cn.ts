@@ -122,3 +122,9 @@ export const gmXhrReplyScript = (requestId: string, reply: XhrReply) =>
 
 export const gmMenuScript = (scriptId: string, commandId: string) =>
   `window.__t3cnGm&&window.__t3cnGm.menu(${JSON.stringify(scriptId)},${JSON.stringify(commandId)});true;`;
+
+export const gmNotifyScript = (notifyId: string, event: "click" | "done") =>
+  `window.__t3cnGm&&window.__t3cnGm.notify(${JSON.stringify(notifyId)},${JSON.stringify(event)});true;`;
+
+export const gmDownloadReplyScript = (requestId: string, error?: string) =>
+  `window.__t3cnGm&&window.__t3cnGm.download(${JSON.stringify(requestId)},${JSON.stringify(error === undefined ? {} : { error })});true;`;

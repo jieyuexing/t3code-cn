@@ -1,7 +1,8 @@
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
-import { StackActions, useNavigation } from "@react-navigation/native";
+import { StackActions, useIsFocused, useNavigation } from "@react-navigation/native";
+import * as Clipboard from "expo-clipboard";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import { Pressable, TextInput, View } from "react-native";
+import { Pressable, Share, TextInput, View } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
@@ -12,6 +13,7 @@ import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { IconButton } from "../../components/ui/IconButton";
+import { useAppForeground } from "../../lib/appState";
 import { useHardwareBack } from "../../lib/backHandler";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { uuidv4 } from "../../lib/uuid";
@@ -19,11 +21,18 @@ import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 import { useSuppressAndroidHomeFab } from "../home/FabScrollContext";
 import { WorkspaceConnectionTitle } from "../home/WorkspaceConnectionTitle";
 import { SharedSlotTitle } from "../layout/workspace/SharedSlotTitle";
+import { useWorkspaceTabsSelector } from "../layout/workspace/WorkspaceTabsContext";
 import { useEnabledNavigationTabs } from "../layout/workspace/navigation-tabs";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { openSettings } from "../settings/settings-navigation";
 import { useOpenThread } from "../threads/thread-inspector-navigation";
-import { BrowserAiSheet, BrowserBookmarksSheet, BrowserTabsSheet } from "./BrowserSheets.cn";
+import {
+  BrowserAiSheet,
+  BrowserBookmarksSheet,
+  BrowserContextSheet,
+  BrowserTabsSheet,
+  type ContextAction,
+} from "./BrowserSheets.cn";
 import { ScriptsSheet, type PageMenuCommand } from "./ScriptsSheet.cn";
 import { StudySheet, type StudyRequest } from "./StudySheet.cn";
 import { deliverQuoteToDraft } from "./browserAi.cn";
@@ -34,6 +43,7 @@ import {
   toggleBookmark,
   type BrowserBookmarksDocument,
 } from "./browserBookmarks.cn";
+import { shareRemoteFile } from "./browserDownload.cn";
 import { hubJson, hubRequest, useBrowserHubEnvironment } from "./browserHub.cn";
 import { parsePageQuote, type PageQuote } from "./browserQuote.cn";
 import { readStoredJson, writeStoredJson } from "./browserStorage.cn";
@@ -46,7 +56,16 @@ import {
   updateTab,
   type BrowserTabsState,
 } from "./browserTabs.cn";
-import { SELECTION_WATCH_SCRIPT, parsePageMessage, quoteRequestScript } from "./pageScripts.cn";
+import {
+  DESKTOP_VIEWPORT_SCRIPT,
+  EXIT_FULLSCREEN_SCRIPT,
+  PAGE_HELPER_SCRIPT,
+  PAUSE_MEDIA_SCRIPT,
+  SELECTION_WATCH_SCRIPT,
+  mediaReplyScript,
+  parsePageMessage,
+  quoteRequestScript,
+} from "./pageScripts.cn";
 import { sentenceAround } from "./studyLogic.cn";
 import {
   injectableScripts,
@@ -59,11 +78,27 @@ import {
   withGmValue,
   type UserscriptLibrary,
 } from "./userscriptStore.cn";
-import { gmMenuScript, gmXhrReplyScript, runGmXhr } from "./userscriptXhr.cn";
-import { buildInjectionBundle } from "./userscripts.cn";
+import {
+  gmDownloadReplyScript,
+  gmMenuScript,
+  gmNotifyScript,
+  gmXhrReplyScript,
+  runGmXhr,
+} from "./userscriptXhr.cn";
+import {
+  CLIPBOARD_GRANTS,
+  DOWNLOAD_GRANTS,
+  NOTIFICATION_GRANTS,
+  OPEN_TAB_GRANTS,
+  buildInjectionBundle,
+  gmAllowed,
+} from "./userscripts.cn";
 import {
   X_PANEL_HOME_URL,
+  desktopUserAgent,
+  externalLinkAction,
   isWebUrl,
+  mediaPermissionSite,
   resolveBrowserAddress,
   xPanelAllowsLoad,
   xPanelNewWindowAction,
@@ -72,10 +107,13 @@ import {
 const TABS_FILE = "tabs.json";
 const BOOKMARKS_FILE = "bookmarks.json";
 const QUOTE_TIMEOUT_MS = 3000;
+// 页面加载时连发同一个外部地址（自动拉起应用）只问一次。
+const EXTERNAL_PROMPT_DEDUPE_MS = 3000;
+const SCRIPT_NOTICE_MS = 5000;
 // 共享顶栏尾部留两个 48dp 空槽，顶栏三个按钮多出的一格从标题区让出。
 const BAR_EXTRA_ACTION_WIDTH = 48;
 
-type SheetName = "tabs" | "bookmarks" | "ai" | "study" | "scripts" | null;
+type SheetName = "tabs" | "bookmarks" | "ai" | "study" | "scripts" | "context" | null;
 
 function loadTabs(): BrowserTabsState {
   return parseTabsState(readStoredJson(TABS_FILE)) ?? initialTabsState(uuidv4());
@@ -132,15 +170,43 @@ export function XPanelScreen() {
   const [scriptsSyncing, setScriptsSyncing] = useState(false);
   const [scriptsNotice, setScriptsNotice] = useState<string | null>(null);
   const [scriptsDirty, setScriptsDirty] = useState(false);
+  const [contextTarget, setContextTarget] = useState({ link: "", image: "", text: "" });
+  const [scriptNotice, setScriptNotice] = useState<{
+    id: string;
+    title: string;
+    text: string;
+  } | null>(null);
+  const scriptNoticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // 系统 WebView 的默认 UA，由页面上报；桌面版标签据此换算，拿到之前用固定值。
+  const [mobileUserAgent, setMobileUserAgent] = useState<string | null>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  // 同一次运行里用户允许过的站点不再问摄像头、麦克风。
+  const mediaAllowedOrigins = useRef(new Set<string>());
+  const desktop = current.desktop === true;
   // 注入包在每次页面加载时读取；改开关或存值只影响下一次加载，当前页里脚本自己持有最新值。
   const injected = useMemo(
     () =>
-      `${SELECTION_WATCH_SCRIPT}\n${buildInjectionBundle(
-        injectableScripts(scripts.library, scripts.sources, gmValues),
-        gmToken,
-      )}`,
-    [scripts, gmValues, gmToken],
+      [
+        PAGE_HELPER_SCRIPT,
+        desktop ? DESKTOP_VIEWPORT_SCRIPT : "",
+        SELECTION_WATCH_SCRIPT,
+        buildInjectionBundle(
+          injectableScripts(scripts.library, scripts.sources, gmValues),
+          gmToken,
+        ),
+      ].join("\n"),
+    [scripts, gmValues, gmToken, desktop],
   );
+
+  // 面板切走、被会话页盖住或 App 进后台时网页还在跑，视频会继续出声。
+  const tabSelected = useWorkspaceTabsSelector((state) => state.selectedTab === "x") !== false;
+  const focused = useIsFocused();
+  const foreground = useAppForeground();
+  const visible = tabSelected && focused && foreground;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 面板不可见时给 WebView（外部系统）注入暂停脚本
+  useEffect(() => {
+    if (!visible) webView.current?.injectJavaScript(PAUSE_MEDIA_SCRIPT);
+  }, [visible]);
 
   const commitTabs = (update: (prev: BrowserTabsState) => BrowserTabsState) =>
     setTabsState((prev) => {
@@ -162,9 +228,38 @@ export function XPanelScreen() {
     setTabs(updateTab(tabs, current.id, { url }));
   };
 
+  const lastExternalPrompt = useRef({ url: "", at: 0 });
+  // 拦下的非网页地址：邮件、电话交给系统，intent 改开网页回退；都先问，iframe 自动跳的也不会直接顶掉当前页。
+  const promptExternal = (url: string) => {
+    const action = externalLinkAction(url);
+    const now = Date.now();
+    const last = lastExternalPrompt.current;
+    if (action === null || (last.url === url && now - last.at < EXTERNAL_PROMPT_DEDUPE_MS)) return;
+    lastExternalPrompt.current = { url, at: now };
+    if (action.kind === "system") {
+      Dialog.confirm({
+        title: `用系统${action.label}打开？`,
+        message: action.url,
+        confirmText: "打开",
+        onConfirm: () => void tryOpenExternalUrl(action.url),
+      });
+    } else {
+      Dialog.confirm({
+        title: "这个链接想打开其他应用",
+        message: `改在浏览器里打开网页版？\n${action.url}`,
+        confirmText: "打开网页版",
+        onConfirm: () => navigate(action.url),
+      });
+    }
+  };
+
   // 根屏对浏览器让出返回键：先网页后退，退到头再回聊天。
-  useHardwareBack(nav.canGoBack || threadsEnabled, () => {
-    if (nav.canGoBack) webView.current?.goBack();
+  useHardwareBack(fullscreen || nav.canGoBack || threadsEnabled, () => {
+    if (fullscreen) {
+      // 标记先清掉：网页假报全屏时下一次返回照常。
+      setFullscreen(false);
+      webView.current?.injectJavaScript(EXIT_FULLSCREEN_SCRIPT);
+    } else if (nav.canGoBack) webView.current?.goBack();
     else selectTab("threads");
     return true;
   });
@@ -297,6 +392,80 @@ export function XPanelScreen() {
 
   const trustedScript = (scriptId: string, token: string) =>
     token === gmToken && scripts.sources[scriptId] !== undefined;
+  const scriptMeta = (scriptId: string) =>
+    scripts.library.scripts.find(
+      (item) => item.id === scriptId && scripts.sources[item.id] !== undefined,
+    );
+  const scriptMay = (
+    message: { readonly scriptId: string; readonly token: string },
+    grants: ReadonlyArray<string>,
+  ) =>
+    gmAllowed(
+      {
+        meta: scriptMeta(message.scriptId),
+        pageUrl: current.url,
+        token: message.token,
+        expectedToken: gmToken,
+      },
+      grants,
+    );
+
+  const hideScriptNotice = (id: string) => {
+    clearTimeout(scriptNoticeTimer.current);
+    setScriptNotice((notice) => (notice?.id === id ? null : notice));
+    webView.current?.injectJavaScript(gmNotifyScript(id, "done"));
+  };
+
+  const openInNewTab = (url: string, background = false) => {
+    const next = openTab(tabs, url, uuidv4(), background);
+    if (background) setTabs(next);
+    else showTab(next);
+  };
+
+  const onContextAction = (action: ContextAction) => {
+    const { link, image } = contextTarget;
+    setSheet(null);
+    switch (action) {
+      case "open-link":
+        return openInNewTab(link);
+      case "background-link":
+        return openInNewTab(link, true);
+      case "copy-link":
+        return void Clipboard.setStringAsync(link);
+      case "share-link":
+        return void Share.share({ message: link });
+      case "external-link":
+        return void tryOpenExternalUrl(link);
+      case "open-image":
+        return openInNewTab(image);
+      case "copy-image":
+        return void Clipboard.setStringAsync(image);
+      case "share-image":
+        return void shareRemoteFile(image, "").then((ok) => {
+          if (!ok) Dialog.alert("没能下载图片", "图片可能要登录才能看，或这台手机不支持分享文件。");
+        });
+    }
+  };
+
+  const onMediaRequest = (requestId: string, audio: boolean, video: boolean) => {
+    const reply = (allowed: boolean) =>
+      webView.current?.injectJavaScript(mediaReplyScript(requestId, allowed));
+    const site = mediaPermissionSite(current.url, { audio, video });
+    if (site === null) return reply(false);
+    const { origin } = site;
+    if (mediaAllowedOrigins.current.has(origin)) return reply(true);
+    Dialog.confirm({
+      title: `允许 ${site.host} 使用${site.devices}？`,
+      message: "这次打开 App 期间对该网站有效。",
+      confirmText: "允许",
+      cancelText: "拒绝",
+      onConfirm: () => {
+        mediaAllowedOrigins.current.add(origin);
+        reply(true);
+      },
+      onCancel: () => reply(false),
+    });
+  };
 
   const onMessage = (event: WebViewMessageEvent) => {
     const message = parsePageMessage(event.nativeEvent.data);
@@ -308,6 +477,48 @@ export function XPanelScreen() {
       case "selection":
         setSelection(message.text ? { text: message.text, block: message.block } : null);
         return;
+      case "context":
+        setContextTarget({ link: message.link, image: message.image, text: message.text });
+        setSheet("context");
+        return;
+      case "ua":
+        if (/Android/.test(message.ua)) setMobileUserAgent((prev) => prev ?? message.ua);
+        return;
+      case "fullscreen":
+        setFullscreen(message.on);
+        return;
+      case "media-request":
+        onMediaRequest(message.requestId, message.audio, message.video);
+        return;
+      case "gm-open":
+        if (scriptMay(message, OPEN_TAB_GRANTS) && isWebUrl(message.url)) {
+          openInNewTab(message.url, message.background);
+        }
+        return;
+      case "gm-clipboard":
+        if (scriptMay(message, CLIPBOARD_GRANTS)) void Clipboard.setStringAsync(message.text);
+        return;
+      case "gm-notify":
+        if (!scriptMay(message, NOTIFICATION_GRANTS)) return;
+        clearTimeout(scriptNoticeTimer.current);
+        setScriptNotice({ id: message.notifyId, title: message.title, text: message.text });
+        scriptNoticeTimer.current = setTimeout(
+          () => hideScriptNotice(message.notifyId),
+          SCRIPT_NOTICE_MS,
+        );
+        return;
+      case "gm-download": {
+        const reply = (error?: string) =>
+          webView.current?.injectJavaScript(gmDownloadReplyScript(message.requestId, error));
+        if (!scriptMay(message, DOWNLOAD_GRANTS) || !isWebUrl(message.url)) {
+          reply("not_permitted");
+          return;
+        }
+        void shareRemoteFile(message.url, message.name).then((ok) =>
+          reply(ok ? undefined : "download_failed"),
+        );
+        return;
+      }
       case "gm-set": {
         if (!trustedScript(message.scriptId, message.token)) return;
         setGmValues((prev) => {
@@ -325,12 +536,9 @@ export function XPanelScreen() {
         ]);
         return;
       case "gm-xhr": {
-        const meta = scripts.library.scripts.find(
-          (item) => item.id === message.scriptId && scripts.sources[item.id] !== undefined,
-        );
         void runGmXhr({
           message,
-          meta,
+          meta: scriptMeta(message.scriptId),
           pageUrl: current.url,
           expectedToken: gmToken,
           environmentId: hubEnvironment,
@@ -395,6 +603,7 @@ export function XPanelScreen() {
               actions={[
                 { id: "bookmarks", title: "书签" },
                 { id: "scripts", title: "油猴脚本" },
+                { id: "desktop", title: desktop ? "改回手机版网站" : "桌面版网站" },
                 { id: "external", title: "在系统浏览器打开" },
               ]}
               onPressAction={({ nativeEvent }) => {
@@ -403,6 +612,9 @@ export function XPanelScreen() {
                   void refreshBookmarks();
                 } else if (nativeEvent.event === "scripts") {
                   setSheet("scripts");
+                } else if (nativeEvent.event === "desktop") {
+                  commitTabs((prev) => updateTab(prev, current.id, { desktop: !desktop }));
+                  setSource({ tabId: current.id, url: current.url });
                 } else if (nativeEvent.event === "external") {
                   void tryOpenExternalUrl(current.url);
                 }
@@ -462,16 +674,23 @@ export function XPanelScreen() {
         </Pressable>
       </View>
       <WebView
-        key={`${source.tabId}:${mountNonce}`}
+        // 桌面版切换要换 UA，重挂 WebView 重新加载。
+        key={`${source.tabId}:${mountNonce}:${desktop ? "desktop" : "mobile"}`}
         ref={webView}
         style={{ flex: 1 }}
         source={{ uri: source.url }}
+        // 只有用户在这个标签点了「桌面版网站」才换 UA，默认 UA 不动。
+        {...(desktop ? { userAgent: desktopUserAgent(mobileUserAgent) } : {})}
         // 不在白名单的地址库会直接交给系统打开（会拉起 X 客户端），所以放开后自己判断。
         originWhitelist={["*"]}
-        onShouldStartLoadWithRequest={(request) => xPanelAllowsLoad(request.url)}
+        onShouldStartLoadWithRequest={(request) => {
+          if (xPanelAllowsLoad(request.url)) return true;
+          promptExternal(request.url);
+          return false;
+        }}
         onOpenWindow={({ nativeEvent }) => {
           if (xPanelNewWindowAction(nativeEvent.targetUrl) === "tab") {
-            showTab(openTab(tabs, nativeEvent.targetUrl, uuidv4()));
+            openInNewTab(nativeEvent.targetUrl);
           }
         }}
         onNavigationStateChange={(state) => {
@@ -486,6 +705,7 @@ export function XPanelScreen() {
         onMessage={onMessage}
         onLoadStart={() => {
           setSelection(null);
+          setFullscreen(false);
           setMenuCommands([]);
         }}
         injectedJavaScriptBeforeContentLoaded={injected}
@@ -494,8 +714,34 @@ export function XPanelScreen() {
         thirdPartyCookiesEnabled
         sharedCookiesEnabled
         domStorageEnabled
+        // 不传时系统 WebView 按系统字号放大网页文字，定高布局（如 V2EX 顶栏）会叠字；同 Fulguris 默认 100，靠双指缩放。
+        textZoom={100}
+        allowsFullscreenVideo
+        // 与 Chrome、Fulguris 一致：https 页里的 http 图片、媒体可加载或自动升级，脚本仍拦。
+        mixedContentMode="compatibility"
+        downloadingMessage="开始下载，进度见通知栏"
+        lackPermissionToDownloadMessage="没有存储权限，下载不了"
         decelerationRate={webViewDecelerationRate}
       />
+      {scriptNotice !== null ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            webView.current?.injectJavaScript(gmNotifyScript(scriptNotice.id, "click"));
+            hideScriptNotice(scriptNotice.id);
+          }}
+          className="border-t border-border bg-card px-3 py-2 active:opacity-75"
+        >
+          <Text numberOfLines={1} className="text-sm font-medium text-foreground">
+            {scriptNotice.title}
+          </Text>
+          {scriptNotice.text ? (
+            <Text numberOfLines={2} className="text-xs text-muted-foreground">
+              {scriptNotice.text}
+            </Text>
+          ) : null}
+        </Pressable>
+      ) : null}
       {selection !== null && sheet === null ? (
         <View className="flex-row items-center gap-2 border-t border-border bg-card px-3 py-2">
           {(
@@ -517,6 +763,13 @@ export function XPanelScreen() {
           <View className="flex-1" />
           <IconButton accessibilityLabel="关闭" icon="xmark" onPress={() => setSelection(null)} />
         </View>
+      ) : null}
+      {sheet === "context" ? (
+        <BrowserContextSheet
+          {...contextTarget}
+          onAction={onContextAction}
+          onDismiss={() => setSheet(null)}
+        />
       ) : null}
       {sheet === "study" && studyRequest !== null ? (
         <StudySheet
