@@ -24,12 +24,6 @@ export type PageMessage =
   | { readonly type: "ua"; readonly ua: string }
   | { readonly type: "fullscreen"; readonly on: boolean }
   | {
-      readonly type: "media-request";
-      readonly requestId: string;
-      readonly audio: boolean;
-      readonly video: boolean;
-    }
-  | {
       readonly type: "gm-set";
       readonly scriptId: string;
       readonly token: string;
@@ -111,13 +105,6 @@ export function parsePageMessage(data: string): PageMessage | null {
       return { type: "ua", ua: str("ua") };
     case "fullscreen":
       return { type: "fullscreen", on: message.on === true };
-    case "media-request":
-      return {
-        type: "media-request",
-        requestId: str("requestId"),
-        audio: message.audio === true,
-        video: message.video === true,
-      };
     case "gm-set":
       return {
         type: "gm-set",
@@ -226,9 +213,8 @@ window.ReactNativeWebView.postMessage(JSON.stringify({__t3cn:1,type:"selection",
 })();`;
 
 /**
- * 库在安卓不给长按菜单与 hit-test、全屏视图不接返回键、App 有相机录音权限时直接放行网页取用，
- * 所以每页注入：长按链接或图片（只拦这两种）、全屏进出、默认 UA 都上报 RN，`getUserMedia` 先问 RN。
- * 摄像头询问只是页内缓解：注入晚于页面脚本或请求来自 iframe 时拦不到。
+ * 库在安卓不给长按菜单与 hit-test、全屏视图不接返回键，
+ * 所以每页注入：长按链接或图片（只拦这两种）、全屏进出、默认 UA 都上报 RN。
  */
 export const PAGE_HELPER_SCRIPT = `(function(){
 if(window.top!==window||window.__t3cnHelper)return;window.__t3cnHelper=1;
@@ -245,20 +231,10 @@ if(!link&&!image)return;
 e.preventDefault();
 post({type:"context",link:link,image:image,text:String((a&&a.innerText)||(img&&img.alt)||"").trim().slice(0,200)});
 },true);
-var md=navigator.mediaDevices;
-if(md&&typeof md.getUserMedia==="function"){
-var gum=md.getUserMedia.bind(md),waits={},seq=0;
-window.__t3cnMedia=function(id,ok){var w=waits[id];if(w){delete waits[id];w(ok);}};
-md.getUserMedia=function(c){seq+=1;var id="m"+seq;return new Promise(function(ok,no){
-waits[id]=function(allowed){if(allowed)gum(c).then(ok,no);else no(new DOMException("Permission denied","NotAllowedError"));};
-post({type:"media-request",requestId:id,audio:!!(c&&c.audio),video:!!(c&&c.video)});});};}
 })();`;
 
 export const EXIT_FULLSCREEN_SCRIPT = `(function(){var d=document;
 if(d.exitFullscreen&&d.fullscreenElement)d.exitFullscreen();else if(d.webkitExitFullscreen)d.webkitExitFullscreen();})();true;`;
-
-export const mediaReplyScript = (requestId: string, allowed: boolean) =>
-  `window.__t3cnMedia&&window.__t3cnMedia(${JSON.stringify(requestId)},${allowed});true;`;
 
 /** 面板切走、被会话页盖住或 App 进后台时停掉网页里的音视频（只管主框架）。 */
 export const PAUSE_MEDIA_SCRIPT = `(function(){var list=document.querySelectorAll("video,audio");

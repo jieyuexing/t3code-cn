@@ -106,19 +106,6 @@ export function desktopUserAgent(mobileUserAgent: string | null): string {
     .replace(/ Mobile(?= |$)/, "");
 }
 
-/** 网页要摄像头、麦克风时问用户用的站点与设备名；非网页一律拒绝。 */
-export function mediaPermissionSite(
-  url: string,
-  wants: { readonly audio: boolean; readonly video: boolean },
-) {
-  const parsed = parse(url);
-  if (parsed === null || !isWebUrl(url)) return null;
-  const devices = [wants.video || !wants.audio ? "摄像头" : "", wants.audio ? "麦克风" : ""]
-    .filter(Boolean)
-    .join("和");
-  return { origin: parsed.origin, host: parsed.host, devices };
-}
-
 export function isWebUrl(url: string) {
   const protocol = parse(url)?.protocol;
   return protocol === "https:" || protocol === "http:";

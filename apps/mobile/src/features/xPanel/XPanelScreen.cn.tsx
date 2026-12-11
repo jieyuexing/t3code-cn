@@ -6,6 +6,7 @@ import { Pressable, Share, TextInput, View } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
+import RNCWebViewModule from "react-native-webview/lib/NativeRNCWebViewModule";
 
 import { AndroidAnchoredMenu } from "../../components/ui/AndroidAnchoredMenu.android";
 import { AndroidHeaderIconButton } from "../../components/ui/AndroidScreenHeader.android";
@@ -47,6 +48,7 @@ import { shareRemoteFile } from "./browserDownload.cn";
 import { hubJson, hubRequest, useBrowserHubEnvironment } from "./browserHub.cn";
 import { parsePageQuote, type PageQuote } from "./browserQuote.cn";
 import { readStoredJson, writeStoredJson } from "./browserStorage.cn";
+import { createMediaCaptureGate, type MediaCaptureProps } from "./mediaCapture.cn";
 import {
   activeTab,
   closeTab,
@@ -62,7 +64,6 @@ import {
   PAGE_HELPER_SCRIPT,
   PAUSE_MEDIA_SCRIPT,
   SELECTION_WATCH_SCRIPT,
-  mediaReplyScript,
   parsePageMessage,
   quoteRequestScript,
 } from "./pageScripts.cn";
@@ -98,7 +99,6 @@ import {
   desktopUserAgent,
   externalLinkAction,
   isWebUrl,
-  mediaPermissionSite,
   resolveBrowserAddress,
   xPanelAllowsLoad,
   xPanelNewWindowAction,
@@ -137,7 +137,7 @@ export function XPanelScreen() {
   const insets = useSafeAreaInsets();
   // KeyboardProvider 让窗口不随键盘缩小，登录框要自己让出键盘高度。
   const keyboardHeight = useKeyboardState((keyboard) => keyboard.height);
-  const webView = useRef<WebView<object>>(null);
+  const webView = useRef<WebView<MediaCaptureProps>>(null);
   const hubEnvironment = useBrowserHubEnvironment();
   const openThread = useOpenThread();
   const selectTab = useSelectWorkspaceTab();
@@ -181,7 +181,22 @@ export function XPanelScreen() {
   const [mobileUserAgent, setMobileUserAgent] = useState<string | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   // 同一次运行里用户允许过的站点不再问摄像头、麦克风。
-  const mediaAllowedOrigins = useRef(new Set<string>());
+  // 允许过的网站与设备记在闸门里，本次运行内有效。
+  const [mediaGate] = useState(() =>
+    createMediaCaptureGate(
+      (site, answer) =>
+        Dialog.confirm({
+          title: `允许 ${site.host} 使用${site.devices}？`,
+          message: "这次打开 App 期间对该网站有效。",
+          confirmText: "允许",
+          cancelText: "拒绝",
+          onConfirm: () => answer(true),
+          onCancel: () => answer(false),
+        }),
+      (lockIdentifier, allowed) =>
+        RNCWebViewModule.shouldStartLoadWithLockIdentifier(allowed, lockIdentifier),
+    ),
+  );
   const desktop = current.desktop === true;
   // 注入包在每次页面加载时读取；改开关或存值只影响下一次加载，当前页里脚本自己持有最新值。
   const injected = useMemo(
@@ -447,26 +462,6 @@ export function XPanelScreen() {
     }
   };
 
-  const onMediaRequest = (requestId: string, audio: boolean, video: boolean) => {
-    const reply = (allowed: boolean) =>
-      webView.current?.injectJavaScript(mediaReplyScript(requestId, allowed));
-    const site = mediaPermissionSite(current.url, { audio, video });
-    if (site === null) return reply(false);
-    const { origin } = site;
-    if (mediaAllowedOrigins.current.has(origin)) return reply(true);
-    Dialog.confirm({
-      title: `允许 ${site.host} 使用${site.devices}？`,
-      message: "这次打开 App 期间对该网站有效。",
-      confirmText: "允许",
-      cancelText: "拒绝",
-      onConfirm: () => {
-        mediaAllowedOrigins.current.add(origin);
-        reply(true);
-      },
-      onCancel: () => reply(false),
-    });
-  };
-
   const onMessage = (event: WebViewMessageEvent) => {
     const message = parsePageMessage(event.nativeEvent.data);
     if (message === null) return;
@@ -486,9 +481,6 @@ export function XPanelScreen() {
         return;
       case "fullscreen":
         setFullscreen(message.on);
-        return;
-      case "media-request":
-        onMediaRequest(message.requestId, message.audio, message.video);
         return;
       case "gm-open":
         if (scriptMay(message, OPEN_TAB_GRANTS) && isWebUrl(message.url)) {
@@ -673,7 +665,7 @@ export function XPanelScreen() {
           <Text className="text-xs font-semibold text-foreground">{tabs.tabs.length}</Text>
         </Pressable>
       </View>
-      <WebView
+      <WebView<MediaCaptureProps>
         // 桌面版切换要换 UA，重挂 WebView 重新加载。
         key={`${source.tabId}:${mountNonce}:${desktop ? "desktop" : "mobile"}`}
         ref={webView}
@@ -703,6 +695,8 @@ export function XPanelScreen() {
           );
         }}
         onMessage={onMessage}
+        hasOnMediaCaptureRequest
+        onMediaCaptureRequest={({ nativeEvent }) => mediaGate(nativeEvent)}
         onLoadStart={() => {
           setSelection(null);
           setFullscreen(false);

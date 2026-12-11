@@ -2,7 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   desktopUserAgent,
   externalLinkAction,
-  mediaPermissionSite,
   resolveBrowserAddress,
   xPanelAllowsLoad,
   xPanelNewWindowAction,
@@ -58,21 +57,6 @@ describe("浏览器面板链接", () => {
     expect(externalLinkAction("intent://a#Intent;scheme=app;package=com.app;end")).toBeNull();
     expect(externalLinkAction("twitter://user?screen_name=x")).toBeNull();
     expect(externalLinkAction("https://x.com/")).toBeNull();
-  });
-
-  it("摄像头、麦克风按站点问，非网页直接拒", () => {
-    expect(
-      mediaPermissionSite("https://meet.example.com/r/1", { audio: true, video: true }),
-    ).toEqual({
-      origin: "https://meet.example.com",
-      host: "meet.example.com",
-      devices: "摄像头和麦克风",
-    });
-    expect(mediaPermissionSite("https://a.com/", { audio: true, video: false })?.devices).toBe(
-      "麦克风",
-    );
-    expect(mediaPermissionSite("about:blank", { audio: true, video: false })).toBeNull();
-    expect(mediaPermissionSite("data:text/html,x", { audio: false, video: true })).toBeNull();
   });
 
   it("桌面版 UA 由系统 WebView UA 换掉安卓段与 Mobile，版本号保留", () => {

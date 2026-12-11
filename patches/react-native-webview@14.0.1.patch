@@ -1,5 +1,97 @@
+diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebChromeClient.java b/android/src/main/java/com/reactnativecommunity/webview/RNCWebChromeClient.java
+index 1b5c4c9f83159f15f710851e52558944b592d113..fbad36b20b31785bcc4c0533fab88441f405375f 100644
+--- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebChromeClient.java
++++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebChromeClient.java
+@@ -5,6 +5,7 @@ import android.app.Activity;
+ import android.content.pm.PackageManager;
+ import android.net.Uri;
+ import android.os.Message;
++import android.os.SystemClock;
+ import android.view.Gravity;
+ import android.view.View;
+ import android.view.ViewGroup;
+@@ -18,6 +19,7 @@ import android.webkit.WebViewClient;
+ import android.widget.FrameLayout;
+ 
+ import androidx.core.content.ContextCompat;
++import androidx.core.util.Pair;
+ 
+ import com.facebook.react.bridge.Arguments;
+ import com.facebook.react.bridge.LifecycleEventListener;
+@@ -27,11 +29,14 @@ import com.facebook.react.modules.core.PermissionAwareActivity;
+ import com.facebook.react.modules.core.PermissionListener;
+ import com.facebook.react.uimanager.UIManagerHelper;
+ import com.reactnativecommunity.webview.events.TopLoadingProgressEvent;
++import com.reactnativecommunity.webview.events.TopMediaCaptureRequestEvent;
+ import com.reactnativecommunity.webview.events.TopOpenWindowEvent;
+ 
+ import java.util.ArrayList;
++import java.util.Arrays;
+ import java.util.Collections;
+ import java.util.List;
++import java.util.concurrent.atomic.AtomicReference;
+ 
+ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEventListener {
+     protected static final FrameLayout.LayoutParams FULLSCREEN_LAYOUT_PARAMS = new FrameLayout.LayoutParams(
+@@ -141,7 +146,56 @@ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEven
+ 
+     @Override
+     public void onPermissionRequest(final PermissionRequest request) {
++        // t3code-cn fork: 摄像头/麦克风先交 JS 按网站确认；没接事件的 WebView 一律拒绝
++        List<String> resources = Arrays.asList(request.getResources());
++        boolean audio = resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE);
++        boolean video = resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE);
++        if (!audio && !video) {
++            grantPermissionRequest(request);
++            return;
++        }
++        if (!mWebView.hasOnMediaCaptureRequest) {
++            request.deny();
++            return;
++        }
++        final Pair<Double, AtomicReference<RNCWebViewModuleImpl.ShouldOverrideUrlLoadingLock.ShouldOverrideCallbackState>> lock = RNCWebViewModuleImpl.shouldOverrideUrlLoadingLock.getNewLock();
++        final double lockIdentifier = lock.first;
++        final AtomicReference<RNCWebViewModuleImpl.ShouldOverrideUrlLoadingLock.ShouldOverrideCallbackState> lockObject = lock.second;
++        WritableMap event = Arguments.createMap();
++        event.putString("origin", request.getOrigin().toString());
++        event.putBoolean("audio", audio);
++        event.putBoolean("video", video);
++        event.putDouble("lockIdentifier", lockIdentifier);
++        mWebView.dispatchEvent(mWebView, new TopMediaCaptureRequestEvent(RNCWebViewWrapper.getReactTagFromWebView(mWebView), event));
++        new Thread(() -> {
++            boolean allowed = false;
++            try {
++                synchronized (lockObject) {
++                    final long startTime = SystemClock.elapsedRealtime();
++                    long left = MEDIA_CAPTURE_REQUEST_TIMEOUT;
++                    while (lockObject.get() == RNCWebViewModuleImpl.ShouldOverrideUrlLoadingLock.ShouldOverrideCallbackState.UNDECIDED && left > 0) {
++                        lockObject.wait(left);
++                        left = MEDIA_CAPTURE_REQUEST_TIMEOUT - (SystemClock.elapsedRealtime() - startTime);
++                    }
++                    allowed = lockObject.get() == RNCWebViewModuleImpl.ShouldOverrideUrlLoadingLock.ShouldOverrideCallbackState.DO_NOT_OVERRIDE;
++                }
++            } catch (InterruptedException ignored) {
++            }
++            RNCWebViewModuleImpl.shouldOverrideUrlLoadingLock.removeLock(lockIdentifier);
++            final boolean grant = allowed;
++            mWebView.post(() -> {
++                if (grant) {
++                    grantPermissionRequest(request);
++                } else {
++                    request.deny();
++                }
++            });
++        }).start();
++    }
++
++    private static final long MEDIA_CAPTURE_REQUEST_TIMEOUT = 120000;
+ 
++    private void grantPermissionRequest(final PermissionRequest request) {
+         grantedPermissions = new ArrayList<>();
+ 
+         ArrayList<String> requestedAndroidPermissions = new ArrayList<>();
 diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java b/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
-index 80c68034b193a47bedb56ca527352de9548e8ac6..1fac4b40c9f376a4f6d6b7fa60e4d247e8ef8550 100644
+index 80c68034b193a47bedb56ca527352de9548e8ac6..966a35bbbd72395ef720719695f8a63d12ca3c58 100644
 --- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
 +++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
 @@ -9,6 +9,7 @@ import android.view.Menu;
@@ -10,7 +102,17 @@ index 80c68034b193a47bedb56ca527352de9548e8ac6..1fac4b40c9f376a4f6d6b7fa60e4d247
  import android.webkit.JavascriptInterface;
  import android.webkit.ValueCallback;
  import android.webkit.WebChromeClient;
-@@ -122,14 +123,55 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -103,6 +104,9 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+         this.hasScrollEvent = hasScrollEvent;
+     }
+ 
++    // t3code-cn fork: 只有接了 onMediaCaptureRequest 的 WebView 才可能放行摄像头/麦克风
++    public boolean hasOnMediaCaptureRequest = false;
++
+     public void setNestedScrollEnabled(boolean nestedScrollEnabled) {
+         this.nestedScrollEnabled = nestedScrollEnabled;
+     }
+@@ -122,14 +126,55 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
          cleanupCallbacksAndDestroy();
      }
  
@@ -69,3 +171,93 @@ index 80c68034b193a47bedb56ca527352de9548e8ac6..1fac4b40c9f376a4f6d6b7fa60e4d247
      @Override
      protected void onSizeChanged(int w, int h, int ow, int oh) {
          super.onSizeChanged(w, h, ow, oh);
+diff --git a/android/src/main/java/com/reactnativecommunity/webview/events/TopMediaCaptureRequestEvent.kt b/android/src/main/java/com/reactnativecommunity/webview/events/TopMediaCaptureRequestEvent.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..e2b7e4eedff3d4545a1c6d78fae58eeda0277d36
+--- /dev/null
++++ b/android/src/main/java/com/reactnativecommunity/webview/events/TopMediaCaptureRequestEvent.kt
+@@ -0,0 +1,24 @@
++package com.reactnativecommunity.webview.events
++
++import com.facebook.react.bridge.WritableMap
++import com.facebook.react.uimanager.events.Event
++import com.facebook.react.uimanager.events.RCTEventEmitter
++
++/**
++ * t3code-cn fork: 网页申请摄像头/麦克风，交 JS 决定后经 shouldStartLoadWithLockIdentifier 回复
++ */
++class TopMediaCaptureRequestEvent(viewId: Int, private val mEventData: WritableMap) :
++  Event<TopMediaCaptureRequestEvent>(viewId) {
++  companion object {
++    const val EVENT_NAME = "topMediaCaptureRequest"
++  }
++
++  override fun getEventName(): String = EVENT_NAME
++
++  override fun canCoalesce(): Boolean = false
++
++  override fun getCoalescingKey(): Short = 0
++
++  override fun dispatch(rctEventEmitter: RCTEventEmitter) =
++    rctEventEmitter.receiveEvent(viewTag, eventName, mEventData)
++}
+diff --git a/android/src/newarch/com/reactnativecommunity/webview/RNCWebViewManager.java b/android/src/newarch/com/reactnativecommunity/webview/RNCWebViewManager.java
+index fa8efb88e2b7c09afbfe473363cdb29af964563c..b2294267a3e41ccbad4da157bb97f9fd39f008f7 100644
+--- a/android/src/newarch/com/reactnativecommunity/webview/RNCWebViewManager.java
++++ b/android/src/newarch/com/reactnativecommunity/webview/RNCWebViewManager.java
+@@ -21,6 +21,7 @@ import com.reactnativecommunity.webview.events.TopLoadingErrorEvent;
+ import com.reactnativecommunity.webview.events.TopLoadingFinishEvent;
+ import com.reactnativecommunity.webview.events.TopLoadingProgressEvent;
+ import com.reactnativecommunity.webview.events.TopLoadingStartEvent;
++import com.reactnativecommunity.webview.events.TopMediaCaptureRequestEvent;
+ import com.reactnativecommunity.webview.events.TopMessageEvent;
+ import com.reactnativecommunity.webview.events.TopOpenWindowEvent;
+ import com.reactnativecommunity.webview.events.TopRenderProcessGoneEvent;
+@@ -214,6 +215,12 @@ public class RNCWebViewManager extends ViewGroupManager<RNCWebViewWrapper>
+         mRNCWebViewManagerImpl.setHasOnOpenWindowEvent(view, hasEvent);
+     }
+ 
++    @Override
++    @ReactProp(name = "hasOnMediaCaptureRequest")
++    public void setHasOnMediaCaptureRequest(RNCWebViewWrapper view, boolean hasEvent) {
++        view.getWebView().hasOnMediaCaptureRequest = hasEvent;
++    }
++
+     @Override
+     @ReactProp(name = "mediaPlaybackRequiresUserAction")
+     public void setMediaPlaybackRequiresUserAction(RNCWebViewWrapper view, boolean value) {
+@@ -539,6 +546,7 @@ public class RNCWebViewManager extends ViewGroupManager<RNCWebViewWrapper>
+         export.put(TopRenderProcessGoneEvent.EVENT_NAME, MapBuilder.of("registrationName", "onRenderProcessGone"));
+         export.put(TopCustomMenuSelectionEvent.EVENT_NAME, MapBuilder.of("registrationName", "onCustomMenuSelection"));
+         export.put(TopOpenWindowEvent.EVENT_NAME, MapBuilder.of("registrationName", "onOpenWindow"));
++        export.put(TopMediaCaptureRequestEvent.EVENT_NAME, MapBuilder.of("registrationName", "onMediaCaptureRequest"));
+         return export;
+     }
+ 
+diff --git a/src/RNCWebViewNativeComponent.ts b/src/RNCWebViewNativeComponent.ts
+index ca3af151a378c516266ae965a44898920e831172..5027e6ae6a1ece481d95c51910bfdb95a985f99d 100644
+--- a/src/RNCWebViewNativeComponent.ts
++++ b/src/RNCWebViewNativeComponent.ts
+@@ -33,6 +33,13 @@ export type WebViewMessageEvent = Readonly<{
+ export type WebViewOpenWindowEvent = Readonly<{
+   targetUrl: string;
+ }>;
++// t3code-cn fork: 网页申请摄像头/麦克风时交 JS 按网站确认，见 onMediaCaptureRequest
++export type WebViewMediaCaptureRequestEvent = Readonly<{
++  origin: string;
++  audio: boolean;
++  video: boolean;
++  lockIdentifier: Double;
++}>;
+ export type WebViewHttpErrorEvent = Readonly<{
+   url: string;
+   loading: boolean;
+@@ -254,6 +261,8 @@ export interface NativeProps extends ViewProps {
+   onMessage: DirectEventHandler<WebViewMessageEvent>;
+   onOpenWindow?: DirectEventHandler<WebViewOpenWindowEvent>;
+   hasOnOpenWindowEvent?: boolean;
++  onMediaCaptureRequest?: DirectEventHandler<WebViewMediaCaptureRequestEvent>;
++  hasOnMediaCaptureRequest?: boolean;
+   onScroll?: DirectEventHandler<ScrollEvent>;
+   onShouldStartLoadWithRequest: DirectEventHandler<ShouldStartLoadRequestEvent>;
+   showsHorizontalScrollIndicator?: WithDefault<boolean, true>;
