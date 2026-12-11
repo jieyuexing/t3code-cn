@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { mobileMajorTagTone } from "./majorTagTone.cn";
 import {
   collectMobileTagCounts,
   collectMobileTagSuggestions,
@@ -9,7 +10,10 @@ import {
   findStoredSuppressionTag,
   getEffectiveMobileThreadTagNames,
   getSuppressedAutoTagLabels,
+  majorTagRank,
   normalizeUserTagInput,
+  resolveIsolatedWorkTag,
+  resolveMajorTags,
   toggleTagInList,
   withPinnedMobileTags,
   type MobileTagThreadLike,
@@ -72,6 +76,32 @@ describe("mobile threadTags.cn", () => {
     ];
     const counts = collectMobileTagCounts(threads, () => null, NOW, SERVER_RULES);
     expect(counts.map((c) => `${c.tag}:${c.activeCount}`)).toEqual(["WORK:1", "T3:3"]);
+  });
+
+  it("treats every rule tag as major, sorts them first, and isolates only the first", () => {
+    const rules: ReadonlyArray<ServerAutoTagTitleRule> = [
+      ...SERVER_RULES,
+      { tag: "HOME", titlePatterns: ["^\\d{4}_home"] },
+    ];
+    expect(resolveMajorTags(rules)).toEqual(["WORK", "HOME"]);
+    expect(resolveIsolatedWorkTag(rules)).toBe("WORK");
+    expect(majorTagRank("home", ["WORK", "HOME"])).toBe(1);
+    expect(majorTagRank("开源", ["WORK", "HOME"])).toBe(-1);
+    expect(mobileMajorTagTone(0)?.chip).toContain("primary");
+    expect(mobileMajorTagTone(1)?.chip).not.toContain("primary");
+    expect(mobileMajorTagTone(-1)).toBeNull();
+
+    const threads = [
+      makeThread("1211_home 事", { tags: ["开源"] }),
+      makeThread("闲聊 1", { tags: ["开源"] }),
+      makeThread("闲聊 2", { tags: ["开源"] }),
+      makeThread("ACME-1 业务"),
+    ];
+    expect(collectMobileTagCounts(threads, () => null, NOW, rules).map((c) => c.tag)).toEqual([
+      "WORK",
+      "HOME",
+      "开源",
+    ]);
   });
 
   it("filters threads by include and exclude tags and keeps pinned zero-count tags reversible", () => {

@@ -1,6 +1,7 @@
 import { ThreadId } from "@t3tools/contracts";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
+import { majorTagTone } from "./majorTagTone.cn";
 import {
   AUTO_TAG_MARKER_PREFIX,
   AUTO_UNTAG_PREFIX,
@@ -20,10 +21,12 @@ import {
   isIsolatedWorkTag,
   isSameThreadTag,
   isTagInList,
+  majorTagRank,
   makeAutoMarkerInternalTag,
   makeAutoUntagInternalTag,
   normalizeUserTagInput,
   resolveIsolatedWorkTag,
+  resolveMajorTags,
   setServerAutoTagTitleRules,
   threadHasAnyEffectiveTag,
   threadHasEffectiveTag,
@@ -46,6 +49,11 @@ const NEUTRAL_SERVER_RULES: ReadonlyArray<ServerAutoTagTitleRule> = [
     ],
     projectNamePatterns: ["^demo-work$"],
   },
+];
+
+const TWO_MAJOR_RULES: ReadonlyArray<ServerAutoTagTitleRule> = [
+  ...NEUTRAL_SERVER_RULES,
+  { tag: "HOME", titlePatterns: ["^\\d{4}_home"] },
 ];
 
 function makeTagThread(over: Partial<SidebarTagThreadLike> = {}): SidebarTagThreadLike {
@@ -83,6 +91,46 @@ describe("threadTags.logic", () => {
     expect(isIsolatedWorkTag(" Work ", "WORK")).toBe(true);
     expect(isIsolatedWorkTag("WORK", null)).toBe(false);
     expect(isIsolatedWorkTag("开源", "WORK")).toBe(false);
+  });
+
+  it("treats every server rule tag as a major tag while only the first isolates work", () => {
+    expect(resolveMajorTags([])).toEqual([]);
+    expect(resolveMajorTags([...TWO_MAJOR_RULES, { tag: "cn:x" }, { tag: " home " }])).toEqual([
+      "WORK",
+      "HOME",
+    ]);
+    expect(resolveIsolatedWorkTag(TWO_MAJOR_RULES)).toBe("WORK");
+    expect(isIsolatedWorkTag("HOME", resolveIsolatedWorkTag(TWO_MAJOR_RULES))).toBe(false);
+
+    const majorTags = resolveMajorTags(TWO_MAJOR_RULES);
+    expect(majorTagRank("work", majorTags)).toBe(0);
+    expect(majorTagRank("HOME", majorTags)).toBe(1);
+    expect(majorTagRank("开源", majorTags)).toBe(-1);
+    expect(majorTagTone(0)?.badge).toContain("primary");
+    expect(majorTagTone(1)?.badge).not.toContain("primary");
+    expect(majorTagTone(-1)).toBeNull();
+  });
+
+  it("sorts major tags before ordinary tags in counts and in a thread's own tags", () => {
+    const threads = [
+      makeTagThread({ title: "1211_home 事", tags: ["开源"] }),
+      makeTagThread({ title: "闲聊 1", tags: ["开源"] }),
+      makeTagThread({ title: "闲聊 2", tags: ["开源"] }),
+      makeTagThread({ title: "ACME-1 业务" }),
+    ];
+    expect(
+      collectSidebarTagCounts(threads, () => null, NOW, true, TWO_MAJOR_RULES).map((c) => c.tag),
+    ).toEqual(["WORK", "HOME", "开源"]);
+    expect(
+      collectSidebarTagCounts(threads, () => null, NOW, false, TWO_MAJOR_RULES).map((c) => c.tag),
+    ).toEqual(["HOME", "开源"]);
+    expect(
+      getEffectiveThreadTagNames(
+        makeTagThread({ title: "ACME-1 业务", tags: ["开源", "HOME"] }),
+        null,
+        TWO_MAJOR_RULES,
+      ),
+    ).toEqual(["WORK", "HOME", "开源"]);
   });
 
   it("extracts user tags, filters cn:*, trims and deduplicates case-insensitively", () => {

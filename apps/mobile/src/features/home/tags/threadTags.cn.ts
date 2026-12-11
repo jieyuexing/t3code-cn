@@ -175,14 +175,29 @@ function compileServerRules(
   return compiled;
 }
 
+/** Major tags are every tag the server auto-tag rules apply, in rule order. */
+export function resolveMajorTags(
+  serverRules: ReadonlyArray<ServerAutoTagTitleRule>,
+): ReadonlyArray<string> {
+  const tags: string[] = [];
+  for (const rule of serverRules) {
+    const tag = rule.tag.trim();
+    if (tag.length === 0 || isInternalTag(tag)) continue;
+    if (!tags.some((candidate) => isSameTag(candidate, tag))) tags.push(tag);
+  }
+  return tags;
+}
+
+/** Position of `tag` among the major tags, or -1 for an ordinary tag. */
+export function majorTagRank(tag: string, majorTags: ReadonlyArray<string>): number {
+  return majorTags.findIndex((candidate) => isSameTag(candidate, tag));
+}
+
+/** Only the first major tag isolates work; later ones are styled and sorted but never isolate. */
 export function resolveIsolatedWorkTag(
   serverRules: ReadonlyArray<ServerAutoTagTitleRule>,
 ): string | null {
-  for (const rule of serverRules) {
-    const tag = rule.tag.trim();
-    if (tag.length > 0 && !isInternalTag(tag)) return tag;
-  }
-  return null;
+  return resolveMajorTags(serverRules)[0] ?? null;
 }
 
 function readRawTags(thread: MobileTagThreadSource): ReadonlyArray<string> {
@@ -469,7 +484,7 @@ export function collectMobileTagCounts<T extends MobileTagThreadLike>(
   serverRules: ReadonlyArray<ServerAutoTagTitleRule> = [],
 ): ReadonlyArray<MobileTagCount> {
   const byKey = new Map<string, { tag: string; activeCount: number; totalCount: number }>();
-  const isolatedWorkTag = resolveIsolatedWorkTag(serverRules);
+  const majorTags = resolveMajorTags(serverRules);
 
   for (const thread of threads) {
     if (thread.archivedAt != null || thread.deletedAt != null) continue;
@@ -499,9 +514,14 @@ export function collectMobileTagCounts<T extends MobileTagThreadLike>(
   }
 
   return [...byKey.values()].sort((left, right) => {
-    const leftIsolated = isolatedWorkTag !== null && isSameTag(left.tag, isolatedWorkTag);
-    const rightIsolated = isolatedWorkTag !== null && isSameTag(right.tag, isolatedWorkTag);
-    if (leftIsolated !== rightIsolated) return leftIsolated ? -1 : 1;
+    const leftRank = majorTagRank(left.tag, majorTags);
+    const rightRank = majorTagRank(right.tag, majorTags);
+    if (leftRank !== rightRank) {
+      return (
+        (leftRank < 0 ? majorTags.length : leftRank) -
+        (rightRank < 0 ? majorTags.length : rightRank)
+      );
+    }
     return (
       right.activeCount - left.activeCount ||
       right.totalCount - left.totalCount ||

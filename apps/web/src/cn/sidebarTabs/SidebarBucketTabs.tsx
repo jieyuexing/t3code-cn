@@ -4,13 +4,20 @@ import { TagIcon } from "lucide-react";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { cn } from "~/lib/utils";
 
-import { isTagInList, withPinnedSidebarTags, type SidebarTagCount } from "./threadTags.logic";
+import { majorTagTone } from "./majorTagTone.cn";
+import {
+  isTagInList,
+  majorTagRank,
+  withPinnedSidebarTags,
+  type SidebarTagCount,
+} from "./threadTags.logic";
 
 const EXCLUDE_HINT = "Alt+点击或右键排除";
 const EXCLUDED_HINT = "已排除，Alt+点击或右键取消";
 
 export interface SidebarBucketTabsProps {
   readonly tagCounts?: ReadonlyArray<SidebarTagCount>;
+  readonly majorTags?: ReadonlyArray<string>;
   readonly selectedTag?: string | null;
   readonly onSelectTag?: (tag: string | null) => void;
   readonly excludedTags?: ReadonlyArray<string>;
@@ -23,6 +30,7 @@ export interface SidebarBucketTabsProps {
 export function SidebarBucketTabs(props: SidebarBucketTabsProps) {
   const {
     tagCounts = [],
+    majorTags = [],
     selectedTag = null,
     onSelectTag,
     excludedTags = [],
@@ -54,6 +62,7 @@ export function SidebarBucketTabs(props: SidebarBucketTabsProps) {
               const isSelected =
                 selectedTag !== null && item.tag.toLowerCase() === selectedTag.toLowerCase();
               const isExcluded = isTagInList(excludedTags, item.tag);
+              const tone = majorTagTone(majorTagRank(item.tag, majorTags));
               return (
                 <SharedTooltipTrigger
                   key={item.tag.toLowerCase()}
@@ -75,10 +84,12 @@ export function SidebarBucketTabs(props: SidebarBucketTabsProps) {
                       className={cn(
                         "inline-flex h-5 max-w-full cursor-pointer items-center gap-1 rounded-full border px-1.5 text-2xs leading-none transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70",
                         isSelected
-                          ? "border-primary/40 bg-primary/12 font-medium text-primary"
+                          ? (tone?.chipSelected ??
+                              "border-primary/40 bg-primary/12 font-medium text-primary")
                           : isExcluded
                             ? "border-destructive/30 bg-transparent text-destructive/70 line-through hover:bg-sidebar-row-hover"
-                            : "border-sidebar-border/70 bg-transparent text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                            : (tone?.chip ??
+                              "border-sidebar-border/70 bg-transparent text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"),
                       )}
                     />
                   }

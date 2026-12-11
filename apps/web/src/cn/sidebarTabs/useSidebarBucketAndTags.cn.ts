@@ -14,6 +14,7 @@ import type { ThreadTagsDialogProps } from "./ThreadTagsDialog";
 import {
   collectSidebarTagCounts,
   isTagInList,
+  resolveMajorTags,
   threadHasAnyEffectiveTag,
   threadHasEffectiveTag,
   toggleTagInList,
@@ -121,6 +122,7 @@ export function useSidebarBucketAndTags(input: UseSidebarBucketAndTagsInput) {
       true,
       serverAutoTagRules,
     ),
+    majorTags: resolveMajorTags(serverAutoTagRules),
     selectedTag,
     onSelectTag: handleSelectSidebarTag,
     excludedTags,

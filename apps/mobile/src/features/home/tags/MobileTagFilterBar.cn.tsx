@@ -17,12 +17,15 @@ import {
   filterMobileThreadsByTags,
   isSameTag,
   isTagInList,
+  majorTagRank,
+  resolveMajorTags,
   toggleTagInList,
   withPinnedMobileTags,
   type MobileTagCount,
   type ServerAutoTagTitleRule,
 } from "./threadTags.cn";
 
+import { mobileMajorTagTone } from "./majorTagTone.cn";
 import { MobileThreadGroupSheet } from "./MobileThreadGroupSheet.cn";
 import { MobileThreadTagsSheet } from "./MobileThreadTagsSheet.cn";
 
@@ -163,6 +166,7 @@ export function useMobileThreadTagFilter(
 export function MobileTagFilterBar(props: { readonly filter: MobileThreadTagFilterState }) {
   const { filter } = props;
   const showStrip = filter.tagCounts.length > 0 || filter.hasActiveFilter;
+  const majorTags = resolveMajorTags(filter.serverRules);
 
   return (
     <>
@@ -191,6 +195,7 @@ export function MobileTagFilterBar(props: { readonly filter: MobileThreadTagFilt
               const isSelected =
                 filter.selectedTag !== null && isSameTag(filter.selectedTag, item.tag);
               const isExcluded = isTagInList(filter.excludedTags, item.tag);
+              const tone = mobileMajorTagTone(majorTagRank(item.tag, majorTags));
               return (
                 <Pressable
                   key={item.tag.toLowerCase()}
@@ -208,7 +213,7 @@ export function MobileTagFilterBar(props: { readonly filter: MobileThreadTagFilt
                       ? "border-primary bg-primary"
                       : isExcluded
                         ? "border-danger-border bg-danger"
-                        : "border-border bg-grouped-card",
+                        : (tone?.chip ?? "border-border bg-grouped-card"),
                   )}
                 >
                   <Text
@@ -219,7 +224,7 @@ export function MobileTagFilterBar(props: { readonly filter: MobileThreadTagFilt
                         ? "font-semibold text-primary-foreground"
                         : isExcluded
                           ? "text-danger-foreground line-through"
-                          : "text-foreground-muted",
+                          : (tone?.label ?? "text-foreground-muted"),
                     )}
                   >
                     #{item.tag}
@@ -232,7 +237,7 @@ export function MobileTagFilterBar(props: { readonly filter: MobileThreadTagFilt
                           ? "text-primary-foreground/80"
                           : isExcluded
                             ? "text-danger-foreground/80"
-                            : "text-foreground-tertiary",
+                            : (tone?.label ?? "text-foreground-tertiary"),
                       )}
                     >
                       {item.activeCount}

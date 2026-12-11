@@ -122,14 +122,29 @@ export function isSameThreadTag(left: string, right: string): boolean {
   return left.trim().toLowerCase() === right.trim().toLowerCase();
 }
 
+/** Major tags are every tag the server auto-tag rules apply, in rule order. */
+export function resolveMajorTags(
+  serverRules: ReadonlyArray<ServerAutoTagTitleRule> = activeServerAutoTagRules,
+): ReadonlyArray<string> {
+  const tags: string[] = [];
+  for (const rule of serverRules) {
+    const tag = rule.tag.trim();
+    if (tag.length === 0 || isInternalThreadTag(tag)) continue;
+    if (!tags.some((candidate) => isSameThreadTag(candidate, tag))) tags.push(tag);
+  }
+  return tags;
+}
+
+/** Position of `tag` among the major tags, or -1 for an ordinary tag. */
+export function majorTagRank(tag: string, majorTags: ReadonlyArray<string>): number {
+  return majorTags.findIndex((candidate) => isSameThreadTag(candidate, tag));
+}
+
+/** Only the first major tag isolates work; later ones are styled and sorted but never isolate. */
 export function resolveIsolatedWorkTag(
   serverRules: ReadonlyArray<ServerAutoTagTitleRule> = activeServerAutoTagRules,
 ): string | null {
-  for (const rule of serverRules) {
-    const tag = rule.tag.trim();
-    if (tag.length > 0 && !isInternalThreadTag(tag)) return tag;
-  }
-  return null;
+  return resolveMajorTags(serverRules)[0] ?? null;
 }
 
 export function isIsolatedWorkTag(
@@ -386,7 +401,12 @@ export function getEffectiveThreadTags(
     });
   }
 
-  return resolved;
+  const majorTags = resolveMajorTags(serverRules);
+  const rankOf = (tag: string) => {
+    const rank = majorTagRank(tag, majorTags);
+    return rank < 0 ? majorTags.length : rank;
+  };
+  return resolved.toSorted((left, right) => rankOf(left.tag) - rankOf(right.tag));
 }
 
 /** Lists display labels for all suppressed auto tags, including server-applied `cn:untag:*` keys. */
@@ -546,6 +566,7 @@ export function collectSidebarTagCounts<T extends SidebarTagThreadLike>(
 ): ReadonlyArray<SidebarTagCount> {
   const byKey = new Map<string, { tag: string; activeCount: number; totalCount: number }>();
   const isolatedWorkTag = resolveIsolatedWorkTag(serverRules);
+  const majorTags = resolveMajorTags(serverRules);
 
   for (const thread of threads) {
     if (!isVisibleListedThread(thread)) continue;
@@ -571,9 +592,14 @@ export function collectSidebarTagCounts<T extends SidebarTagThreadLike>(
   }
 
   return [...byKey.values()].toSorted((left, right) => {
-    const leftIsolated = includeIsolatedWork && isIsolatedWorkTag(left.tag, isolatedWorkTag);
-    const rightIsolated = includeIsolatedWork && isIsolatedWorkTag(right.tag, isolatedWorkTag);
-    if (leftIsolated !== rightIsolated) return leftIsolated ? -1 : 1;
+    const leftRank = majorTagRank(left.tag, majorTags);
+    const rightRank = majorTagRank(right.tag, majorTags);
+    if (leftRank !== rightRank) {
+      return (
+        (leftRank < 0 ? majorTags.length : leftRank) -
+        (rightRank < 0 ? majorTags.length : rightRank)
+      );
+    }
     return (
       right.activeCount - left.activeCount ||
       right.totalCount - left.totalCount ||
