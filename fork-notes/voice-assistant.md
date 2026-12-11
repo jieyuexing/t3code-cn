@@ -36,22 +36,23 @@ fork 自有，都在 `apps/mobile/src/features/voiceAssistant/`：
 ## 与上游的关系（12-12 核对）
 
 - **#35910（read-aloud）已于 12-06 合入**：手动点按朗读、播放条、逐词高亮。本 fork 原有的 S1 自有朗读（`modules/t3-voice-assistant-cn/` 原生 TTS、按会话「朗读回复」开关、边写边按句读新回复）已删，对话里的朗读全部改走上游。
-- **上游没有免按键对话模式**：#41012（非 Codex 的语音对话，提出的就是「转写 → Agent → 朗读」）与 #52587（只在发消息的设备上自动播放回复）都按「功能请求转 Discussions」关闭，没有实现。
-- **#29394（Codex 专用实时语音对话）仍开着**：它在 `apps/mobile/src/features/voice-mode/` 新增 `ComposerVoiceMode`，也改 `ThreadComposer.tsx`、`useVoiceInputController.ts`、`lib/audioSession.ts`。本实现不用 `voice-mode` / `VoiceMode*` 这类命名，也不改它碰的那几个听写文件。它合入后 `ThreadComposer.tsx` 可能冲突，按下文「同步上游时」补回。
+- **上游 main（12-11）没有免按键对话，也没有自动朗读回复**：#41012（非 Codex 的语音对话，提出的就是「转写 → Agent → 朗读」）与 #52587（只在发消息的设备上自动播放回复）都按「功能请求转 Discussions」关闭。#52587 把「按设备开关、自动播放回复的 voice mode」写成现有功能，但在上游 main 里查不到；推断它指的是下一条未合并的 #29394。
+- **#29394（Codex 专用实时语音对话，跨仓 PR，head 12-09）仍开着**：走 WebRTC 实时通话（新增 `react-native-webrtc` 原生依赖），在 `apps/mobile/src/features/voice-mode/` 新增 `ComposerVoiceMode`，也改 `ThreadComposer.tsx`、`useVoiceInputController.ts`、`lib/audioSession.ts`。本实现不用 `voice-mode` / `VoiceMode*` 这类命名，也不改它碰的那几个听写文件。它合入后 `ThreadComposer.tsx` 可能冲突，按下文「同步上游时」补回。
 - **上游 main 12-11 已合入听写改版（#52979、#53176），fork main 尚未同步**：#52979 加了「听写完一键发送」（`VoiceInputSession.queueSend`，`useVoiceInputController` 返回 `queueSend` / `sendPending`），并把听写控件改成麦克风与发送合一；`no-speech` / `unavailable` 等错误码不变。下次同步上游后：自动发送改用 `voiceInput.queueSend(...)`（删掉 `sendDraft` 与「草稿清空才算发出」的判断）；`ThreadComposer.tsx` 本段接线按新结构补回。服务端流式识别带 Silero VAD，但「说完了」的信号没有暴露给客户端，电平阈值收尾仍要保留。
 
 ## 局限
 
 - 半双工：读回复时不听，说话打断只能点按钮，不能靠插话打断（没有回声消除时，插话检测会把扬声器的声音当成人声）。
-- 收尾阈值（0.12、2 秒、8 秒）凭经验定，还没在真机上校准；环境吵时可能收不了尾，停顿长时可能提前发出。
-- 只读每轮最终回复；本轮没有最终回复（只有工具调用或报错）就直接回到听。
+- 收尾阈值（0.12、2 秒、8 秒）凭经验定，还没在真机上校准；环境吵时可能收不了尾，停顿长时可能提前发出。手机本机通道的电平是峰值 dBFS（`LivePcmCapture.kt`），电脑与云端通道用 `expo-audio` 的电平，两者刻度不同。
+- 只读每轮最终回复；本轮没有最终回复（只有工具调用或报错）就直接回到听。回合中途等审批时一直停在「等待回复」，屏幕保持常亮。
+- 开始对话时草稿里已有的文字会和转写一起发出。朗读语言随朗读设置（默认 `auto`），不再像 S1 那样固定 `zh-CN`。
 - 只在前台、会话页聚焦时工作；锁屏、后台、关键词唤醒都没做。
 - 真机未验证：录音与朗读切换音频会话的时序、系统语音的中文声音、电平阈值、打断手感都等装包实测。
 - 只接了 `apps/mobile` 安卓；iOS、`apps/mobile-nitro`、网页与桌面端不做。
 
 ## 撤回
 
-- **整笔撤回**：`git revert $(git log --format=%H --grep "语音对话 S2 改建在上游" -1)`。这会连带恢复 S1 自有朗读模块；只想去掉对话、不恢复 S1 的话，按下面手工删。
+- **整笔撤回**：`git revert --no-commit $(git log --format=%H -E --grep "语音对话 S2 改建在上游|voice-assistant (记下上游 main|补上游复查)")` 后提交（实现一笔加两笔文档，`git log` 新的在前，顺序正好）。这会连带恢复 S1 自有朗读模块；只想去掉对话、不恢复 S1 的话，按下面手工删。
 - **手工**：删 `apps/mobile/src/features/voiceAssistant/`，`ThreadHeader.tsx` 去掉 import 与 `actions.push(...useVoiceConversationAction(...))`，`ThreadComposer.tsx` 去掉 import 与 `<VoiceConversationBar …/>`，各翻译文件删掉末尾 11 条（`vp run i18n:check` 会指出残留）。用户手机上 S1 残留的 `SharedPreferences`（`expo.modules.t3voiceassistantcn.SETTINGS`）无害。
 
 ## 同步上游时
