@@ -45,7 +45,7 @@ describe("上下文顾问的编码串", () => {
   it("带前缀但坏掉的串仍算协议串，解出空列表，不会当成灰字", () => {
     for (const damaged of [
       `${PROMPT_ADVISOR_PREFIX}{not json`,
-      `${PROMPT_ADVISOR_PREFIX}`,
+      PROMPT_ADVISOR_PREFIX,
       encode({ items: "nope" }),
       encode(null),
       encode({ items: [] }),

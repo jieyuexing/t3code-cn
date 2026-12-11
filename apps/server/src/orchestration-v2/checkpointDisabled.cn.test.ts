@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- fork(cn): written before upstream banned mocks (#53201); not in its legacy allowlist.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -299,11 +300,11 @@ it.layer(layerProjectionTest)("CheckpointCaptureServiceV2 with disableCheckpoint
           const layerCapture = CheckpointCaptureService.layer.pipe(
             Layer.provide(
               Layer.mergeAll(
-                IdAllocator.layer,
+                IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
                 CheckpointService.layer.pipe(
                   Layer.provide(
                     Layer.mergeAll(
-                      IdAllocator.layer,
+                      IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
                       NodeCrypto.layer,
                       NodeServices.layer,
                       Layer.mock(WorkspaceFolders.WorkspaceFolders)({
@@ -374,7 +375,7 @@ it.layer(layerProjectionTest)("CheckpointCaptureServiceV2 with disableCheckpoint
               const layerCapture = CheckpointCaptureService.layer.pipe(
                 Layer.provide(
                   Layer.mergeAll(
-                    IdAllocator.layer,
+                    IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
                     Layer.mock(CheckpointService.CheckpointServiceV2)({
                       repositoryScopes: () =>
                         Ref.update(calls, (prev) => ({
@@ -486,7 +487,7 @@ it.layer(NodeServices.layer)("RunExecutionServiceV2.forkBaseline with disableChe
                     Stream.runDrain,
                   ),
               }),
-              IdAllocator.layer,
+              IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
               ThreadCommandExecutor.layer,
               Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
                 ingestNormalized: () => Effect.succeed([]),

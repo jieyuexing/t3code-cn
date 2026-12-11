@@ -268,7 +268,6 @@ export async function smokeCli({ artifact, candidateFile, output }) {
   let httpStatus, termination;
   try {
     const deadline = Date.now() + 35000;
-    // eslint-disable-next-line no-unmodified-loop-condition -- Child process events update these flags.
     while (Date.now() < deadline && !exited && !spawnError) {
       try {
         const response = await fetch(`http://127.0.0.1:${port}/`, {
