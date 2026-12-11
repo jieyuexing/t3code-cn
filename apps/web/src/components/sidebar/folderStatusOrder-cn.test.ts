@@ -117,4 +117,29 @@ describe("sortFolderThreadsByStatus", () => {
     );
     expect(sorted.map((thread) => thread.id)).toEqual(["0102_new", "0101_mid", "1231_old"]);
   });
+
+  it("without an MMDD_ prefix the activity date sorts in with dated titles", () => {
+    const at = (month: number, day: number) => new Date(2026, month - 1, day, 15).toISOString();
+    const sorted = sortFolderThreadsByStatus(
+      [
+        named("old-1201", { title: "1201_old", createdAt: at(11, 1) }),
+        named("new-1202", {
+          title: "new",
+          createdAt: at(11, 1),
+          latestUserAuthoredMessageAt: at(12, 2),
+        }),
+        named("old-1203", { title: "1203_old", createdAt: at(11, 1) }),
+        named("new-1130", { title: "newer", createdAt: at(11, 30) }),
+        named("bare", { title: "no dates" }),
+      ],
+      new Date(2026, 11, 11),
+    );
+    expect(sorted.map((thread) => thread.id)).toEqual([
+      "old-1203",
+      "new-1202",
+      "old-1201",
+      "new-1130",
+      "bare",
+    ]);
+  });
 });

@@ -45,6 +45,39 @@ describe("sortByTitleDateDesc", () => {
   });
 });
 
+describe("sortByTitleDateDesc 不带前缀的会话", () => {
+  const at = (month: number, day: number, year = 2026) =>
+    new Date(year, month - 1, day, 15).toISOString();
+
+  it("按活动日期与带前缀的旧标题混排，没有用户消息时用创建时间", () => {
+    const threads = [
+      { title: "1201_旧标题", createdAt: at(11, 1) },
+      { title: "新会话 A", createdAt: at(11, 1), latestUserAuthoredMessageAt: at(12, 2) },
+      { title: "1203_旧标题", createdAt: at(11, 1) },
+      { title: "新会话 B", createdAt: at(12, 3) },
+      { title: "新会话 C", createdAt: at(12, 3, 2025) },
+    ];
+    expect(sortByTitleDateDesc(threads, now).map((thread) => thread.title)).toEqual([
+      "1203_旧标题",
+      "新会话 B",
+      "新会话 A",
+      "1201_旧标题",
+      "新会话 C",
+    ]);
+  });
+
+  it("带前缀的仍以标题为准，不看活动日期", () => {
+    const threads = [
+      { title: "1201_旧", createdAt: at(12, 3) },
+      { title: "新", createdAt: at(12, 2) },
+    ];
+    expect(sortByTitleDateDesc(threads, now).map((thread) => thread.title)).toEqual([
+      "新",
+      "1201_旧",
+    ]);
+  });
+});
+
 describe("searchThreadListByTitleDate", () => {
   it("侧栏搜索结果按标题日期倒序，不论最近使用", () => {
     const thread = (id: string, title: string, latestUserMessageAt: string) => ({

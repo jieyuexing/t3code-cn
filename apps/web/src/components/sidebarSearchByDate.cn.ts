@@ -1,3 +1,4 @@
+import { activeDateKey } from "@t3tools/client-runtime/active-date-cn";
 import { searchThreadList } from "@t3tools/client-runtime/state/thread-list";
 
 const TITLE_DATE = /^(\d{2})(\d{2})_/;
@@ -18,13 +19,27 @@ export function titleDateKey(title: string, now: number): number {
   return year * 10000 + monthDay;
 }
 
-/** 带日期前缀的会话按日期倒序排前，同日及不带前缀的保持原序。 */
-export function sortByTitleDateDesc<T extends { readonly title: string }>(
+type DatedThread = {
+  readonly title: string;
+  readonly createdAt?: string;
+  readonly latestUserAuthoredMessageAt?: string | null;
+};
+
+// 不带前缀的会话用活动日期，与前缀同一刻度（yyyymmdd）混排。
+function threadDateKey(thread: DatedThread, now: number): number {
+  const titled = titleDateKey(thread.title, now);
+  if (titled !== 0 || thread.createdAt === undefined) return titled;
+  const offset = activeDateKey({ ...thread, createdAt: thread.createdAt }, new Date(now));
+  return offset === null ? 0 : new Date(now).getFullYear() * 10000 + offset;
+}
+
+/** 按日期倒序排前（标题前缀，没有前缀用活动日期），同日及无日期的保持原序。 */
+export function sortByTitleDateDesc<T extends DatedThread>(
   threads: readonly T[],
   now: number,
 ): T[] {
   return threads
-    .map((thread) => ({ thread, key: titleDateKey(thread.title, now) }))
+    .map((thread) => ({ thread, key: threadDateKey(thread, now) }))
     .sort((left, right) => right.key - left.key)
     .map(({ thread }) => thread);
 }

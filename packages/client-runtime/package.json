@@ -60,6 +60,10 @@
       "types": "./src/composerThreadItems.ts",
       "default": "./src/composerThreadItems.ts"
     },
+    "./active-date-cn": {
+      "types": "./src/state/activeDate.cn.ts",
+      "default": "./src/state/activeDate.cn.ts"
+    },
     "./composer-thread-query-cn": {
       "types": "./src/composerThreadQuery.cn.ts",
       "default": "./src/composerThreadQuery.cn.ts"

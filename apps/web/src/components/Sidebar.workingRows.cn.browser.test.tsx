@@ -79,7 +79,12 @@ function running(id: string) {
 }
 
 // 进出 Working 由模块级的跟踪器记着，所以每个用例用自己的会话 id。
-async function renderSidebar(input: { id: string; working: boolean; project: Project }) {
+async function renderSidebar(input: {
+  id: string;
+  working: boolean;
+  project: Project;
+  extra?: object;
+}) {
   const proj = project("t3code");
   const thread = (id: string, p: Project, extra = {}) =>
     makeThreadFixture({
@@ -92,7 +97,10 @@ async function renderSidebar(input: { id: string; working: boolean; project: Pro
     });
   vi.mocked(useProjects).mockReturnValue([proj, input.project]);
   vi.mocked(useQuietThreadShells).mockReturnValue([
-    thread("probe", input.project, input.working ? running(`${input.id}-run`) : {}),
+    thread("probe", input.project, {
+      ...(input.working ? running(`${input.id}-run`) : {}),
+      ...input.extra,
+    }),
     thread("filler", proj),
   ]);
   vi.mocked(useServerConfigs).mockReturnValue(
@@ -139,7 +147,7 @@ describe("Working 区的行（用户 12-11：只压 Working，其他区和外观
     stack.defer(() => style.remove());
   }
 
-  it("没有标签的 Working 行只占一行，同一个会话在 Active 里仍是整张卡片", async () => {
+  it("没有标签的 Working 行只有标题和日期两行，同一个会话在 Active 里仍是整张卡片", async () => {
     using stack = new DisposableStack();
     await setup(stack);
     const untagged = project("misc");
@@ -153,7 +161,52 @@ describe("Working 区的行（用户 12-11：只压 Working，其他区和外观
     await using _working = working.screen;
     expect(working.row.dataset.sidebarSection).toBe("working");
     expect(working.surface.dataset.testid).toBe("sidebar-row-outline");
-    expect(working.surface.getBoundingClientRect().height).toBeLessThanOrEqual(40);
+    expect(working.surface.getBoundingClientRect().height).toBeLessThanOrEqual(56);
+    expect(working.surface.getBoundingClientRect().height).toBeLessThan(cardHeight);
+  });
+
+  it("活动日期排在标签前面，没有标签时第二行也只放日期", async () => {
+    using stack = new DisposableStack();
+    await setup(stack);
+    const pushed = new Date(2026, 11, 9, 23, 59).toISOString();
+    const untagged = await renderSidebar({
+      id: "dated-plain",
+      working: false,
+      project: project("misc"),
+      extra: { latestUserAuthoredMessageAt: pushed },
+    });
+    await using _untagged = untagged.screen;
+    const chip = untagged.row.querySelector<HTMLElement>("[data-sidebar-thread-active-date]")!;
+    expect(chip.textContent).toBe("12-09");
+    expect(untagged.row.querySelector("[data-sidebar-thread-tags]")).toBeNull();
+    const title = untagged.row.querySelector<HTMLElement>("[dir=ltr]")!;
+    expect(chip.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      title.getBoundingClientRect().bottom - 1,
+    );
+
+    const fallback = await renderSidebar({
+      id: "dated-created",
+      working: false,
+      project: project("misc"),
+    });
+    await using _fallback = fallback.screen;
+    expect(fallback.row.querySelector("[data-sidebar-thread-active-date]")!.textContent).toBe(
+      "06-20",
+    );
+
+    const tagged = await renderSidebar({
+      id: "dated-tagged",
+      working: false,
+      project: project("t3code"),
+      extra: { latestUserAuthoredMessageAt: pushed },
+    });
+    await using _tagged = tagged.screen;
+    const taggedChip = tagged.row.querySelector<HTMLElement>("[data-sidebar-thread-active-date]")!;
+    const tags = tagged.row.querySelector<HTMLElement>("[data-sidebar-thread-tags]")!;
+    expect(taggedChip.getBoundingClientRect().right).toBeLessThanOrEqual(
+      tags.getBoundingClientRect().left,
+    );
+    expect(taggedChip.getBoundingClientRect().top).toBeCloseTo(tags.getBoundingClientRect().top, 0);
   });
 
   it("带标签的 Working 行多一行标签，行高与预留高度一致", async () => {
@@ -215,7 +268,7 @@ describe("Working 区的行（用户 12-11：只压 Working，其他区和外观
     const row = screen.container.querySelector<HTMLElement>("[data-thread-item$='aligned-a']")!;
     // 行里除了行本身没有别的绝对定位的装饰，也就是没有连接线。
     expect(row.querySelector("[aria-hidden].absolute")).toBeNull();
-    const title = row.querySelector("[data-sidebar-row] span.truncate");
+    const title = row.querySelector("[data-sidebar-row] [dir=ltr]");
     expect(Math.abs(left(title) - left(name))).toBeLessThan(1);
   });
 });

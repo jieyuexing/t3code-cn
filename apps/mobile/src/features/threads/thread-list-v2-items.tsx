@@ -31,6 +31,7 @@ import {
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
 import { type EnvironmentId, type EnvironmentMachineKind } from "@t3tools/contracts";
+import { activeDateLabel } from "@t3tools/client-runtime/active-date-cn";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
@@ -1887,6 +1888,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       : null,
     subagents: thread.runningSubagentCount ?? 0,
     timeLabel,
+    activeDate: activeDateLabel(thread),
     metrics,
     tone: {
       text: selected
@@ -2425,6 +2427,8 @@ export interface ThreadRowItemContent {
   /** Subagents the thread is running. */
   readonly subagents: number;
   readonly timeLabel: string;
+  /** `MM-DD` of the day the thread was last pushed forward, shown ahead of the time. */
+  readonly activeDate?: string | null;
   readonly metrics: ThreadRowMetrics;
   readonly tone: {
     readonly text: string;
@@ -2665,7 +2669,10 @@ export function threadRowItemNode(
       ) : null;
     case "time":
       return content.timeLabel ? (
-        <Text className={cn("text-xs tabular-nums", tone.time)}>{content.timeLabel}</Text>
+        <Text className={cn("text-xs tabular-nums", tone.time)}>
+          {content.activeDate ? `${content.activeDate}  ` : ""}
+          {content.timeLabel}
+        </Text>
       ) : null;
     case "spacer":
       return <View className="flex-1" />;

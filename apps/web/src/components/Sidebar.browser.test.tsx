@@ -764,7 +764,7 @@ describe("sidebar thread card layout", () => {
         bottom: [],
         hidden: ["environment"],
       },
-      heights: [40, 40, 58, 40, 40],
+      heights: [58, 58, 58, 58, 58],
     },
     {
       name: "fixed height",
@@ -808,7 +808,7 @@ describe("sidebar thread card layout", () => {
         ],
         keep: ["middle", "bottom"],
       },
-      heights: [64, 64, 82, 64, 64],
+      heights: [82, 82, 82, 82, 82],
     },
     {
       name: "fixed height with only agents under the title",
@@ -875,7 +875,7 @@ describe("sidebar thread card layout", () => {
         bottom: ["branch", "agents"],
         hidden: ["projectName", "terminals", "pullRequest", "issues", "environment"],
       },
-      heights: [40, 58, 58, 58, 58],
+      heights: [58, 58, 58, 58, 58],
     },
     {
       name: "compact forms",
@@ -884,7 +884,7 @@ describe("sidebar thread card layout", () => {
         middle: ["title", "environment:compact"],
         bottom: ["terminals", "pullRequest", "issues", "spacer", "agents"],
       },
-      heights: [64, 64, 82, 64, 64],
+      heights: [82, 82, 82, 82, 82],
     },
     {
       name: "spacers in odd places",
@@ -928,7 +928,7 @@ describe("sidebar thread card layout", () => {
         middle: [],
         bottom: ["branch", "spacer", "pullRequest", "agents"],
       },
-      heights: [40, 58, 58, 58, 58],
+      heights: [58, 58, 58, 58, 58],
       environments: 2,
     },
   ])("$name: every card fits the height it reserves", async (row) => {
