@@ -38,7 +38,7 @@ fork 自有，都在 `apps/mobile/src/features/voiceAssistant/`：
 - **#35910（read-aloud）已于 12-06 合入**：手动点按朗读、播放条、逐词高亮。本 fork 原有的 S1 自有朗读（`modules/t3-voice-assistant-cn/` 原生 TTS、按会话「朗读回复」开关、边写边按句读新回复）已删，对话里的朗读全部改走上游。
 - **上游没有免按键对话模式**：#41012（非 Codex 的语音对话，提出的就是「转写 → Agent → 朗读」）与 #52587（只在发消息的设备上自动播放回复）都按「功能请求转 Discussions」关闭，没有实现。
 - **#29394（Codex 专用实时语音对话）仍开着**：它在 `apps/mobile/src/features/voice-mode/` 新增 `ComposerVoiceMode`，也改 `ThreadComposer.tsx`、`useVoiceInputController.ts`、`lib/audioSession.ts`。本实现不用 `voice-mode` / `VoiceMode*` 这类命名，也不改它碰的那几个听写文件。它合入后 `ThreadComposer.tsx` 可能冲突，按下文「同步上游时」补回。
-- **未合并的 `voice-stack/*`（12-11）重做了移动端听写**：`df5ed3e228` 加了「听写完一键发送」（`VoiceInputSession` 的待发送状态），`ba804333f9` 把「没听到声音」改成不弹错的轻提示；服务端还用 Silero VAD 做流式识别。它合入后：自动发送改用上游的待发送（删掉 `sendDraft` 那段）；听写状态的映射要按新的「没听到」形态重对（`VoiceConversationBar` 里跟听写状态那个 effect）。如果上游把「说完了」的信号暴露到客户端，就用它替换电平阈值收尾。
+- **上游 main 12-11 已合入听写改版（#52979、#53176），fork main 尚未同步**：#52979 加了「听写完一键发送」（`VoiceInputSession.queueSend`，`useVoiceInputController` 返回 `queueSend` / `sendPending`），并把听写控件改成麦克风与发送合一；`no-speech` / `unavailable` 等错误码不变。下次同步上游后：自动发送改用 `voiceInput.queueSend(...)`（删掉 `sendDraft` 与「草稿清空才算发出」的判断）；`ThreadComposer.tsx` 本段接线按新结构补回。服务端流式识别带 Silero VAD，但「说完了」的信号没有暴露给客户端，电平阈值收尾仍要保留。
 
 ## 局限
 
@@ -59,4 +59,4 @@ fork 自有，都在 `apps/mobile/src/features/voiceAssistant/`：
 - `ThreadHeader.tsx` 冲突时取上游，再把 import 与 `actions.push(...useVoiceConversationAction(...))` 补回 `menus` 之前。
 - `ThreadComposer.tsx` 冲突时取上游，再把 import 与 `<VoiceConversationBar …/>` 补回输入框 `ComposerSurface` 之前；如果 `voiceInput` 或 `handleSend` 改了名，跟着改传参。
 - 翻译文件冲突时取上游，再在末尾补回 11 条。
-- 上游合入 `voice-stack` 或 #29394 后，按上文「与上游的关系」改造。
+- 同步到含 #52979 的上游，或上游合入 #29394 后，按上文「与上游的关系」改造。
