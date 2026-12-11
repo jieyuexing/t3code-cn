@@ -1,3 +1,6 @@
+import { type ServerProvider, TextGenerationError } from "@t3tools/contracts";
+import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -19,18 +22,30 @@ import {
 // Process-wide on purpose: drivers register at instance creation and the session manager reads it,
 // so neither needs a new service dependency in its layer.
 const registered = new Map<string, PromptAdvisorRuntime>();
+const snapshots = new Map<string, Effect.Effect<ServerProvider>>();
 const PREFERRED_INSTANCE_ID = "antigravity";
 const MAX_USES = 20;
 
-/** Offers `sampler` as a prompt advisor until the surrounding scope closes. */
-export const registerPromptAdvisor = (instanceId: string, sampler: PromptAdvisorRuntime) =>
+/**
+ * Offers `sampler` as a prompt advisor until the surrounding scope closes. With the instance's
+ * `snapshot`, automatic selection passes over it while its usage limits show the model exhausted.
+ */
+export const registerPromptAdvisor = (
+  instanceId: string,
+  sampler: PromptAdvisorRuntime,
+  snapshot?: Effect.Effect<ServerProvider>,
+) =>
   Effect.acquireRelease(
     Effect.sync(() => {
       registered.set(instanceId, sampler);
+      if (snapshot === undefined) snapshots.delete(instanceId);
+      else snapshots.set(instanceId, snapshot);
     }),
     () =>
       Effect.sync(() => {
-        if (registered.get(instanceId) === sampler) registered.delete(instanceId);
+        if (registered.get(instanceId) !== sampler) return;
+        registered.delete(instanceId);
+        snapshots.delete(instanceId);
       }),
   );
 
@@ -39,15 +54,36 @@ export interface ResolvedRuntime {
   readonly runtime: PromptAdvisorRuntime;
 }
 
+/** Fails every prompt up front while the status shows why; slots, trials and cleanup still pass through. */
+const pausedRuntime = (runtime: PromptAdvisorRuntime, detail: string): PromptAdvisorRuntime => {
+  const paused = Effect.fail(new TextGenerationError({ operation: "samplePromptAdvisor", detail }));
+  return {
+    ...runtime,
+    sample: () => paused,
+    sampleDetailed: () => paused,
+    runPrompt: () => paused,
+    runAdvisorPrompt: () => paused,
+    inspect: Effect.map(runtime.inspect, (inspection) => ({
+      ...inspection,
+      activity: {
+        advisor: { ...inspection.activity.advisor, lastError: detail },
+        refiner: { ...inspection.activity.refiner, lastError: detail },
+      },
+    })),
+  };
+};
+
 /**
- * The instance a role runs on: the one its config names while it can run, otherwise the default
- * Antigravity instance, otherwise any registered one that can.
+ * The named instance while it can run, else the first that can and has quota for the model; a
+ * named one is never swapped for quota. All exhausted pauses the role rather than returning none,
+ * which would turn on the providers' own suggestions and let the reviewed model review itself.
  */
 export const resolvePromptRole = Effect.fn("PromptAdvisorRegistry.resolveRole")(function* (
   role: PromptAdvisorRole,
   config: PromptAdvisorConfig,
 ) {
-  const requested = resolveRoleTarget(config, role).instanceId;
+  const target = resolveRoleTarget(config, role);
+  const requested = target.instanceId;
   const named = requested === null ? undefined : registered.get(requested);
   if (requested !== null && named !== undefined && (yield* named.available)) {
     return Option.some<ResolvedRuntime>({ instanceId: requested, runtime: named });
@@ -56,10 +92,28 @@ export const resolvePromptRole = Effect.fn("PromptAdvisorRegistry.resolveRole")(
     ([left], [right]) =>
       Number(right === PREFERRED_INSTANCE_ID) - Number(left === PREFERRED_INSTANCE_ID),
   );
+  const model = target.model ?? PROMPT_ADVISOR_PRESET_MODELS[0];
+  const now = yield* Clock.currentTimeMillis;
+  let exhausted: ResolvedRuntime | undefined;
+  const resets: Array<string> = [];
   for (const [instanceId, runtime] of ordered) {
-    if (yield* runtime.available) return Option.some<ResolvedRuntime>({ instanceId, runtime });
+    if (!(yield* runtime.available)) continue;
+    const snapshot = snapshots.get(instanceId);
+    const window =
+      snapshot === undefined ? undefined : exhaustedUsageWindow(yield* snapshot, now, model);
+    if (window === undefined) return Option.some<ResolvedRuntime>({ instanceId, runtime });
+    exhausted ??= { instanceId, runtime };
+    if (window.resetsAt) resets.push(window.resetsAt);
   }
-  return Option.none<ResolvedRuntime>();
+  if (exhausted === undefined) return Option.none<ResolvedRuntime>();
+  const resumes = resets.toSorted((left, right) => Date.parse(left) - Date.parse(right))[0];
+  const detail = `Prompt advisor paused: every Antigravity account is out of quota for ${model}.${
+    resumes === undefined ? "" : ` Resumes at ${resumes}.`
+  }`;
+  return Option.some<ResolvedRuntime>({
+    instanceId: exhausted.instanceId,
+    runtime: pausedRuntime(exhausted.runtime, detail),
+  });
 });
 
 const runtimeOf = (role: PromptAdvisorRole) =>
@@ -82,16 +136,16 @@ const ROLES = ["advisor", "refiner"] as const;
 export const retainPromptAdvisorSlots = Effect.fn("PromptAdvisorRegistry.retain")(function* (
   config: PromptAdvisorConfig,
 ) {
-  const keep = new Map<PromptAdvisorRuntime, Set<string>>();
+  const keep = new Map<string, Set<string>>();
   for (const role of ROLES) {
     const resolved = yield* resolvePromptRole(role, config);
     if (Option.isNone(resolved)) continue;
-    const signatures = keep.get(resolved.value.runtime) ?? new Set<string>();
+    const signatures = keep.get(resolved.value.instanceId) ?? new Set<string>();
     signatures.add(targetSignature(resolveRoleTarget(config, role)));
-    keep.set(resolved.value.runtime, signatures);
+    keep.set(resolved.value.instanceId, signatures);
   }
-  for (const runtime of registered.values()) {
-    yield* runtime.retain(keep.get(runtime) ?? new Set());
+  for (const [instanceId, runtime] of registered) {
+    yield* runtime.retain(keep.get(instanceId) ?? new Set());
   }
 });
 
@@ -184,7 +238,7 @@ export const describePromptAdvisors = Effect.fn("PromptAdvisorRegistry.describe"
   const sharesSlot =
     Option.isSome(advisor) &&
     Option.isSome(refiner) &&
-    advisor.value.runtime === refiner.value.runtime &&
+    advisor.value.instanceId === refiner.value.instanceId &&
     targetSignature(resolveRoleTarget(config, "advisor")) ===
       targetSignature(resolveRoleTarget(config, "refiner"));
   return {

@@ -1,4 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -250,6 +251,72 @@ describe("提示词顾问配置：实例解析与状态", () => {
         { instanceId: "down", available: false },
       ]);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "自动优选跳过模型额度已用尽的实例，全部用尽时暂停而不退回原生建议，点名的实例不换",
+    () =>
+      Effect.gen(function* () {
+        const snapshot = (usedPercent: number): ServerProvider => ({
+          instanceId: ProviderInstanceId.make("antigravity"),
+          driver: ProviderDriverKind.make("antigravity"),
+          enabled: true,
+          installed: true,
+          status: "ready",
+          auth: { status: "authenticated" },
+          version: null,
+          checkedAt: "1970-01-01T00:00:00Z",
+          models: [],
+          slashCommands: [],
+          skills: [],
+          usageLimits: {
+            checkedAt: "1970-01-01T00:00:00Z",
+            windows: [
+              {
+                id: "gemini-weekly",
+                kind: "weekly",
+                label: "Gemini",
+                usedPercent,
+                resetsAt: `2026-12-1${usedPercent === 100 ? 3 : 9}T00:00:00Z`,
+              },
+            ],
+          },
+        });
+        let ultra = 100;
+        yield* registerPromptAdvisor(
+          "antigravity",
+          stubPromptAdvisorRuntime(),
+          Effect.sync(() => snapshot(ultra)),
+        );
+        yield* registerPromptAdvisor(
+          "antigravity_2",
+          stubPromptAdvisorRuntime(),
+          Effect.succeed(snapshot(100)),
+        );
+        const resolvedOf = (config: PromptAdvisorConfig) =>
+          Effect.map(describePromptAdvisors(config), ({ advisor }) => advisor.resolvedInstanceId);
+        const paused =
+          "Prompt advisor paused: every Antigravity account is out of quota for gemini-4-neon. Resumes at 2026-12-13T00:00:00Z.";
+        const status = yield* describePromptAdvisors(DEFAULT_PROMPT_ADVISOR_CONFIG);
+        expect(status.advisor).toMatchObject({
+          resolvedInstanceId: "antigravity",
+          lastError: paused,
+        });
+        const advisor = Option.getOrThrow(yield* resolvePromptAdvisor);
+        const failure = yield* Effect.flip(
+          advisor.sample({ messages: [{ role: "user", text: "hi" }], hasExplicitChoices: false }),
+        );
+        expect(failure.detail).toBe(paused);
+        yield* registerPromptAdvisor(
+          "pro",
+          stubPromptAdvisorRuntime(),
+          Effect.succeed(snapshot(40)),
+        );
+        expect(yield* resolvedOf(DEFAULT_PROMPT_ADVISOR_CONFIG)).toBe("pro");
+        expect(yield* resolvedOf(split({ instanceId: "antigravity" }, {}))).toBe("antigravity");
+        ultra = 40;
+        expect(yield* resolvedOf(DEFAULT_PROMPT_ADVISOR_CONFIG)).toBe("antigravity");
+      }).pipe(Effect.scoped),
   );
 
   it.effect("没有可用实例时角色都是 unavailable，实例解析为空", () =>

@@ -1185,6 +1185,7 @@ export const AntigravityDriver: ProviderDriver<
       yield* registerPromptAdvisor(
         instanceId,
         yield* makeAntigravityPromptAdvisorSampler(isolatedHelperOptions),
+        provider.snapshot.getSnapshot,
       );
     }
     const orchestrationAdapter = yield* makeAntigravityAdapterV2({
