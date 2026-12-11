@@ -81,7 +81,15 @@ import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
-import { balanceDelegatedTarget } from "./dispatchBalancer.cn.ts";
+import {
+  balanceDelegatedTarget,
+  guardCompanyDataTarget,
+  keepsCompanyDataLocal,
+  refuseCompanyDataOnRequestedTarget,
+  refuseDispatchBelowLead,
+  threadCompanyDataContext,
+  withDispatchNote,
+} from "./dispatchBalancer.cn.ts";
 import {
   recordEnvironmentDelegationFailure,
   selectBalancedEnvironment,
@@ -3140,6 +3148,23 @@ const make = Effect.gen(function* () {
       if (input.target !== undefined && environmentId !== undefined) {
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
+        // fork(cn): 只有主控档位能派活，派往别的环境也一样。
+        const caller = yield* threadManagement
+          .getThreadShell(scope.thread.threadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        yield* refuseDispatchBelowLead("delegate_task", caller?.modelSelection);
+        if (caller !== null) {
+          yield* refuseCompanyDataOnRequestedTarget(
+            "delegate_task",
+            input.target,
+            threadCompanyDataContext({
+              thread: caller,
+              projects,
+              cwd: caller.worktreePath ?? undefined,
+              text: input.task,
+            }),
+          );
+        }
         // The task's child runs as an ordinary thread there; this thread keeps the task.
         const { taskId } = yield* remoteDelegation.delegate(scope, {
           ...input,
@@ -3151,6 +3176,13 @@ const make = Effect.gen(function* () {
           : readTask(scope, taskId, false, true);
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
+      // fork(cn): 只有主控档位能派活。
+      yield* refuseDispatchBelowLead("delegate_task", parent.thread.modelSelection);
+      const companyDataContext = parentWorkspaceCwd(parent).pipe(
+        Effect.flatMap((cwd) =>
+          threadCompanyDataContext({ thread: parent.thread, projects, cwd, text: input.task }),
+        ),
+      );
       if (
         input.target?.projectId !== undefined &&
         input.target.projectId !== parent.thread.projectId
@@ -3182,7 +3214,10 @@ const make = Effect.gen(function* () {
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
       const autoEnvironmentId =
-        isRetryOfAcceptedDelegation || input.target?.environmentId !== undefined
+        isRetryOfAcceptedDelegation ||
+        input.target?.environmentId !== undefined ||
+        // fork(cn): 请求目标会因公司资料被拒时不跨机，留在本机由 B-1 改派。
+        (yield* keepsCompanyDataLocal(input.target, companyDataContext))
           ? null
           : yield* selectBalancedEnvironment({
               scope,
@@ -3238,14 +3273,32 @@ const make = Effect.gen(function* () {
             providers,
             threadManagement,
           });
-      const target = yield* resolveTargetRechecking({
+      const delegatedCwd = yield* parentWorkspaceCwd(parent);
+      let target = yield* resolveTargetRechecking({
         parent,
         target: balancedTarget,
         providers,
-        cwd: yield* parentWorkspaceCwd(parent),
+        cwd: delegatedCwd,
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
+      // fork(cn): 公司资料不进 T4，B-1 能改派就改派，否则拒绝。
+      const companyDataGuard = isRetryOfAcceptedDelegation
+        ? null
+        : yield* guardCompanyDataTarget({
+            operation: "delegate_task",
+            target: target.modelSelection,
+            context: companyDataContext,
+            reroute: { taskText: input.task, role: input.role, providers, threadManagement },
+          });
+      if (companyDataGuard !== null) {
+        target = yield* resolveTargetRechecking({
+          parent,
+          target: companyDataGuard.target,
+          providers,
+          cwd: delegatedCwd,
+        });
+      }
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,
@@ -3395,7 +3448,7 @@ const make = Effect.gen(function* () {
             ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
             : restore(readTask(scope, taskId, false, true));
         }),
-      );
+      ).pipe(Effect.map((result) => withDispatchNote(result, companyDataGuard?.note)));
     }),
     taskStatus: Effect.fn("OrchestratorMcpService.taskStatus")(function* (callerScope, taskId) {
       const scope = yield* requireThreadScope(callerScope, "task_status");
@@ -3624,6 +3677,8 @@ const make = Effect.gen(function* () {
     createThreads: Effect.fn("OrchestratorMcpService.createThreads")(
       function* (callerScope, input) {
         const { scope, parent } = yield* loadThreadCaller(callerScope, "create_threads");
+        // fork(cn): 只有主控档位能派活。
+        yield* refuseDispatchBelowLead("create_threads", parent.thread.modelSelection);
         const parentRun = ThreadManagementService.latestActiveRun(parent);
         if (
           parentRun === undefined ||
@@ -3683,6 +3738,19 @@ const make = Effect.gen(function* () {
                 parent.thread.interactionMode,
                 request.interactionMode,
               );
+              // fork(cn): 公司资料不进 T4；这里没有 B-1，只拒绝。
+              if (!isRetryOfAcceptedCreation) {
+                yield* guardCompanyDataTarget({
+                  operation: "create_threads",
+                  target: target.modelSelection,
+                  context: threadCompanyDataContext({
+                    thread: parent.thread,
+                    projects,
+                    cwd,
+                    text: request.prompt,
+                  }),
+                });
+              }
               yield* assertTargetEnabledForProject(parent, commandId, target);
               const title = threadTitle({
                 parentTitle: parent.thread.title,

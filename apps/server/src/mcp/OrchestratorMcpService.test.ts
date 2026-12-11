@@ -2466,6 +2466,67 @@ describe("OrchestratorMcpService provider resolution", () => {
       ),
   );
 
+  // fork(cn): 派活权（dispatch.json 的 modelTiers 与 lead.maxTier）。
+  it.effect("refuses delegate_task from a caller below the lead tier", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const stateDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-mcp-tiers-" });
+      const policyPath = `${stateDir}/dispatch.json`;
+      yield* fileSystem.writeFileString(
+        policyPath,
+        JSON.stringify({
+          tiers: ["T0", "T1", "T2", "T3", "T4"],
+          instances: { codex: { modelTiers: { "*": "T2" } } },
+          slots: { lead: { maxTier: "T1", candidates: [] } },
+        }),
+      );
+      yield* fileSystem.writeFileString(
+        `${stateDir}/cn-dispatch-balancer.json`,
+        JSON.stringify({
+          version: 1,
+          enabled: false,
+          modelpaceEntry: "unused",
+          configPath: policyPath,
+        }),
+      );
+      const dispatched = yield* Ref.make(0);
+      const layerDependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: () => Effect.succeed(parentProjection([])),
+          dispatch: () => Ref.update(dispatched, (count) => count + 1).pipe(Effect.as({} as never)),
+        }),
+        providerRegistryLayer([
+          providerSnapshot({
+            instanceId: codexInstanceId,
+            driver: ProviderDriverKind.make("codex"),
+            model: "gpt-5.4",
+          }),
+        ]),
+        adapterRegistryLayer([codexInstanceId]),
+        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        ServerSettings.layerTest(),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const refused = yield* Effect.flip(
+          service.delegateTask(scope, { task: "Summarize the diff.", mode: "async" }),
+        );
+        assert.equal(refused.code, "capability_denied");
+        assert.include(refused.message, "codex·gpt-5.4 是 T2");
+        assert.equal(yield* Ref.get(dispatched), 0);
+      }).pipe(
+        Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))),
+        Effect.provideService(ServerConfig.ServerConfig, { stateDir } as never),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
   it.effect("driver-only delegation skips an instance the project turned off", () =>
     Effect.gen(function* () {
       const altInstanceId = ProviderInstanceId.make("codex-alt");

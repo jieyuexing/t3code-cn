@@ -5,11 +5,14 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
 import {
+  OrchestratorMcpFailure,
   ProviderInstanceId,
   type ModelSelection,
+  type OrchestrationV2ThreadShell,
   type OrchestratorMcpTarget,
   type OrchestratorMcpTaskRole,
   type ProviderOptionSelection,
+  type Project,
   type ProviderOptionSelectionValue,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -26,6 +29,14 @@ class DispatchBalancerLoadError extends Schema.TaggedError<DispatchBalancerLoadE
 ) {}
 
 import * as ServerConfig from "../config.ts";
+import type * as ProjectService from "../project/ProjectService.ts";
+import {
+  AUTO_TAGS_FILE,
+  makeAutoTagsLoader,
+  matchAutoTagMetadataRule,
+  matchAutoTagRule,
+  type AutoTagsDocument,
+} from "../orchestration-v2/autoTagReactor.cn.ts";
 import type * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 
 export const CN_DISPATCH_BALANCER_FILE = "cn-dispatch-balancer.json";
@@ -36,6 +47,7 @@ const LIVE_RUN_STATUSES = new Set(["preparing", "starting", "running"]);
 
 interface BalancerBridgeConfig {
   readonly version: 1;
+  /** Only B-1 balancing follows it; the tier checks read `configPath` either way. */
   readonly enabled: boolean;
   readonly modelpaceEntry: string;
   readonly configPath: string;
@@ -63,6 +75,7 @@ interface ModelpaceModule {
     } | null;
     readonly role?: string | null;
     readonly task?: string | null;
+    readonly tier?: string | null;
     readonly activeCounts?: Record<string, number> | null;
     readonly now?: number;
     readonly pinned?: boolean;
@@ -93,6 +106,7 @@ let policyCache: CachedEntry<Record<string, unknown>> | null = null;
 let scoresCache: CachedEntry<{ readonly scoringKey: string; readonly summary: unknown }> | null =
   null;
 const moduleCache = new Map<string, Promise<ModelpaceModule>>();
+const autoTagLoaders = new Map<string, () => AutoTagsDocument>();
 const inFlightLeases = new Map<string, Array<number>>();
 
 function statSignature(
@@ -127,7 +141,6 @@ function readBridgeConfig(stateDir: string): BalancerBridgeConfig | null {
     const valid =
       parsed &&
       parsed.version === 1 &&
-      parsed.enabled === true &&
       typeof parsed.modelpaceEntry === "string" &&
       parsed.modelpaceEntry.trim().length > 0 &&
       typeof parsed.configPath === "string" &&
@@ -135,7 +148,7 @@ function readBridgeConfig(stateDir: string): BalancerBridgeConfig | null {
     const value: BalancerBridgeConfig | null = valid
       ? {
           version: 1,
-          enabled: true,
+          enabled: parsed.enabled === true,
           modelpaceEntry: (parsed.modelpaceEntry as string).trim(),
           configPath: (parsed.configPath as string).trim(),
           ...(typeof parsed.scoresPath === "string" && parsed.scoresPath.trim().length > 0
@@ -232,6 +245,7 @@ export function resetDispatchBalancerStateForTests(): void {
   policyCache = null;
   scoresCache = null;
   inFlightLeases.clear();
+  autoTagLoaders.clear();
 }
 
 function optionListToRecord(
@@ -316,6 +330,8 @@ const balanceDelegatedTargetCore = Effect.fn("cn.dispatchBalancer.balanceDelegat
     readonly target: OrchestratorMcpTarget | undefined;
     readonly taskText: string;
     readonly role?: OrchestratorMcpTaskRole | undefined;
+    /** Only candidates that may take this tier's work; omitted, modelpace uses the config's default. */
+    readonly tier?: string | undefined;
     readonly providers: ReadonlyArray<ServerProvider>;
     readonly threadManagement?: ActiveThreadReader | undefined;
     readonly stateDir?: string | undefined;
@@ -324,7 +340,7 @@ const balanceDelegatedTargetCore = Effect.fn("cn.dispatchBalancer.balanceDelegat
     const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
     const stateDir = yield* resolveStateDir(input.stateDir);
     const bridge = readBridgeConfig(stateDir);
-    if (!bridge) return input.target;
+    if (!bridge?.enabled) return input.target;
 
     const pinned = hasPinDirective(input.taskText);
     const policy = readPolicyJson(bridge.configPath);
@@ -353,6 +369,7 @@ const balanceDelegatedTargetCore = Effect.fn("cn.dispatchBalancer.balanceDelegat
           }
         : null,
       role: input.role ?? null,
+      tier: input.tier ?? null,
       activeCounts,
       now: nowMs,
       pinned,
@@ -425,7 +442,7 @@ const balanceScheduledModelSelectionCore = Effect.fn(
   const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
   const stateDir = yield* resolveStateDir(input.stateDir);
   const bridge = readBridgeConfig(stateDir);
-  if (!bridge) return input.modelSelection;
+  if (!bridge?.enabled) return input.modelSelection;
 
   const pinned = hasPinDirective(input.prompt);
   const policy = readPolicyJson(bridge.configPath);
@@ -500,3 +517,286 @@ export const balanceScheduledModelSelection = (
       }).pipe(Effect.as(input.modelSelection)),
     ),
   );
+
+// 档位与派活权：档位表是 dispatch.json 各实例的 modelTiers（"*" 为该通道其他模型），
+// 主控上限是 slots.lead.maxTier；口径见总仓 host/docs/TASK-TEMPLATES.md「公司资料交给 AI 的条件与档位」。
+const COMPANY_DATA_TAG = "etech";
+const COMPANY_DATA_UNTAG = `cn:untag:${COMPANY_DATA_TAG}`;
+const COMPANY_DATA_MAX_TIER = "T3";
+const TEXT_PATH_RE = /(?:^|[^\w./~:-])(~?\/[^\s`'"<>()（）「」【】，。；、]+)/gu;
+const TRAILING_PUNCTUATION_RE = /[.,;:!?：！？]+$/u;
+
+type TierPolicy = {
+  readonly tiers: ReadonlyArray<string>;
+  readonly instances: Record<string, unknown>;
+  readonly leadMaxTier: string | null;
+};
+
+type DispatchSelection = Pick<ModelSelection, "instanceId" | "model">;
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function readPolicyJsonOrNull(configPath: string): Record<string, unknown> | null {
+  try {
+    return readPolicyJson(configPath);
+  } catch {
+    return null;
+  }
+}
+
+const readTierPolicy = Effect.fn("cn.dispatchAuthority.readTierPolicy")(function* (
+  explicitStateDir: string | undefined,
+) {
+  const bridge = readBridgeConfig(yield* resolveStateDir(explicitStateDir));
+  if (!bridge) return null;
+  const policy = readPolicyJsonOrNull(bridge.configPath);
+  const tiers = policy?.tiers;
+  const instances = asRecord(policy?.instances);
+  if (!Array.isArray(tiers) || instances === undefined) return null;
+  const leadMaxTier = asRecord(asRecord(policy?.slots)?.lead)?.maxTier;
+  return {
+    tiers: tiers.filter((tier): tier is string => typeof tier === "string"),
+    instances,
+    leadMaxTier: typeof leadMaxTier === "string" ? leadMaxTier : null,
+  } satisfies TierPolicy;
+});
+
+function tierOf(policy: TierPolicy, selection: DispatchSelection): string | null {
+  const modelTiers = asRecord(asRecord(policy.instances[selection.instanceId])?.modelTiers);
+  if (modelTiers === undefined) return null;
+  const tier = modelTiers[selection.model.replace(/\[.*\]$/u, "")] ?? modelTiers["*"];
+  return typeof tier === "string" && policy.tiers.includes(tier) ? tier : null;
+}
+
+const describeSelection = (selection: DispatchSelection) =>
+  `${selection.instanceId}·${selection.model}`;
+
+/**
+ * 派活权：发起线程当前的模型低于 lead.maxTier 时拒绝 delegate_task、t3_thread_launch、create_threads。
+ * 没有发起线程（界面、外部客户端）、读不到配置或认不出模型时放行并记日志，与总仓派活权 Hook 一致。
+ */
+export const refuseDispatchBelowLead = Effect.fn("cn.dispatchAuthority.refuseDispatchBelowLead")(
+  function* (operation: string, selection: DispatchSelection | undefined, stateDir?: string) {
+    if (selection === undefined) return;
+    const policy = yield* readTierPolicy(stateDir);
+    const tier = policy === null ? null : tierOf(policy, selection);
+    if (policy === null || policy.leadMaxTier === null || tier === null) {
+      yield* Effect.logWarning("cn.dispatchAuthority allowed: tier unknown", {
+        operation,
+        instanceId: selection.instanceId,
+        model: selection.model,
+        reason:
+          policy === null
+            ? "dispatch.json unreadable"
+            : policy.leadMaxTier === null
+              ? "slots.lead.maxTier missing"
+              : "model not in modelTiers",
+      });
+      return;
+    }
+    const allowed = policy.tiers.slice(0, policy.tiers.indexOf(policy.leadMaxTier) + 1);
+    if (allowed.includes(tier)) return;
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message:
+        `派活只限主控档位 ${allowed.join("/")}；当前会话 ${describeSelection(selection)} 是 ${tier}，只接活、不往下派` +
+        "（delegate_task、t3_thread_launch、create_threads 都算派活）。" +
+        "需要拆出去的部分写进回执交回主控线程，由主控派发。",
+    });
+  },
+);
+
+export interface CompanyDataContext {
+  readonly threadTags?: ReadonlyArray<string> | undefined;
+  readonly threadTitle?: string | undefined;
+  readonly projectTitle?: string | null | undefined;
+  readonly workspaceRoot: string | null;
+  readonly worktreePath: string | null;
+  /** Where the work runs. */
+  readonly cwd?: string | undefined;
+  /** The task or first message: its absolute paths and remote commands count as targets too. */
+  readonly text?: string | undefined;
+}
+
+function pathsInText(text: string, homeDir: string): Array<string> {
+  return Array.from(text.matchAll(TEXT_PATH_RE), (match) => {
+    const raw = (match[1] ?? "").replace(TRAILING_PUNCTUATION_RE, "");
+    return NodePath.resolve(raw.startsWith("~/") ? NodePath.join(homeDir, raw.slice(2)) : raw);
+  });
+}
+
+/** 用 cn-auto-tags.json 里的 ETECH 规则判断是否涉公司资料，返回命中原因；用户撤掉过 ETECH 的线程不算。 */
+const findCompanyData = Effect.fn("cn.dispatchAuthority.findCompanyData")(function* (
+  context: CompanyDataContext,
+  explicitStateDir?: string,
+) {
+  const tags = (context.threadTags ?? []).map((tag) => tag.trim().toLowerCase());
+  if (tags.includes(COMPANY_DATA_UNTAG)) return null;
+  if (tags.includes(COMPANY_DATA_TAG)) return "发起线程带 ETECH 标签";
+  const filePath = NodePath.join(yield* resolveStateDir(explicitStateDir), AUTO_TAGS_FILE);
+  let load = autoTagLoaders.get(filePath);
+  if (load === undefined) {
+    load = makeAutoTagsLoader(filePath);
+    autoTagLoaders.set(filePath, load);
+  }
+  const rules = load().rules.filter((rule) => rule.tag.toLowerCase() === COMPANY_DATA_TAG);
+  const paths = [
+    ...(context.cwd === undefined ? [] : [NodePath.resolve(context.cwd)]),
+    ...pathsInText(context.text ?? "", NodeOS.homedir()),
+  ];
+  for (const rule of rules) {
+    if (
+      matchAutoTagMetadataRule(rule, {
+        title: context.threadTitle ?? "",
+        projectTitle: context.projectTitle ?? null,
+      })
+    ) {
+      return "发起线程标题或项目名命中 ETECH 规则";
+    }
+    if (
+      matchAutoTagRule(
+        rule,
+        { paths, mcpTool: null, commandPatternText: context.text ?? null },
+        { workspaceRoot: context.workspaceRoot, worktreePath: context.worktreePath },
+      )
+    ) {
+      return "目标目录或任务里的路径、远端命令命中 ETECH 规则";
+    }
+  }
+  return null;
+});
+
+/**
+ * 公司资料不进 T4：目标档位低于 T3 且任务命中 ETECH 时，有 `reroute` 就请 B-1 均衡器在 T0–T3 候选里改派，
+ * 返回新目标与说明；改派不成或没有 `reroute` 则拒绝。读不到配置或认不出目标档位时放行并记日志。
+ */
+export const guardCompanyDataTarget = Effect.fn("cn.dispatchAuthority.guardCompanyDataTarget")(
+  function* (input: {
+    readonly operation: string;
+    readonly target: DispatchSelection;
+    /** Read only when the target may be too low, so ordinary dispatches skip the project lookup. */
+    readonly context: Effect.Effect<CompanyDataContext>;
+    readonly reroute?:
+      | {
+          readonly taskText: string;
+          readonly role?: OrchestratorMcpTaskRole | undefined;
+          readonly providers: ReadonlyArray<ServerProvider>;
+          readonly threadManagement?: ActiveThreadReader | undefined;
+          readonly nowMs?: number | undefined;
+        }
+      | undefined;
+    readonly stateDir?: string | undefined;
+  }) {
+    const policy = yield* readTierPolicy(input.stateDir);
+    const tier = policy === null ? null : tierOf(policy, input.target);
+    const ceiling = policy?.tiers.indexOf(COMPANY_DATA_MAX_TIER) ?? -1;
+    if (policy === null || tier === null || ceiling < 0) {
+      yield* Effect.logWarning("cn.dispatchAuthority allowed target: tier unknown", {
+        operation: input.operation,
+        instanceId: input.target.instanceId,
+        model: input.target.model,
+      });
+      return null;
+    }
+    if (policy.tiers.indexOf(tier) <= ceiling) return null;
+    const reason = yield* findCompanyData(yield* input.context, input.stateDir);
+    if (reason === null) return null;
+    const rerouted =
+      input.reroute === undefined
+        ? undefined
+        : yield* balanceDelegatedTarget({
+            ...input.reroute,
+            target: undefined,
+            tier: COMPANY_DATA_MAX_TIER,
+            stateDir: input.stateDir,
+          });
+    const reroutedSelection =
+      rerouted?.providerInstanceId === undefined || rerouted.model === undefined
+        ? undefined
+        : { instanceId: rerouted.providerInstanceId, model: rerouted.model };
+    const reroutedTier = reroutedSelection === undefined ? null : tierOf(policy, reroutedSelection);
+    const refused = `公司资料（${reason}）只给 T0–${COMPANY_DATA_MAX_TIER}；目标 ${describeSelection(input.target)} 是 ${tier}`;
+    if (
+      rerouted === undefined ||
+      reroutedSelection === undefined ||
+      reroutedTier === null ||
+      policy.tiers.indexOf(reroutedTier) > ceiling
+    ) {
+      return yield* new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message: `${refused}，已拒绝。请改派 T0–${COMPANY_DATA_MAX_TIER} 的目标。`,
+      });
+    }
+    const note = `${refused}，B-1 均衡器已改派到 ${describeSelection(reroutedSelection)}（${reroutedTier}）。`;
+    yield* Effect.logInfo("cn.dispatchAuthority rerouted company data off a low tier", {
+      operation: input.operation,
+      note,
+    });
+    return { target: rerouted, note };
+  },
+);
+
+/** 发起线程那一侧的判断依据：线程标签与标题、所在项目、工作目录与任务正文。 */
+export const threadCompanyDataContext = Effect.fn("cn.dispatchAuthority.threadCompanyDataContext")(
+  function* (input: {
+    readonly thread: Pick<
+      OrchestrationV2ThreadShell,
+      "tags" | "title" | "projectId" | "worktreePath"
+    >;
+    readonly projects: Pick<ProjectService.ProjectService["Service"], "getById">;
+    readonly cwd: string | undefined;
+    readonly text: string | undefined;
+  }) {
+    const project = Option.getOrUndefined(
+      yield* input.projects
+        .getById(input.thread.projectId)
+        .pipe(Effect.orElseSucceed(() => Option.none<Project>())),
+    );
+    return {
+      threadTags: input.thread.tags,
+      threadTitle: input.thread.title,
+      projectTitle: project?.title ?? null,
+      workspaceRoot: project?.workspaceRoot ?? null,
+      worktreePath: input.thread.worktreePath,
+      cwd: input.cwd,
+      text: input.text,
+    } satisfies CompanyDataContext;
+  },
+);
+
+/** 把改派说明放进 delegate_task 返回的 `next`，调用方不用另读日志。 */
+export function withDispatchNote<A extends { readonly next?: string | undefined }>(
+  result: A,
+  note: string | undefined,
+): A {
+  if (note === undefined) return result;
+  return { ...result, next: result.next === undefined ? note : `${note} ${result.next}` };
+}
+
+/** 按请求里写明的目标先查，用在派往别的环境之前：命中公司资料且目标低于 T3 时拒绝。 */
+export const refuseCompanyDataOnRequestedTarget = (
+  operation: string,
+  target: OrchestratorMcpTarget | undefined,
+  context: Effect.Effect<CompanyDataContext>,
+  stateDir?: string,
+) =>
+  target?.providerInstanceId === undefined
+    ? Effect.void
+    : guardCompanyDataTarget({
+        operation,
+        target: { instanceId: target.providerInstanceId, model: target.model ?? "" },
+        context,
+        stateDir,
+      }).pipe(Effect.asVoid);
+
+/** 自动选机前用：请求目标会因公司资料被拒时留在本机，交给本机的 B-1 改派。 */
+export const keepsCompanyDataLocal = (
+  target: OrchestratorMcpTarget | undefined,
+  context: Effect.Effect<CompanyDataContext>,
+  stateDir?: string,
+) =>
+  Effect.isFailure(refuseCompanyDataOnRequestedTarget("delegate_task", target, context, stateDir));

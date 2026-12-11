@@ -50,6 +50,7 @@ import {
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
+import { guardCompanyDataTarget, refuseDispatchBelowLead } from "../../dispatchBalancer.cn.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as SpawnGroup from "../../spawnGroup.ts";
@@ -245,6 +246,8 @@ const launchesThread = McpToolAccess.startsThreads(
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const context = yield* readCaller();
       const { caller } = context;
+      // fork(cn): 只有主控档位能派活。
+      yield* refuseDispatchBelowLead("t3_thread_launch", caller?.modelSelection);
       // A retry with the same key replays the first launch: the ids derive
       // from the caller and the key, and the launch service replays a
       // command it already accepted.
@@ -478,6 +481,24 @@ const launchesThread = McpToolAccess.startsThreads(
           message:
             "Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models.",
         });
+      // fork(cn): 公司资料不进 T4；这里没有 B-1，只拒绝。
+      if (!replaying) {
+        const existingWorktree =
+          workspaceStrategy?.type === "existing_worktree" ? workspaceStrategy.worktreePath : null;
+        yield* guardCompanyDataTarget({
+          operation: "t3_thread_launch",
+          target: modelSelection,
+          context: Effect.succeed({
+            threadTags: caller?.tags,
+            threadTitle: caller?.title,
+            projectTitle: project?.title ?? null,
+            workspaceRoot: project?.workspaceRoot ?? null,
+            worktreePath: existingWorktree,
+            cwd: existingWorktree ?? project?.workspaceRoot,
+            text: input.message,
+          }),
+        });
+      }
       let startedRuntimeMode =
         projectDefaults !== undefined && input.runtimeMode === undefined
           ? yield* resolveRuntimeMode(runtimeMode, projectDefaults.defaultRuntimeMode).pipe(

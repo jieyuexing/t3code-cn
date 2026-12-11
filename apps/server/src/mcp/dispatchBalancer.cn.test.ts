@@ -16,8 +16,13 @@ import {
   CN_DISPATCH_BALANCER_FILE,
   balanceDelegatedTarget,
   balanceScheduledModelSelection,
+  guardCompanyDataTarget,
+  keepsCompanyDataLocal,
+  refuseCompanyDataOnRequestedTarget,
+  refuseDispatchBelowLead,
   resetDispatchBalancerStateForTests,
 } from "./dispatchBalancer.cn.ts";
+import { AUTO_TAGS_FILE } from "../orchestration-v2/autoTagReactor.cn.ts";
 
 const NOW = Date.parse("2026-12-09T02:00:00.000Z");
 const hoursLater = (h: number) => new Date(NOW + h * 3600_000).toISOString();
@@ -176,11 +181,13 @@ function makeTestPolicy() {
 
 const tempDirs: Array<string> = [];
 
-function setupBridgeDir(overrides?: Partial<{ enabled: boolean }>): string {
+function setupBridgeDir(
+  overrides?: Partial<{ enabled: boolean; policy: Record<string, unknown> }>,
+): string {
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-dispatch-balancer-"));
   tempDirs.push(dir);
   const policyPath = NodePath.join(dir, "dispatch.json");
-  NodeFS.writeFileSync(policyPath, JSON.stringify(makeTestPolicy()), "utf8");
+  NodeFS.writeFileSync(policyPath, JSON.stringify(overrides?.policy ?? makeTestPolicy()), "utf8");
   NodeFS.writeFileSync(
     NodePath.join(dir, CN_DISPATCH_BALANCER_FILE),
     JSON.stringify({
@@ -481,5 +488,263 @@ describe("dispatchBalancer.cn (B-1)", () => {
         });
         expect(passthrough?.providerInstanceId).toBe("antigravity");
       }),
+  );
+});
+
+function makeTierPolicy() {
+  return {
+    schemaVersion: 2,
+    tiers: ["T0", "T1", "T2", "T3", "T4"],
+    defaultTier: "T3",
+    taskToSlot: {
+      general: "worker",
+      research: "worker",
+      review: "worker",
+      slice: "worker",
+      long: "worker",
+    },
+    instances: {
+      antigravity: {
+        driver: "antigravity",
+        scoreProvider: "antigravity-ultra",
+        enabled: true,
+        modelTiers: {
+          "gemini-4-carbon": "T0",
+          "gemini-4-neon": "T1",
+          "gemini-4-hydrogen": "T2",
+          "*": "T3",
+        },
+      },
+      claudeAgent: {
+        driver: "claudeAgent",
+        scoreProvider: "claude",
+        enabled: true,
+        modelTiers: { "claude-opus-5-5": "T1", "claude-sonnet-5-5": "T2" },
+      },
+      opencode: {
+        driver: "opencode",
+        scoreProvider: "opencode",
+        enabled: true,
+        thirdParty: true,
+        modelTiers: { "*": "T4" },
+      },
+    },
+    slots: {
+      lead: {
+        balanceMode: "quality-first",
+        maxTier: "T1",
+        candidates: [
+          {
+            id: "claude-opus-lead",
+            instanceId: "claudeAgent",
+            model: "claude-opus-5-5",
+            tiers: ["T1", "T2", "T3", "T4"],
+            priority: 1,
+          },
+        ],
+      },
+      worker: {
+        balanceMode: "pace-first",
+        candidates: [
+          {
+            id: "ultra-hydrogen-worker",
+            instanceId: "antigravity",
+            model: "gemini-4-hydrogen",
+            tiers: ["T2", "T3", "T4"],
+            pool: "gemini",
+            effort: "high",
+            priority: 1,
+          },
+          {
+            id: "opencode-neon-worker",
+            instanceId: "opencode",
+            model: "google-ai-plan/gemini-4-neon",
+            tiers: ["T4"],
+            priority: 1,
+          },
+        ],
+      },
+    },
+    pacing: { paceMarginPercent: 10, concurrencyPenaltyPercent: 8 },
+    scoring: { mode: "demote", minPassRate: 0.85, minSamples: 5 },
+  };
+}
+
+function setupTierDir(): { readonly stateDir: string; readonly universeRoot: string } {
+  const stateDir = setupBridgeDir({ policy: makeTierPolicy() });
+  const universeRoot = NodePath.join(stateDir, "universe");
+  NodeFS.writeFileSync(
+    NodePath.join(stateDir, AUTO_TAGS_FILE),
+    JSON.stringify({
+      version: 1,
+      rules: [
+        {
+          tag: "ETECH",
+          projectRoots: [universeRoot],
+          relativePathPrefixes: ["work"],
+          commandPatterns: ["ssh etech-141-win"],
+          titlePatterns: ["(?<![a-z0-9])etech(?![a-z0-9])"],
+        },
+      ],
+    }),
+    "utf8",
+  );
+  return { stateDir, universeRoot };
+}
+
+const selection = (instanceId: string, model: string) => ({
+  instanceId: ProviderInstanceId.make(instanceId),
+  model,
+});
+
+describe("dispatch authority and company data tiers (cn)", () => {
+  const providers = [
+    makeProvider("antigravity", "antigravity", [
+      {
+        id: "gemini-5h",
+        label: "Gemini 5h",
+        usedPercent: 10,
+        resetsAt: hoursLater(4.5),
+        windowDurationMins: 300,
+      },
+    ]),
+    makeProvider("opencode", "opencode", []),
+  ];
+
+  it.effect("refuses a T2 caller, lets a T1 caller and an unknown model through", () =>
+    Effect.gen(function* () {
+      const { stateDir } = setupTierDir();
+      const refused = yield* Effect.flip(
+        refuseDispatchBelowLead(
+          "delegate_task",
+          selection("antigravity", "gemini-4-hydrogen"),
+          stateDir,
+        ),
+      );
+      expect(refused.code).toBe("capability_denied");
+      expect(refused.message).toContain("只接活");
+
+      for (const caller of [
+        selection("antigravity", "gemini-4-neon"),
+        selection("claudeAgent", "claude-opus-5-5[1m]"),
+        selection("claudeAgent", "claude-fable-5-1"),
+        selection("pi_lmstudio", "lmstudio/qwen4-35b-a3b"),
+      ]) {
+        yield* refuseDispatchBelowLead("delegate_task", caller, stateDir);
+      }
+    }),
+  );
+
+  it.effect("moves an ETECH task off opencode, or refuses when nothing can take it", () =>
+    Effect.gen(function* () {
+      const { stateDir, universeRoot } = setupTierDir();
+      const etechCwd = {
+        workspaceRoot: universeRoot,
+        worktreePath: null,
+        cwd: NodePath.join(universeRoot, "work", "proj"),
+      };
+      const rerouted = yield* guardCompanyDataTarget({
+        operation: "delegate_task",
+        target: selection("opencode", "google-ai-plan/gemini-4-neon"),
+        context: Effect.succeed(etechCwd),
+        reroute: { taskText: "slice", providers, nowMs: NOW },
+        stateDir,
+      });
+      expect(rerouted?.target.providerInstanceId).toBe("antigravity");
+      expect(rerouted?.target.model).toBe("gemini-4-hydrogen");
+      expect(rerouted?.note).toContain("改派到 antigravity·gemini-4-hydrogen");
+
+      const pinned = yield* Effect.flip(
+        guardCompanyDataTarget({
+          operation: "delegate_task",
+          target: selection("opencode", "google-ai-plan/gemini-4-neon"),
+          context: Effect.succeed(etechCwd),
+          reroute: { taskText: "强制模型：opencode", providers, nowMs: NOW },
+          stateDir,
+        }),
+      );
+      expect(pinned.code).toBe("capability_denied");
+
+      for (const context of [
+        { workspaceRoot: null, worktreePath: null, threadTags: ["ETECH"] },
+        { workspaceRoot: null, worktreePath: null, threadTitle: "1211_etech 回归" },
+        {
+          workspaceRoot: universeRoot,
+          worktreePath: null,
+          text: `目标目录：${NodePath.join(universeRoot, "work", "proj")}。`,
+        },
+        { workspaceRoot: null, worktreePath: null, text: "先 ssh etech-141-win 看日志" },
+      ]) {
+        const refused = yield* Effect.flip(
+          guardCompanyDataTarget({
+            operation: "create_threads",
+            target: selection("opencode", "google-ai-plan/gemini-4-neon"),
+            context: Effect.succeed(context),
+            stateDir,
+          }),
+        );
+        expect(refused.message).toContain("只给 T0–T3");
+      }
+    }),
+  );
+
+  it.effect("keeps an ETECH task with a T4 target off other environments", () =>
+    Effect.gen(function* () {
+      const { stateDir } = setupTierDir();
+      const etech = Effect.succeed({
+        workspaceRoot: null,
+        worktreePath: null,
+        threadTags: ["ETECH"],
+      });
+      const plain = Effect.succeed({ workspaceRoot: null, worktreePath: null });
+      const opencode = { providerInstanceId: ProviderInstanceId.make("opencode") };
+      expect(yield* keepsCompanyDataLocal(opencode, etech, stateDir)).toBe(true);
+      expect(yield* keepsCompanyDataLocal(opencode, plain, stateDir)).toBe(false);
+      expect(yield* keepsCompanyDataLocal(undefined, etech, stateDir)).toBe(false);
+      const refused = yield* Effect.flip(
+        refuseCompanyDataOnRequestedTarget("delegate_task", opencode, etech, stateDir),
+      );
+      expect(refused.code).toBe("capability_denied");
+    }),
+  );
+
+  it.effect("lets non-ETECH work reach T4 and ETECH work reach T3", () =>
+    Effect.gen(function* () {
+      const { stateDir, universeRoot } = setupTierDir();
+      const plain = yield* guardCompanyDataTarget({
+        operation: "delegate_task",
+        target: selection("opencode", "google-ai-plan/gemini-4-neon"),
+        context: Effect.succeed({
+          workspaceRoot: universeRoot,
+          worktreePath: null,
+          cwd: NodePath.join(universeRoot, "host"),
+          threadTitle: "1211_universe 文档",
+          text: "整理 host/docs",
+        }),
+        stateDir,
+      });
+      expect(plain).toBeNull();
+
+      const untagged = yield* guardCompanyDataTarget({
+        operation: "delegate_task",
+        target: selection("opencode", "google-ai-plan/gemini-4-neon"),
+        context: Effect.succeed({
+          workspaceRoot: universeRoot,
+          worktreePath: null,
+          threadTags: ["cn:untag:etech"],
+          cwd: NodePath.join(universeRoot, "work", "proj"),
+        }),
+        stateDir,
+      });
+      expect(untagged).toBeNull();
+
+      const t3 = yield* guardCompanyDataTarget({
+        operation: "delegate_task",
+        target: selection("antigravity", "gemini-4-argon"),
+        context: Effect.succeed({ workspaceRoot: null, worktreePath: null, threadTags: ["ETECH"] }),
+        stateDir,
+      });
+      expect(t3).toBeNull();
+    }),
   );
 });
