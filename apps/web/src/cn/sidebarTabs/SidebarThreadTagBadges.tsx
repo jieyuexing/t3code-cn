@@ -10,17 +10,38 @@ import {
   type ThreadTagSource,
 } from "./threadTags.logic";
 
+const MAX_VISIBLE_TAGS = 4;
+
+/** Whether the row has tags to show, so it can reserve the second line they sit on. */
+export function useThreadHasTags(
+  thread: ThreadTagSource,
+  projectTitle: string | null | undefined,
+): boolean {
+  const serverAutoTagRules = useServerAutoTagTitleRules();
+  return getEffectiveThreadTags(thread, projectTitle, serverAutoTagRules).length > 0;
+}
+
+/** The row's tags as a line of their own under the title, for rows with no meta line to share. */
+export function SidebarThreadTagLine(props: {
+  readonly thread: ThreadTagSource;
+  readonly projectTitle?: string | null | undefined;
+}) {
+  return (
+    <div className="mt-0.5 flex min-h-4 min-w-0 items-center overflow-x-clip">
+      <SidebarThreadTagBadges thread={props.thread} projectTitle={props.projectTitle} />
+    </div>
+  );
+}
+
 export function SidebarThreadTagBadges(props: {
   readonly thread: ThreadTagSource;
   readonly projectTitle?: string | null | undefined;
-  /** Caps the badges' share of a line whose title would otherwise shrink to its minimum. */
-  readonly className?: string | undefined;
 }) {
   const serverAutoTagRules = useServerAutoTagTitleRules();
   const majorTags = resolveMajorTags(serverAutoTagRules);
   const tags = getEffectiveThreadTags(props.thread, props.projectTitle, serverAutoTagRules);
   if (tags.length === 0) return null;
-  const visible = tags.slice(0, 2);
+  const visible = tags.slice(0, MAX_VISIBLE_TAGS);
   const overflow = tags.length - visible.length;
   const allTagsTitle = tags.map((item) => `#${item.tag}`).join(" ");
   return (
@@ -30,10 +51,7 @@ export function SidebarThreadTagBadges(props: {
         <span
           data-sidebar-thread-tags
           aria-label={allTagsTitle}
-          className={cn(
-            "inline-flex min-w-0 shrink-[10] items-center gap-1 overflow-hidden",
-            props.className,
-          )}
+          className="inline-flex min-w-0 items-center gap-1 overflow-hidden"
         />
       }
     >
@@ -41,7 +59,7 @@ export function SidebarThreadTagBadges(props: {
         <span
           key={tag}
           className={cn(
-            "inline-flex h-4 min-w-0 max-w-18 shrink items-center truncate rounded-sm px-1 text-3xs leading-none",
+            "inline-flex h-4 min-w-0 shrink items-center truncate rounded-sm px-1 text-3xs leading-none",
             majorTagTone(majorTagRank(tag, majorTags))?.badge ??
               "bg-sidebar-row-hover text-sidebar-muted-foreground",
           )}

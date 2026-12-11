@@ -764,7 +764,7 @@ describe("sidebar thread card layout", () => {
         bottom: [],
         hidden: ["environment"],
       },
-      heights: [40, 40, 40, 40, 40],
+      heights: [40, 40, 58, 40, 40],
     },
     {
       name: "fixed height",
@@ -808,7 +808,7 @@ describe("sidebar thread card layout", () => {
         ],
         keep: ["middle", "bottom"],
       },
-      heights: [64, 64, 64, 64, 64],
+      heights: [64, 64, 82, 64, 64],
     },
     {
       name: "fixed height with only agents under the title",

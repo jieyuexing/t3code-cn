@@ -144,6 +144,8 @@ it("renders user tag filters, hides cn:favorite, filters by tag, and opens tag d
     "开源",
     "紧急",
     "个人",
+    "归档",
+    "学习",
   ]);
   const secondOssThread = makeTaggedThread("t-oss-plain", ossProject.id, "opencvs 普通任务", [
     "个人",
@@ -175,6 +177,8 @@ it("renders user tag filters, hides cn:favorite, filters by tag, and opens tag d
   expect(rowTagContainer!.textContent).toContain("#WORK");
   expect(rowTagContainer!.textContent).toContain("#开源");
   expect(rowTagContainer!.textContent).toContain("+2");
+  // The tags sit on a line under the title, not on the title's line.
+  expect(rowTagContainer!.parentElement!.textContent).not.toContain("opencvs 标签任务");
 
   await userEvent.click(ossTagButton);
   await expect.element(screen.getByText("opencvs 标签任务")).toBeVisible();
@@ -364,3 +368,80 @@ it("excludes tags with Alt+click or right-click, keeps include and exclude exclu
       .not.toHaveAttribute("data-excluded");
   }
 });
+
+it.each([
+  { name: "default layout", layout: {} },
+  { name: "wrapping title", layout: { middle: ["title:wrap"] } },
+])(
+  "keeps tags on a line under the title in card, grouped and settled rows ($name)",
+  async ({ layout }) => {
+    using stack = new DisposableStack();
+    installNeutralAutoTagRules(stack);
+    const settledKey = "t3code:sidebar:settled-expanded";
+    const previousSettled = window.localStorage.getItem(settledKey);
+    window.localStorage.setItem(settledKey, "true");
+    stack.defer(() =>
+      previousSettled === null
+        ? window.localStorage.removeItem(settledKey)
+        : window.localStorage.setItem(settledKey, previousSettled),
+    );
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: false,
+      sidebarRowLayout: layout as never,
+    });
+
+    const project = makeProject("proj-oss", "opencvs", "/Users/me/opencvs");
+    vi.mocked(usePrimaryEnvironmentId).mockReturnValue(ENV_A);
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([ENV_A]);
+    vi.mocked(useProjects).mockReturnValue([project]);
+    const group = { id: "g1", name: "分组" };
+    const rows = [
+      makeTaggedThread("t-card", project.id, "卡片行有标签", ["开源"]),
+      makeTaggedThread("t-card-plain", project.id, "卡片行没标签", []),
+      { ...makeTaggedThread("t-group", project.id, "分组行有标签", ["开源"]), group },
+      { ...makeTaggedThread("t-group-plain", project.id, "分组行没标签", []), group },
+      {
+        ...makeTaggedThread("t-settled", project.id, "已完成行有标签", ["开源"]),
+        settledOverride: "settled" as const,
+      },
+      {
+        ...makeTaggedThread("t-settled-plain", project.id, "已完成行没标签", []),
+        settledOverride: "settled" as const,
+      },
+    ];
+    vi.mocked(useQuietThreadShells).mockReturnValue(rows);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+      { router: "/" },
+    );
+
+    for (const [id, title, tagged] of [
+      ["t-card", "卡片行有标签", true],
+      ["t-card-plain", "卡片行没标签", false],
+      ["t-group", "分组行有标签", true],
+      ["t-group-plain", "分组行没标签", false],
+      ["t-settled", "已完成行有标签", true],
+      ["t-settled-plain", "已完成行没标签", false],
+    ] as const) {
+      await expect.element(screen.getByText(title)).toBeVisible();
+      const row = screen.container.querySelector(`[data-sidebar-row="${ENV_A}:${id}"]`)!;
+      const tags = row.querySelector("[data-sidebar-thread-tags]");
+      if (!tagged) {
+        expect(tags, title).toBeNull();
+        continue;
+      }
+      expect(tags, title).not.toBeNull();
+      expect(
+        tags!.parentElement!.textContent,
+        `${title}: tags share the title's line`,
+      ).not.toContain(title);
+    }
+  },
+);

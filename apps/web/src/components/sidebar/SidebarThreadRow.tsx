@@ -157,7 +157,11 @@ import {
 import { ActivityShimmerOverlay } from "../chat/TimelineRowParts";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
-import { SidebarThreadTagBadges } from "../../cn/sidebarTabs/SidebarThreadTagBadges";
+import {
+  SidebarThreadTagBadges,
+  SidebarThreadTagLine,
+  useThreadHasTags,
+} from "../../cn/sidebarTabs/SidebarThreadTagBadges";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
@@ -1704,7 +1708,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         },
   );
   const middleFolds = resolvedLines.middle === null;
-  const bottomFolds = resolvedLines.bottom === null;
+  // fork: tags always take a line under the title, so a row with tags keeps that line.
+  const hasTags = useThreadHasTags(thread, props.projectDisplayName);
+  const bottomFolds = resolvedLines.bottom === null && !hasTags;
   const tokensFor = (line: "top" | "middle" | "bottom") => resolvedLines[line] ?? [];
   // A time that ends the top line sits in the status slot, where hover swaps it for row controls.
   // Read from the layout: agents folded in from another line join after it.
@@ -1748,12 +1754,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     const outline = variant === "outline";
     const multiline = variant === "folder-multiline" || outline;
     const inFolder = variant === "folder" || multiline;
+    // fork: a one-line row with tags stacks like a multiline one, with the tags on the line below.
+    const stacked = multiline || hasTags;
     // content-visibility clips a box's contents to that box, and an outline row's connector crosses
     // the 1px gap above the row. So an outline row skips its surface, not the whole item. The hint
     // sizes the content box, so the surface's hint leaves out its own block padding.
     const skipOffscreenClassName = cn(
       "[content-visibility:auto]",
-      metaLine !== null && multiline
+      metaLine !== null && stacked
         ? outline
           ? "[contain-intrinsic-size:auto_--spacing(10.5)]"
           : "[contain-intrinsic-size:auto_--spacing(13.5)]"
@@ -1821,7 +1829,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               className={cn(
                 rowSurfaceClassName,
                 outline && skipOffscreenClassName,
-                multiline
+                stacked
                   ? "flex flex-col justify-center px-2.5 py-1.5"
                   : "flex h-9 items-center gap-2.5 px-2.5",
                 // Lines titles up with the folder name, past its chevron and icon.
@@ -1838,7 +1846,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           }
         >
           {/* `contents` keeps one-line rows a single flex row. */}
-          <div className={multiline ? "flex min-h-6 min-w-0 items-center gap-2.5" : "contents"}>
+          <div className={stacked ? "flex min-h-6 min-w-0 items-center gap-2.5" : "contents"}>
             {inFolder ? null : (
               <span
                 className={cn(
@@ -1867,13 +1875,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ) : multiline ? (
               titleLineItems
             ) : null}
-            {multiline && metaLine !== null ? null : (
-              <SidebarThreadTagBadges
-                thread={thread}
-                projectTitle={props.projectDisplayName}
-                className={outline ? "max-w-[35%]" : undefined}
-              />
-            )}
             {pinIndicator}
             {hostPressureIcon}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
@@ -2050,7 +2051,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             )}
             {props.sweepAction !== null ? dragDestination : null}
           </div>
-          {multiline ? metaLine : null}
+          {multiline ? (
+            metaLine
+          ) : hasTags ? (
+            <SidebarThreadTagLine thread={thread} projectTitle={props.projectDisplayName} />
+          ) : null}
         </ThreadHoverCardTrigger>
       </li>
     );
@@ -2126,9 +2131,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               {pinIndicator}
               {hostPressureIcon}
               {renderLine("top", topTokens.slice(leadingTopTokens))}
-              {bottomFolds ? (
-                <SidebarThreadTagBadges thread={thread} projectTitle={props.projectDisplayName} />
-              ) : null}
             </div>
             {sortable?.isDragging ? (
               dragDestination
