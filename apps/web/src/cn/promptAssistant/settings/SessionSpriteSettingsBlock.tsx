@@ -37,6 +37,7 @@ import {
   withSprite,
   withSpriteMode,
 } from "./promptAdvisorConfig.logic";
+import { CustomTag } from "../../settings/CustomTag.cn";
 import { useSessionSpriteLedger } from "./useSessionSpriteLedger";
 
 const SPRITE_MODE_OPTIONS: ReadonlyArray<SessionSpriteMode> = ["shadow", "auto"];
@@ -272,6 +273,7 @@ export function SessionSpriteSettingsBlock(props: {
           ? gt`Session sprite (auto-advance)`
           : gt`Session sprite (shadow observation)`
       }
+      titleAction={<CustomTag />}
     >
       <SettingsRow
         title={gt`Live status`}

@@ -5,6 +5,7 @@ import {
   toggledOff,
   useSidebarListOptionsOff,
 } from "../sidebar/sidebarListOptions.cn";
+import { CustomTag } from "../../cn/settings/CustomTag.cn";
 import { Switch } from "../ui/switch";
 
 // fork 改动里不设开关的几项：修显示问题或跟随上面的布局，列在这里让人看得见。
@@ -50,7 +51,10 @@ export function SidebarListOptionsSection() {
             className="flex cursor-pointer items-center gap-3 px-3 py-2"
           >
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="text-sm">{m(option.label)}</span>
+              <span className="flex items-center gap-1.5 text-sm">
+                {m(option.label)}
+                <CustomTag />
+              </span>
               <span className="text-xs text-muted-foreground">{m(option.description)}</span>
             </span>
             <Switch

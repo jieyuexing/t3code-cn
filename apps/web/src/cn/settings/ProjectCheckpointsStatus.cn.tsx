@@ -7,6 +7,7 @@ import { getProjectFileQueryAtom } from "~/components/files/projectFilesQuerySta
 import { SettingsRow, SettingsSection } from "~/components/settings/settingsLayout";
 import type { SidebarProjectGroupMember } from "~/sidebarProjectGrouping";
 
+import { CustomTag } from "./CustomTag.cn";
 import { useCnSettingsCopy } from "./copy.cn";
 
 /** Read-only: `disableCheckpoints` lives in each checkout's `t3.json`, so the file is the switch. */
@@ -19,7 +20,7 @@ export function ProjectCheckpointsStatus({
   const checkouts = members.filter((member) => !member.isScratch);
   if (checkouts.length === 0) return null;
   return (
-    <SettingsSection title={copy.checkpointsTitle}>
+    <SettingsSection title={copy.checkpointsTitle} titleAction={<CustomTag />}>
       {checkouts.map((member) => (
         <CheckoutCheckpoints
           key={member.physicalProjectKey}

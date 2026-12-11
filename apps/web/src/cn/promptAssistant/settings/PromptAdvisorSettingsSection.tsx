@@ -46,6 +46,7 @@ import {
   withModeOverride,
   withRuntime,
 } from "./promptAdvisorConfig.logic";
+import { CustomTag } from "../../settings/CustomTag.cn";
 import { type TestState, usePromptAdvisorSettings } from "./usePromptAdvisorSettings";
 import { SessionSpriteSettingsBlock } from "./SessionSpriteSettingsBlock";
 
@@ -331,7 +332,7 @@ function AdvisorBlock(props: {
     config.advisor.promptOverride !== "" ||
     ADVISOR_LENS_KEYS.some((key) => config.advisor.lenses[key] !== defaults.advisor.lenses[key]);
   return (
-    <SettingsSection title={gt`Context advisor (every turn)`}>
+    <SettingsSection title={gt`Context advisor (every turn)`} titleAction={<CustomTag />}>
       <StatusRow title={gt`Live status`} status={status.advisor} onRefresh={props.onRefresh} />
       <RuntimeRow
         role="advisor"
@@ -483,7 +484,7 @@ function RefinerBlock(props: {
     scoped: gt({ context: "prompt refine mode" })`Scoped`,
   };
   return (
-    <SettingsSection title={gt`Prompt refiner (on demand)`}>
+    <SettingsSection title={gt`Prompt refiner (on demand)`} titleAction={<CustomTag />}>
       <StatusRow
         title={gt`Live status`}
         status={status.refiner}
@@ -612,7 +613,7 @@ export function PromptAdvisorSettingsSection(props: { readonly environmentId: En
   const { payload, config } = settings;
   if (payload === null || config === null) {
     return (
-      <SettingsSection title={gt`Prompt advisor`}>
+      <SettingsSection title={gt`Prompt advisor`} titleAction={<CustomTag />}>
         <SettingsRow
           title={
             settings.loadError === null

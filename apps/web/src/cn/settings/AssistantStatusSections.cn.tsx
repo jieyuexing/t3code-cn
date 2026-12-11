@@ -7,6 +7,7 @@ import { Switch } from "~/components/ui/switch";
 
 import { setAdvisorEnabled, useAdvisorEnabled } from "../promptAssistant/settings/advisorSwitch.cn";
 
+import { CustomTag } from "./CustomTag.cn";
 import { useCnServerStatus } from "./cnStatus.cn";
 import { useCnSettingsCopy } from "./copy.cn";
 
@@ -33,7 +34,7 @@ export function AdvisorSwitchSection({ environmentId }: { readonly environmentId
     });
   };
   return (
-    <SettingsSection title={copy.advisorSectionTitle}>
+    <SettingsSection title={copy.advisorSectionTitle} titleAction={<CustomTag />}>
       <SettingsRow
         title={copy.advisorSwitchTitle}
         description={copy.advisorSwitchDescription}
@@ -61,7 +62,7 @@ export function DispatchStatusSection({
   const state = useCnServerStatus(environmentId);
   if (state._tag !== "Ready") {
     return (
-      <SettingsSection title={copy.dispatchSectionTitle}>
+      <SettingsSection title={copy.dispatchSectionTitle} titleAction={<CustomTag />}>
         <SettingsRow
           title={copy.dispatchBalancerTitle}
           description={state._tag === "Loading" ? copy.loading : copy.unreachable}
@@ -71,7 +72,7 @@ export function DispatchStatusSection({
   }
   const { dispatch } = state.status;
   return (
-    <SettingsSection title={copy.dispatchSectionTitle}>
+    <SettingsSection title={copy.dispatchSectionTitle} titleAction={<CustomTag />}>
       <SettingsRow
         data-testid="cn-dispatch-balancer"
         title={copy.dispatchBalancerTitle}

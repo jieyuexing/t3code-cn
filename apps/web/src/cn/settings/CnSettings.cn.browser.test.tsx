@@ -44,6 +44,7 @@ import { useBrowserStudyStore } from "../../browser/study/browserStudyStore.cn";
 import type { SidebarProjectGroupMember } from "../../sidebarProjectGrouping";
 import { useAdvisorSwitchStore } from "../promptAssistant/settings/advisorSwitch.cn";
 import { AdvisorSwitchSection, DispatchStatusSection } from "./AssistantStatusSections.cn";
+import { SettingsRow } from "~/components/settings/settingsLayout";
 import { BrowserCnSettings } from "./BrowserCnSettings.cn";
 import { ProjectCheckpointsStatus } from "./ProjectCheckpointsStatus.cn";
 
@@ -85,6 +86,32 @@ describe("browser word lookup setting", () => {
     using _fresh = fresh();
     await using screen = await render(<BrowserCnSettings />);
     await expect.element(screen.getByText("Available in the desktop app.")).toBeVisible();
+  });
+});
+
+describe("custom tag", () => {
+  it("marks a fork row and a fork section, and leaves an upstream row alone", async () => {
+    using _fresh = fresh();
+    state.status = { _tag: "Loading" };
+    await using screen = await render(
+      <>
+        <BrowserCnSettings />
+        <DispatchStatusSection environmentId={ENVIRONMENT_ID} />
+        <SettingsRow title="An upstream setting" />
+      </>,
+    );
+    const study = screen
+      .getByRole("switch", { name: "Look up words while browsing" })
+      .element()
+      .closest("[data-slot=settings-row]")!;
+    expect(study.querySelector("[data-cn-custom-tag]")?.textContent).toBe("Custom");
+    const section = screen.container.querySelector("section")!;
+    expect(section.querySelector("[data-cn-custom-tag]")).not.toBeNull();
+    const upstream = screen
+      .getByText("An upstream setting")
+      .element()
+      .closest("[data-slot=settings-row]")!;
+    expect(upstream.querySelector("[data-cn-custom-tag]")).toBeNull();
   });
 });
 

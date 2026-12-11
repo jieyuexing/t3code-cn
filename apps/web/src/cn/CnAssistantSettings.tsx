@@ -10,6 +10,7 @@ import {
 import { useSettingsScope } from "../components/settings/SettingsScopeContext";
 import { PromptAdvisorSettingsSection } from "./promptAssistant/settings/PromptAdvisorSettingsSection";
 import { useRailConfig } from "./rail/useRailConfig";
+import { CustomTag } from "./settings/CustomTag.cn";
 import { DispatchStatusSection, AdvisorSwitchSection } from "./settings/AssistantStatusSections.cn";
 
 export function CnAssistantSettings() {
@@ -37,7 +38,7 @@ function CnAssistantSettingsBody(props: { readonly environmentId: EnvironmentId 
 
   return (
     <SettingsPageContainer>
-      <SettingsSection title="App rail">
+      <SettingsSection title="App rail" titleAction={<CustomTag />}>
         <SettingsRow
           title="Right app rail"
           description="A narrow bar beside the right panel that pins thread details and built-in panels. Turning it off keeps what is pinned."

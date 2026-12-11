@@ -1,18 +1,27 @@
 import { SettingsRow } from "~/components/settings/settingsLayout";
 import { Switch } from "~/components/ui/switch";
 
+import { CustomTag } from "./CustomTag.cn";
 import { useCnSettingsCopy } from "./copy.cn";
 import { liveStepDigestPref, turnSpeedPref } from "./displayPrefs.cn";
 
 // Small fork pieces mounted into upstream settings panels, each by one line.
 /** Under the Prompt suggestions row, wherever upstream keeps it. */
 export function PromptSuggestionsNote() {
-  return useCnSettingsCopy().promptSuggestionsNote;
+  return (
+    <>
+      <CustomTag /> {useCnSettingsCopy().promptSuggestionsNote}
+    </>
+  );
 }
 
 /** Under Compact idle threads: the fork applies it to Antigravity on its own timer. */
 export function IdleCompactionAntigravityNote() {
-  return useCnSettingsCopy().idleCompactionAntigravityNote;
+  return (
+    <>
+      <CustomTag /> {useCnSettingsCopy().idleCompactionAntigravityNote}
+    </>
+  );
 }
 
 export function TurnSpeedSetting() {
@@ -22,6 +31,7 @@ export function TurnSpeedSetting() {
     <SettingsRow
       devicePreference
       title={copy.turnSpeedTitle}
+      badge={<CustomTag />}
       description={copy.turnSpeedDescription}
       control={
         <Switch
@@ -41,6 +51,7 @@ export function LiveStepDigestSetting() {
     <SettingsRow
       devicePreference
       title={copy.liveStepDigestTitle}
+      badge={<CustomTag />}
       description={copy.liveStepDigestDescription}
       control={
         <Switch

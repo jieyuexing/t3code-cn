@@ -2,6 +2,7 @@
 import { type BrowserPrivacyLevel, resolveBrowserProfilePrivacy } from "@t3tools/contracts";
 
 import { useBrowserDefaults } from "~/browser/browserDefaults";
+import { CustomTag } from "~/cn/settings/CustomTag.cn";
 import { SettingsRow } from "~/components/settings/settingsLayout";
 import {
   Select,
@@ -29,6 +30,7 @@ export function BrowserPrivacySetting(props: { readonly disabled: boolean }) {
     <SettingsRow
       devicePreference
       title="账号隐私"
+      badge={<CustomTag />}
       description="标准：每个请求都带「请勿跟踪」(GPC/DNT)，并且不让网页通过 WebRTC 看到本机局域网和 Tailscale 地址。严格：在此基础上拦截第三方 Cookie，站点坏了可在地址栏账号菜单里单独放行。无痕默认严格。浏览器型号、语言、时区等指纹不按账号伪装。"
     >
       <div className="mt-2 mb-2 overflow-hidden rounded-lg border border-border/60">

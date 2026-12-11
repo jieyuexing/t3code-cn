@@ -23,7 +23,17 @@
 - 显示类开关存本机 `localStorage`（`t3code-cn:show-turn-speed:v1`、`t3code-cn:show-live-step-digest:v1`），默认开，关掉即上游原样。
 - 说明挂在 `SettingsRow` 的 `status` 槽，不改上游 description 原文，避免改动词表键。
 
+## 「定制」标签
+
+fork 新增或改过的设置项，在标题后挂一枚小灰标签（用户 12-11「我们 fork 定制的地方的面板要不要加一个括号备注这是定制的」，选小灰标签）。**新增 fork 设置项要带这个标签。**
+
+- 组件 `apps/web/src/cn/settings/CustomTag.cn.tsx`，文案「Custom」走上游词表（11 个语言目录，zh「定制」）。标签只在 DOM 里，设置搜索按静态索引走，不会命中它。
+- 整段都是 fork 的（App rail、上下文顾问、Prompt advisor / refiner / Session sprite、派活与额度、检查点）标在段标题（`SettingsSection` 的 `titleAction`）；混在上游段里的单行标在行标题后（`SettingsRow` 的 `badge`，上游多 4 行）；挂在上游行 `status` 槽里的说明（Prompt suggestions、Antigravity 闲置压缩）把标签放在说明开头；侧栏面板「列表与分组」每个开关各一枚。
+- 上游原有的开关本身不贴标签，哪怕 fork 改过它的说明。
+
 ## 同步上游时
+
+- `settingsLayout.tsx` 的 `badge` 4 行：冲突取上游，再插回 prop、类型和 `{badge}` 渲染。
 
 - 上游接线都是 1 行挂载或 1 行 import：`SettingsPanels.tsx`（`CnSlots.*`）、`LabsSettingsPanel.tsx`、`IntegrationsSettings.tsx`、`ProjectSettingsPanel.tsx`、`TimelineWorkGroupRows.tsx`（开关 hook 和条件各 1 处），键位三处见 `prompt-assistant.md`。
 - 上游 #53066 把 Prompt suggestions 挪到 Threads 并默认开：冲突时取上游，把 `status={<PromptSuggestionsNote />}` 挂到新位置；文案没写它在哪个页面，不用改。顾问已有自己的开关，不受这次默认值改动影响（见 `prompt-assistant.md`「上下文顾问」）。

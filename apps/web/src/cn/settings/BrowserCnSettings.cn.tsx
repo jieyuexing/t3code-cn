@@ -11,6 +11,7 @@ import { Button } from "~/components/ui/button";
 import { Switch } from "~/components/ui/switch";
 import { localEnvironmentIdAtom } from "~/state/primaryEnvironment";
 
+import { CustomTag } from "./CustomTag.cn";
 import { useCnSettingsCopy } from "./copy.cn";
 
 /** Browser settings for the fork's word lookup, userscripts, and haken translation bridge. */
@@ -33,6 +34,7 @@ function BrowserStudySetting() {
     <SettingsRow
       devicePreference
       title={copy.studyTitle}
+      badge={<CustomTag />}
       description={copy.studyDescription}
       control={
         <Switch
@@ -96,6 +98,7 @@ function BrowserExtensionsStatus() {
   return (
     <SettingsRow
       title={copy.extensionsTitle}
+      badge={<CustomTag />}
       status={
         previewBridge === null ? (
           copy.desktopOnly
