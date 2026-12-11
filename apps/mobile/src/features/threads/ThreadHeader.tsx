@@ -23,7 +23,7 @@ import {
   useThreadGitMenuDefinition,
   type ThreadGitControlsProps,
 } from "./ThreadGitControls";
-import { useVoiceReplyActions } from "../voiceAssistant/useVoiceReplyActions.cn";
+import { useVoiceConversationAction } from "../voiceAssistant/useVoiceConversationAction.cn";
 
 export function ThreadHeader(props: {
   readonly title: string;
@@ -92,7 +92,9 @@ export function ThreadHeader(props: {
       },
     });
   }
-  actions.push(...useVoiceReplyActions(environmentId, props.gitControls.threadId, props.draft));
+  actions.push(
+    ...useVoiceConversationAction(environmentId, props.gitControls.threadId, props.draft),
+  );
   const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
 
   return (

@@ -111,6 +111,7 @@ import {
 import { useSubmitAfterNativeImages } from "./useSubmitAfterNativeImages";
 import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerChoicesBar } from "./composerChoices/ComposerChoicesBar.cn";
+import { VoiceConversationBar } from "../voiceAssistant/VoiceConversationBar.cn";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
@@ -835,6 +836,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           }
           onSelectionChange={composerMenu.onSelectionChange}
           onSend={() => void handleSend()}
+        />
+        <VoiceConversationBar
+          environmentId={props.environmentId}
+          threadId={props.selectedThread.id}
+          draftKey={composerDraftKey}
+          hidden={props.hidden}
+          busy={props.activeThreadBusy}
+          voiceInput={voiceInput}
+          onSend={handleSend}
         />
 
         <ComposerSurface
