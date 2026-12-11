@@ -23856,5 +23856,6 @@
         "other": [["count"], " more rows with few samples"]
       }
     ]
-  ]
+  ],
+  "657d6399d3ec483d": "Esta versão não envia dados de uso do produto, a menos que T3CODE_TELEMETRY_ENABLED=true esteja definido onde o servidor é executado."
 }

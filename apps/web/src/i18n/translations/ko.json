@@ -22651,5 +22651,6 @@
         "other": [["count"], " more rows with few samples"]
       }
     ]
-  ]
+  ],
+  "657d6399d3ec483d": "이 빌드는 서버 실행 환경에 T3CODE_TELEMETRY_ENABLED=true를 설정하지 않는 한 제품 사용 데이터를 보내지 않습니다."
 }

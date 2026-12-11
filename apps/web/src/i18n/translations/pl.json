@@ -25483,5 +25483,6 @@
         "other": [["count"], " more rows with few samples"]
       }
     ]
-  ]
+  ],
+  "657d6399d3ec483d": "Ta kompilacja nie wysyła danych o użyciu produktu, chyba że tam, gdzie działa serwer, ustawiono T3CODE_TELEMETRY_ENABLED=true."
 }
