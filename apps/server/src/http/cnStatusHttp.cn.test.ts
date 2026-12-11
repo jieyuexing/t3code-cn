@@ -132,6 +132,31 @@ describe("GET /api/cn/status", () => {
     ).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.live("reports spreading as off while the Connections switch it follows is off", () =>
+    withRoot((root) =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { get } = yield* serve({
+          root,
+          files: (stateDir) => ({
+            [path.join(stateDir, CN_DISPATCH_BALANCER_FILE)]: {
+              version: 1,
+              enabled: true,
+              multiDevice: { enabled: true, respectClientSettings: true },
+            },
+            [path.join(stateDir, "client-settings.json")]: { loadBalancingEnabled: false },
+          }),
+        });
+        const body = (yield* (yield* get).json) as { dispatch: { multiDevice: unknown } };
+        expect(body.dispatch.multiDevice).toEqual({
+          enabled: false,
+          respectClientSettings: true,
+          clientLoadBalancing: false,
+        });
+      }).pipe(Effect.provide(FetchHttpClient.layer)),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.live("says when nothing is configured for dispatch", () =>
     withRoot((root) =>
       Effect.gen(function* () {

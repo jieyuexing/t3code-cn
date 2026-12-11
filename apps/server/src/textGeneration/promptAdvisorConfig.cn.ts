@@ -39,6 +39,8 @@ export interface SessionSpriteConfig {
 export interface PromptAdvisorConfig {
   readonly version: 1;
   readonly advisor: {
+    /** Samples every finished turn on a tier-1 model; the providers' own prediction stays off while it runs. */
+    readonly enabled: boolean;
     readonly runtime: RoleModelSelection;
     readonly lenses: PromptAdvisorLensesConfig;
     readonly customAppendix: string;
@@ -87,6 +89,7 @@ export const DEFAULT_AUTO_SESSION_SPRITE_CONFIG: SessionSpriteConfig = {
 export const DEFAULT_PROMPT_ADVISOR_CONFIG: PromptAdvisorConfig = {
   version: 1,
   advisor: {
+    enabled: false,
     runtime: AUTOMATIC,
     lenses: { grilling: true, debugging: true, blastRadius: true },
     customAppendix: "",
@@ -147,6 +150,8 @@ const SessionSpriteConfigSchema = Schema.Struct({
 const PromptAdvisorConfigSchema = Schema.Struct({
   version: Schema.Literal(1),
   advisor: Schema.Struct({
+    // Absent until the switch is first saved; see loadPromptAdvisorConfig.
+    enabled: Schema.optionalKey(Schema.Boolean),
     runtime: RoleModelSelectionSchema,
     lenses: Schema.Struct({
       grilling: Schema.Boolean,
@@ -170,9 +175,23 @@ const ConfigJson = Schema.fromJsonString(PromptAdvisorConfigSchema);
 const decodeConfigJson = Schema.decodeUnknownOption(ConfigJson);
 const encodeConfigJson = Schema.encodeEffect(ConfigJson);
 
-/** The config when `value` is a complete, valid one; anything else is none. */
-export const decodePromptAdvisorConfig = (value: unknown): Option.Option<PromptAdvisorConfig> =>
-  decodeConfig(value);
+type StoredConfig = typeof PromptAdvisorConfigSchema.Type;
+
+/** The config with the advisor switch set to `enabled`; the same object when it already is. */
+export const withAdvisorEnabled = (config: StoredConfig, enabled: boolean): PromptAdvisorConfig =>
+  config.advisor.enabled === enabled
+    ? (config as PromptAdvisorConfig)
+    : { ...config, advisor: { ...config.advisor, enabled } };
+
+const resolveStored = (config: StoredConfig, fallbackEnabled: boolean): PromptAdvisorConfig =>
+  withAdvisorEnabled(config, config.advisor.enabled ?? fallbackEnabled);
+
+/** The config when `value` is a complete, valid one; anything else is none. A missing switch is `fallbackEnabled`. */
+export const decodePromptAdvisorConfig = (
+  value: unknown,
+  fallbackEnabled = false,
+): Option.Option<PromptAdvisorConfig> =>
+  Option.map(decodeConfig(value), (config) => resolveStored(config, fallbackEnabled));
 
 /** What a role actually runs on: the refiner borrows the advisor's selection while it follows. */
 export const resolveRoleTarget = (
@@ -220,14 +239,44 @@ export const setPromptAdvisorConfig = (config: PromptAdvisorConfig): void => {
   active = config;
 };
 
-/** The saved config; a missing or damaged file is the default and is left untouched. */
-export const loadPromptAdvisorConfig = Effect.fn("PromptAdvisorConfig.load")(
-  function* (filePath: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const source = yield* fs.readFileString(filePath);
-    return Option.getOrElse(decodeConfigJson(source), () => DEFAULT_PROMPT_ADVISOR_CONFIG);
-  },
-  Effect.catchCause(() => Effect.succeed(DEFAULT_PROMPT_ADVISOR_CONFIG)),
+/**
+ * The saved config; a missing or damaged file is the default and is left untouched. While the
+ * advisor switch was never saved it is `fallbackEnabled`, so a machine already running the advisor
+ * keeps it after the switch moved here.
+ */
+export const loadPromptAdvisorConfig = Effect.fn("PromptAdvisorConfig.load")(function* (
+  filePath: string,
+  fallbackEnabled = false,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const source = yield* fs.readFileString(filePath).pipe(Effect.option);
+  return Option.match(Option.flatMap(source, decodeConfigJson), {
+    onNone: () => withAdvisorEnabled(DEFAULT_PROMPT_ADVISOR_CONFIG, fallbackEnabled),
+    onSome: (stored) => resolveStored(stored, fallbackEnabled),
+  });
+});
+
+const StoredServerSettings = Schema.fromJsonString(
+  Schema.Struct({ promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean) }),
+);
+const decodeStoredServerSettings = Schema.decodeUnknownOption(StoredServerSettings);
+
+/**
+ * The advisor once ran under the upstream Prompt suggestions setting. Only a value written into
+ * the settings file counts: the file leaves defaults out, and upstream later made that default on.
+ */
+export const readSavedPromptSuggestions = Effect.fn(
+  "PromptAdvisorConfig.readSavedPromptSuggestions",
+)(function* (settingsPath: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const source = yield* fs.readFileString(settingsPath).pipe(Effect.option);
+  const settings = Option.flatMap(source, decodeStoredServerSettings);
+  return Option.isSome(settings) && settings.value.promptSuggestionsEnabled === true;
+});
+
+/** Read live by the advisor service, so the switch applies from the next finished turn. */
+export const promptAdvisorEnabled: Effect.Effect<boolean> = Effect.sync(
+  () => active.advisor.enabled,
 );
 
 /** Writes a sibling file first so a crash never leaves a half-written config behind. */

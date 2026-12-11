@@ -10,10 +10,7 @@ import {
 import { useSettingsScope } from "../components/settings/SettingsScopeContext";
 import { PromptAdvisorSettingsSection } from "./promptAssistant/settings/PromptAdvisorSettingsSection";
 import { useRailConfig } from "./rail/useRailConfig";
-import {
-  DispatchStatusSection,
-  PromptSuggestionsStatusSection,
-} from "./settings/AssistantStatusSections.cn";
+import { DispatchStatusSection, AdvisorSwitchSection } from "./settings/AssistantStatusSections.cn";
 
 export function CnAssistantSettings() {
   const { environment } = useSettingsScope();
@@ -54,7 +51,7 @@ function CnAssistantSettingsBody(props: { readonly environmentId: EnvironmentId 
           }
         />
       </SettingsSection>
-      <PromptSuggestionsStatusSection />
+      <AdvisorSwitchSection environmentId={environmentId} />
       <PromptAdvisorSettingsSection environmentId={environmentId} />
       <DispatchStatusSection environmentId={environmentId} />
     </SettingsPageContainer>

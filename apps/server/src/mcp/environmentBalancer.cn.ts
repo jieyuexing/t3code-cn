@@ -234,16 +234,25 @@ function readClientLoadBalancingSettings(stateDir: string): ClientLoadBalancingS
 }
 
 /** Multi-device balancing as the Assistant settings page shows it. */
+/** Whether dispatch may leave this machine: the policy is on and the Connections switch does not hold it back. */
+function spreadAllowed(
+  policy: MultiDevicePolicy | null,
+  clientSettings: ClientLoadBalancingSettings,
+): policy is MultiDevicePolicy {
+  return policy !== null && (!policy.respectClientSettings || clientSettings.loadBalancingEnabled);
+}
+
 export function multiDeviceStatusCn(stateDir: string): {
   readonly enabled: boolean;
   readonly respectClientSettings: boolean | null;
   readonly clientLoadBalancing: boolean;
 } {
   const policy = readMultiDevicePolicy(stateDir);
+  const clientSettings = readClientLoadBalancingSettings(stateDir);
   return {
-    enabled: policy !== null,
+    enabled: spreadAllowed(policy, clientSettings),
     respectClientSettings: policy?.respectClientSettings ?? null,
-    clientLoadBalancing: readClientLoadBalancingSettings(stateDir).loadBalancingEnabled,
+    clientLoadBalancing: clientSettings.loadBalancingEnabled,
   };
 }
 
@@ -490,12 +499,8 @@ const selectBalancedEnvironmentCore = Effect.fn("cn.environmentBalancer.selectBa
     const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
     const stateDir = yield* resolveStateDir(input.stateDir);
     const policy = readMultiDevicePolicy(stateDir);
-    if (!policy) return null;
-
     const clientSettings = readClientLoadBalancingSettings(stateDir);
-    if (policy.respectClientSettings && !clientSettings.loadBalancingEnabled) {
-      return null;
-    }
+    if (!spreadAllowed(policy, clientSettings)) return null;
 
     const forwardingOpt = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
     if (Option.isNone(forwardingOpt)) return null;

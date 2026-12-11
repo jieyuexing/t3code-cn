@@ -5,7 +5,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 const state = vi.hoisted(() => ({
   status: { _tag: "Loading" } as unknown,
   t3Json: null as string | null,
-  promptSuggestionsEnabled: true,
+  advisorOnServer: false as boolean | null,
+  advisorSaves: [] as Array<boolean>,
 }));
 
 vi.mock(import("./cnStatus.cn"), async (original) => ({
@@ -23,20 +24,26 @@ vi.mock(import("~/components/files/projectFilesQueryState"), async (original) =>
       ),
     )) as never,
 }));
-vi.mock(import("~/components/settings/useScopedSettings"), async (original) => ({
+vi.mock(import("../promptAssistant/settings/promptAdvisorConfigClient"), async (original) => ({
   ...(await original()),
-  useScopedSettings: ((selector: (settings: { promptSuggestionsEnabled: boolean }) => unknown) =>
-    selector({ promptSuggestionsEnabled: state.promptSuggestionsEnabled })) as never,
+  loadPromptAdvisorEnabled: async () =>
+    state.advisorOnServer === null
+      ? { ok: false as const, message: "Not found." }
+      : { ok: true as const, value: state.advisorOnServer },
+  savePromptAdvisorEnabled: async (_environmentId, enabled) => {
+    state.advisorSaves.push(enabled);
+    if (state.advisorOnServer === null) return { ok: false as const, message: "Not found." };
+    state.advisorOnServer = enabled;
+    return { ok: true as const, value: enabled };
+  },
 }));
 
 import "~/index.css";
 import { render } from "../../../test/render";
 import { useBrowserStudyStore } from "../../browser/study/browserStudyStore.cn";
 import type { SidebarProjectGroupMember } from "../../sidebarProjectGrouping";
-import {
-  DispatchStatusSection,
-  PromptSuggestionsStatusSection,
-} from "./AssistantStatusSections.cn";
+import { useAdvisorSwitchStore } from "../promptAssistant/settings/advisorSwitch.cn";
+import { AdvisorSwitchSection, DispatchStatusSection } from "./AssistantStatusSections.cn";
 import { BrowserCnSettings } from "./BrowserCnSettings.cn";
 import { ProjectCheckpointsStatus } from "./ProjectCheckpointsStatus.cn";
 
@@ -47,7 +54,9 @@ function fresh() {
     useBrowserStudyStore.setState({ enabled: true, blockedHosts: [] });
     state.status = { _tag: "Loading" };
     state.t3Json = null;
-    state.promptSuggestionsEnabled = true;
+    state.advisorOnServer = false;
+    state.advisorSaves = [];
+    useAdvisorSwitchStore.setState({ byEnvironment: {} });
   };
   reset();
   return { [Symbol.dispose]: reset };
@@ -91,7 +100,7 @@ describe("read-only fork status", () => {
           enabled: true,
           configPath: "/universe/host/config/dispatch.json",
           leadTiers: ["T0", "T1"],
-          multiDevice: { enabled: true, respectClientSettings: true, clientLoadBalancing: false },
+          multiDevice: { enabled: false, respectClientSettings: true, clientLoadBalancing: false },
         },
       },
     };
@@ -105,16 +114,32 @@ describe("read-only fork status", () => {
         ),
       )
       .toBeVisible();
+    const spread = screen.getByTestId("cn-dispatch-multi-device");
     await expect
-      .element(screen.getByText("Follows the Load balancing switch in Connections, which is off."))
+      .element(spread.getByText("Follows the Load balancing switch in Connections, which is off."))
       .toBeVisible();
+    await expect.element(spread.getByText("Off", { exact: true })).toBeVisible();
   });
 
-  it("shows the Prompt suggestions value that gates the advisor", async () => {
+  it("shows the advisor switch as the server has it and saves a flip there", async () => {
     using _fresh = fresh();
-    state.promptSuggestionsEnabled = false;
-    await using screen = await render(<PromptSuggestionsStatusSection />);
-    await expect.element(screen.getByText("Off", { exact: true })).toBeVisible();
+    await using screen = await render(<AdvisorSwitchSection environmentId={ENVIRONMENT_ID} />);
+    const toggle = screen.getByRole("switch", { name: "Run the context advisor" });
+    await expect.element(toggle).not.toBeChecked();
+    await expect.element(toggle).toBeEnabled();
+    await toggle.click();
+    await expect.element(toggle).toBeChecked();
+    expect(state.advisorSaves).toEqual([true]);
+    expect(useAdvisorSwitchStore.getState().byEnvironment[ENVIRONMENT_ID]).toBe(true);
+  });
+
+  it("keeps the advisor switch off and locked for a server without it", async () => {
+    using _fresh = fresh();
+    state.advisorOnServer = null;
+    await using screen = await render(<AdvisorSwitchSection environmentId={ENVIRONMENT_ID} />);
+    const toggle = screen.getByRole("switch", { name: "Run the context advisor" });
+    await expect.element(toggle).not.toBeChecked();
+    await expect.element(toggle).toBeDisabled();
   });
 
   it("shows when a checkout's t3.json turns checkpoints off", async () => {

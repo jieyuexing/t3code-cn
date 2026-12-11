@@ -28,6 +28,7 @@ import {
   type ComposerChoice,
 } from "@t3tools/client-runtime/composer-choices-cn";
 
+import { useAdvisorEnabled } from "../settings/advisorSwitch.cn";
 import { dismissChoices, useChoicesDismissed } from "./composerChoiceDismissal";
 
 export interface ComposerChoicesController {
@@ -44,8 +45,8 @@ export interface ComposerChoicesController {
 }
 
 /**
- * The buttons for the thread's latest reply while its run is done and the next-step suggestions
- * setting is on; empty after Esc on this run. Advisor buttons support toggling multiple items and
+ * The buttons for the thread's latest reply while its run is done and either the Prompt
+ * suggestions setting or the context advisor is on; empty after Esc on this run. Advisor buttons support toggling multiple items and
  * stay visible as long as the composer text still matches the generated preview (or is empty).
  * The reply's own options toggle the same way; picking from one group replaces the other's text.
  */
@@ -57,7 +58,9 @@ export function useComposerChoices(
   promptSuggestion: string | null,
   prompt: string,
 ): ComposerChoicesController {
-  const enabled = useServerConfigs().get(environmentId)?.settings.promptSuggestionsEnabled === true;
+  const advisorOn = useAdvisorEnabled(environmentId) === true;
+  const enabled =
+    useServerConfigs().get(environmentId)?.settings.promptSuggestionsEnabled === true || advisorOn;
   const run = announcedRun(thread?.latestRun ?? null, runs);
   const runId = run?.status === "completed" ? run.runId : null;
   const dismissed = useChoicesDismissed(environmentId, runId);

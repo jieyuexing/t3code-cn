@@ -79,8 +79,10 @@ function conversation(rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>) {
 }
 
 export interface PromptAdvisorServiceDeps {
-  /** The Labs flag, read live. */
+  /** The fork's advisor switch, read live. */
   readonly enabled: Effect.Effect<boolean>;
+  /** The upstream Prompt suggestions setting, read live: the providers' own prediction. */
+  readonly promptSuggestions: Effect.Effect<boolean>;
   /** The advisor for a turn written by `reviewed`; without it, the default pick. */
   readonly resolveAdvisor: (
     reviewed?: OrchestrationV2Run["modelSelection"],
@@ -220,9 +222,11 @@ export const makePromptAdvisorService = Effect.fn("PromptAdvisorService.make")(f
   );
 
   return {
-    /** Whether the providers' own next-prompt prediction should run: on, and no advisor to replace it. */
-    nativeSuggestions: Effect.flatMap(deps.enabled, (enabled) =>
-      enabled ? Effect.map(deps.resolveAdvisor(), Option.isNone) : Effect.succeed(false),
-    ),
+    /** Whether the providers' own next-prompt prediction should run: on, and no running advisor to replace it. */
+    nativeSuggestions: Effect.gen(function* () {
+      if (!(yield* deps.promptSuggestions)) return false;
+      if (!(yield* deps.enabled)) return true;
+      return Option.isNone(yield* deps.resolveAdvisor());
+    }),
   };
 });

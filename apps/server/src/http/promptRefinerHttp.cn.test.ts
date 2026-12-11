@@ -38,6 +38,7 @@ import {
 import {
   DEFAULT_PROMPT_ADVISOR_CONFIG,
   type PromptAdvisorConfig,
+  promptAdvisorEnabled,
   targetSignature,
 } from "../textGeneration/promptAdvisorConfig.cn.ts";
 import { stubPromptAdvisorRuntime } from "../textGeneration/promptAdvisor.testkit.cn.ts";
@@ -53,6 +54,7 @@ import {
   PROMPT_ADVISOR_CONFIG_FILE,
   PROMPT_ADVISOR_TEST_RUN_PATH,
   PROMPT_ADVISOR_CONFIG_PATH,
+  PROMPT_ADVISOR_ENABLED_PATH,
   PROMPT_REFINE_PATH,
   SESSION_SPRITE_LEDGER_FILE,
   SESSION_SPRITE_LEDGER_PATH,
@@ -86,6 +88,8 @@ const serve = (options: {
   readonly authFails?: boolean;
   /** Written to the state directory before the routes start, as if saved by an earlier run. */
   readonly savedConfig?: string;
+  /** The server settings file, as upstream writes it: only values that differ from the defaults. */
+  readonly savedSettings?: string;
   readonly findThread?: (threadId: string) => unknown;
   readonly getThreadShell?: (threadId: string) => unknown;
   readonly scheduledTasks?: ReadonlyArray<{ readonly threadId: string | null }>;
@@ -95,11 +99,14 @@ const serve = (options: {
     const serverConfig = yield* Layer.build(
       ServerConfig.layerTest(options.root, { prefix: "t3-refiner-state-" }),
     );
-    const { stateDir } = Context.get(serverConfig, ServerConfig.ServerConfig);
+    const { stateDir, settingsPath } = Context.get(serverConfig, ServerConfig.ServerConfig);
     const configFile = `${stateDir}/${PROMPT_ADVISOR_CONFIG_FILE}`;
     const ledgerFile = `${stateDir}/${SESSION_SPRITE_LEDGER_FILE}`;
     if (options.savedConfig !== undefined) {
       yield* (yield* FileSystem.FileSystem).writeFileString(configFile, options.savedConfig);
+    }
+    if (options.savedSettings !== undefined) {
+      yield* (yield* FileSystem.FileSystem).writeFileString(settingsPath, options.savedSettings);
     }
     const baseRouter = HttpRouter.serve(promptRefinerRouteLayer, { disableListenLog: true }).pipe(
       Layer.provideMerge(NodeHttpServer.layerTest),
@@ -382,6 +389,10 @@ it.live("keeps the config routes behind the same authentication as refining", ()
         (yield* readOnly.request("PUT", PROMPT_ADVISOR_CONFIG_PATH, { config: CUSTOM_CONFIG }))
           .status,
       ).toBe(403);
+      expect((yield* denied.request("GET", PROMPT_ADVISOR_ENABLED_PATH)).status).toBe(401);
+      expect(
+        (yield* readOnly.request("PUT", PROMPT_ADVISOR_ENABLED_PATH, { enabled: true })).status,
+      ).toBe(403);
       expect(yield* (yield* FileSystem.FileSystem).exists(readOnly.configFile)).toBe(false);
     }),
   ),
@@ -531,6 +542,97 @@ it.live(
       }),
     ),
 );
+
+const advisorSwitch = (api: {
+  readonly request: (
+    method: "GET",
+    path: string,
+  ) => Effect.Effect<{ readonly json: Record<string, unknown> }>;
+}) =>
+  Effect.gen(function* () {
+    const served = (yield* api.request("GET", PROMPT_ADVISOR_ENABLED_PATH)).json.enabled;
+    expect(served).toBe(yield* promptAdvisorEnabled);
+    return served;
+  });
+
+it.live("keeps the advisor off where Prompt suggestions is only on by the upstream default", () =>
+  withWorkspace((root) =>
+    Effect.gen(function* () {
+      // Upstream turned the default on; the file leaves defaults out, so the key is absent.
+      const api = yield* serve({ root, savedSettings: JSON.stringify({ theme: "dark" }) });
+      expect(yield* advisorSwitch(api)).toBe(false);
+      const fresh = yield* serve({ root });
+      expect(yield* advisorSwitch(fresh)).toBe(false);
+    }),
+  ),
+);
+
+it.live("keeps the advisor running where Prompt suggestions was saved on", () =>
+  withWorkspace((root) =>
+    Effect.gen(function* () {
+      const api = yield* serve({
+        root,
+        savedSettings: JSON.stringify({ promptSuggestionsEnabled: true }),
+      });
+      expect(yield* advisorSwitch(api)).toBe(true);
+      const fs = yield* FileSystem.FileSystem;
+      expect(yield* fs.exists(api.configFile)).toBe(false);
+    }),
+  ),
+);
+
+it.live("follows the advisor switch once it is saved, whatever Prompt suggestions says", () =>
+  withWorkspace((root) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const api = yield* serve({
+        root,
+        savedSettings: JSON.stringify({ promptSuggestionsEnabled: true }),
+      });
+      const off = yield* api.request("PUT", PROMPT_ADVISOR_ENABLED_PATH, { enabled: false });
+      expect(off).toEqual({ status: 200, json: { enabled: false } });
+      expect(yield* advisorSwitch(api)).toBe(false);
+      const stored = JSON.parse(yield* fs.readFileString(api.configFile)) as PromptAdvisorConfig;
+      expect(stored.advisor.enabled).toBe(false);
+
+      const restarted = yield* serve({
+        root,
+        savedConfig: JSON.stringify(stored),
+        savedSettings: JSON.stringify({ promptSuggestionsEnabled: true }),
+      });
+      expect(yield* advisorSwitch(restarted)).toBe(false);
+      const turnedOn = yield* serve({
+        root,
+        savedConfig: JSON.stringify(withSwitch(true)),
+        savedSettings: JSON.stringify({}),
+      });
+      expect(yield* advisorSwitch(turnedOn)).toBe(true);
+    }),
+  ),
+);
+
+it.live("leaves the advisor switch alone when the rest of the config is saved", () =>
+  withWorkspace((root) =>
+    Effect.gen(function* () {
+      const api = yield* serve({ root });
+      yield* api.request("PUT", PROMPT_ADVISOR_ENABLED_PATH, { enabled: true });
+      const saved = yield* api.request("PUT", PROMPT_ADVISOR_CONFIG_PATH, {
+        config: CUSTOM_CONFIG,
+      });
+      expect(saved.status).toBe(200);
+      expect((saved.json.config as PromptAdvisorConfig).advisor.enabled).toBe(true);
+      expect(yield* advisorSwitch(api)).toBe(true);
+      expect(
+        (yield* api.request("PUT", PROMPT_ADVISOR_ENABLED_PATH, { enabled: "yes" })).status,
+      ).toBe(400);
+    }),
+  ),
+);
+
+const withSwitch = (enabled: boolean): PromptAdvisorConfig => ({
+  ...CUSTOM_CONFIG,
+  advisor: { ...CUSTOM_CONFIG.advisor, enabled },
+});
 
 const TEST_RUN_PATH = PROMPT_ADVISOR_TEST_RUN_PATH;
 const encodedItems = (...items: ReadonlyArray<{ kind: string; label: string; fill: string }>) =>

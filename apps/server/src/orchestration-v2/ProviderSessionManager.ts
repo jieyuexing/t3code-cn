@@ -95,6 +95,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { resolvePromptAdvisor } from "../textGeneration/promptAdvisorRegistry.cn.ts";
 import { makePromptAdvisorService } from "./promptAdvisorService.cn.ts";
+import { promptAdvisorEnabled } from "../textGeneration/promptAdvisorConfig.cn.ts";
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
 // A runtime that cannot restore its session comes back as a summary of the thread, so it stays longer.
@@ -573,7 +574,8 @@ export const layerWithOptions = (
         });
       // With an Antigravity advisor on the machine it samples every provider's turns, so the providers' own prediction stays off.
       const promptAdvisor = yield* makePromptAdvisorService({
-        enabled: promptSuggestionsEnabled,
+        enabled: promptAdvisorEnabled,
+        promptSuggestions: promptSuggestionsEnabled,
         resolveAdvisor: resolvePromptAdvisor,
         eventSink,
         projectionStore,

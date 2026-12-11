@@ -7,6 +7,7 @@ import { m, type MessageResolver } from "~/i18n/messages";
 
 export const PROMPT_ADVISOR_PATHS = {
   config: "/prompt-advisor/config",
+  enabled: "/prompt-advisor/enabled",
   testRun: "/prompt-advisor/test-run",
   spriteLedger: "/prompt-advisor/sprite/ledger",
   spriteScan: "/prompt-advisor/sprite/scan",
@@ -262,6 +263,7 @@ const FailureSchema = Schema.Struct({
 export type PromptAdvisorTestRun = typeof TestRunSchema.Type;
 
 const decodePayload = Schema.decodeUnknownOption(PayloadSchema);
+const decodeEnabled = Schema.decodeUnknownOption(Schema.Struct({ enabled: Schema.Boolean }));
 const decodeTestRun = Schema.decodeUnknownOption(TestRunSchema);
 const decodeFailure = Schema.decodeUnknownOption(FailureSchema);
 const decodeSpriteLedger = Schema.decodeUnknownOption(SessionSpriteLedgerPayloadSchema);
@@ -269,6 +271,8 @@ const decodeSpriteScan = Schema.decodeUnknownOption(SessionSpriteScanResultSchem
 
 export const parsePromptAdvisorPayload = (value: unknown): PromptAdvisorPayload | null =>
   Option.getOrNull(decodePayload(value));
+export const parsePromptAdvisorEnabled = (value: unknown): boolean | null =>
+  Option.match(decodeEnabled(value), { onNone: () => null, onSome: ({ enabled }) => enabled });
 export const parsePromptAdvisorTestRun = (value: unknown): PromptAdvisorTestRun | null =>
   Option.getOrNull(decodeTestRun(value));
 export const parseSessionSpriteLedger = (value: unknown): SessionSpriteLedgerPayload | null =>

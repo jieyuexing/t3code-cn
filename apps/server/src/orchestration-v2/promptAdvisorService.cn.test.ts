@@ -68,6 +68,7 @@ interface Setup {
   readonly shell?: Record<string, unknown> | null;
   readonly advisor?: boolean;
   readonly enabled?: boolean;
+  readonly promptSuggestions?: boolean;
   readonly sample?: PromptAdvisorSampler["sample"];
 }
 
@@ -88,6 +89,7 @@ const makeHarness = Effect.fn("makePromptAdvisorHarness")(function* (setup: Setu
   };
   const deps: PromptAdvisorServiceDeps = {
     enabled: Effect.succeed(setup.enabled ?? true),
+    promptSuggestions: Effect.succeed(setup.promptSuggestions ?? true),
     resolveAdvisor: () =>
       Effect.succeed(setup.advisor === false ? Option.none() : Option.some(sampler)),
     eventSink: {
@@ -417,13 +419,32 @@ describe("上下文顾问服务", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("原生预测只在开关开着且没有顾问时放行", () =>
+  it.effect("原生预测跟 Prompt suggestions 走，只在顾问开着且可用时让位", () =>
     Effect.gen(function* () {
       const native = (setup: Setup) =>
         makeHarness(setup).pipe(Effect.flatMap((harness) => harness.service.nativeSuggestions));
-      expect(yield* native({ enabled: true, advisor: false })).toBe(true);
-      expect(yield* native({ enabled: true, advisor: true })).toBe(false);
-      expect(yield* native({ enabled: false, advisor: false })).toBe(false);
+      expect(yield* native({ promptSuggestions: true, enabled: false, advisor: true })).toBe(true);
+      expect(yield* native({ promptSuggestions: true, enabled: true, advisor: false })).toBe(true);
+      expect(yield* native({ promptSuggestions: true, enabled: true, advisor: true })).toBe(false);
+      expect(yield* native({ promptSuggestions: false, enabled: true, advisor: false })).toBe(
+        false,
+      );
+      expect(yield* native({ promptSuggestions: false, enabled: false, advisor: false })).toBe(
+        false,
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("顾问开关关着时不采样，Prompt suggestions 开着也一样", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ enabled: false, promptSuggestions: true });
+      yield* harness.emit(run("run-1", "thread-1"));
+      yield* Effect.yieldNow;
+      expect(harness.calls).toHaveLength(0);
+      const on = yield* makeHarness({ enabled: true, promptSuggestions: false });
+      yield* on.emit(run("run-1", "thread-1"));
+      yield* Queue.take(on.published);
+      expect(on.calls).toHaveLength(1);
     }).pipe(Effect.scoped),
   );
 

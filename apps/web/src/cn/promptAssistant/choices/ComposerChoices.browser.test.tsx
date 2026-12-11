@@ -20,6 +20,7 @@ import {
 } from "../../../../test/fakeEnvironment";
 import { render } from "../../../../test/render";
 import { PROMPT_ADVISOR_PREFIX } from "@t3tools/client-runtime/composer-choices-cn";
+import { useAdvisorSwitchStore } from "../settings/advisorSwitch.cn";
 
 // The socket is the only fake layer, so a send lands in `dispatchedCommands` and goes nowhere else.
 vi.mock(
@@ -52,7 +53,7 @@ async function openThread(
   name: string,
   reply: string,
   suggestion?: string,
-  options?: { readonly expectStrip: boolean },
+  options?: { readonly expectStrip?: boolean; readonly promptSuggestionsEnabled?: boolean },
 ) {
   const history = threadWithHistory(name, 1);
   const runId = RunId.make(`${name}-run-0`);
@@ -66,7 +67,7 @@ async function openThread(
   };
   const environment = installFakeEnvironment([thread], {
     acceptCommands: true,
-    settings: { promptSuggestionsEnabled: true },
+    settings: { promptSuggestionsEnabled: options?.promptSuggestionsEnabled ?? true },
     ...(suggestion === undefined ? {} : { promptSuggestion: { runId, text: suggestion } }),
   });
   __setClientSettingsForTests({
@@ -155,6 +156,20 @@ it("Tab 只填入第一个按钮，第一个是「按推荐」时也不发送", 
   await userEvent.keyboard("{Tab}");
   await expect.element(view.editor).toHaveTextContent("按推荐");
   expect(view.sent()).toHaveLength(0);
+});
+
+it("Prompt suggestions 关着、顾问开关开着时，顾问建议照样进快捷条", async () => {
+  useAdvisorSwitchStore.setState({ byEnvironment: { [ENVIRONMENT_ID]: true } });
+  using _reset = {
+    [Symbol.dispose]: () => useAdvisorSwitchStore.setState({ byEnvironment: {} }),
+  };
+  await using view = await openThread(
+    "choices-advisor-own-switch",
+    "改完了，测试通过。",
+    advisorPayload(["next", "跑完整测试", "跑一遍完整测试并贴结果"]),
+    { promptSuggestionsEnabled: false },
+  );
+  await expect.element(view.strip.getByRole("button", { name: /跑完整测试/ })).toBeVisible();
 });
 
 it("普通回复：顾问的建议显示成虚线按钮，点了只填入不发送，编码串不出现在输入框里", async () => {

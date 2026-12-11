@@ -47,11 +47,13 @@ import {
   getPromptAdvisorConfig,
   loadPromptAdvisorConfig,
   type PromptAdvisorConfig,
+  readSavedPromptSuggestions,
   type RoleModelSelection,
   rolesWithChangedPrompts,
   targetSignature,
   savePromptAdvisorConfig,
   setPromptAdvisorConfig,
+  withAdvisorEnabled,
 } from "../textGeneration/promptAdvisorConfig.cn.ts";
 import {
   describePromptAdvisors,
@@ -74,6 +76,7 @@ import { readSessionSpriteLedger } from "../textGeneration/sessionSprite.cn.ts";
 
 export const PROMPT_REFINE_PATH = "/api/cn/prompt-refine";
 export const PROMPT_ADVISOR_CONFIG_PATH = "/api/cn/prompt-advisor/config";
+export const PROMPT_ADVISOR_ENABLED_PATH = "/api/cn/prompt-advisor/enabled";
 export const PROMPT_ADVISOR_TEST_RUN_PATH = "/api/cn/prompt-advisor/test-run";
 export const PROMPT_ADVISOR_CONFIG_FILE = "cn-prompt-advisor.json";
 export const SESSION_SPRITE_LEDGER_FILE = "cn-session-sprite.jsonl";
@@ -233,15 +236,47 @@ const handlePutConfig = Effect.fn("PromptAdvisorConfigHttp.put")(function* (
     ({ config: candidate }) => decodePromptAdvisorConfig(candidate),
   );
   if (Option.isNone(config)) return refusal(400, "The prompt advisor config is not valid.");
+  const previous = getPromptAdvisorConfig();
+  // The switch has its own route, so a draft loaded before it was flipped cannot flip it back.
+  const next = withAdvisorEnabled(config.value, previous.advisor.enabled);
   const saved = yield* writing.withPermits(1)(
-    savePromptAdvisorConfig(filePath, config.value).pipe(Effect.result),
+    savePromptAdvisorConfig(filePath, next).pipe(Effect.result),
   );
   if (saved._tag === "Failure") return refusal(500, "Could not save the prompt advisor config.");
-  const previous = getPromptAdvisorConfig();
-  setPromptAdvisorConfig(config.value);
-  yield* retainPromptAdvisorSlots(config.value);
-  yield* releasePromptAdvisorSlots(config.value, rolesWithChangedPrompts(previous, config.value));
-  return HttpServerResponse.jsonUnsafe(yield* configPayload(config.value), { headers: NO_STORE });
+  setPromptAdvisorConfig(next);
+  yield* retainPromptAdvisorSlots(next);
+  yield* releasePromptAdvisorSlots(next, rolesWithChangedPrompts(previous, next));
+  return HttpServerResponse.jsonUnsafe(yield* configPayload(next), { headers: NO_STORE });
+});
+
+const PutEnabledRequest = Schema.Struct({ enabled: Schema.Boolean });
+const decodePutEnabledRequest = Schema.decodeUnknownOption(PutEnabledRequest);
+
+const handleGetEnabled = Effect.fn("PromptAdvisorEnabledHttp.get")(function* () {
+  yield* authenticateMediaRequest(AuthOrchestrationOperateScope);
+  return HttpServerResponse.jsonUnsafe(
+    { enabled: getPromptAdvisorConfig().advisor.enabled },
+    { headers: NO_STORE },
+  );
+});
+
+const handlePutEnabled = Effect.fn("PromptAdvisorEnabledHttp.put")(function* (
+  filePath: string,
+  writing: Semaphore.Semaphore,
+) {
+  yield* authenticateMediaRequest(AuthOrchestrationOperateScope);
+  const body = Option.flatMap(yield* readBody(MAX_BODY_BYTES), decodePutEnabledRequest);
+  if (Option.isNone(body)) return refusal(400, "The request body is not valid.");
+  const { enabled } = body.value;
+  const saved = yield* writing.withPermits(1)(
+    Effect.gen(function* () {
+      const next = withAdvisorEnabled(getPromptAdvisorConfig(), enabled);
+      yield* savePromptAdvisorConfig(filePath, next);
+      setPromptAdvisorConfig(next);
+    }).pipe(Effect.result),
+  );
+  if (saved._tag === "Failure") return refusal(500, "Could not save the prompt advisor config.");
+  return HttpServerResponse.jsonUnsafe({ enabled }, { headers: NO_STORE });
 });
 
 const PROMPT_ADVISOR_TEST_SCENARIOS = ["vague", "debugging", "explicit_choices"] as const;
@@ -471,12 +506,14 @@ export const promptRefinerRouteLayer = Layer.unwrap(
     const providerRegistry = Option.getOrUndefined(
       yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
     );
-    const { stateDir } = yield* ServerConfig.ServerConfig;
+    const { stateDir, settingsPath } = yield* ServerConfig.ServerConfig;
     const path = yield* Path.Path;
     const filePath = path.join(stateDir, PROMPT_ADVISOR_CONFIG_FILE);
     const ledgerPath = path.join(stateDir, SESSION_SPRITE_LEDGER_FILE);
     const loadAutoTags = makeAutoTagsLoader(path.join(stateDir, AUTO_TAGS_FILE));
-    setPromptAdvisorConfig(yield* loadPromptAdvisorConfig(filePath));
+    setPromptAdvisorConfig(
+      yield* loadPromptAdvisorConfig(filePath, yield* readSavedPromptSuggestions(settingsPath)),
+    );
     const writing = yield* Semaphore.make(1);
     const scanLock = yield* Semaphore.make(1);
     const spriteDeps: SessionSpriteServiceDeps = {
@@ -520,6 +557,8 @@ export const promptRefinerRouteLayer = Layer.unwrap(
       HttpRouter.add("POST", PROMPT_REFINE_PATH, handle(projection)),
       HttpRouter.add("GET", PROMPT_ADVISOR_CONFIG_PATH, handleGetConfig()),
       HttpRouter.add("PUT", PROMPT_ADVISOR_CONFIG_PATH, handlePutConfig(filePath, writing)),
+      HttpRouter.add("GET", PROMPT_ADVISOR_ENABLED_PATH, handleGetEnabled()),
+      HttpRouter.add("PUT", PROMPT_ADVISOR_ENABLED_PATH, handlePutEnabled(filePath, writing)),
       HttpRouter.add("POST", PROMPT_ADVISOR_TEST_RUN_PATH, handleTestRun()),
       HttpRouter.add("GET", SESSION_SPRITE_LEDGER_PATH, handleGetSpriteLedger(ledgerPath)),
       HttpRouter.add("POST", SESSION_SPRITE_SCAN_PATH, handlePostSpriteScan(spriteDeps, scanLock)),

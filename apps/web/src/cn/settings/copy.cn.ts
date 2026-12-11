@@ -16,9 +16,10 @@ interface CnSettingsCopy {
   readonly liveStepDigestDescription: string;
 
   readonly promptSuggestionsNote: string;
-  readonly promptSuggestionsSectionTitle: string;
-  readonly promptSuggestionsRowTitle: string;
-  readonly promptSuggestionsRowDescription: string;
+  readonly advisorSectionTitle: string;
+  readonly advisorSwitchTitle: string;
+  readonly advisorSwitchDescription: string;
+  readonly advisorSwitchSaveFailed: string;
   readonly idleCompactionAntigravityNote: string;
 
   readonly dispatchSectionTitle: string;
@@ -64,11 +65,12 @@ const EN: CnSettingsCopy = {
     "Under a running turn without a todo list, tally the tool calls since the last message, such as “Ran 2 commands”.",
 
   promptSuggestionsNote:
-    "This build also uses it for the context advisor and the composer's quick replies. While an advisor runs, it replaces each provider's own prediction, and Tab fills the first quick reply.",
-  promptSuggestionsSectionTitle: "Prompt suggestions",
-  promptSuggestionsRowTitle: "Advisor master switch",
-  promptSuggestionsRowDescription:
-    "The context advisor and the composer's quick replies run only while the Prompt suggestions setting is on (search for it in Settings). While an advisor runs, it replaces each provider's own prediction, and Tab fills the first quick reply.",
+    "This turns each provider's own next-prompt prediction on or off. The context advisor has its own switch under Assistant. The composer's quick replies show while either one is on; Tab fills the first one.",
+  advisorSectionTitle: "Context advisor",
+  advisorSwitchTitle: "Run the context advisor",
+  advisorSwitchDescription:
+    "After every finished turn, a tier-1 model reads the conversation and suggests next steps as quick replies in the composer. Each run uses quota. While it runs, it replaces each provider's own prediction.",
+  advisorSwitchSaveFailed: "Could not save the switch.",
   idleCompactionAntigravityNote:
     "Antigravity threads follow this too: unless it is Never, an idle Antigravity thread over 200,000 tokens is sent /compact 55–60 minutes after its last run, without asking when you return.",
 
@@ -135,11 +137,12 @@ const ZH: CnSettingsCopy = {
     "回合进行中、没有待办清单时，在实时行下汇总上一条消息之后的工具调用，例如“运行了 2 条命令”。",
 
   promptSuggestionsNote:
-    "本构建里，这个开关还管上下文顾问和输入框快捷条。顾问在场时会取代各 provider 自带的预测，Tab 键填入快捷条第一项。",
-  promptSuggestionsSectionTitle: "Prompt suggestions",
-  promptSuggestionsRowTitle: "顾问总开关",
-  promptSuggestionsRowDescription:
-    "上下文顾问和输入框快捷条只在 Prompt suggestions 设置打开时运行（在设置里搜索它）。顾问在场时会取代各 provider 自带的预测，Tab 键填入快捷条第一项。",
+    "这一项只开关各 provider 自带的下一句预测。上下文顾问在「助手」页有自己的开关。两者任一打开，输入框都会显示快捷条，Tab 键填入第一项。",
+  advisorSectionTitle: "上下文顾问",
+  advisorSwitchTitle: "运行上下文顾问",
+  advisorSwitchDescription:
+    "每个回合结束后，用 T1 档模型读一遍对话，把下一步建议放进输入框快捷条。每次都耗额度。运行时会取代各 provider 自带的预测。",
+  advisorSwitchSaveFailed: "开关没有保存成功。",
   idleCompactionAntigravityNote:
     "Antigravity 线程也跟这一项：只要不是「从不」，闲置的 Antigravity 线程超过 200,000 token 时，会在最后一次运行结束后第 55–60 分钟自动发送 /compact，回来时不会弹窗询问。",
 

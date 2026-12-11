@@ -1,8 +1,11 @@
 import type { EnvironmentId } from "@t3tools/contracts";
+import { useState } from "react";
 
 import { SettingsRow, SettingsSection } from "~/components/settings/settingsLayout";
-import { useScopedSettings } from "~/components/settings/useScopedSettings";
 import { Badge } from "~/components/ui/badge";
+import { Switch } from "~/components/ui/switch";
+
+import { setAdvisorEnabled, useAdvisorEnabled } from "../promptAssistant/settings/advisorSwitch.cn";
 
 import { useCnServerStatus } from "./cnStatus.cn";
 import { useCnSettingsCopy } from "./copy.cn";
@@ -16,17 +19,33 @@ function OnOff({ on }: { readonly on: boolean }) {
   );
 }
 
-/** The advisor has no switch of its own: upstream's Prompt suggestions setting gates it. */
-export function PromptSuggestionsStatusSection() {
+/** The fork's own switch for the per-turn advisor, saved on the server it runs on. */
+export function AdvisorSwitchSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const copy = useCnSettingsCopy();
-  const enabled = useScopedSettings((settings) => settings.promptSuggestionsEnabled);
+  const enabled = useAdvisorEnabled(environmentId);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const toggle = (next: boolean) => {
+    setSaving(true);
+    void setAdvisorEnabled(environmentId, next).then((ok) => {
+      setFailed(!ok);
+      setSaving(false);
+    });
+  };
   return (
-    <SettingsSection title={copy.promptSuggestionsSectionTitle}>
+    <SettingsSection title={copy.advisorSectionTitle}>
       <SettingsRow
-        data-testid="cn-prompt-suggestions-status"
-        title={copy.promptSuggestionsRowTitle}
-        description={copy.promptSuggestionsRowDescription}
-        control={<OnOff on={enabled} />}
+        title={copy.advisorSwitchTitle}
+        description={copy.advisorSwitchDescription}
+        status={failed ? copy.advisorSwitchSaveFailed : enabled === null ? copy.loading : null}
+        control={
+          <Switch
+            checked={enabled === true}
+            disabled={enabled === null || saving}
+            onCheckedChange={(checked) => toggle(Boolean(checked))}
+            aria-label={copy.advisorSwitchTitle}
+          />
+        }
       />
     </SettingsSection>
   );
@@ -85,6 +104,7 @@ export function DispatchStatusSection({
         }
       />
       <SettingsRow
+        data-testid="cn-dispatch-multi-device"
         title={copy.multiDeviceTitle}
         description={copy.multiDeviceDescription(
           dispatch.multiDevice.respectClientSettings,

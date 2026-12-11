@@ -15,6 +15,7 @@ import {
   type SessionSpriteLedgerPayload,
   type SessionSpriteScanRequest,
   type SessionSpriteScanResult,
+  parsePromptAdvisorEnabled,
   parsePromptAdvisorFailure,
   parsePromptAdvisorPayload,
   parsePromptAdvisorTestRun,
@@ -86,6 +87,29 @@ export const loadPromptAdvisorConfig = (
     environmentId,
     { method: "GET", path: PROMPT_ADVISOR_PATHS.config },
     parsePromptAdvisorPayload,
+    signal,
+  );
+
+export const loadPromptAdvisorEnabled = (
+  environmentId: EnvironmentId,
+  signal: AbortSignal,
+): Promise<PromptAdvisorOutcome<boolean>> =>
+  call(
+    environmentId,
+    { method: "GET", path: PROMPT_ADVISOR_PATHS.enabled },
+    parsePromptAdvisorEnabled,
+    signal,
+  );
+
+export const savePromptAdvisorEnabled = (
+  environmentId: EnvironmentId,
+  enabled: boolean,
+  signal: AbortSignal,
+): Promise<PromptAdvisorOutcome<boolean>> =>
+  call(
+    environmentId,
+    { method: "PUT", path: PROMPT_ADVISOR_PATHS.enabled, body: { enabled } },
+    parsePromptAdvisorEnabled,
     signal,
   );
 

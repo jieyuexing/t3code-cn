@@ -4,17 +4,17 @@
 
 ## 放在哪
 
-| 定制                                      | 位置                                                                | 形态                                    |
-| ----------------------------------------- | ------------------------------------------------------------------- | --------------------------------------- |
-| Prompt suggestions 还管上下文顾问与快捷条 | 该开关下方（`status` 槽）；`/settings/assistant` 顶部「顾问总开关」 | 说明；当前值只读                        |
-| 派活均衡、派活档位、跨机器分流            | `/settings/assistant`「派活与额度」                                 | 只读，读 `GET /api/cn/status`           |
-| 划词学英语                                | 浏览器 › Browsing                                                   | 开关、可逐个移除的屏蔽网站清单、⌥E 说明 |
-| 油猴与 haken 翻译桥                       | 浏览器 › Browsing                                                   | 只读状态，仅桌面版                      |
-| Prompt Refiner                            | 键位 › `composer.refine`                                            | 可改键，默认 `mod+shift+y`              |
-| Antigravity 闲置压缩                      | Compact idle threads 下方（`status` 槽）                            | 说明                                    |
-| 回合速率                                  | 通用 › Display                                                      | 开关，默认开                            |
-| 实时分段汇总                              | 聊天 › Activity                                                     | 开关，默认开                            |
-| `t3.json` 的 `disableCheckpoints`         | 项目页「检查点」                                                    | 只读，按检出显示                        |
+| 定制                                | 位置                                                                    | 形态                                    |
+| ----------------------------------- | ----------------------------------------------------------------------- | --------------------------------------- |
+| Prompt suggestions 与顾问开关的分工 | 该开关下方（`status` 槽）说明；`/settings/assistant` 顶部「上下文顾问」 | 说明；顾问开关（默认关，存服务端）      |
+| 派活均衡、派活档位、跨机器分流      | `/settings/assistant`「派活与额度」                                     | 只读，读 `GET /api/cn/status`           |
+| 划词学英语                          | 浏览器 › Browsing                                                       | 开关、可逐个移除的屏蔽网站清单、⌥E 说明 |
+| 油猴与 haken 翻译桥                 | 浏览器 › Browsing                                                       | 只读状态，仅桌面版                      |
+| Prompt Refiner                      | 键位 › `composer.refine`                                                | 可改键，默认 `mod+shift+y`              |
+| Antigravity 闲置压缩                | Compact idle threads 下方（`status` 槽）                                | 说明                                    |
+| 回合速率                            | 通用 › Display                                                          | 开关，默认开                            |
+| 实时分段汇总                        | 聊天 › Activity                                                         | 开关，默认开                            |
+| `t3.json` 的 `disableCheckpoints`   | 项目页「检查点」                                                        | 只读，按检出显示                        |
 
 ## 口径
 
@@ -26,5 +26,7 @@
 ## 同步上游时
 
 - 上游接线都是 1 行挂载或 1 行 import：`SettingsPanels.tsx`（`CnSlots.*`）、`LabsSettingsPanel.tsx`、`IntegrationsSettings.tsx`、`ProjectSettingsPanel.tsx`、`TimelineWorkGroupRows.tsx`（开关 hook 和条件各 1 处），键位三处见 `prompt-assistant.md`。
-- 上游 #53066 把 Prompt suggestions 挪到 Threads 并默认开：冲突时取上游，把 `status={<PromptSuggestionsNote />}` 挂到新位置；文案没写它在哪个页面，不用改。
+- 上游 #53066 把 Prompt suggestions 挪到 Threads 并默认开：冲突时取上游，把 `status={<PromptSuggestionsNote />}` 挂到新位置；文案没写它在哪个页面，不用改。顾问已有自己的开关，不受这次默认值改动影响（见 `prompt-assistant.md`「上下文顾问」）。
+- 「派活与额度 › 跨机器分流」的开关状态与实际派活用同一个判断（`environmentBalancer.cn.ts` 的 `spreadAllowed`）：策略开着，且策略跟随「连接」里的 Load balancing 时该开关也开着。
+- `usePromptSuggestion.ts`（上游）多 1 行 import、2 行读顾问开关：上游建议订阅在顾问开着时也打开。
 - 派活被拒或改派的原因只在工具返回里，没有落盘，所以设置页不显示最近事件。
