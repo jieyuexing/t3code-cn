@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- fork(cn): written before upstream banned mocks (#53201); not in its legacy allowlist.
 import { createMemoryHistory } from "@tanstack/react-router";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
@@ -21,7 +22,11 @@ import { render } from "../../../../test/render";
 import type { PromptRefineOutcome } from "./promptRefinerClient";
 
 const client = vi.hoisted(() => ({ requestPromptRefine: vi.fn() }));
-vi.mock("./promptRefinerClient", () => ({ requestPromptRefine: client.requestPromptRefine }));
+// The composer also asks whether the prompt advisor is on; without a connection it reads as off.
+vi.mock("./promptRefinerClient", () => ({
+  requestPromptRefine: client.requestPromptRefine,
+  readAccess: async () => null,
+}));
 
 // The socket is the only fake layer, so a send lands in `dispatchedCommands` and goes nowhere else.
 vi.mock(

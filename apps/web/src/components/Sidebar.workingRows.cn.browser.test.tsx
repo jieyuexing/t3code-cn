@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- fork(cn): written before upstream banned mocks (#53201); not in its legacy allowlist.
 import appCss from "../index.css?inline";
 import {
   DEFAULT_CLIENT_SETTINGS,
@@ -410,7 +411,10 @@ describe("Working 区的行（用户 12-11：只压 Working，其他区和外观
       Math.abs(left(caption.querySelector("span")) - left(solo.querySelector("[dir=ltr]"))),
     ).toBeLessThan(1);
     // 「···」菜单按钮悬停时才出现。
-    const actions = caption.parentElement!.querySelector<HTMLElement>("[data-sidebar-action-for]")!;
+    // 上游把按钮放进悬停才显示的外层，隐藏的是外层。
+    const actions = caption.parentElement!.querySelector<HTMLElement>(
+      "[data-sidebar-action-for]",
+    )!.parentElement!;
     expect(getComputedStyle(actions).opacity).toBe("0");
     await userEvent.hover(caption.parentElement!);
     await vi.waitFor(() => expect(getComputedStyle(actions).opacity).toBe("1"));

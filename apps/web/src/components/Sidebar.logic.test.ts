@@ -675,18 +675,14 @@ describe("Working shelf (beta)", () => {
         if (group === null) groups.delete(drag);
         else groups.set(drag, group);
         const sorted = [...keys.keys()].sort((x, y) => (keys.get(x)! < keys.get(y)! ? -1 : 1));
-        const listed = sorted.flatMap((key) => {
-          const id = groups.get(key);
-          if (id === undefined) return [key];
-          const members = sorted.filter((other) => groups.get(other) === id);
-          return members[0] === key ? members : [];
-        });
-        // fork: the section lists ungrouped rows above its groups, so the keys need only order each part.
-        const looseFirst = (order: readonly string[]) => [
-          ...order.filter((key) => !groups.has(key)),
-          ...order.filter((key) => groups.has(key)),
-        ];
-        expect(looseFirst(listed)).toEqual(looseFirst(target.activeOrder));
+        const listed = adjacentGroupMembers(
+          sorted.map((key) => {
+            const id = groups.get(key);
+            return { key, group: id === undefined ? null : { id, name: id } };
+          }),
+          true,
+        );
+        expect(listed.map(({ key }) => key)).toEqual(target.activeOrder);
       });
 
       it("drops at the visible edges of a collapsed group that shows only the open thread", () => {
@@ -751,16 +747,15 @@ describe("Working shelf (beta)", () => {
 
       it("moves a group as one block, past another group and never into it", () => {
         expect(resolveSidebarDropTarget(grouped, "heading:G", "s1")).toBeNull();
-        expect(resolveSidebarDropTarget(grouped, "heading:G", "b")).toBeNull();
-        expect(resolveSidebarDropTarget(grouped, "g1", "heading:G")).toBeNull();
+        // fork: only with ungrouped rows not listed first does Active refuse a drop across the line.
+        expect(resolveSidebarDropTarget(grouped, "heading:G", "b", false)).toBeNull();
+        expect(resolveSidebarDropTarget(grouped, "g1", "heading:G", false)).toBeNull();
         const open = grouped.map((item, index) =>
           index === 5 ? heading("H") : index === 6 ? member("h1", "H") : item,
         );
         expect(resolveSidebarDropTarget(open, "h1", "heading:H")).toMatchObject({ group: null });
         const target = resolveSidebarDropTarget(grouped, "heading:G", "heading:H")!;
-        expect(target.activeOrder).toEqual(["a", "b", "h1", "g1", "g2", "c"]);
-        // fork: ungrouped rows list above the groups, so a group takes its bounds from groups only.
-        expect(target.bounds).toEqual({ before: "h1", after: null });
+        expect(target.activeOrder).toEqual(["h1", "g1", "g2", "a", "b", "c"]);
         const assignments = planSidebarGroupMove({
           members: ["g1", "g2"],
           target,
@@ -864,22 +859,19 @@ describe("Working shelf (beta)", () => {
       it("keeps the first row as a bound when a drop lands on the marker above it", () => {
         const listed = [...grouped.slice(0, 2), marker("active-placeholder"), ...grouped.slice(2)];
         const top = sidebarMarkerId("active-placeholder");
-        const target = resolveSidebarDropTarget(listed, "heading:G", top)!;
-        expect(target.activeOrder).toEqual(["g1", "g2", "a", "b", "h1", "c"]);
-        // fork: a group's bound is the next group, not the ungrouped row listed above it.
-        expect(target.bounds).toEqual({ before: null, after: "h1" });
-        const [first, second] = planSidebarGroupMove({
-          members: ["g1", "g2"],
+        const target = resolveSidebarDropTarget(listed, "heading:H", top)!;
+        expect(target.activeOrder).toEqual(["h1", "g1", "g2", "a", "b", "c"]);
+        expect(target.bounds).toEqual({ before: null, after: "g1" });
+        const [first] = planSidebarGroupMove({
+          members: ["h1"],
           target,
           keysById,
           reorderableKeys: writable,
         })!.map(({ orderKey }) => orderKey);
-        expect(first! < second! && second! < keysById.get("h1")!).toBe(true);
-        // A single row uses the same bounds while the section lists a group.
-        expect(resolveSidebarDropTarget(listed, "c", top)!.bounds).toEqual({
-          before: null,
-          after: "a",
-        });
+        expect(first! < keysById.get("g1")!).toBe(true);
+        // An ungrouped thread stays below every group.
+        // fork: only with ungrouped rows not listed first does Active refuse a drop across the line.
+        expect(resolveSidebarDropTarget(listed, "c", top, false)).toBeNull();
       });
     });
 
