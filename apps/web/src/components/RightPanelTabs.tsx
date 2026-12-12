@@ -29,6 +29,7 @@ import type {
   ProjectId,
   PullRequestState,
   ResolvedKeybindingsConfig,
+  ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
@@ -110,6 +111,11 @@ import {
 } from "~/components/ui/menu";
 import { useBrowserDefaults } from "~/browser/browserDefaults";
 import { BrowserTabProfileBadge } from "~/browser/profiles/BrowserTabProfileBadge.cn";
+import {
+  BrowserVerticalTabsExpandButton,
+  BrowserVerticalTabsFrame,
+  useBrowserVerticalTabs,
+} from "~/browser/tabs/BrowserVerticalTabs.cn";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
 import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
@@ -155,6 +161,8 @@ export interface RightPanelTabsProps {
   inlineSize?: PreviewPanelInlineSize;
   layoutControls?: ReactNode;
   selectionScope?: string | null;
+  /** The thread whose browser the vertical tabs of browser mode open pages in. */
+  threadRef?: ScopedThreadRef | null;
   surfaces: readonly RightPanelSurface[];
   environmentId: EnvironmentId | null;
   activeSurfaceId: string | null;
@@ -1296,6 +1304,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const ownsDesktopTitleBar = isElectron && props.mode === "inline";
   const browserProfiles = useBrowserDefaults().profiles;
   const { resolvedTheme } = useTheme();
+  const verticalTabs = useBrowserVerticalTabs(props);
   const tabListRef = useRef<HTMLDivElement>(null);
   const addSurfaceTriggerRef = useRef<HTMLButtonElement>(null);
   const [renamingDevice, setRenamingDevice] = useState<string | null>(null);
@@ -1705,6 +1714,26 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     };
   };
 
+  const describeVerticalTab = (surface: RightPanelSurface) => {
+    const previewTabId = previewTabIdOf(surface, props.previewSessions);
+    const favicon = previewFaviconOf(surface, props.previewSessions, props.desktopByTabId);
+    return {
+      title: surfaceTitle(surface, props.previewSessions, props.terminalLabelsById, messages),
+      icon: (
+        <SurfaceIcon
+          surface={surface}
+          previewUrl={favicon.url}
+          previewCapturedUrl={favicon.capturedUrl}
+          theme={resolvedTheme}
+          environmentId={props.environmentId}
+          pullRequestStatusSeed={props.pullRequestStatusSeeds?.[surface.id]}
+          subagentsStatus={props.subagentsStatus}
+        />
+      ),
+      profileId: previewTabId ? props.previewSessions[previewTabId]?.profileId : undefined,
+    };
+  };
+
   return (
     <PreviewPanelShell
       workspaceArea
@@ -1748,7 +1777,14 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         )}
         data-right-panel-tabbar
       >
-        <div ref={attachTabStrip} className="flex h-full min-w-0 flex-1 items-center gap-1">
+        <BrowserVerticalTabsExpandButton state={verticalTabs} />
+        <div
+          ref={attachTabStrip}
+          className={cn(
+            "flex h-full min-w-0 flex-1 items-center gap-1",
+            verticalTabs.expanded && "invisible",
+          )}
+        >
           <ScrollArea
             radius="none"
             hideScrollbars
@@ -1972,36 +2008,50 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           />
         ) : null}
       </div>
-      <div className="flex min-h-0 flex-1 flex-col" data-right-panel-surface-content>
-        {props.activeSurfaceId === null ? (
-          <RightPanelEmptyState
-            open={props.open ?? true}
-            onAddBrowser={props.onAddBrowser}
-            onAddBrowserInProfile={props.onAddBrowserInProfile}
-            browserProfiles={browserProfiles}
-            onAddTerminal={props.onAddTerminal}
-            onAddDiff={props.onAddDiff}
-            onAddFiles={props.onAddFiles}
-            onAddPullRequest={props.onAddPullRequest}
-            onAddPullRequests={props.onAddPullRequests}
-            onAddDevice={props.onAddDevice}
-            onAddSubagents={props.onAddSubagents}
-            onAddSideChat={props.onAddSideChat}
-            browserAvailable={props.browserAvailable}
-            terminalAvailable={props.terminalAvailable}
-            diffAvailable={props.diffAvailable}
-            filesAvailable={props.filesAvailable}
-            pullRequestAvailable={props.pullRequestAvailable}
-            pullRequestsAvailable={props.pullRequestsAvailable}
-            deviceAvailable={props.deviceAvailable}
-            subagentsAvailable={props.subagentsAvailable === true}
-            sideChatAvailable={props.sideChatAvailable === true}
-            sideChatDisabledReason={props.sideChatDisabledReason ?? null}
-          />
-        ) : (
-          props.children
-        )}
-      </div>
+      <BrowserVerticalTabsFrame
+        state={verticalTabs}
+        threadRef={props.threadRef}
+        surfaces={props.surfaces}
+        activeSurfaceId={props.activeSurfaceId}
+        previewSessions={props.previewSessions}
+        desktopByTabId={props.desktopByTabId}
+        browserAvailable={props.browserAvailable}
+        describeTab={describeVerticalTab}
+        onActivate={props.onActivate}
+        onCloseSurface={props.onCloseSurface}
+        onAddBrowser={props.onAddBrowser}
+      >
+        <div className="flex min-h-0 flex-1 flex-col" data-right-panel-surface-content>
+          {props.activeSurfaceId === null ? (
+            <RightPanelEmptyState
+              open={props.open ?? true}
+              onAddBrowser={props.onAddBrowser}
+              onAddBrowserInProfile={props.onAddBrowserInProfile}
+              browserProfiles={browserProfiles}
+              onAddTerminal={props.onAddTerminal}
+              onAddDiff={props.onAddDiff}
+              onAddFiles={props.onAddFiles}
+              onAddPullRequest={props.onAddPullRequest}
+              onAddPullRequests={props.onAddPullRequests}
+              onAddDevice={props.onAddDevice}
+              onAddSubagents={props.onAddSubagents}
+              onAddSideChat={props.onAddSideChat}
+              browserAvailable={props.browserAvailable}
+              terminalAvailable={props.terminalAvailable}
+              diffAvailable={props.diffAvailable}
+              filesAvailable={props.filesAvailable}
+              pullRequestAvailable={props.pullRequestAvailable}
+              pullRequestsAvailable={props.pullRequestsAvailable}
+              deviceAvailable={props.deviceAvailable}
+              subagentsAvailable={props.subagentsAvailable === true}
+              sideChatAvailable={props.sideChatAvailable === true}
+              sideChatDisabledReason={props.sideChatDisabledReason ?? null}
+            />
+          ) : (
+            props.children
+          )}
+        </div>
+      </BrowserVerticalTabsFrame>
     </PreviewPanelShell>
   );
 }

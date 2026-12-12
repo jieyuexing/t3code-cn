@@ -92,6 +92,52 @@
 - 中转英 **Electron 真机未验**：`⌥E` 拦下后死键状态会不会残留、x.com 回帖框（富文本编辑器）对 `insertText` 的反应、`contenteditable` 读整段文字，都只在 jsdom 里用 `textarea` 测过（jsdom 没有 `isContentEditable`、`innerText`）。AI 菜单项没有浏览器测试。
 - 「发消息时自动带上当前页」不做，属待定项（与「当前在读不自动上报」旧决定冲突）。
 
+## 竖排标签栏
+
+用户 12-12「我们的浏览器面板学一下」，参考 macOS 应用 Bow 的左侧竖排标签栏（截图与录屏在总仓 `.local/tmp/t3code-cn/1212-bow-browser/`）。只做竖排栏，分屏、外部 App 窗口、Spaces 不做。
+
+### 现行形态
+
+- **何时出现**：只在浏览器形态（`isBrowserModeActive` 为真）下，最大化面板的页面左侧多一条竖排栏，顶栏里的横排标签藏起来（`invisible`，仍挂着，所以 `mod+t` 的「添加面板」菜单照常能弹）。并排（非最大化）、窄窗口抽屉、PR／问题／工作流页的共享面板（没有 `threadRef`）都保持上游横排。判定集中在 `isBrowserVerticalTabsAvailable`（`browserVerticalTabs.logic.cn.ts`）。
+- **栏内容**（`apps/web/src/browser/tabs/BrowserVerticalTabs.cn.tsx`）：
+  - 顶部「新建网页标签」，走面板自己的 `onAddBrowser`，浏览器不可用时置灰；右边是收起按钮。
+  - 固定区：`pinToSidebar` 书签的图标格。点选先用 `findBookmarkTab` 找同站同账号的已开标签，找到就走面板的 `onActivate`，没有就 `openBrowserTab` 新开。
+  - 标签列表：本会话右侧面板的全部标签（所有 kind），标题、图标、账号胶囊复用 `RightPanelTabs` 里现成的 `surfaceTitle`、`SurfaceIcon`、`previewFaviconOf`（由挂载处算好以 `describeTab` 传入，避免 fork 文件反向引用成环）；当前标签高亮，悬停出关闭按钮，关闭走面板自己的 `onCloseSurface`。
+  - 栏是页面左边占位的兄弟节点，不是浮层：桌面的原生 `<webview>` 画在 HTML 之上，浮层会被盖住。
+- **折叠**：栏头的收起按钮把状态写进 `localStorage`（`t3code-cn:browser-vertical-tabs-collapsed:v1`），折叠后回到上游横排，顶栏最左出现「展开竖排标签栏」按钮（只在浏览器形态出现）。默认值是 `browserVerticalTabsStore.cn.ts` 里的 `DEFAULT_COLLAPSED`（现为展开）。
+- **`mod+t`**：没有新绑。`packages/shared/src/keybindings.ts` 里 `mod+t` 已是 `rightPanel.new`（右侧面板打开且不在终端里），它弹「添加面板」菜单，菜单里选「浏览器」就是新建网页标签。竖排栏下横排的 `+` 触发器仍在，测试覆盖了这条。
+- **文案**：fork 自有文件按现有做法写死中文并带 `no-untranslated-copy` 的 disable 注释，没进词表；上游文件没有新增文案。
+
+### 上游挂载点
+
+| 文件                                                | 改动                                                                                                                                                        | 增删                |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| `apps/web/src/components/RightPanelTabs.tsx`        | 导入；`threadRef` 可选 prop；`useBrowserVerticalTabs`；`describeVerticalTab`；顶栏插展开按钮、横排标签 `invisible`；页面内容外包 `BrowserVerticalTabsFrame` | +52（另有缩进改动） |
+| `apps/web/src/components/ChatView.tsx`              | 给 `ChatRightPanel` 传 `threadRef={activeThreadRef}`                                                                                                        | +1                  |
+| `apps/web/src/browser/mode/browserMode.logic.cn.ts` | `isBrowserModeActive` 的参数放宽成结构类型（fork 自有文件）                                                                                                 | +5/-2               |
+
+### 撤回
+
+- 整笔：`git revert <本提交>`（提交说明含「竖排标签栏」）。
+- 手工：删 `apps/web/src/browser/tabs/`；`RightPanelTabs.tsx` 去掉上表那些行并取消 `BrowserVerticalTabsFrame` 的包裹；`ChatView.tsx` 去掉 `threadRef`；`browserMode.logic.cn.ts` 取父版本。浏览器里残留的 `t3code-cn:browser-vertical-tabs-collapsed:v1` 键无害。
+
+### 同步上游时
+
+`RightPanelTabs.tsx` 冲突取上游再按上表接回。回归：`apps/web` 跑 `vp test run src/browser/tabs src/browser/mode`、`vp test run --project browser src/browser src/components/RightPanelTabs.browser.test.tsx`。
+
+### 失败判据
+
+装机两周内用户没在浏览器形态里用竖排栏（用户口头确认）：把 `DEFAULT_COLLAPSED` 改成折叠，并冻结扩展（不再加功能）。
+
+### 未覆盖与局限
+
+- **Electron 真机未验**：栏与原生 `<webview>` 并排时网页的尺寸与位置跟随、顶栏拖拽区、`mod+t` 在网页焦点里的转发，都只在 Chromium 浏览器测试里用桩页面内容跑过，没在打包后的 App 里点过，也没在真实客户端里人工看过布局。
+- **点非浏览器标签栏会消失**：判定要求激活的是浏览器标签。在栏里点终端、文件、Diff 等标签，浏览器形态就不成立，栏随之换回横排。要常驻只需放宽 `isBrowserVerticalTabsAvailable`（例如改认「最大化且面板里有浏览器标签」），先等用户反馈再定。
+- 栏里的标签是简化版：没有拖拽排序（上游拖拽是横向轴与横向排序策略，不能直接复用）、没有静音按钮、待处理小点、重命名与右键菜单；侧聊天标签标题在其线程标题加载前显示「Thread」，不像横排那样取线程标题。
+- 栏宽固定 `w-52`，不可拖宽；标签很多时栏内纵向滚动。
+- 固定区只有 `pinToSidebar` 书签，没有分组与文件夹。
+- 没有安卓、iOS 与网页端的对应实现。
+
 ## 多账号与隐私
 
 用户 12-09「简单加下隐私指纹相关的功能 以及网页登录后保存的的状态隔离 类似于每个网页可以登录多个用户 互相隔离」，追问「至少给个可选的轻量指纹隔离（比如按配置档隔离 UA/语言/时区）」。复用上游浏览器配置档（每档一个 Electron 分区），fork 只补体验和隐私开关。界面上把「配置档」叫「账号」。

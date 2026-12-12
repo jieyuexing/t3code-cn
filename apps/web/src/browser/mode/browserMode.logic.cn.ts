@@ -1,7 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only preset copy, outside upstream catalogs */
 import type { ScopedThreadRef } from "@t3tools/contracts";
 
-import type { ThreadRightPanelState } from "~/rightPanelStore";
+import type { RightPanelSurface } from "~/rightPanelStore";
 
 /** The pull-request, issues and workflows pages share a panel under a sentinel ref with no composer. */
 const PSEUDO_PANEL_ENVIRONMENTS = new Set([
@@ -14,7 +14,12 @@ export const isPseudoPanelRef = (ref: ScopedThreadRef): boolean =>
   PSEUDO_PANEL_ENVIRONMENTS.has(ref.environmentId);
 
 /** Browser mode is the thread's right panel maximized on a browser tab. */
-export function isBrowserModeActive(state: ThreadRightPanelState): boolean {
+export function isBrowserModeActive(state: {
+  readonly isOpen: boolean;
+  readonly maximized?: boolean | undefined;
+  readonly surfaces: ReadonlyArray<Pick<RightPanelSurface, "id" | "kind">>;
+  readonly activeSurfaceId: string | null;
+}): boolean {
   if (!state.isOpen || state.maximized !== true) return false;
   return state.surfaces.find((surface) => surface.id === state.activeSurfaceId)?.kind === "preview";
 }
