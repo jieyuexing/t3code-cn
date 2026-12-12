@@ -1081,6 +1081,8 @@ describe("AutoTagReactor behavior", () => {
           "他说“请写 #ETECH 以加标”",
           '例子 "前缀 #etech 后缀"',
           '例子 "带引号 \\" #etech 的例子"',
+          '例子 "跨行\n#etech\n结束"',
+          "例子 '跨行\n#etech\n结束'",
           "    #ETECH",
           "```bash\n#ETECH\n```",
           "~~~bash\n#ETECH",
