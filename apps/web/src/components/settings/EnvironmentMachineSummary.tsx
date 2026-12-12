@@ -9,9 +9,10 @@ import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
+import { EnvironmentMachineMeters } from "./EnvironmentMachineMeters.cn";
 import { SettingsRow } from "./settingsLayout";
 
-type SummaryLayout = "line" | "row";
+type SummaryLayout = "line" | "row" | "meters";
 
 /**
  * CPU, memory and T3 volume free space for a connected environment, from the light read. The
@@ -41,6 +42,10 @@ function EnvironmentMachineSummaryLine({
   const resources = useEnvironmentQuery(
     serverEnvironment.liveHostResources({ environmentId, input: {} }),
   );
+  if (layout === "meters") {
+    if (resources.isPending && resources.data === null) return null;
+    return <EnvironmentMachineMeters snapshot={resources.data} />;
+  }
   if (resources.data === null) return null;
   const parts = machineSummaryParts(withVolumesFromDisks(resources.data), m);
   const line =

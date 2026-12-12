@@ -66,6 +66,7 @@ export * from "./browserProfile.ts";
 export * from "./browserPrivacy.cn.ts";
 export * from "./browserExtensions.cn.ts";
 export * from "./device.ts";
+export * from "./dockerStatus.cn.ts";
 export * from "./preview.ts";
 export * from "./previewAutomation.ts";
 export * from "./previewCapture.ts";

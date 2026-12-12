@@ -8,6 +8,7 @@
 | ----------------------------------- | ----------------------------------------------------------------------- | --------------------------------------- |
 | Prompt suggestions 与顾问开关的分工 | 该开关下方（`status` 槽）说明；`/settings/assistant` 顶部「上下文顾问」 | 说明；顾问开关（默认关，存服务端）      |
 | 派活均衡、派活档位、跨机器分流      | `/settings/assistant`「派活与额度」                                     | 只读，读 `GET /api/cn/status`           |
+| 设备负载与 Docker 容器              | 设置 › 环境 › 列表                                                      | 资源条沿用轻量采样，Docker 手动刷新     |
 | 划词学英语                          | 浏览器 › Browsing                                                       | 开关、可逐个移除的屏蔽网站清单、⌥E 说明 |
 | 油猴与 haken 翻译桥                 | 浏览器 › Browsing                                                       | 只读状态，仅桌面版                      |
 | Prompt Refiner                      | 键位 › `composer.refine`                                                | 可改键，默认 `mod+shift+y`              |
@@ -17,6 +18,9 @@
 | `t3.json` 的 `disableCheckpoints`   | 项目页「检查点」                                                        | 只读，按检出显示                        |
 
 ## 口径
+
+- 环境列表显示本机和已连接远端的 CPU、内存及 T3 数据卷。进度条表示已用比例，磁盘数字标注可用空间。地图和诊断入口保持原样。
+- 点设备行的 Docker「刷新」才向该环境发送 `POST /api/cn/docker/ps`，需该环境的 `terminal:operate` 权限和支持此接口的服务端。展开容器列表只显示上次查询的名称、镜像和状态。Windows 查询正在运行的默认 WSL 发行版，Linux 和 macOS 查询本机 Docker 套接字。不会自动启动 Docker、提权或连接其他 Docker 主机。
 
 - 组件、文案与本机开关在 `apps/web/src/cn/settings/`。文案按 `useLocale()` 切中英，放 `copy.cn.ts`，不进上游词表；只有键位标签和 refiner 提示两条进了 11 份上游词表。
 - 来源是 `universe render` 生成的文件或 `t3.json` 的项只读，不做开关。服务端状态由 `apps/server/src/http/cnStatusHttp.cn.ts` 提供，需 `diagnostics:read`。

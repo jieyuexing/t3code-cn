@@ -34,6 +34,7 @@ import { m, type MessageResolver } from "../../i18n/messages";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { cn } from "../../lib/utils";
 import { SettingsRow } from "./settingsLayout";
+import { EnvironmentListMachineStatus } from "./EnvironmentListMachineStatus.cn";
 import { EnvironmentMachineSummary } from "./EnvironmentMachineSummary";
 import { MachineDiagnosticsButton } from "./MachineDiagnosticsDialog.cn";
 import { useSearchableSetting } from "./settingsSearch";
@@ -96,6 +97,7 @@ type SavedBackendListRowProps = {
   onSetPinned: (environmentId: EnvironmentId, pinned: boolean) => void;
   onRemove: (environment: EnvironmentPresentation) => void;
   onAddRoute: (environment: EnvironmentPresentation) => void;
+  showMachineStatus?: boolean;
   /** The map's details open on a machine's routes; the list keeps them folded. */
   initialRoutesOpen?: boolean;
 };
@@ -174,6 +176,7 @@ export function SavedBackendListRow({
   onSetPinned,
   onRemove,
   onAddRoute,
+  showMachineStatus = false,
   initialRoutesOpen = false,
 }: SavedBackendListRowProps) {
   const messages = useMessages();
@@ -362,7 +365,7 @@ export function SavedBackendListRow({
       }
       below={
         <>
-          {enabled && isConnected ? (
+          {!showMachineStatus && enabled && isConnected ? (
             <EnvironmentMachineSummary environmentId={environmentId} />
           ) : null}
           {diagnosis ? (
@@ -383,6 +386,12 @@ export function SavedBackendListRow({
       }
       detail={
         <>
+          {showMachineStatus && enabled && isConnected ? (
+            <EnvironmentListMachineStatus
+              environmentId={environmentId}
+              environmentLabel={environment.label}
+            />
+          ) : null}
           {diagnosis && diagnosisOpen ? (
             <ConnectionDiagnosisPanel
               hostLabel={environment.label}

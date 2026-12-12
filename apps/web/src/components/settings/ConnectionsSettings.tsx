@@ -45,6 +45,7 @@ import {
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { useAccessEnvironment } from "./useAccessEnvironment";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import { PrimaryEnvironmentStatus } from "./EnvironmentListMachineStatus.cn";
 import { EnvironmentMachineSummary } from "./EnvironmentMachineSummary";
 import { ManagedByOrganization } from "../ManagedPolicy";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
@@ -1928,6 +1929,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           />
         ) : (
           <>
+            <PrimaryEnvironmentStatus />
             {listedEnvironments.map((environment, index) => {
               const showPinnedHeading = hasPinnedListedEnvironments && index === 0;
               const showOtherHeading =
@@ -1947,6 +1949,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                   ) : null}
                   <SavedBackendListRow
                     environment={environment}
+                    showMachineStatus
                     removingEnvironmentId={removingSavedEnvironmentId}
                     onSetEnabled={handleSetSavedBackendEnabled}
                     onSetPinned={handleSetEnvironmentPinned}

@@ -2,12 +2,14 @@ import * as Layer from "effect/Layer";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { autoTagReactorLayer } from "../orchestration-v2/autoTagReactor.cn.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import { autoTagRulesRouteLayer } from "./autoTagRulesHttp.cn.ts";
 import { browserBookmarksRouteLayer } from "./browserBookmarksHttp.cn.ts";
 import { browserStudyRouteLayer } from "./browserStudyHttp.cn.ts";
 import { browserUserscriptsRouteLayer } from "./browserUserscriptsHttp.cn.ts";
 import { cnRailRouteLayer } from "./cnRailHttp.cn.ts";
 import { cnStatusRouteLayer } from "./cnStatusHttp.cn.ts";
+import { dockerStatusRouteLayer } from "./dockerStatusHttp.cn.ts";
 import { fileUploadRouteLayer } from "./fileUploadHttp.cn.ts";
 import { hostPowerRouteLayer } from "./hostPowerHttp.cn.ts";
 
@@ -19,6 +21,7 @@ export const cnRouteLayer = Layer.mergeAll(
   browserUserscriptsRouteLayer,
   cnRailRouteLayer,
   cnStatusRouteLayer,
+  dockerStatusRouteLayer.pipe(Layer.provide(ProcessRunner.layer)),
   autoTagRulesRouteLayer,
   autoTagReactorLayer.pipe(Layer.provide(ProjectionStore.layer)),
 );
