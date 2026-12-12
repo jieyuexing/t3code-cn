@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Synchronous build-input integrity checks need Git/tar output and exact file bytes before extraction.
+// oxlint-disable effecttsgo/node-builtin-import -- 解包前同步核对 Git 基线、归档文件和字节摘要，依赖 Node 文件系统和子进程。
 // cn 版 CLI 包复用官方 Release 的原生闭包：校验官方模板、解出 node_modules/resource-monitor/lib，并记录来源。
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -21,7 +21,7 @@ const officialBaselinePaths = [
   "patches",
   "scripts/lib/cli-external-packages.ts",
 ];
-const verbatimBaselinePaths = ["patches", "scripts/lib/cli-external-packages.ts"];
+const verbatimBaselinePaths = ["scripts/lib/cli-external-packages.ts"];
 const WORKSPACE_INSTALL_KEYS = [
   "packages",
   "allowBuilds",
@@ -193,7 +193,20 @@ function extractServerRuntimeClosure(lockfileText: string) {
     packageVersions.add(pkgVersionKey);
     packageNames.add(toPackageName(pkgVersionKey));
   }
-  return { packageVersions, packageNames, catalogRefs };
+  for (const key of directPackageKeys) packageNames.add(toPackageName(key));
+  // 只有锁文件中实际安装、被移动端直接引用的确切版本才有资格单独核对。
+  const mobile = importers["apps/mobile"];
+  const mobileVersions = new Set<string>();
+  if (isRecord(mobile) && isRecord(mobile.dependencies)) {
+    for (const [name, entry] of Object.entries(mobile.dependencies)) {
+      if (!isRecord(entry) || typeof entry.version !== "string") continue;
+      const key = resolveSnapshotKey(name, entry.version, snapshots);
+      if (!key) continue;
+      const version = toPackageVersionKey(key);
+      if (version in packages && toPackageName(version) === name) mobileVersions.add(version);
+    }
+  }
+  return { packageVersions, packageNames, catalogRefs, mobileVersions };
 }
 
 function parseWorkspaceYaml(yamlText: string): UnknownRecord {
@@ -343,6 +356,43 @@ export function verifyDependencyBaseline(input: {
       `Official dependency baseline mismatch: pnpm-workspace.yaml differs in ${changedKeys.join(", ")}`,
     );
   }
+  return {
+    serverPackageNames: unionPackageNames,
+    patchedDependencies: tagWs.patchedDependencies,
+    mobileVersions: new Set(
+      [...tagClosure.mobileVersions].filter((key) => currentClosure.mobileVersions.has(key)),
+    ),
+  };
+}
+
+// 补丁整目录与官方 tag 一致；唯一例外是已登记补丁的内容差异，且所属包不在任一服务端闭包里（只属移动端）。
+// 新增、删除、改名、未登记或无法确定归属的补丁一律拒绝。
+export function verifyPatchBaseline(input: {
+  changes: string;
+  patchedDependencies: unknown;
+  serverPackageNames: ReadonlySet<string>;
+  mobileVersions: ReadonlySet<string>;
+}) {
+  const owners = new Map<string, string | null>();
+  if (isRecord(input.patchedDependencies)) {
+    for (const [key, file] of Object.entries(input.patchedDependencies)) {
+      if (typeof file !== "string") continue;
+      const path = NodePath.posix.normalize(file);
+      owners.set(path, owners.has(path) ? null : key);
+    }
+  }
+  for (const line of input.changes.split("\n").filter(Boolean)) {
+    const [status, file] = line.split("\t");
+    const owner = file ? owners.get(file) : undefined;
+    if (
+      status !== "M" ||
+      !owner ||
+      !input.mobileVersions.has(owner) ||
+      input.serverPackageNames.has(toPackageName(owner))
+    ) {
+      throw new Error(`Official dependency baseline mismatch: patch differs (${line})`);
+    }
+  }
 }
 // 资源监控沿用官方二进制，不比源码：fork 加的整机读数（hostSystem／hostNetwork）在服务端按握手能力位降级。
 const officialResourceMonitorPath = "native/resource-monitor";
@@ -444,7 +494,7 @@ export function verifyOfficialTemplate(input: {
   git("merge-base", "--is-ancestor", tag, "HEAD");
   if (git("diff", tag, "--", ...verbatimBaselinePaths))
     throw new Error("Official dependency baseline mismatch");
-  verifyDependencyBaseline({
+  const baseline = verifyDependencyBaseline({
     tagLockfile: gitRaw("show", `${tag}:pnpm-lock.yaml`),
     currentLockfile: NodeFS.readFileSync(NodePath.join(input.repoRoot, "pnpm-lock.yaml"), "utf8"),
     tagWorkspace: gitRaw("show", `${tag}:pnpm-workspace.yaml`),
@@ -452,6 +502,13 @@ export function verifyOfficialTemplate(input: {
       NodePath.join(input.repoRoot, "pnpm-workspace.yaml"),
       "utf8",
     ),
+  });
+  if (git("ls-files", "--others", "--exclude-standard", "--", "patches")) {
+    throw new Error("Official dependency baseline mismatch: untracked patch");
+  }
+  verifyPatchBaseline({
+    changes: git("diff", "--name-status", "--no-renames", tag, "--", "patches"),
+    ...baseline,
   });
   const original = JSON.parse(git("show", `${tag}:apps/server/package.json`));
   const current = JSON.parse(

@@ -1,8 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Binary fixtures exercise the build input byte validator.
+// oxlint-disable effecttsgo/node-builtin-import -- 二进制夹具通过 Node 的文件系统和子进程构造真实 Git 仓库。
 import { describe, expect, it } from "vite-plus/test";
 import {
   validateTemplateMembers,
   verifyOfficialTemplate,
+  verifyDependencyBaseline,
+  verifyPatchBaseline,
   assertX64Binary,
 } from "./cli-official-template-cn.ts";
 import * as NodeChildProcess from "node:child_process";
@@ -156,11 +158,20 @@ ${extraDeps ? `${extraDeps}\n` : ""}    devDependencies:
         specifier: ${optVer}
         version: ${optVer}
 
+  apps/mobile:
+    dependencies:
+      react-native-webview:
+        specifier: 14.0.1
+        version: 14.0.1(patch_hash=mobile)
+
   apps/web:
     dependencies:
 ${webDepsYaml}
 
 packages:
+
+  react-native-webview@14.0.1:
+    resolution: {integrity: sha512-mobile}
 
   effect@4.1.6:
     resolution: {integrity: sha512-effect}
@@ -184,6 +195,7 @@ ${webPkgsYaml}
 ${extraPkgsYaml ? `${extraPkgsYaml}\n` : ""}
 snapshots:
 
+  react-native-webview@14.0.1(patch_hash=mobile): {}
   effect@4.1.6(patch_hash=abc): {}
 
   opt-dep@${optVer}: {}
@@ -226,6 +238,7 @@ function buildWorkspaceYaml(options?: {
   const minAge = options?.minimumReleaseAgeExclude ?? ["effect@4.1.6"];
   const patched = options?.patchedDependencies ?? {
     "effect@4.1.6": "patches/effect@4.1.6.patch",
+    "react-native-webview@14.0.1": "patches/react-native-webview@14.0.1.patch",
   };
   const extensions = options?.packageExtensions ?? {
     "@effect/vitest@*": { dependencies: { "vite-plus": "catalog:" } },
@@ -287,6 +300,8 @@ function createTemplateBaselineFixture(setupCurrent?: (repoRoot: string) => void
     ),
   );
   writeRepoFile("patches/effect@4.1.6.patch", "diff --git a/a b/a\n");
+  writeRepoFile("patches/react-native-webview@14.0.1.patch", "diff --git a/m b/m\n");
+  writeRepoFile("patches/orphan@1.0.0.patch", "diff --git a/o b/o\n");
   writeRepoFile("scripts/lib/cli-external-packages.ts", "export const x = 1;\n");
   writeRepoFile("native/resource-monitor/Cargo.toml", "[package]\nname = 'rm'\n");
   writeRepoFile("pnpm-workspace.yaml", buildWorkspaceYaml());
@@ -451,6 +466,42 @@ describe("official dependency baseline verification", () => {
     }
   });
 
+  it("rejects unknown and shared patch owners and follows fallback transitive packages", () => {
+    const lock = buildBaseLockfile().replace("  transitive-dep@3.0.0: {}", "");
+    const workspace = buildWorkspaceYaml();
+    const baseline = verifyDependencyBaseline({
+      tagLockfile: lock,
+      currentLockfile: lock,
+      tagWorkspace: workspace,
+      currentWorkspace: workspace,
+    });
+    expect(baseline.serverPackageNames.has("transitive-dep")).toBe(true);
+    const file = "patches/mobile.patch";
+    for (const patchedDependencies of [
+      { "not-in-lock@1": file },
+      { "effect@4.1.6": file, "react-native-webview@14.0.1": file },
+      { "transitive-dep@3.0.0": file },
+    ]) {
+      expect(() =>
+        verifyPatchBaseline({ ...baseline, patchedDependencies, changes: "M\t" + file }),
+      ).toThrow(/patch differs/);
+    }
+  });
+
+  it("accepts a modified mobile patch outside both server closures", () => {
+    const fixture = createTemplateBaselineFixture((repoRoot) => {
+      NodeFS.writeFileSync(
+        NodePath.join(repoRoot, "patches/react-native-webview@14.0.1.patch"),
+        "diff --git a/m b/m\n+camera\n",
+      );
+    });
+    try {
+      expect(() => fixture.runVerify()).not.toThrow();
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
   it("rejects patchedDependencies and verbatim file changes", () => {
     const patchedFixture = createTemplateBaselineFixture((repoRoot) => {
       NodeFS.writeFileSync(
@@ -478,6 +529,40 @@ describe("official dependency baseline verification", () => {
       expect(() => patchFileFixture.runVerify()).toThrow(/Official dependency baseline mismatch/);
     } finally {
       patchFileFixture.cleanup();
+    }
+
+    for (const [name, change] of [
+      [
+        "untracked",
+        (repoRoot: string) =>
+          NodeFS.writeFileSync(NodePath.join(repoRoot, "patches/untracked.patch"), "x\n"),
+      ],
+      [
+        "added",
+        (repoRoot: string) =>
+          NodeFS.writeFileSync(NodePath.join(repoRoot, "patches/new@1.0.0.patch"), "x\n"),
+      ],
+      [
+        "deleted",
+        (repoRoot: string) =>
+          NodeFS.rmSync(NodePath.join(repoRoot, "patches/react-native-webview@14.0.1.patch")),
+      ],
+      [
+        "unregistered",
+        (repoRoot: string) =>
+          NodeFS.writeFileSync(NodePath.join(repoRoot, "patches/orphan@1.0.0.patch"), "x\n"),
+      ],
+    ] as const) {
+      const fixture = createTemplateBaselineFixture((repoRoot) => {
+        change(repoRoot);
+        if (name !== "untracked")
+          NodeChildProcess.execFileSync("git", ["add", "-A"], { cwd: repoRoot });
+      });
+      try {
+        expect(() => fixture.runVerify(), name).toThrow(/Official dependency baseline mismatch/);
+      } finally {
+        fixture.cleanup();
+      }
     }
 
     const externalsFixture = createTemplateBaselineFixture((repoRoot) => {
