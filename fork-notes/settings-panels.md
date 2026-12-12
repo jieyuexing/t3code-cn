@@ -21,7 +21,8 @@
 
 - 环境列表显示本机和已连接远端的 CPU、内存及 T3 数据卷。进度条表示已用比例，磁盘数字标注可用空间。地图和诊断入口保持原样。
 - 点设备行的 Docker「刷新」才向该环境发送 `POST /api/cn/docker/ps`，需该环境的 `terminal:operate` 权限和支持此接口的服务端。展开容器列表只显示上次查询的名称、镜像和状态。Windows 查询正在运行的默认 WSL 发行版，Linux 和 macOS 查询本机 Docker 套接字。不会自动启动 Docker、提权或连接其他 Docker 主机。
-
+- **Windows 刷新可能唤醒 WSL**。客户端点击刷新后，服务端先用 `wsl.exe --list --running --verbose` 检查默认发行版，若已停止就跳过。若它在检查后、执行 `wsl.exe --distribution … --exec …` 前恰好停止，第二次调用仍可能把它启动。[WSL 命令](https://learn.microsoft.com/windows/wsl/basic-commands)没有在执行时强制“仅限已运行”的选项。需要保持关停时请勿点击 Docker 刷新，打开列表和展开已有结果都不会触发查询。
+- Docker 查询与主机资源协议分开。旧客户端沿用原来的负载摘要，不发这个请求。新客户端查询旧服务端时，HTTP 404 或 405 显示版本不支持，成功响应缺少必需字段显示数据无效。只有成功返回空容器数组才表示没有运行中的容器。
 - 组件、文案与本机开关在 `apps/web/src/cn/settings/`。文案按 `useLocale()` 切中英，放 `copy.cn.ts`，不进上游词表；只有键位标签和 refiner 提示两条进了 11 份上游词表。
 - 来源是 `universe render` 生成的文件或 `t3.json` 的项只读，不做开关。服务端状态由 `apps/server/src/http/cnStatusHttp.cn.ts` 提供，需 `diagnostics:read`。
 - 显示类开关存本机 `localStorage`（`t3code-cn:show-turn-speed:v1`、`t3code-cn:show-live-step-digest:v1`），默认开，关掉即上游原样。
