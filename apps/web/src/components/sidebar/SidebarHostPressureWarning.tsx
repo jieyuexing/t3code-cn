@@ -25,12 +25,14 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { formatBytes } from "../../lib/formatBytes";
 import { useServerConfigs, useThreadShell } from "../../state/entities";
 import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
+import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useForceStopThread } from "../chat/useForceStopThread";
 import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { HostPressureMachines } from "./SidebarHostPressureMachines.cn";
+import { hostPressureSuggestionSource } from "./hostPressureSuggestions.cn";
 
 type GT = ReturnType<typeof useGT>;
 type Strained = {
@@ -49,6 +51,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   const configs = useServerConfigs();
   const pressures = useAtomValue(environmentHostPressureAtom);
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
   const [dismissals, setDismissals] = useLocalStorage(DISMISSALS_KEY, [], HostPressureDismissals);
   // A timed hide ends on the minute it is due.
   const now = Date.parse(`${useNowMinute()}:00Z`);
@@ -76,6 +79,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
     label: config.environment.label,
     connected: presentations.get(environmentId)?.connection.phase === "connected",
     strained: strained.some((entry) => entry.environmentId === environmentId),
+    pressure: pressures.get(environmentId),
   }));
   return (
     <Popover>
@@ -124,7 +128,10 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
             <AgentList environmentId={only.environmentId} pressure={only.pressure} />
           </>
         )}
-        <HostPressureMachines machines={machines} />
+        <HostPressureMachines
+          machines={machines}
+          suggestionSource={hostPressureSuggestionSource(strained, localEnvironmentId)}
+        />
         <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/60 pt-2 text-xs">
           <span className="text-muted-foreground">
             <T>Dismiss notice</T>

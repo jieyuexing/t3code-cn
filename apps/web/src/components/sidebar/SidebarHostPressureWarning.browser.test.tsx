@@ -1,18 +1,32 @@
-import { CALM_HOST_PRESSURE, EnvironmentId, type HostPressure, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import {
+  AuthOrchestrationOperateScope,
+  CALM_HOST_PRESSURE,
+  EnvironmentId,
+  type HostPressure,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
+import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
+import { makeThreadFixture } from "../../test-fixtures";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 
 type Machine = { readonly environment: { readonly label: string }; hostPressure: HostPressure };
+const sampledAt = Date.parse("2026-12-12T12:00:00Z");
 const state = vi.hoisted(() => ({
   configs: new Map<string, Machine>(),
   disconnected: new Set<string>(),
   denied: new Set<string>(),
+  readOnly: new Set<string>(),
   failed: new Set<string>(),
   resources: new Map<string, unknown>(),
   reads: [] as string[],
+  shells: [] as EnvironmentThreadShell[],
   presentationsAtom: Symbol("presentationsAtom"),
   hostPressureAtom: Symbol("hostPressureAtom"),
 }));
@@ -25,6 +39,7 @@ vi.mock("@effect/atom-react", async (importOriginal) => {
   return {
     ...actual,
     useAtomValue: (atom: unknown, ...rest: ReadonlyArray<unknown>) => {
+      if (atom === localEnvironmentIdAtom) return EnvironmentId.make("m3max");
       if (atom === state.presentationsAtom) {
         return new Map(
           [...state.configs.keys()].map((id) => [
@@ -43,6 +58,7 @@ vi.mock("@effect/atom-react", async (importOriginal) => {
 vi.mock("../../state/entities", () => ({
   useServerConfigs: () => state.configs,
   useThreadShell: () => null,
+  useVisibleThreadShells: (enabled: boolean) => (enabled ? state.shells : []),
 }));
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
@@ -56,16 +72,22 @@ vi.mock(import("../../state/server"), async (original) => {
 });
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
-  useEnvironmentScope: (id: string | null) => id !== null && !state.denied.has(id),
+  useEnvironmentScope: (id: string | null, scope: string) =>
+    id !== null &&
+    !state.denied.has(id) &&
+    (scope !== AuthOrchestrationOperateScope || !state.readOnly.has(id)),
   useEnvironmentScopeDenied: (id: string | null) => id !== null && state.denied.has(id),
 }));
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: (({ environmentId }: { environmentId: string }) => {
+  useEnvironmentQuery: ((input: { environmentId: string } | null) => {
+    if (input === null) return { data: null, error: null, dataUpdatedAt: 0 };
+    const { environmentId } = input;
     state.reads.push(environmentId);
     return {
       data: state.resources.get(environmentId) ?? null,
       error: state.failed.has(environmentId) ? "Timeout" : null,
+      dataUpdatedAt: sampledAt,
     };
   }) as never,
 }));
@@ -85,11 +107,15 @@ function setup(
   state.disconnected = new Set(disconnected);
   state.denied = new Set(denied);
   state.failed.clear();
+  state.readOnly.clear();
   state.reads = [];
+  state.shells = [];
   state.resources = new Map(
     Object.keys(machines).map((label) => [
       label,
       {
+        sampledAt,
+        cpuCount: 8,
         cpuUtilization: label === "cups" ? 0.93 : 0.12,
         totalMemoryBytes: 16 * 1024 ** 3,
         availableMemoryBytes: 4 * 1024 ** 3,
@@ -194,5 +220,64 @@ describe("SidebarHostPressureWarning", () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain("Agents keep waiting"));
     expect(document.querySelectorAll("[data-host-machine]")).toHaveLength(0);
     expect(state.reads).toEqual([]);
+  });
+
+  it("uses the open popup's readings and requires permission to work on the target", async () => {
+    vi.setSystemTime(sampledAt);
+    using _clock = { [Symbol.dispose]: () => vi.useRealTimers() };
+    setup({ m3max: { cpu: "severe", heaviestAgents: [] }, etec2037: {}, mbp2015: {} });
+    state.readOnly.add("mbp2015");
+    const titles = [
+      "1212_game-planet JY2 改为按需加载并构建",
+      "1212_game-planet 鹈鹕海岸浏览器走查",
+    ];
+    state.shells = titles.map((title, index) =>
+      makeThreadFixture({
+        id: ThreadId.make(`work-${index}`),
+        title,
+        environmentId: EnvironmentId.make("m3max"),
+        runtime: {
+          status: "running",
+          activeRunId: RunId.make(`run-${index}`),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          providerName: "codex",
+          lastError: null,
+          updatedAt: "2026-12-12T12:00:00Z",
+        },
+      }),
+    );
+    await using screen = await render(<SidebarHostPressureWarning />);
+    expect(state.reads).toEqual([]);
+    await act(() =>
+      screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]")!.click(),
+    );
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("Suggested next steps");
+      expect(
+        [...document.querySelectorAll("a")].some((link) => link.textContent === titles[0]),
+      ).toBe(true);
+    });
+    expect(document.body.textContent).toContain("CPU 12%, memory 25% free");
+    expect(document.body.textContent).not.toContain(titles[1]);
+    expect(document.querySelector('[data-host-machine="mbp2015"]')?.textContent).toContain(
+      "CPU 12%",
+    );
+  });
+
+  it("omits suggestions when M3 CPU is muted even while its memory notice is shown", async () => {
+    using _dismissals = { [Symbol.dispose]: () => localStorage.clear() };
+    setup({ m3max: { memory: "severe", cpu: "severe" }, etec2037: {} });
+    localStorage.setItem(
+      "t3code:host-pressure-dismissals",
+      JSON.stringify([{ environmentId: "m3max", kind: "cpu", since: null, until: null }]),
+    );
+    await using screen = await render(<SidebarHostPressureWarning />);
+    await act(() =>
+      screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]")!.click(),
+    );
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Agents keep waiting"));
+    expect(document.body.textContent).not.toContain("Suggested next steps");
+    expect(document.body.textContent).not.toContain("No task is ready to move");
+    expect(document.querySelectorAll("[data-host-machine]")).toHaveLength(2);
   });
 });
