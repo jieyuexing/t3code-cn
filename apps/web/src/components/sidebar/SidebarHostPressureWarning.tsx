@@ -30,6 +30,7 @@ import { useForceStopThread } from "../chat/useForceStopThread";
 import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { HostPressureMachines } from "./SidebarHostPressureMachines.cn";
 
 type GT = ReturnType<typeof useGT>;
 type Strained = {
@@ -70,6 +71,12 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   const hide = (choice: HostPressureHide) =>
     setDismissals((current) => hideHostPressure(current, strained, choice, Date.now()));
   const canHideUntilClear = canHideHostPressureUntilClear(strained);
+  const machines = [...configs].map(([environmentId, config]) => ({
+    environmentId,
+    label: config.environment.label,
+    connected: presentations.get(environmentId)?.connection.phase === "connected",
+    strained: strained.some((entry) => entry.environmentId === environmentId),
+  }));
   return (
     <Popover>
       <div className="group/host-pressure relative mx-(--sidebar-row-content-inset) shrink-0">
@@ -117,6 +124,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
             <AgentList environmentId={only.environmentId} pressure={only.pressure} />
           </>
         )}
+        <HostPressureMachines machines={machines} />
         <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/60 pt-2 text-xs">
           <span className="text-muted-foreground">
             <T>Dismiss notice</T>
