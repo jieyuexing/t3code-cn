@@ -11,7 +11,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { CheckIcon, TagIcon, XIcon } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 
 import { Button } from "~/components/ui/button";
 import {
@@ -36,10 +36,12 @@ import {
   getEffectiveThreadTags,
   getSuppressedAutoTagLabels,
   inferAutoThreadTags,
+  isTagInList,
   makeAutoMarkerInternalTag,
   makeAutoUntagInternalTag,
   normalizeUserTagInput,
-  threadHasEffectiveTag,
+  planThreadTagEdit,
+  type ThreadTagChange,
   type ThreadTagSource,
 } from "./threadTags.logic";
 import { useThreadTags } from "./useThreadTags";
@@ -65,8 +67,22 @@ export interface ThreadTagsDialogProps<T extends ThreadTagDialogThread = ThreadT
 export function ThreadTagsDialog<T extends ThreadTagDialogThread = ThreadTagDialogThread>(
   props: ThreadTagsDialogProps<T>,
 ) {
-  const { open, onOpenChange, thread, projectTitle = null, allThreads, projectTitleOf } = props;
   const { setThreadTag } = useThreadTags();
+  return <ThreadTagsDialogView {...props} setThreadTag={setThreadTag} />;
+}
+
+export function ThreadTagsDialogView<T extends ThreadTagDialogThread>(
+  props: ThreadTagsDialogProps<T> & ReturnType<typeof useThreadTags>,
+) {
+  const {
+    open,
+    onOpenChange,
+    thread,
+    projectTitle = null,
+    allThreads,
+    projectTitleOf,
+    setThreadTag,
+  } = props;
   const serverAutoTagRules = useServerAutoTagTitleRules();
   const threadKey = thread
     ? scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
@@ -92,6 +108,7 @@ export function ThreadTagsDialog<T extends ThreadTagDialogThread = ThreadTagDial
     });
   }
 
+  const activeEdits = useRef(new Set<string>());
   const [pendingKeys, setPendingKeys] = useState<ReadonlySet<string>>(() => new Set());
 
   const effectiveTags = thread
@@ -114,62 +131,55 @@ export function ThreadTagsDialog<T extends ThreadTagDialogThread = ThreadTagDial
     return autoTags.find((candidate) => candidate.toLowerCase() === needle) ?? null;
   };
 
-  const isTagPending = (tag: string): boolean => {
-    const key = tag.trim().toLowerCase();
-    return (
-      pendingKeys.has(key) ||
-      pendingKeys.has(makeAutoMarkerInternalTag(tag)) ||
-      pendingKeys.has(makeAutoUntagInternalTag(tag))
-    );
-  };
+  const pendingKey = (tag: string) => `${threadKey}\0${tag.trim().toLowerCase()}`;
+  const isTagPending = (tag: string): boolean => pendingKeys.has(pendingKey(tag));
 
-  const removePendingKey = (key: string) => {
-    setPendingKeys((prev) => {
-      const next = new Set(prev);
-      next.delete(key);
-      return next;
-    });
-  };
-
-  const runTagMutation = async (tag: string, tagged: boolean): Promise<boolean> => {
+  const writeTag = async (tag: string, tagged: boolean): Promise<boolean> => {
     if (!thread) return false;
-    const key = tag.trim().toLowerCase();
-    if (pendingKeys.has(key)) return false;
-
-    setPendingKeys((prev) => new Set([...prev, key]));
+    const reportError = (message: string) => {
+      setDraftState((prev) => (prev.threadKey === threadKey ? { ...prev, error: message } : prev));
+    };
     const result = await setThreadTag(
       scopeThreadRef(thread.environmentId, thread.id),
       tag,
       tagged,
     ).catch((error: unknown) => {
-      removePendingKey(key);
-      const message = thrownErrorMessage(error, m) ?? "标签更新失败，请稍后重试";
-      setDraftState((prev) => ({ ...prev, error: message }));
+      reportError(thrownErrorMessage(error, m) ?? "标签更新失败，请稍后重试");
       return null;
     });
-    removePendingKey(key);
     if (result === null) return false;
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const message =
-        thrownErrorMessage(squashAtomCommandFailure(result), m) ?? "标签更新失败，请稍后重试";
-      setDraftState((prev) => ({ ...prev, error: message }));
-      return false;
+      reportError(
+        thrownErrorMessage(squashAtomCommandFailure(result), m) ?? "标签更新失败，请稍后重试",
+      );
     }
     return result._tag === "Success";
   };
 
-  const applyAddOrRestoreTag = async (tag: string): Promise<boolean> => {
+  const runTagEdit = async (tag: string, changes: ReadonlyArray<ThreadTagChange>) => {
+    const key = pendingKey(tag);
+    if (activeEdits.current.has(key)) return false;
+    activeEdits.current.add(key);
+    setPendingKeys((prev) => new Set([...prev, key]));
+
+    let ok = true;
+    for (const change of changes) {
+      ok = await writeTag(change.tag, change.tagged);
+      if (!ok) break;
+    }
+    activeEdits.current.delete(key);
+    setPendingKeys((prev) => {
+      const next = new Set(prev);
+      next.delete(key);
+      return next;
+    });
+    return ok;
+  };
+
+  const editTag = async (tag: string, tagged: boolean) => {
     if (!thread) return false;
-    const storedSuppression = findStoredSuppressionTag(thread, tag);
-    if (storedSuppression !== null) {
-      const ok = await runTagMutation(storedSuppression, false);
-      if (!ok) return false;
-    }
-    const matchingAuto = findMatchingAutoTag(tag);
-    if (matchingAuto === null || matchingAuto !== tag) {
-      return runTagMutation(tag, true);
-    }
-    return true;
+    setDraftState((prev) => ({ ...prev, error: null }));
+    return runTagEdit(tag, planThreadTagEdit(thread, tag, tagged, findMatchingAutoTag(tag)));
   };
 
   const handleSubmit = async (event: FormEvent) => {
@@ -180,75 +190,39 @@ export function ThreadTagsDialog<T extends ThreadTagDialogThread = ThreadTagDial
       setDraftState((prev) => ({ ...prev, error: parsed.error }));
       return;
     }
-    if (threadHasEffectiveTag(thread, parsed.value, projectTitle, serverAutoTagRules)) {
+    if (isTagPending(parsed.value)) return;
+    if (isTagInList(currentTags, parsed.value)) {
       setDraftState((prev) => ({ ...prev, error: "该标签已存在" }));
       return;
     }
-    const ok = await applyAddOrRestoreTag(parsed.value);
-    if (ok) {
-      setDraftState((prev) => ({ ...prev, value: "", error: null }));
-    }
-  };
-
-  const handleRemoveTag = async (tag: string) => {
-    if (!thread) return;
-    setDraftState((prev) => ({ ...prev, error: null }));
-    const storedManual = findStoredMatchingTag(thread, tag);
-    if (storedManual !== null) {
-      const ok = await runTagMutation(storedManual, false);
-      if (!ok) return;
-    }
-    const storedAutoMarker = findStoredAutoTagMarker(thread, tag);
-    if (storedAutoMarker !== null) {
-      const ok = await runTagMutation(storedAutoMarker, false);
-      if (!ok) return;
-    }
-    if (
-      (findMatchingAutoTag(tag) !== null || storedAutoMarker !== null) &&
-      findStoredSuppressionTag(thread, tag) === null
-    ) {
-      await runTagMutation(makeAutoUntagInternalTag(tag), true);
-    }
-  };
-
-  const handleToggleSuggestion = async (tag: string) => {
-    if (!thread) return;
-    setDraftState((prev) => ({ ...prev, error: null }));
-    const active = threadHasEffectiveTag(thread, tag, projectTitle, serverAutoTagRules);
-    if (active) {
-      await handleRemoveTag(tag);
-    } else {
-      await applyAddOrRestoreTag(tag);
+    if (await editTag(parsed.value, true)) {
+      setDraftState((prev) =>
+        prev.threadKey === threadKey && prev.value === draftState.value
+          ? { ...prev, value: "", error: null }
+          : prev,
+      );
     }
   };
 
   const handleRestoreAutoTags = async () => {
     if (!thread || suppressedAutoTags.length === 0) return;
     setDraftState((prev) => ({ ...prev, error: null }));
-    for (const autoTag of suppressedAutoTags) {
-      const storedSuppression =
-        findStoredSuppressionTag(thread, autoTag) ?? makeAutoUntagInternalTag(autoTag);
-      const ok = await runTagMutation(storedSuppression, false);
-      if (!ok) break;
-      if (
-        findMatchingAutoTag(autoTag) === null &&
-        findStoredMatchingTag(thread, autoTag) === null
-      ) {
-        const addedTag = await runTagMutation(autoTag, true);
-        if (!addedTag) break;
-        if (findStoredAutoTagMarker(thread, autoTag) === null) {
-          const addedMarker = await runTagMutation(makeAutoMarkerInternalTag(autoTag), true);
-          if (!addedMarker) break;
+    for (const tag of suppressedAutoTags) {
+      const suppression = findStoredSuppressionTag(thread, tag) ?? makeAutoUntagInternalTag(tag);
+      const changes: ThreadTagChange[] = [{ tag: suppression, tagged: false }];
+      if (findMatchingAutoTag(tag) === null && findStoredMatchingTag(thread, tag) === null) {
+        changes.push({ tag, tagged: true });
+        if (findStoredAutoTagMarker(thread, tag) === null) {
+          changes.push({ tag: makeAutoMarkerInternalTag(tag), tagged: true });
         }
       }
+      if (!(await runTagEdit(tag, changes))) break;
     }
   };
 
-  const normalizedDraft = draftState.value.trim().toLowerCase();
-  const isSubmittingInput = normalizedDraft.length > 0 && pendingKeys.has(normalizedDraft);
-  const isRestoringAuto = suppressedAutoTags.some((tag) =>
-    pendingKeys.has(makeAutoUntagInternalTag(tag)),
-  );
+  const parsedDraft = normalizeUserTagInput(draftState.value);
+  const isSubmittingInput = parsedDraft.ok && isTagPending(parsedDraft.value);
+  const isRestoringAuto = suppressedAutoTags.some(isTagPending);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -289,7 +263,7 @@ export function ThreadTagsDialog<T extends ThreadTagDialogThread = ThreadTagDial
                         type="button"
                         aria-label={`移除标签 ${tag}`}
                         disabled={isPending}
-                        onClick={() => void handleRemoveTag(tag)}
+                        onClick={() => void editTag(tag, false)}
                         className="inline-flex size-4 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
                       >
                         <XIcon aria-hidden className="size-3" />
@@ -347,9 +321,7 @@ export function ThreadTagsDialog<T extends ThreadTagDialogThread = ThreadTagDial
             <div className="text-xs font-medium text-muted-foreground">常用与已有标签</div>
             <div data-thread-suggested-tags className="flex flex-wrap items-center gap-1.5">
               {suggestions.map((tag) => {
-                const active = thread
-                  ? threadHasEffectiveTag(thread, tag, projectTitle, serverAutoTagRules)
-                  : false;
+                const active = isTagInList(currentTags, tag);
                 const isPending = isTagPending(tag);
                 return (
                   <button
@@ -357,7 +329,7 @@ export function ThreadTagsDialog<T extends ThreadTagDialogThread = ThreadTagDial
                     type="button"
                     aria-pressed={active}
                     disabled={isPending}
-                    onClick={() => void handleToggleSuggestion(tag)}
+                    onClick={() => void editTag(tag, !active)}
                     className={cn(
                       "inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border px-2 text-xs transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
                       active
@@ -374,7 +346,7 @@ export function ThreadTagsDialog<T extends ThreadTagDialogThread = ThreadTagDial
           </div>
 
           <p className="text-xs text-muted-foreground">
-            系统会按标题自动打标签；你可以随时增删覆盖，修改会随会话持久保存。
+            点常用标签即可添加或移除。ETECH 由你手动添加，修改会自动保存。
           </p>
         </DialogPanel>
 

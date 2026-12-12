@@ -10,7 +10,7 @@ import {
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
 import type { MenuAction } from "@react-native-menu/menu";
@@ -23,16 +23,13 @@ import { threadEnvironment } from "../../../state/threads";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import {
   collectMobileTagSuggestions,
-  findStoredAutoTagMarker,
-  findStoredMatchingTag,
-  findStoredSuppressionTag,
   getEffectiveMobileThreadTags,
   getSuppressedAutoTagLabels,
   inferMobileAutoTags,
   isSameTag,
-  makeAutoMarkerInternalTag,
-  makeAutoUntagInternalTag,
+  isTagInList,
   normalizeUserTagInput,
+  planThreadTagEdit,
   type ServerAutoTagTitleRule,
 } from "./threadTags.cn";
 
@@ -73,6 +70,7 @@ export function MobileThreadTagsSheet(props: {
   if (draft.targetKey !== targetKey) {
     setDraft({ targetKey, value: "", error: null });
   }
+  const activeEdits = useRef(new Set<string>());
   const [pendingKeys, setPendingKeys] = useState<ReadonlySet<string>>(() => new Set());
 
   if (targetRef === null) return null;
@@ -103,106 +101,77 @@ export function MobileThreadTagsSheet(props: {
   const findMatchingAutoTag = (tag: string): string | null =>
     autoTags.find((candidate) => isSameTag(candidate, tag)) ?? null;
 
-  const isPending = (tag: string): boolean => {
-    const key = tag.trim().toLowerCase();
-    return (
-      pendingKeys.has(key) ||
-      pendingKeys.has(makeAutoMarkerInternalTag(tag)) ||
-      pendingKeys.has(makeAutoUntagInternalTag(tag))
-    );
+  const pendingKey = (tag: string) => `${targetKey}\0${tag.trim().toLowerCase()}`;
+  const isPending = (tag: string) => pendingKeys.has(pendingKey(tag));
+
+  const writeTag = async (tag: string, tagged: boolean): Promise<boolean> => {
+    const reportError = (message: string) => {
+      setDraft((prev) => (prev.targetKey === targetKey ? { ...prev, error: message } : prev));
+    };
+    const result = await executeSetTag({
+      environmentId: thread.environmentId,
+      input: { threadId: thread.id, tag, tagged },
+    }).catch((error: unknown) => {
+      reportError(thrownErrorMessage(error, m) ?? "标签更新失败，请稍后重试");
+      return null;
+    });
+    if (result === null) return false;
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      reportError(
+        thrownErrorMessage(squashAtomCommandFailure(result), m) ?? "标签更新失败，请稍后重试",
+      );
+    }
+    return result._tag === "Success";
   };
 
-  const dropPendingKey = (key: string) => {
+  const editTag = async (tag: string, tagged: boolean) => {
+    const key = pendingKey(tag);
+    if (activeEdits.current.has(key)) return false;
+    const changes = planThreadTagEdit(thread, tag, tagged, findMatchingAutoTag(tag));
+    activeEdits.current.add(key);
+    setPendingKeys((prev) => new Set([...prev, key]));
+    setDraft((prev) => ({ ...prev, error: null }));
+
+    let ok = true;
+    for (const change of changes) {
+      ok = await writeTag(change.tag, change.tagged);
+      if (!ok) break;
+    }
+    activeEdits.current.delete(key);
     setPendingKeys((prev) => {
       const next = new Set(prev);
       next.delete(key);
       return next;
     });
+    return ok;
   };
 
-  const runSetTag = async (tag: string, tagged: boolean): Promise<boolean> => {
-    const key = tag.trim().toLowerCase();
-    if (pendingKeys.has(key)) return false;
-    setPendingKeys((prev) => new Set([...prev, key]));
-    const result = await executeSetTag({
-      environmentId: thread.environmentId,
-      input: { threadId: thread.id, tag, tagged },
-    }).catch((error: unknown) => {
-      dropPendingKey(key);
-      const message = thrownErrorMessage(error, m) ?? "标签更新失败，请稍后重试";
-      setDraft((prev) => ({ ...prev, error: message }));
-      return null;
-    });
-    dropPendingKey(key);
-    if (result === null) return false;
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const message =
-        thrownErrorMessage(squashAtomCommandFailure(result), m) ?? "标签更新失败，请稍后重试";
-      setDraft((prev) => ({ ...prev, error: message }));
-      return false;
-    }
-    return result._tag === "Success";
-  };
-
-  const addOrRestoreTag = async (tag: string): Promise<boolean> => {
-    const storedSuppression = findStoredSuppressionTag(thread, tag);
-    if (storedSuppression !== null) {
-      const ok = await runSetTag(storedSuppression, false);
-      if (!ok) return false;
-    }
-    const matchingAuto = findMatchingAutoTag(tag);
-    if (matchingAuto === null || matchingAuto !== tag) {
-      return runSetTag(tag, true);
-    }
-    return true;
-  };
-
-  const removeTag = async (tag: string) => {
-    setDraft((prev) => ({ ...prev, error: null }));
-    const storedManual = findStoredMatchingTag(thread, tag);
-    if (storedManual !== null) {
-      const ok = await runSetTag(storedManual, false);
-      if (!ok) return;
-    }
-    const storedAutoMarker = findStoredAutoTagMarker(thread, tag);
-    if (storedAutoMarker !== null) {
-      const ok = await runSetTag(storedAutoMarker, false);
-      if (!ok) return;
-    }
-    if (
-      (findMatchingAutoTag(tag) !== null || storedAutoMarker !== null) &&
-      findStoredSuppressionTag(thread, tag) === null
-    ) {
-      await runSetTag(makeAutoUntagInternalTag(tag), true);
-    }
-  };
+  const parsedDraft = normalizeUserTagInput(draft.value);
+  const isSubmitting = parsedDraft.ok && isPending(parsedDraft.value);
 
   const handleAddInput = async () => {
-    const parsed = normalizeUserTagInput(draft.value);
-    if (!parsed.ok) {
-      setDraft((prev) => ({ ...prev, error: parsed.error }));
+    if (!parsedDraft.ok) {
+      setDraft((prev) => ({ ...prev, error: parsedDraft.error }));
       return;
     }
-    if (currentNames.some((candidate) => isSameTag(candidate, parsed.value))) {
+    if (isSubmitting) return;
+    if (isTagInList(currentNames, parsedDraft.value)) {
       setDraft((prev) => ({ ...prev, error: "该标签已存在" }));
       return;
     }
-    setDraft((prev) => ({ ...prev, error: null }));
-    const ok = await addOrRestoreTag(parsed.value);
-    if (ok) {
+    if (await editTag(parsedDraft.value, true)) {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-      setDraft((prev) => ({ ...prev, value: "", error: null }));
+      setDraft((prev) =>
+        prev.targetKey === targetKey && prev.value === draft.value
+          ? { ...prev, value: "", error: null }
+          : prev,
+      );
     }
   };
 
-  const handleToggleSuggestion = async (tag: string) => {
-    setDraft((prev) => ({ ...prev, error: null }));
+  const handleToggleSuggestion = async (tag: string, active: boolean) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    if (currentNames.some((candidate) => isSameTag(candidate, tag))) {
-      await removeTag(tag);
-    } else {
-      await addOrRestoreTag(tag);
-    }
+    await editTag(tag, !active);
   };
 
   return (
@@ -232,6 +201,7 @@ export function MobileThreadTagsSheet(props: {
             />
             <Pressable
               accessibilityRole="button"
+              disabled={isSubmitting}
               onPress={() => void handleAddInput()}
               className="h-10 items-center justify-center rounded-lg bg-primary px-4 active:opacity-80"
             >
@@ -257,7 +227,7 @@ export function MobileThreadTagsSheet(props: {
                     disabled={busy}
                     accessibilityRole="button"
                     accessibilityLabel={`移除标签 ${item.tag}`}
-                    onPress={() => void removeTag(item.tag)}
+                    onPress={() => void editTag(item.tag, false)}
                     className={cn(
                       "h-8 flex-row items-center gap-1.5 rounded-full border border-primary bg-primary px-3 active:opacity-75",
                       busy && "opacity-50",
@@ -279,7 +249,7 @@ export function MobileThreadTagsSheet(props: {
           <Text className="text-xs font-medium text-foreground-muted">常用标签（点按切换）</Text>
           <View className="flex-row flex-wrap gap-2">
             {suggestions.map((tag) => {
-              const active = currentNames.some((candidate) => isSameTag(candidate, tag));
+              const active = isTagInList(currentNames, tag);
               const busy = isPending(tag);
               return (
                 <Pressable
@@ -287,7 +257,7 @@ export function MobileThreadTagsSheet(props: {
                   disabled={busy}
                   accessibilityRole="button"
                   accessibilityState={{ selected: active }}
-                  onPress={() => void handleToggleSuggestion(tag)}
+                  onPress={() => void handleToggleSuggestion(tag, active)}
                   className={cn(
                     "h-8 flex-row items-center gap-1 rounded-full border px-3 active:opacity-75",
                     active ? "border-primary bg-primary" : "border-border bg-grouped-card",
@@ -321,7 +291,7 @@ export function MobileThreadTagsSheet(props: {
                     key={tag.toLowerCase()}
                     disabled={busy}
                     accessibilityRole="button"
-                    onPress={() => void addOrRestoreTag(tag)}
+                    onPress={() => void editTag(tag, true)}
                     className={cn(
                       "h-8 flex-row items-center gap-1 rounded-full border border-dashed border-border bg-grouped-card px-3 active:opacity-75",
                       busy && "opacity-50",

@@ -5,7 +5,10 @@ import {
 } from "@t3tools/client-runtime/state/thread-settled";
 import { isListedThreadLineage, type OrchestrationV2AppThreadLineage } from "@t3tools/contracts";
 
+const ETECH_TAG = "ETECH";
+
 export const DEFAULT_SUGGESTED_TAGS = [
+  ETECH_TAG,
   "T3",
   "总仓",
   "定时",
@@ -18,7 +21,7 @@ export const DEFAULT_SUGGESTED_TAGS = [
 export const AUTO_TAG_MARKER_PREFIX = "cn:auto:";
 export const AUTO_UNTAG_PREFIX = "cn:untag:";
 
-const ETECH_TAG = "ETECH";
+const COMPANY_MARKER_TAG = "cn:company";
 const ETECH_TAG_KEY = ETECH_TAG.toLowerCase();
 const LEGACY_AUTO_ETECH_TAG = `${AUTO_TAG_MARKER_PREFIX}${ETECH_TAG_KEY}`;
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
@@ -299,6 +302,61 @@ export function findStoredSuppressionTag(
   return null;
 }
 
+function normalizeTagName(tag: string): string {
+  return isSameTag(tag.replace(/^#/, ""), ETECH_TAG) ? ETECH_TAG : tag;
+}
+
+export interface ThreadTagChange {
+  readonly tag: string;
+  readonly tagged: boolean;
+}
+
+export function planThreadTagEdit(
+  thread: MobileTagThreadSource,
+  tag: string,
+  tagged: boolean,
+  inferredTag: string | null,
+): ReadonlyArray<ThreadTagChange> {
+  if (isSameTag(tag, ETECH_TAG)) {
+    const rawTags = [...new Set(readRawTags(thread))];
+    const storedTags = rawTags.filter((item) => isSameTag(item, ETECH_TAG));
+    const suppression = makeAutoUntagInternalTag(ETECH_TAG);
+    const changes: ThreadTagChange[] = [];
+
+    // 清除旧标记或可见标签前，先确保后台公司资料保护仍然有效。
+    if ((tagged || storedTags.length > 0) && !isTagInList(rawTags, COMPANY_MARKER_TAG)) {
+      changes.push({ tag: COMPANY_MARKER_TAG, tagged: true });
+    }
+    for (const item of rawTags) {
+      if (isSameTag(item, suppression)) changes.push({ tag: item, tagged: false });
+    }
+    if (tagged && !storedTags.includes(ETECH_TAG)) {
+      changes.push({ tag: ETECH_TAG, tagged: true });
+    }
+    const removals = [
+      ...storedTags.filter((item) => !tagged || item !== ETECH_TAG),
+      ...rawTags.filter((item) => isSameTag(item, LEGACY_AUTO_ETECH_TAG)),
+    ];
+    return [...changes, ...removals.map((item) => ({ tag: item, tagged: false }))];
+  }
+
+  const suppression = findStoredSuppressionTag(thread, tag);
+  const changes: ThreadTagChange[] = [];
+  if (tagged) {
+    if (suppression !== null) changes.push({ tag: suppression, tagged: false });
+    if (inferredTag !== tag) changes.push({ tag, tagged: true });
+  } else {
+    const storedTag = findStoredMatchingTag(thread, tag);
+    const marker = findStoredAutoTagMarker(thread, tag);
+    if (storedTag !== null) changes.push({ tag: storedTag, tagged: false });
+    if (marker !== null) changes.push({ tag: marker, tagged: false });
+    if ((inferredTag !== null || marker !== null) && suppression === null) {
+      changes.push({ tag: makeAutoUntagInternalTag(tag), tagged: true });
+    }
+  }
+  return changes;
+}
+
 export function normalizeUserTagInput(raw: string): NormalizeUserTagResult {
   const trimmed = raw.trim();
   if (trimmed.length === 0) return { ok: false, error: "标签不能为空" };
@@ -311,10 +369,7 @@ export function normalizeUserTagInput(raw: string): NormalizeUserTagResult {
   if (isInternalTag(trimmed)) {
     return { ok: false, error: "不能使用系统保留前缀 cn:" };
   }
-  if (isSameTag(trimmed.replace(/^#/, ""), ETECH_TAG)) {
-    return { ok: false, error: "请在会话消息中写 #etech 添加此标签" };
-  }
-  return { ok: true, value: trimmed };
+  return { ok: true, value: normalizeTagName(trimmed) };
 }
 
 export function inferMobileAutoTags(
@@ -462,13 +517,8 @@ export function collectMobileTagSuggestions<T extends MobileTagThreadLike>(
   const suggestions: string[] = [];
 
   const pushTag = (raw: string) => {
-    const trimmed = raw.trim();
-    if (
-      trimmed.length === 0 ||
-      isInternalTag(trimmed) ||
-      isSameTag(trimmed.replace(/^#/, ""), ETECH_TAG)
-    )
-      return;
+    const trimmed = normalizeTagName(raw.trim());
+    if (trimmed.length === 0 || isInternalTag(trimmed)) return;
     const key = trimmed.toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);

@@ -3,19 +3,16 @@ import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { threadEnvironment } from "~/state/threads";
-import { useOrchestrationCommand } from "~/state/use-orchestration-command";
+import { AsyncResult } from "effect/reactivity";
 import { makeThreadFixture } from "~/test-fixtures";
 import type { Thread } from "~/types";
 import { render } from "../../../test/render";
-import { ThreadTagsDialog } from "./ThreadTagsDialog";
+import { ThreadTagsDialogView } from "./ThreadTagsDialog";
 import { useAutoTagRulesStore } from "./autoTagRulesStore.cn";
 
 function withTags(thread: Thread, tags: ReadonlyArray<string>): Thread {
   return { ...thread, source: { ...thread.source, tags } };
 }
-
-vi.mock("~/state/use-orchestration-command", { spy: true });
 
 const ENV_A = EnvironmentId.make("environment-a");
 const PROJECT_A = ProjectId.make("project-a");
@@ -34,15 +31,48 @@ function installNeutralAutoTagRules(stack: DisposableStack) {
   stack.defer(() => useAutoTagRulesStore.getState().resetForTest());
 }
 
+interface TagWrite {
+  environmentId: EnvironmentId;
+  input: { threadId: ThreadId; tag: string; tagged: boolean };
+}
+
+function TagEditor({
+  initialThread,
+  peer,
+  onWrite,
+  projectTitle,
+}: {
+  initialThread: Thread;
+  peer?: Thread;
+  onWrite: (write: TagWrite) => void | Promise<void>;
+  projectTitle?: string;
+}) {
+  const [open, setOpen] = useState(true);
+  const [tags, setTags] = useState<ReadonlyArray<string>>(initialThread.source.tags ?? []);
+  const thread = withTags(initialThread, tags);
+  return (
+    <ThreadTagsDialogView
+      open={open}
+      onOpenChange={setOpen}
+      thread={thread}
+      projectTitle={projectTitle}
+      projectTitleOf={() => projectTitle}
+      allThreads={peer ? [thread, peer] : [thread]}
+      setThreadTag={async ({ environmentId, threadId }, tag, tagged) => {
+        await onWrite({ environmentId, input: { threadId, tag, tagged } });
+        setTags((prev) =>
+          tagged ? [...new Set([...prev, tag])] : prev.filter((item) => item !== tag),
+        );
+        return AsyncResult.success({ sequence: 1 });
+      }}
+    />
+  );
+}
+
 it("displays current non-internal tags, validates cn: input, adds and toggles tags without closing", async () => {
   using stack = new DisposableStack();
   installNeutralAutoTagRules(stack);
-  const setTagMock = vi.fn().mockResolvedValue({ _tag: "Success", value: { sequence: 1 } });
-  vi.mocked(useOrchestrationCommand).mockImplementation((command) => {
-    if (command === threadEnvironment.setTag) return setTagMock as never;
-    return vi.fn().mockResolvedValue({ _tag: "Success" }) as never;
-  });
-
+  const setTagMock = vi.fn();
   const initialThread = withTags(
     makeThreadFixture({
       environmentId: ENV_A,
@@ -62,40 +92,9 @@ it("displays current non-internal tags, validates cn: input, adds and toggles ta
     ["已有标签"],
   );
 
-  function Harness() {
-    const [open, setOpen] = useState(true);
-    const [tags, setTags] = useState<ReadonlyArray<string>>(initialThread.source.tags ?? []);
-
-    vi.mocked(useOrchestrationCommand).mockImplementation((command) => {
-      if (command !== threadEnvironment.setTag) {
-        return vi.fn().mockResolvedValue({ _tag: "Success" }) as never;
-      }
-      return (async (payload: {
-        environmentId: EnvironmentId;
-        input: { threadId: ThreadId; tag: string; tagged: boolean };
-      }) => {
-        setTagMock(payload);
-        setTags((prev) =>
-          payload.input.tagged
-            ? [...prev, payload.input.tag]
-            : prev.filter((item) => item !== payload.input.tag),
-        );
-        return { _tag: "Success", value: { sequence: 1 } };
-      }) as never;
-    });
-
-    const liveThread = withTags(initialThread, tags);
-    return (
-      <ThreadTagsDialog
-        open={open}
-        onOpenChange={setOpen}
-        thread={liveThread}
-        allThreads={[liveThread, peerThread]}
-      />
-    );
-  }
-
-  await using screen = await render(<Harness />);
+  await using screen = await render(
+    <TagEditor initialThread={initialThread} onWrite={setTagMock} peer={peerThread} />,
+  );
 
   await expect.element(screen.getByText("测试标签会话")).toBeVisible();
   await expect.element(screen.getByText("#WorkItem")).toBeVisible();
@@ -140,6 +139,70 @@ it("displays current non-internal tags, validates cn: input, adds and toggles ta
   await expect.element(screen.getByText("#WorkItem")).not.toBeInTheDocument();
 });
 
+it.each([
+  {
+    initialTags: ["保留"],
+    inputValue: "ETECH",
+    submitWithEnter: false,
+    suppression: null,
+    removals: [],
+  },
+  {
+    initialTags: ["保留", "eTeCH", "CN:AUTO:ETECH", "CN:UNTAG:eTeCh"],
+    inputValue: "#etech",
+    submitWithEnter: true,
+    suppression: "CN:UNTAG:eTeCh",
+    removals: ["eTeCH", "CN:AUTO:ETECH"],
+  },
+])("手动添加 ETECH 后可用常用标签撤标和重加 $inputValue", async (fixture) => {
+  using stack = new DisposableStack();
+  installNeutralAutoTagRules(stack);
+  const changes: Array<{ tag: string; tagged: boolean }> = [];
+  const firstWrite = Promise.withResolvers<void>();
+  const initialThread = makeThreadFixture({ environmentId: ENV_A, projectId: PROJECT_A });
+
+  await using screen = await render(
+    <TagEditor
+      initialThread={withTags(initialThread, fixture.initialTags)}
+      onWrite={async ({ input }) => {
+        changes.push({ tag: input.tag, tagged: input.tagged });
+        if (changes.length === 1) await firstWrite.promise;
+      }}
+    />,
+  );
+  const current = screen.getByText("#ETECH", { exact: true });
+  await expect.element(current).not.toBeInTheDocument();
+  const input = screen.getByPlaceholder("输入新标签，回车添加…");
+  const addButton = screen.getByRole("button", { name: "添加" });
+  await userEvent.fill(input, fixture.inputValue);
+  if (fixture.submitWithEnter) await userEvent.keyboard("{Enter}");
+  else await userEvent.click(addButton);
+  const quickTag = screen.getByRole("button", { name: "ETECH", exact: true });
+  await expect.element(addButton).toBeDisabled();
+  await expect.element(quickTag).toBeDisabled();
+  expect(changes).toEqual([{ tag: "cn:company", tagged: true }]);
+  firstWrite.resolve();
+  await expect.element(current).toBeVisible();
+  await expect.element(input).toHaveValue("");
+  const expectedAdd = [
+    { tag: "cn:company", tagged: true },
+    ...(fixture.suppression ? [{ tag: fixture.suppression, tagged: false }] : []),
+    { tag: "ETECH", tagged: true },
+    ...fixture.removals.map((tag) => ({ tag, tagged: false })),
+  ];
+  expect(changes).toEqual(expectedAdd);
+
+  await userEvent.click(quickTag);
+  await expect.element(current).not.toBeInTheDocument();
+  await userEvent.click(quickTag);
+  await expect.element(current).toBeVisible();
+  await expect.element(screen.getByText("#保留", { exact: true })).toBeVisible();
+  expect(changes.slice(expectedAdd.length)).toEqual([
+    { tag: "ETECH", tagged: false },
+    { tag: "ETECH", tagged: true },
+  ]);
+});
+
 it("shows auto tags with 自动 badge, persists cn:untag:* suppression on removal, and restores via button or suggestion", async () => {
   using stack = new DisposableStack();
   installNeutralAutoTagRules(stack);
@@ -154,42 +217,13 @@ it("shows auto tags with 自动 badge, persists cn:untag:* suppression on remova
     [],
   );
 
-  function Harness() {
-    const [open, setOpen] = useState(true);
-    const [tags, setTags] = useState<ReadonlyArray<string>>([]);
-
-    vi.mocked(useOrchestrationCommand).mockImplementation((command) => {
-      if (command !== threadEnvironment.setTag) {
-        return vi.fn().mockResolvedValue({ _tag: "Success" }) as never;
-      }
-      return (async (payload: {
-        environmentId: EnvironmentId;
-        input: { threadId: ThreadId; tag: string; tagged: boolean };
-      }) => {
-        setTagMock(payload);
-        setTags((prev) =>
-          payload.input.tagged
-            ? [...prev, payload.input.tag]
-            : prev.filter((item) => item !== payload.input.tag),
-        );
-        return { _tag: "Success", value: { sequence: 1 } };
-      }) as never;
-    });
-
-    const liveThread = withTags(initialThread, tags);
-    return (
-      <ThreadTagsDialog
-        open={open}
-        onOpenChange={setOpen}
-        thread={liveThread}
-        projectTitle="jieyuexing-universe"
-        allThreads={[liveThread]}
-        projectTitleOf={() => "jieyuexing-universe"}
-      />
-    );
-  }
-
-  await using screen = await render(<Harness />);
+  await using screen = await render(
+    <TagEditor
+      initialThread={initialThread}
+      onWrite={setTagMock}
+      projectTitle="jieyuexing-universe"
+    />,
+  );
 
   await expect.element(screen.getByText("#WORK")).toBeVisible();
   const currentTagsContainer = document.querySelector("[data-thread-current-tags]");
@@ -268,42 +302,13 @@ it("deletes cn:auto:* marker, writes cn:untag:*, shows recovery row, and restore
     ["WORK", "cn:auto:work"],
   );
 
-  function Harness() {
-    const [open, setOpen] = useState(true);
-    const [tags, setTags] = useState<ReadonlyArray<string>>(initialThread.source.tags ?? []);
-
-    vi.mocked(useOrchestrationCommand).mockImplementation((command) => {
-      if (command !== threadEnvironment.setTag) {
-        return vi.fn().mockResolvedValue({ _tag: "Success" }) as never;
-      }
-      return (async (payload: {
-        environmentId: EnvironmentId;
-        input: { threadId: ThreadId; tag: string; tagged: boolean };
-      }) => {
-        setTagMock(payload);
-        setTags((prev) =>
-          payload.input.tagged
-            ? [...prev, payload.input.tag]
-            : prev.filter((item) => item !== payload.input.tag),
-        );
-        return { _tag: "Success", value: { sequence: 1 } };
-      }) as never;
-    });
-
-    const liveThread = withTags(initialThread, tags);
-    return (
-      <ThreadTagsDialog
-        open={open}
-        onOpenChange={setOpen}
-        thread={liveThread}
-        projectTitle="jieyuexing-universe"
-        allThreads={[liveThread]}
-        projectTitleOf={() => "jieyuexing-universe"}
-      />
-    );
-  }
-
-  await using screen = await render(<Harness />);
+  await using screen = await render(
+    <TagEditor
+      initialThread={initialThread}
+      onWrite={setTagMock}
+      projectTitle="jieyuexing-universe"
+    />,
+  );
 
   const currentTagsContainer = document.querySelector("[data-thread-current-tags]");
   expect(currentTagsContainer?.textContent).toContain("#WORK");

@@ -12,6 +12,7 @@ import {
   getSuppressedAutoTagLabels,
   majorTagRank,
   normalizeUserTagInput,
+  planThreadTagEdit,
   resolveIsolatedWorkTag,
   resolveMajorTags,
   toggleTagInList,
@@ -108,10 +109,33 @@ describe("mobile threadTags.cn", () => {
       tags: ["cn:untag:etech", "cn:untag:cn:company", "cn:untag:总仓"],
     });
     expect.soft(getSuppressedAutoTagLabels(suppressed, null, rules)).toEqual(["总仓"]);
-    expect
-      .soft(collectMobileTagSuggestions(threads, [], projectTitleOf, rules))
-      .not.toContain("ETECH");
-    expect.soft(normalizeUserTagInput("eTeCh").ok).toBe(false);
+    expect.soft(collectMobileTagSuggestions(threads, [], projectTitleOf, rules)).toContain("ETECH");
+    for (const input of ["ETECH", "etech", " #eTeCh "]) {
+      expect.soft(normalizeUserTagInput(input)).toEqual({ ok: true, value: "ETECH" });
+    }
+  });
+
+  it("手动添加 ETECH 保留保护，失败重试只写未完成的旧标记", () => {
+    const legacy = ["eTech", "CN:AUTO:ETECH", "CN:UNTAG:ETECH", "紧急"];
+    const change = (tags: ReadonlyArray<string>, tagged: boolean) =>
+      planThreadTagEdit(makeThread("普通会话", { tags }), "ETECH", tagged, null);
+    const planned = change(legacy, true);
+    expect(planned).toEqual([
+      { tag: "cn:company", tagged: true },
+      { tag: "CN:UNTAG:ETECH", tagged: false },
+      { tag: "ETECH", tagged: true },
+      { tag: "eTech", tagged: false },
+      { tag: "CN:AUTO:ETECH", tagged: false },
+    ]);
+    const afterPartial = ["CN:COMPANY", "ETECH", "CN:AUTO:ETECH", "紧急"];
+    expect(
+      getEffectiveMobileThreadTagNames(makeThread("普通会话", { tags: afterPartial }), null),
+    ).toEqual(["紧急"]);
+    expect(change(afterPartial, true)).toEqual([{ tag: "CN:AUTO:ETECH", tagged: false }]);
+    expect(change(["CN:COMPANY", "ETECH", "紧急"], false)).toEqual([
+      { tag: "ETECH", tagged: false },
+    ]);
+    expect(change(["CN:COMPANY", "紧急"], true)).toEqual([{ tag: "ETECH", tagged: true }]);
   });
 
   it("treats every rule tag as major, sorts them first, and isolates only the first", () => {

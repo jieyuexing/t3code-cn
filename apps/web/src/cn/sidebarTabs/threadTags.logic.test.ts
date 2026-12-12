@@ -25,6 +25,7 @@ import {
   makeAutoMarkerInternalTag,
   makeAutoUntagInternalTag,
   normalizeUserTagInput,
+  planThreadTagEdit,
   resolveIsolatedWorkTag,
   resolveMajorTags,
   setServerAutoTagTitleRules,
@@ -251,10 +252,28 @@ describe("threadTags.logic", () => {
         ),
       )
       .toEqual(["总仓"]);
-    expect
-      .soft(collectTagSuggestions([legacy, manual], [], undefined, rules))
-      .not.toContain("ETECH");
-    expect.soft(normalizeUserTagInput("#eTeCh").ok).toBe(false);
+    expect.soft(collectTagSuggestions([legacy, manual], [], undefined, rules)).toContain("ETECH");
+    for (const input of ["ETECH", "etech", " #eTeCh "]) {
+      expect.soft(normalizeUserTagInput(input)).toEqual({ ok: true, value: "ETECH" });
+    }
+  });
+
+  it("在管理窗口把隐藏的旧 ETECH 转为手动标签，移除后仍可重新添加", () => {
+    const tags = new Set(["ETECH", "cn:auto:etech", "cn:company", "紧急"]);
+    const edit = (tagged: boolean) => {
+      const thread = { tags: [...tags] };
+      for (const change of planThreadTagEdit(thread, "ETECH", tagged, null)) {
+        if (change.tagged) tags.add(change.tag);
+        else tags.delete(change.tag);
+      }
+      return getEffectiveThreadTagNames({ tags: [...tags] });
+    };
+    expect(getEffectiveThreadTagNames({ tags: [...tags] })).toEqual(["紧急"]);
+    expect(edit(true)).toContain("ETECH");
+    expect(edit(false)).toEqual(["紧急"]);
+    expect(tags.has("cn:company")).toBe(true);
+    expect(edit(true)).toContain("ETECH");
+    expect(tags.has("cn:auto:etech")).toBe(false);
   });
 
   it("infers WORK from server title/project rules including known bad samples and local rules", () => {
