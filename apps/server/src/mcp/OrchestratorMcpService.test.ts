@@ -3975,7 +3975,12 @@ describe("OrchestratorMcpService provider resolution", () => {
             name: "a retry is not refused for options its model no longer accepts",
             retry: true,
             target: { model: "ultracode-model", options: { effort: "low" } },
-            expected: { instanceId: codexInstanceId, model: "ultracode-model" },
+            // fork(cn): 未指定思考档时补 high（41179fb884），重试丢掉无效选项后同样补上。
+            expected: {
+              instanceId: codexInstanceId,
+              model: "ultracode-model",
+              options: [{ id: "effort", value: "high" }],
+            },
           },
           {
             name: "change provider without a model prefers the user's top starred model",

@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- fork(cn): written before upstream banned mocks (#53201); not in its legacy allowlist.
 import appCss from "../index.css?inline";
 import {
   DEFAULT_CLIENT_SETTINGS,
@@ -147,6 +148,12 @@ async function renderSidebar(
 }
 
 describe("侧栏行里的「活动日期」「标签」是面板里的布局项", () => {
+  // 项目名也带 dir，按标题文字找标题。
+  const titleOf = (row: HTMLElement, id: string) =>
+    [...row.querySelectorAll<HTMLElement>("[dir]")].find(
+      (element) => element.textContent === `Thread ${id}`,
+    )!;
+
   it("默认在标题下一行先日期后标签；拖进「已隐藏」就不显示，拖到顶部就到顶行", async () => {
     using stack = new DisposableStack();
     const tagged = thread("layout-tagged", { tags: ["bugfix"] });
@@ -155,7 +162,7 @@ describe("侧栏行里的「活动日期」「标签」是面板里的布局项"
     const row = shown.row("layout-tagged");
     const date = row.querySelector<HTMLElement>("[data-sidebar-thread-active-date]")!;
     const tags = row.querySelector<HTMLElement>("[data-sidebar-thread-tags]")!;
-    const title = row.querySelector<HTMLElement>("[dir=ltr]")!;
+    const title = titleOf(row, "layout-tagged");
     expect(date.getBoundingClientRect().top).toBeGreaterThanOrEqual(
       title.getBoundingClientRect().bottom - 1,
     );
@@ -186,7 +193,7 @@ describe("侧栏行里的「活动日期」「标签」是面板里的布局项"
     await using _top = top.screen;
     const topRow = top.row("layout-top");
     const topTags = topRow.querySelector<HTMLElement>("[data-sidebar-thread-tags]")!;
-    const topTitle = topRow.querySelector<HTMLElement>("[dir=ltr]")!;
+    const topTitle = titleOf(topRow, "layout-top");
     expect(topTags.getBoundingClientRect().bottom).toBeLessThanOrEqual(
       topTitle.getBoundingClientRect().top + 1,
     );
