@@ -238,7 +238,7 @@ describe("闸门 2：线程资格硬门", () => {
     ).toEqual({ ok: true });
   });
 
-  it("子会话只带继承的 cn:company 也按 ETECH 规则拦截；同线程撤过 ETECH 则放行", () => {
+  it("cn:company 在撤掉 ETECH 后仍拦截会话精灵", () => {
     const autoTagRules = [{ tag: "ETECH", titlePatterns: [], projectNamePatterns: [] }];
     expect(
       evaluateThreadEligibility(
@@ -255,9 +255,8 @@ describe("闸门 2：线程资格硬门", () => {
         DEFAULT_SESSION_SPRITE_CONFIG,
         [],
         NOW,
-        { autoTagRules },
       ),
-    ).toEqual({ ok: true });
+    ).toEqual({ ok: false, reason: "company_or_blocked_scope" });
   });
 
   it("拦截冷却不足，支持 bypassIdle；拦截重复非 error run（error 允许重测）", () => {

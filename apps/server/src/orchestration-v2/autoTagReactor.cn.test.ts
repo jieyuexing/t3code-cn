@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - test fixtures create temporary symlinks and mtime-stamped config files.
+// oxlint-disable effecttsgo/node-builtin-import -- test fixtures create temporary symlinks and mtime-stamped config files.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -6,7 +6,9 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { it } from "@effect/vitest";
 import {
+  EnvironmentId,
   EventId,
+  GuestMessageId,
   MessageId,
   NodeId,
   ProjectId,
@@ -14,9 +16,11 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
@@ -24,11 +28,9 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { describe, expect } from "vite-plus/test";
 
-import * as ProjectService from "../project/ProjectService.ts";
 import {
   type AutoTagRule,
   extractCommandPathCandidates,
@@ -42,7 +44,6 @@ import {
   parseAutoTagsDocument,
 } from "./autoTagReactor.cn.ts";
 import * as Orchestrator from "./Orchestrator.ts";
-import * as ProjectionStore from "./ProjectionStore.ts";
 
 const UNIVERSE_ROOT = "/workspace/universe";
 const WORKTREE_ROOT = "/workspace/worktrees/universe-wt-1";
@@ -101,7 +102,7 @@ function makeThread(
     settledAt: null,
     deletedAt: null,
     createdBy: "user",
-    creationSource: "app",
+    creationSource: "web",
     ...over,
   } as OrchestrationV2AppThread;
 }
@@ -157,6 +158,17 @@ function baseTurnItem(threadId: ThreadId, id: string) {
 }
 
 describe("autoTagReactor.cn pure extraction and matching", () => {
+  it("公司标签只保留大类顺序，客户端不接收其标题或项目匹配条件", () => {
+    const rules = [
+      { tag: "eTeCh", titlePatterns: ["工时"], projectNamePatterns: ["^work$"] },
+      { tag: "总仓", titlePatterns: ["^仓库"] },
+    ];
+    expect(extractTitleTagRules({ version: 1, rules }).rules).toEqual([
+      { tag: "ETECH" },
+      { tag: "总仓", titlePatterns: ["^仓库"] },
+    ]);
+  });
+
   it("matches relative command paths under configured prefixes", () => {
     const signals = extractTurnItemSignals(
       {
@@ -550,64 +562,59 @@ describe("AutoTagReactor behavior", () => {
 
       const reactor = yield* makeAutoTagReactorWithDeps({
         loadDocument: () => ({ version: 1, rules: options.rules ?? [NEUTRAL_WORK_RULE] }),
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            NodeCrypto.layer,
-            Layer.mock(Orchestrator.OrchestratorV2)({
-              streamDomainEvents: Stream.empty,
-              dispatch: (command) =>
-                Effect.sync(() => {
-                  dispatches.push(command);
-                  if (command.type === "thread.tag.set") {
-                    const current = threadMap.get(command.threadId);
-                    if (current !== undefined) {
-                      const prevTags = current.tags ?? [];
-                      threadMap.set(command.threadId, {
-                        ...current,
-                        tags: command.tagged
-                          ? prevTags.includes(command.tag)
-                            ? prevTags
-                            : [...prevTags, command.tag]
-                          : prevTags.filter((tag) => tag !== command.tag),
-                      });
-                    }
-                  }
-                  return { sequence: dispatches.length };
-                }) as never,
+        engine: {
+          streamDomainEvents: Stream.empty,
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatches.push(command);
+              if (command.type === "thread.tag.set") {
+                const current = threadMap.get(command.threadId);
+                if (current !== undefined) {
+                  const prevTags = current.tags ?? [];
+                  threadMap.set(command.threadId, {
+                    ...current,
+                    tags: command.tagged
+                      ? prevTags.includes(command.tag)
+                        ? prevTags
+                        : [...prevTags, command.tag]
+                      : prevTags.filter((tag) => tag !== command.tag),
+                  });
+                }
+              }
+              return { sequence: dispatches.length, storedEvents: [] };
             }),
-            Layer.mock(ProjectionStore.ProjectionStoreV2)({
-              findThread: (id) => Effect.succeed(threadMap.get(id) ?? null),
-              getRun: (_threadId, runId) =>
-                Effect.succeed(
-                  options.runs?.find((run) => run.id === runId) as OrchestrationV2Run | undefined,
-                ),
-            }),
-            Layer.mock(ProjectService.ProjectService)({
-              getById: (id) =>
-                id === PROJECT_ID
-                  ? Effect.succeedSome({
-                      id,
-                      title: "universe",
-                      workspaceRoot: UNIVERSE_ROOT,
-                    } as Project)
-                  : id === DEMO_WORK_PROJECT_ID
-                    ? Effect.succeedSome({
-                        id,
-                        title: "demo-work",
-                        workspaceRoot: "/workspace/demo-work",
-                      } as Project)
-                    : Effect.succeedSome({
-                        id: OTHER_PROJECT_ID,
-                        title: "personal",
-                        workspaceRoot: "/workspace/other",
-                      } as Project),
-            }),
-          ),
-        ),
-      );
+        },
+        projections: {
+          findThread: (id) => Effect.succeed(threadMap.get(id) ?? null),
+          getRun: (_threadId, runId) =>
+            Effect.succeed(
+              options.runs?.find((run) => run.id === runId) as OrchestrationV2Run | undefined,
+            ),
+        },
+        projects: {
+          getById: (id) =>
+            id === PROJECT_ID
+              ? Effect.succeedSome({
+                  id,
+                  title: "universe",
+                  workspaceRoot: UNIVERSE_ROOT,
+                } as Project)
+              : id === DEMO_WORK_PROJECT_ID
+                ? Effect.succeedSome({
+                    id,
+                    title: "demo-work",
+                    workspaceRoot: "/workspace/demo-work",
+                  } as Project)
+                : Effect.succeedSome({
+                    id: OTHER_PROJECT_ID,
+                    title: "personal",
+                    workspaceRoot: "/workspace/other",
+                  } as Project),
+        },
+      }).pipe(Effect.provide(NodeCrypto.layer));
 
       for (const event of options.events) {
+        if (event.type === "thread.tags-updated") threadMap.set(event.threadId, event.payload);
         yield* reactor.handle(event);
       }
       return { dispatches, threadMap };
@@ -804,68 +811,25 @@ describe("AutoTagReactor behavior", () => {
     () =>
       Effect.gen(function* () {
         const root = makeThread(ROOT_THREAD_ID, { tags: ["cn:untag:work"] });
-        const threadMap = new Map([[root.id, { ...root }]]);
-        type DispatchedCommand = Parameters<Orchestrator.OrchestratorV2["Service"]["dispatch"]>[0];
-        const dispatches: Array<DispatchedCommand> = [];
-
-        const reactor = yield* makeAutoTagReactorWithDeps({
-          loadDocument: () => ({ version: 1, rules: [NEUTRAL_WORK_RULE] }),
-        }).pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              NodeCrypto.layer,
-              Layer.mock(Orchestrator.OrchestratorV2)({
-                streamDomainEvents: Stream.empty,
-                dispatch: (command) =>
-                  Effect.sync(() => {
-                    dispatches.push(command);
-                    if (command.type === "thread.tag.set") {
-                      const current = threadMap.get(command.threadId)!;
-                      const prevTags = current.tags ?? [];
-                      threadMap.set(command.threadId, {
-                        ...current,
-                        tags: command.tagged
-                          ? [...prevTags, command.tag]
-                          : prevTags.filter((t) => t !== command.tag),
-                      });
-                    }
-                    return { sequence: dispatches.length };
-                  }) as never,
-              }),
-              Layer.mock(ProjectionStore.ProjectionStoreV2)({
-                findThread: (id) => Effect.succeed(threadMap.get(id) ?? null),
-              }),
-              Layer.mock(ProjectService.ProjectService)({
-                getById: (id) =>
-                  Effect.succeedSome({
-                    id,
-                    title: "universe",
-                    workspaceRoot: UNIVERSE_ROOT,
-                  } as Project),
-              }),
-            ),
-          ),
-        );
-
-        const hitItem: OrchestrationV2TurnItem = {
+        const hit = makeItemEvent(ROOT_THREAD_ID, {
           ...baseTurnItem(ROOT_THREAD_ID, "item-retag"),
           type: "command_execution",
           input: "python3 -B demo-ops/acme/tools/intake_cli.py",
-        };
-        yield* reactor.handle(makeItemEvent(ROOT_THREAD_ID, hitItem));
-        expect(dispatches).toHaveLength(0);
-
-        // Simulate user clearing cn:untag:work
-        threadMap.set(ROOT_THREAD_ID, { ...root, tags: [] });
-        yield* reactor.handle({
-          id: EventId.make("evt-tags"),
-          threadId: ROOT_THREAD_ID,
-          occurredAt: NOW,
-          type: "thread.tags-updated",
-          payload: { ...root, tags: [] },
         });
-
-        yield* reactor.handle(makeItemEvent(ROOT_THREAD_ID, hitItem));
+        const { dispatches, threadMap } = yield* runWithHarness({
+          threads: [root],
+          events: [
+            hit,
+            {
+              id: EventId.make("evt-tags"),
+              threadId: ROOT_THREAD_ID,
+              occurredAt: NOW,
+              type: "thread.tags-updated",
+              payload: { ...root, tags: [] },
+            },
+            hit,
+          ],
+        });
         expect(dispatches).toHaveLength(2);
         expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(["WORK", "cn:auto:work"]);
       }),
@@ -876,6 +840,7 @@ describe("AutoTagReactor behavior", () => {
       projectRoots: [UNIVERSE_ROOT],
       relativePathPrefixes: ["work"],
       titlePatterns: ["^\\d{4}_(?:gwh|etech)(?![A-Za-z0-9-])"],
+      projectNamePatterns: ["^demo-work$"],
     };
     const UNIVERSE_RULE: AutoTagRule = { tag: "总仓", titlePatterns: ["^\\d{4}_universe"] };
     const RULES = [ETECH_RULE, UNIVERSE_RULE];
@@ -929,28 +894,26 @@ describe("AutoTagReactor behavior", () => {
       }),
     );
 
-    it.effect(
-      "T4 child drops an inherited cn:untag:* and is tagged ETECH when it reads company paths",
-      () =>
-        Effect.gen(function* () {
-          const root = makeThread(ROOT_THREAD_ID, { tags: ["cn:untag:etech"] });
-          const child = childOf({ tags: ["cn:untag:etech"] });
-          const { threadMap } = yield* runWithHarness({
-            threads: [root, child],
-            rules: RULES,
-            events: [
-              makeThreadEvent("thread.created", child),
-              makeItemEvent(SUB_THREAD_ID, {
-                ...baseTurnItem(SUB_THREAD_ID, "item-gwh"),
-                type: "dynamic_tool",
-                toolName: "Read",
-                input: { file_path: "work/gwh/AGENTS.md" },
-              }),
-            ],
-          });
-          expect(threadMap.get(SUB_THREAD_ID)?.tags).toEqual(["ETECH", "cn:auto:etech"]);
-          expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(["cn:untag:etech"]);
-        }),
+    it.effect("T4 child reads company paths and marks itself and its root with cn:company", () =>
+      Effect.gen(function* () {
+        const root = makeThread(ROOT_THREAD_ID, { tags: ["cn:untag:etech"] });
+        const child = childOf({ tags: ["cn:untag:etech"] });
+        const { threadMap } = yield* runWithHarness({
+          threads: [root, child],
+          rules: RULES,
+          events: [
+            makeThreadEvent("thread.created", child),
+            makeItemEvent(SUB_THREAD_ID, {
+              ...baseTurnItem(SUB_THREAD_ID, "item-gwh"),
+              type: "dynamic_tool",
+              toolName: "Read",
+              input: { file_path: "work/gwh/AGENTS.md" },
+            }),
+          ],
+        });
+        expect(threadMap.get(SUB_THREAD_ID)?.tags).toEqual(["cn:company"]);
+        expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(["cn:untag:etech", "cn:company"]);
+      }),
     );
 
     it.effect("T5 child drops auto tags with their markers but keeps manual tags", () =>
@@ -976,11 +939,7 @@ describe("AutoTagReactor behavior", () => {
           rules: RULES,
           events: [makeThreadEvent("thread.created", child)],
         });
-        expect(threadMap.get(SUB_THREAD_ID)?.tags).toEqual([
-          "cn:company",
-          "ETECH",
-          "cn:auto:etech",
-        ]);
+        expect(threadMap.get(SUB_THREAD_ID)?.tags).toEqual(["cn:company"]);
       }),
     );
 
@@ -1003,7 +962,7 @@ describe("AutoTagReactor behavior", () => {
       }),
     );
 
-    it.effect("T8 root and fork threads keep their tags on creation", () =>
+    it.effect("T8 new forks inherit hidden company protection and keep unrelated tags", () =>
       Effect.gen(function* () {
         const tags = ["ETECH", "cn:auto:etech", "cn:untag:work", "总仓", "cn:auto:总仓"];
         const root = makeThread(ROOT_THREAD_ID, { tags: [...tags] });
@@ -1023,161 +982,311 @@ describe("AutoTagReactor behavior", () => {
             makeThreadEvent("thread.created", fork),
           ],
         });
-        expect(dispatches).toHaveLength(0);
+        expect(tagCommands(dispatches)[0]).toEqual([FORK_THREAD_ID, "cn:company", true]);
         expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(tags);
-        expect(threadMap.get(FORK_THREAD_ID)?.tags).toEqual(tags);
+        expect(threadMap.get(FORK_THREAD_ID)?.tags).toEqual([
+          "cn:untag:work",
+          "总仓",
+          "cn:auto:总仓",
+          "cn:company",
+        ]);
       }),
     );
 
-    const firstMessage = (threadId: ThreadId, text: string, n = 1) => {
+    const userMessage = (
+      threadId: ThreadId,
+      text: string,
+      n = 1,
+      over: Partial<OrchestrationV2ConversationMessage> = {},
+    ) => {
       const runId = RunId.make(`run-${threadId}-${n}`);
       const messageId = MessageId.make(`msg-${threadId}-${n}`);
-      return {
-        run: { id: runId, ordinal: n, userMessageId: messageId },
-        event: makeItemEvent(threadId, {
-          ...baseTurnItem(threadId, `item-${threadId}-${n}`),
+      const message: OrchestrationV2DomainEvent = {
+        id: EventId.make(`evt-${messageId}`),
+        threadId,
+        runId,
+        occurredAt: NOW,
+        type: "message.updated",
+        payload: {
+          id: messageId,
+          threadId,
           runId,
-          type: "user_message",
-          messageId,
-          inputIntent: "turn_start",
+          nodeId: NodeId.make("node-1"),
+          role: "user",
           text,
           attachments: [],
+          streaming: false,
           createdBy: "user",
-          creationSource: "app",
-        } as unknown as OrchestrationV2TurnItem),
+          creationSource: "web",
+          createdAt: NOW,
+          updatedAt: NOW,
+          ...over,
+        },
+      };
+      return {
+        run: { id: runId, ordinal: n, userMessageId: messageId },
+        message,
+        events: [
+          message,
+          makeItemEvent(threadId, {
+            ...baseTurnItem(threadId, `item-${threadId}-${n}`),
+            runId,
+            type: "user_message",
+            messageId,
+            inputIntent: "turn_start",
+            text,
+            attachments: [],
+            createdBy: message.payload.createdBy,
+            creationSource: message.payload.creationSource,
+          }),
+        ],
       };
     };
 
     it.effect("T9 #ETECH or #etech in the first message tags ETECH without an auto marker", () =>
       Effect.gen(function* () {
-        for (const text of ["处理一下 #ETECH 的事", "#etech 开工"]) {
+        for (const text of [
+          "处理一下 #ETECH 的事",
+          "#etech 开工",
+          "> 引用 #etech 不算\n\n#etech",
+          "```text\n例子 #etech\n```\n#EtEcH",
+          "示例 `写 #etech 即可`，实际需要 #etech 开工",
+        ]) {
           const root = makeThread(ROOT_THREAD_ID);
-          const message = firstMessage(ROOT_THREAD_ID, text);
+          const message = userMessage(ROOT_THREAD_ID, text);
           const { dispatches, threadMap } = yield* runWithHarness({
             threads: [root],
             rules: RULES,
             runs: [message.run],
-            events: [message.event],
+            events: message.events,
           });
-          expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(["ETECH"]);
-          expect(dispatches).toHaveLength(1);
+          expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(["cn:company", "ETECH"]);
+          expect(dispatches).toHaveLength(2);
         }
       }),
     );
 
-    it.effect(
-      "T10 #tag must stand alone: #ETECHX and abc#ETECH are ignored, 见 #ETECH。 counts",
-      () =>
-        Effect.gen(function* () {
-          const cases: ReadonlyArray<readonly [string, ReadonlyArray<string> | undefined]> = [
-            ["#ETECHX", undefined],
-            ["abc#ETECH", undefined],
-            ["#ETECH-2 的事", undefined],
-            ["见 #ETECH。", ["ETECH"]],
-          ];
-          for (const [text, expected] of cases) {
-            const root = makeThread(ROOT_THREAD_ID);
-            const message = firstMessage(ROOT_THREAD_ID, text);
-            const { threadMap } = yield* runWithHarness({
-              threads: [root],
-              rules: RULES,
-              runs: [message.run],
-              events: [message.event],
-            });
-            expect(threadMap.get(ROOT_THREAD_ID)?.tags, text).toEqual(expected);
-          }
-        }),
+    it.effect("T10 ignores non-standalone or quoted #etech examples", () =>
+      Effect.gen(function* () {
+        for (const text of [
+          "#ETECHX",
+          "abc#ETECH",
+          "#ETECH-2 的事",
+          "-#etech etech#",
+          "见 #ETECH。",
+          "> 例子 #ETECH",
+          "> 示例\n#etech 续行",
+          "示例 `请写 #ETECH 以加标`",
+          "示例 ``请写\n#ETECH 以加标``",
+          "他说“请写 #ETECH 以加标”",
+          '例子 "前缀 #etech 后缀"',
+          '例子 "带引号 \\" #etech 的例子"',
+          "    #ETECH",
+          "```bash\n#ETECH\n```",
+          "~~~bash\n#ETECH",
+          "```\n- ```\n#etech\n```",
+          "- ```bash\n  #ETECH\n  ```",
+          "    ```bash\n    #ETECH\n    ```",
+          "<!-- 示例 #etech -->",
+          "<blockquote>示例 #etech </blockquote>",
+        ]) {
+          const message = userMessage(ROOT_THREAD_ID, text);
+          const { dispatches } = yield* runWithHarness({
+            threads: [makeThread(ROOT_THREAD_ID)],
+            rules: RULES,
+            runs: [message.run],
+            events: message.events,
+          });
+          expect(dispatches, text).toHaveLength(0);
+        }
+      }),
     );
 
     it.effect("T11 #-ETECH never adds or removes ETECH", () =>
       Effect.gen(function* () {
         const tagged = makeThread(ROOT_THREAD_ID, { tags: ["ETECH"] });
-        const taggedMessage = firstMessage(ROOT_THREAD_ID, "#-ETECH");
+        const taggedMessage = userMessage(ROOT_THREAD_ID, "#-ETECH");
         const withTag = yield* runWithHarness({
           threads: [tagged],
           rules: RULES,
           runs: [taggedMessage.run],
-          events: [taggedMessage.event],
+          events: taggedMessage.events,
         });
         expect(withTag.dispatches).toHaveLength(0);
         expect(withTag.threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(["ETECH"]);
 
         const plain = makeThread(ROOT_THREAD_ID);
-        const plainMessage = firstMessage(ROOT_THREAD_ID, "#-ETECH");
+        const plainMessage = userMessage(ROOT_THREAD_ID, "#-ETECH");
         const withoutTag = yield* runWithHarness({
           threads: [plain],
           rules: RULES,
           runs: [plainMessage.run],
-          events: [plainMessage.event],
+          events: plainMessage.events,
         });
         expect(withoutTag.dispatches).toHaveLength(0);
       }),
     );
 
-    it.effect("T12 only the first user message is read for #tags", () =>
+    it.effect("T12 tags later web and mobile input with no rules or dispatched turn item", () =>
       Effect.gen(function* () {
-        const root = makeThread(ROOT_THREAD_ID);
-        const first = firstMessage(ROOT_THREAD_ID, "普通任务");
-        const second = firstMessage(ROOT_THREAD_ID, "后来说 #ETECH", 2);
-        const { dispatches } = yield* runWithHarness({
-          threads: [root],
-          rules: RULES,
-          runs: [first.run, second.run],
-          events: [first.event, second.event],
-        });
-        expect(dispatches).toHaveLength(0);
+        const first = userMessage(ROOT_THREAD_ID, "普通任务");
+        for (const creationSource of ["web", "mobile"] as const) {
+          const second = userMessage(ROOT_THREAD_ID, "后来说\n#eTeCh\n", 2, { creationSource });
+          const { threadMap } = yield* runWithHarness({
+            threads: [makeThread(ROOT_THREAD_ID)],
+            rules: [],
+            events: [first.message, second.message],
+          });
+          expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(["cn:company", "ETECH"]);
+        }
       }),
     );
 
-    it.effect("T13 #ETECH is ignored when the thread has cn:untag:etech", () =>
+    it.effect("T13 promotes legacy automatic ETECH and permits explicit re-add after removal", () =>
       Effect.gen(function* () {
-        const root = makeThread(ROOT_THREAD_ID, { tags: ["cn:untag:etech"] });
-        const message = firstMessage(ROOT_THREAD_ID, "#ETECH");
+        for (const tags of [
+          ["ETECH", "cn:auto:etech"],
+          ["cn:untag:etech", "cn:company"],
+        ]) {
+          const root = makeThread(ROOT_THREAD_ID, { tags });
+          const message = userMessage(ROOT_THREAD_ID, "#ETECH");
+          const { threadMap, dispatches } = yield* runWithHarness({
+            threads: [root],
+            rules: RULES,
+            runs: [message.run],
+            events: message.events,
+          });
+          expect(threadMap.get(ROOT_THREAD_ID)?.tags).toHaveLength(2);
+          expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(
+            expect.arrayContaining(["ETECH", "cn:company"]),
+          );
+          if (tags.includes("cn:auto:etech")) {
+            expect(tagCommands(dispatches)[0]).toEqual([ROOT_THREAD_ID, "cn:company", true]);
+          }
+        }
+      }),
+    );
+
+    it.effect("an update of the same message does not re-add a removed ETECH", () =>
+      Effect.gen(function* () {
+        const first = userMessage(ROOT_THREAD_ID, "#ETECH");
+        const second = userMessage(ROOT_THREAD_ID, "#etech", 2);
+        const root = makeThread(ROOT_THREAD_ID);
+        const removal: OrchestrationV2DomainEvent = {
+          id: EventId.make("evt-explicit-tag-removal"),
+          threadId: ROOT_THREAD_ID,
+          occurredAt: NOW,
+          type: "thread.tags-updated",
+          payload: { ...root, tags: ["cn:company"] },
+        };
         const { dispatches, threadMap } = yield* runWithHarness({
           threads: [root],
-          rules: RULES,
-          runs: [message.run],
-          events: [message.event],
+          rules: [],
+          events: [...first.events, removal, first.message, second.message],
         });
-        expect(dispatches).toHaveLength(0);
-        expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(["cn:untag:etech"]);
+        expect(tagCommands(dispatches)).toEqual([
+          [ROOT_THREAD_ID, "cn:company", true],
+          [ROOT_THREAD_ID, "ETECH", true],
+          [ROOT_THREAD_ID, "ETECH", true],
+        ]);
+        expect(dispatches.at(-1)?.commandId).toContain(second.message.payload.id);
+        expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(["cn:company", "ETECH"]);
       }),
     );
 
-    it.effect("T14 a #ETECH in a delegated child's brief tags the child and its root", () =>
+    it.effect("T14 only direct user input can tag a delegated child, and only itself", () =>
       Effect.gen(function* () {
         const root = makeThread(ROOT_THREAD_ID);
         const child = childOf({});
-        const message = firstMessage(SUB_THREAD_ID, "任务书 #ETECH");
+        for (const over of [
+          { createdBy: "agent", creationSource: "mcp" },
+          { createdBy: "agent", creationSource: "web" },
+          { createdBy: "system", creationSource: "server" },
+          { creationSource: "mcp" },
+          { creationSource: "provider" },
+          { role: "assistant" },
+          { threadId: ROOT_THREAD_ID },
+          { senderThreadId: ROOT_THREAD_ID },
+          {
+            linkedSender: {
+              environmentId: EnvironmentId.make("env-1"),
+              threadId: ROOT_THREAD_ID,
+              title: "source",
+            },
+          },
+          {
+            context: {
+              version: 1,
+              records: [],
+              guest: {
+                guestMessageId: GuestMessageId.make("guest-1"),
+                name: "guest",
+                text: "#etech",
+              },
+            },
+          },
+          { scheduledTaskId: ScheduledTaskId.make("task-1") },
+          { workflowScript: true },
+        ] satisfies Array<Partial<OrchestrationV2ConversationMessage>>) {
+          const message = userMessage(SUB_THREAD_ID, "任务书 #ETECH", 1, over);
+          const { dispatches } = yield* runWithHarness({
+            threads: [root, child],
+            rules: RULES,
+            runs: [message.run],
+            events: [makeThreadEvent("thread.created", child), ...message.events],
+          });
+          expect(dispatches, JSON.stringify(over)).toHaveLength(0);
+        }
+
+        const direct = userMessage(SUB_THREAD_ID, "#ETECH", 2);
         const { threadMap } = yield* runWithHarness({
           threads: [root, child],
           rules: RULES,
-          runs: [message.run],
-          events: [makeThreadEvent("thread.created", child), message.event],
+          runs: [direct.run],
+          events: direct.events,
         });
-        expect(threadMap.get(SUB_THREAD_ID)?.tags).toEqual(["ETECH"]);
-        expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(["ETECH"]);
+        expect(threadMap.get(SUB_THREAD_ID)?.tags).toEqual(["cn:company", "ETECH"]);
+        expect(threadMap.get(ROOT_THREAD_ID)?.tags).toBeUndefined();
+      }),
+    );
+
+    it.effect("company title and project rules set only hidden protection", () =>
+      Effect.gen(function* () {
+        const root = makeThread(ROOT_THREAD_ID);
+        const titledChild = childOf({ title: "1211_gwh 修复" });
+        const projectThread = makeThread(FORK_THREAD_ID, { projectId: DEMO_WORK_PROJECT_ID });
+        const { threadMap } = yield* runWithHarness({
+          threads: [root, titledChild, projectThread],
+          rules: RULES,
+          events: [
+            makeThreadEvent("thread.metadata-updated", titledChild),
+            makeThreadEvent("thread.created", projectThread),
+          ],
+        });
+        for (const id of [ROOT_THREAD_ID, SUB_THREAD_ID, FORK_THREAD_ID]) {
+          expect(threadMap.get(id)?.tags).toEqual(["cn:company"]);
+        }
       }),
     );
 
     it.effect("T15 #总仓 tags the thread and an unknown #tag is ignored", () =>
       Effect.gen(function* () {
         const root = makeThread(ROOT_THREAD_ID);
-        const message = firstMessage(ROOT_THREAD_ID, "#不存在 和 #总仓");
+        const message = userMessage(ROOT_THREAD_ID, "#不存在 和 #总仓");
         const hit = yield* runWithHarness({
           threads: [root],
           rules: RULES,
           runs: [message.run],
-          events: [message.event],
+          events: message.events,
         });
         expect(hit.threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(["总仓"]);
 
-        const other = firstMessage(ROOT_THREAD_ID, "只有 #不存在");
+        const other = userMessage(ROOT_THREAD_ID, "只有 #不存在");
         const miss = yield* runWithHarness({
           threads: [makeThread(ROOT_THREAD_ID)],
           rules: RULES,
           runs: [other.run],
-          events: [other.event],
+          events: other.events,
         });
         expect(miss.dispatches).toHaveLength(0);
       }),

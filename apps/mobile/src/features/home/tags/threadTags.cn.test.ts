@@ -78,6 +78,42 @@ describe("mobile threadTags.cn", () => {
     expect(counts.map((c) => `${c.tag}:${c.activeCount}`)).toEqual(["WORK:1", "T3:3"]);
   });
 
+  it("旧规则和自动 ETECH 不参与筛选，手动标签仍可筛选", () => {
+    const rules = [
+      { tag: " ETECH ", titlePatterns: ["^旧标题$"], projectNamePatterns: ["^旧项目$"] },
+      { tag: "总仓", titlePatterns: ["^仓库标题$"] },
+    ];
+    const byTitle = makeThread("旧标题");
+    const byProject = makeThread("普通会话");
+    const legacy = makeThread("仓库标题", { tags: [" ETECH ", "CN:AUTO:ETECH", "cn:company"] });
+    const manual = makeThread("手动记录", { tags: ["ETECH", "cn:company"] });
+    const threads = [byTitle, byProject, legacy, manual];
+    const projectTitleOf = (thread: MobileTagThreadLike) =>
+      thread === byProject ? "旧项目" : null;
+    expect.soft(getEffectiveMobileThreadTagNames(legacy, null, rules)).toEqual(["总仓"]);
+    expect
+      .soft(filterMobileThreadsByTags(threads, projectTitleOf, "ETECH", [], rules))
+      .toEqual([manual]);
+    expect
+      .soft(filterMobileThreadsByTags(threads, projectTitleOf, null, ["ETECH"], rules))
+      .toEqual([byTitle, byProject, legacy]);
+    expect.soft(collectMobileTagCounts(threads, projectTitleOf, NOW, rules)).toEqual([
+      { tag: "ETECH", activeCount: 1, totalCount: 1 },
+      { tag: "总仓", activeCount: 1, totalCount: 1 },
+    ]);
+    expect
+      .soft(resolveMajorTags([{ tag: "cn:company" }, { tag: "ETECH" }, ...rules.slice(1)]))
+      .toEqual(["ETECH", "总仓"]);
+    const suppressed = makeThread("普通会话", {
+      tags: ["cn:untag:etech", "cn:untag:cn:company", "cn:untag:总仓"],
+    });
+    expect.soft(getSuppressedAutoTagLabels(suppressed, null, rules)).toEqual(["总仓"]);
+    expect
+      .soft(collectMobileTagSuggestions(threads, [], projectTitleOf, rules))
+      .not.toContain("ETECH");
+    expect.soft(normalizeUserTagInput("eTeCh").ok).toBe(false);
+  });
+
   it("treats every rule tag as major, sorts them first, and isolates only the first", () => {
     const rules: ReadonlyArray<ServerAutoTagTitleRule> = [
       ...SERVER_RULES,

@@ -219,6 +219,44 @@ describe("threadTags.logic", () => {
     ).toEqual([{ tag: "WORK", source: "auto" }]);
   });
 
+  it("只显示手动 ETECH，兼容旧规则、旧自动标签和后台标记", () => {
+    const rules = [
+      { tag: " ETECH ", titlePatterns: ["^旧标题$"], projectNamePatterns: ["^旧项目$"] },
+      { tag: "总仓", titlePatterns: ["^仓库标题$"] },
+    ];
+    const legacy = makeTagThread({ tags: [" ETECH ", "CN:AUTO:ETECH", "cn:company", "紧急"] });
+    const manual = makeTagThread({ title: "仓库标题", tags: ["紧急", "ETECH", "cn:company"] });
+    expect.soft(getEffectiveThreadTagNames({ title: "旧标题" }, null, rules)).toEqual([]);
+    expect.soft(getEffectiveThreadTagNames({ title: "普通会话" }, "旧项目", rules)).toEqual([]);
+    expect.soft(getEffectiveThreadTagNames(legacy, null, rules)).toEqual(["紧急"]);
+    expect.soft(getEffectiveThreadTags(manual, null, rules)).toEqual([
+      { tag: "ETECH", source: "manual" },
+      { tag: "总仓", source: "auto" },
+      { tag: "紧急", source: "manual" },
+    ]);
+    expect.soft(collectSidebarTagCounts([legacy, manual], undefined, NOW, true, rules)).toEqual([
+      { tag: "ETECH", activeCount: 1, totalCount: 1 },
+      { tag: "总仓", activeCount: 1, totalCount: 1 },
+      { tag: "紧急", activeCount: 2, totalCount: 2 },
+    ]);
+    expect
+      .soft(resolveMajorTags([{ tag: "cn:company" }, { tag: "ETECH" }, ...rules.slice(1)]))
+      .toEqual(["ETECH", "总仓"]);
+    expect
+      .soft(
+        getSuppressedAutoTagLabels(
+          { tags: ["cn:untag:etech", "cn:untag:cn:company", "cn:untag:总仓"] },
+          null,
+          rules,
+        ),
+      )
+      .toEqual(["总仓"]);
+    expect
+      .soft(collectTagSuggestions([legacy, manual], [], undefined, rules))
+      .not.toContain("ETECH");
+    expect.soft(normalizeUserTagInput("#eTeCh").ok).toBe(false);
+  });
+
   it("infers WORK from server title/project rules including known bad samples and local rules", () => {
     setServerAutoTagTitleRules(NEUTRAL_SERVER_RULES);
 

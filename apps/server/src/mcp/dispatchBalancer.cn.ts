@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - mtime-cached local config reads and dynamic modelpace import use Node fs/path/url.
+// oxlint-disable effecttsgo/node-builtin-import -- mtime-cached local config reads and dynamic modelpace import use Node fs/path/url.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -521,8 +521,7 @@ export const balanceScheduledModelSelection = (
 // 档位与派活权：档位表是 dispatch.json 各实例的 modelTiers（"*" 为该通道其他模型），
 // 主控上限是 slots.lead.maxTier；口径见总仓 host/docs/TASK-TEMPLATES.md「公司资料交给 AI 的条件与档位」。
 const COMPANY_DATA_TAG = "etech";
-const COMPANY_DATA_UNTAG = `cn:untag:${COMPANY_DATA_TAG}`;
-const COMPANY_DATA_INHERITED = "cn:company";
+const COMPANY_DATA_MARKER = "cn:company";
 const COMPANY_DATA_MAX_TIER = "T3";
 const TEXT_PATH_RE = /(?:^|[^\w./~:-])(~?\/[^\s`'"<>()（）「」【】，。；、]+)/gu;
 const TRAILING_PUNCTUATION_RE = /[.,;:!?：！？]+$/u;
@@ -649,15 +648,14 @@ function pathsInText(text: string, homeDir: string): Array<string> {
   });
 }
 
-/** 用 cn-auto-tags.json 里的 ETECH 规则判断是否涉公司资料，返回命中原因；用户撤掉过 ETECH 的线程不算。 */
+/** 公司资料规则与可见标签的撤销记录互相独立。 */
 const findCompanyData = Effect.fn("cn.dispatchAuthority.findCompanyData")(function* (
   context: CompanyDataContext,
   explicitStateDir?: string,
 ) {
   const tags = (context.threadTags ?? []).map((tag) => tag.trim().toLowerCase());
-  if (tags.includes(COMPANY_DATA_UNTAG)) return null;
   if (tags.includes(COMPANY_DATA_TAG)) return "发起线程带 ETECH 标签";
-  if (tags.includes(COMPANY_DATA_INHERITED)) return "发起线程带继承的公司资料标记 cn:company";
+  if (tags.includes(COMPANY_DATA_MARKER)) return "发起线程带公司资料标记 cn:company";
   const filePath = NodePath.join(yield* resolveStateDir(explicitStateDir), AUTO_TAGS_FILE);
   let load = autoTagLoaders.get(filePath);
   if (load === undefined) {

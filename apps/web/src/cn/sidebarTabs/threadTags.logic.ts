@@ -18,6 +18,9 @@ export const DEFAULT_SUGGESTED_TAGS = [
 export const AUTO_TAG_MARKER_PREFIX = "cn:auto:";
 export const AUTO_UNTAG_PREFIX = "cn:untag:";
 
+const ETECH_TAG = "ETECH";
+const ETECH_TAG_KEY = ETECH_TAG.toLowerCase();
+const LEGACY_AUTO_ETECH_TAG = `${AUTO_TAG_MARKER_PREFIX}${ETECH_TAG_KEY}`;
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
 const MAX_THREAD_TAG_LENGTH = 64;
 
@@ -115,14 +118,14 @@ export type NormalizeUserTagResult =
   | { readonly ok: false; readonly error: string };
 
 export function isInternalThreadTag(tag: string): boolean {
-  return tag.startsWith("cn:");
+  return tag.trim().toLowerCase().startsWith("cn:");
 }
 
 export function isSameThreadTag(left: string, right: string): boolean {
   return left.trim().toLowerCase() === right.trim().toLowerCase();
 }
 
-/** Major tags are every tag the server auto-tag rules apply, in rule order. */
+/** 大类沿用服务端顺序，手动 ETECH 保留原来的位置和配色。 */
 export function resolveMajorTags(
   serverRules: ReadonlyArray<ServerAutoTagTitleRule> = activeServerAutoTagRules,
 ): ReadonlyArray<string> {
@@ -265,7 +268,7 @@ function compileServerAutoTagRules(
   const compiled: CompiledServerAutoTagRule[] = [];
   for (const rule of rules) {
     const tag = rule.tag.trim();
-    if (tag.length === 0 || isInternalThreadTag(tag)) continue;
+    if (tag.length === 0 || isInternalThreadTag(tag) || isSameThreadTag(tag, ETECH_TAG)) continue;
     const titleRegexes = (rule.titlePatterns ?? [])
       .map(compilePattern)
       .filter((re): re is RegExp => re !== null);
@@ -338,13 +341,20 @@ export function inferAutoThreadTags(
 
 /** Reads visible user tags from a thread, trimming blanks, excluding `cn:*`, and deduplicating case-insensitively. */
 export function getUserThreadTags(thread: ThreadTagSource): ReadonlyArray<string> {
+  const rawTags = readRawThreadTags(thread);
   const seen = new Set<string>();
   const result: string[] = [];
-  for (const raw of readRawThreadTags(thread)) {
+  for (const raw of rawTags) {
     const trimmed = raw.trim();
     if (trimmed.length === 0 || isInternalThreadTag(trimmed)) continue;
     const key = trimmed.toLowerCase();
     if (seen.has(key)) continue;
+    if (
+      key === ETECH_TAG_KEY &&
+      rawTags.some((tag) => isSameThreadTag(tag, LEGACY_AUTO_ETECH_TAG))
+    ) {
+      continue;
+    }
     seen.add(key);
     result.push(trimmed);
   }
@@ -429,7 +439,7 @@ export function getSuppressedAutoTagLabels(
   }
 
   for (const key of suppressed) {
-    if (emittedKeys.has(key)) continue;
+    if (key === ETECH_TAG_KEY || isInternalThreadTag(key) || emittedKeys.has(key)) continue;
     emittedKeys.add(key);
     const fromServer = serverRules
       .find((rule) => rule.tag.trim().toLowerCase() === key)
@@ -499,6 +509,7 @@ export function withPinnedSidebarTags(
 ): ReadonlyArray<SidebarTagCount> {
   const missing: string[] = [];
   for (const tag of pinnedTags) {
+    if (isInternalThreadTag(tag)) continue;
     if (isTagInList(missing, tag) || tagCounts.some((item) => sameTag(item.tag, tag))) continue;
     missing.push(tag);
   }
@@ -517,8 +528,11 @@ export function normalizeUserTagInput(raw: string): NormalizeUserTagResult {
   if (trimmed.length > MAX_THREAD_TAG_LENGTH) {
     return { ok: false, error: "标签长度不能超过 64 个字符" };
   }
-  if (trimmed.toLowerCase().startsWith("cn:")) {
+  if (isInternalThreadTag(trimmed)) {
     return { ok: false, error: "不能使用系统保留前缀 cn:" };
+  }
+  if (isSameThreadTag(trimmed.replace(/^#/, ""), ETECH_TAG)) {
+    return { ok: false, error: "请在会话消息中写 #etech 添加此标签" };
   }
   return { ok: true, value: trimmed };
 }
@@ -620,7 +634,12 @@ export function collectTagSuggestions<T extends SidebarTagSuggestionThreadLike>(
 
   const pushTag = (raw: string) => {
     const trimmed = raw.trim();
-    if (trimmed.length === 0 || isInternalThreadTag(trimmed)) return;
+    if (
+      trimmed.length === 0 ||
+      isInternalThreadTag(trimmed) ||
+      isSameThreadTag(trimmed.replace(/^#/, ""), ETECH_TAG)
+    )
+      return;
     const key = trimmed.toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);

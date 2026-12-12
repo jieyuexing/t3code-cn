@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off - test fixture setup uses sync fs/path and deterministic timestamps.
+// oxlint-disable effecttsgo/node-builtin-import -- test fixture setup uses sync fs/path and deterministic timestamps.
+// oxlint-disable effecttsgo/global-date -- test fixture timestamps are deterministic.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -714,18 +715,20 @@ describe("dispatch authority and company data tiers (cn)", () => {
       });
       expect(plain).toBeNull();
 
-      const untagged = yield* guardCompanyDataTarget({
-        operation: "delegate_task",
-        target: selection("opencode", "google-ai-plan/gemini-4-neon"),
-        context: Effect.succeed({
-          workspaceRoot: universeRoot,
-          worktreePath: null,
-          threadTags: ["cn:untag:etech"],
-          cwd: NodePath.join(universeRoot, "work", "proj"),
+      const untagged = yield* Effect.flip(
+        guardCompanyDataTarget({
+          operation: "delegate_task",
+          target: selection("opencode", "google-ai-plan/gemini-4-neon"),
+          context: Effect.succeed({
+            workspaceRoot: universeRoot,
+            worktreePath: null,
+            threadTags: ["cn:untag:etech"],
+            cwd: NodePath.join(universeRoot, "work", "proj"),
+          }),
+          stateDir,
         }),
-        stateDir,
-      });
-      expect(untagged).toBeNull();
+      );
+      expect(untagged.message).toContain("只给 T0–T3");
 
       const t3 = yield* guardCompanyDataTarget({
         operation: "delegate_task",
@@ -737,7 +740,7 @@ describe("dispatch authority and company data tiers (cn)", () => {
     }),
   );
 
-  it.effect("treats an inherited cn:company marker as company data", () =>
+  it.effect("treats the hidden cn:company marker as company data", () =>
     Effect.gen(function* () {
       const { stateDir } = setupTierDir();
       const inherited = yield* Effect.flip(
@@ -753,7 +756,7 @@ describe("dispatch authority and company data tiers (cn)", () => {
         }),
       );
       expect(inherited.message).toContain("只给 T0–T3");
-      expect(inherited.message).toContain("继承");
+      expect(inherited.message).toContain("cn:company");
 
       const rerouted = yield* guardCompanyDataTarget({
         operation: "delegate_task",
@@ -770,20 +773,22 @@ describe("dispatch authority and company data tiers (cn)", () => {
     }),
   );
 
-  it.effect("lets a cn:company thread through when it also carries cn:untag:etech", () =>
+  it.effect("keeps blocking company data after the user has hidden ETECH", () =>
     Effect.gen(function* () {
       const { stateDir } = setupTierDir();
-      const untagged = yield* guardCompanyDataTarget({
-        operation: "delegate_task",
-        target: selection("opencode", "google-ai-plan/gemini-4-neon"),
-        context: Effect.succeed({
-          workspaceRoot: null,
-          worktreePath: null,
-          threadTags: ["cn:company", "cn:untag:etech"],
+      const blocked = yield* Effect.flip(
+        guardCompanyDataTarget({
+          operation: "delegate_task",
+          target: selection("opencode", "google-ai-plan/gemini-4-neon"),
+          context: Effect.succeed({
+            workspaceRoot: null,
+            worktreePath: null,
+            threadTags: ["cn:company", "cn:untag:etech"],
+          }),
+          stateDir,
         }),
-        stateDir,
-      });
-      expect(untagged).toBeNull();
+      );
+      expect(blocked.message).toContain("只给 T0–T3");
     }),
   );
 });

@@ -321,18 +321,16 @@ function matchesAutoTagBlockedRule(
   candidate: Pick<SessionSpriteThreadCandidate, "threadTitle" | "projectTitle" | "tags">,
   rules: ReadonlyArray<SessionSpriteBlockedRule> | undefined,
 ): boolean {
-  if (!rules || rules.length === 0) return false;
   const rawTags = new Set(
     (candidate.tags ?? []).map((tag) => tag.trim().toLowerCase()).filter((tag) => tag.length > 0),
   );
+  if (rawTags.has("cn:company") || rawTags.has("etech")) return true;
   const title = candidate.threadTitle.trim();
   const projectTitle = candidate.projectTitle?.trim() ?? "";
 
-  for (const rule of rules) {
+  for (const rule of rules ?? []) {
     const tagKey = rule.tag.trim().toLowerCase();
-    // 委派子会话不显示 ETECH，只带继承来的隐藏标记 cn:company，拦截口径与派活检查一致。
-    const hasTag = rawTags.has(tagKey) || (tagKey === "etech" && rawTags.has("cn:company"));
-    if (tagKey.length > 0 && hasTag && !rawTags.has(`cn:untag:${tagKey}`)) {
+    if (tagKey.length > 0 && rawTags.has(tagKey) && !rawTags.has(`cn:untag:${tagKey}`)) {
       return true;
     }
     if (

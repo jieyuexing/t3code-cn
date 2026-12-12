@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - pure path matching and mtime-cached config reads use synchronous Node fs/path.
+// oxlint-disable effecttsgo/node-builtin-import -- pure path matching and mtime-cached config reads use synchronous Node fs/path.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -7,6 +7,7 @@ import {
   CommandId,
   isListedThreadLineage,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
   type ThreadId,
@@ -32,8 +33,10 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 export const AUTO_TAGS_FILE = "cn-auto-tags.json";
 const AUTO_TAG_MARKER_PREFIX = "cn:auto:";
 const AUTO_TAG_UNTAG_PREFIX = "cn:untag:";
-const COMPANY_TAG = "etech";
-// Hidden, copied to later children: keeps dispatch checks working once the visible ETECH is not inherited.
+const COMPANY_TAG = "ETECH";
+const COMPANY_TAG_KEY = COMPANY_TAG.toLowerCase();
+const COMPANY_AUTO_TAG = `${AUTO_TAG_MARKER_PREFIX}${COMPANY_TAG_KEY}`;
+const COMPANY_UNTAG = `${AUTO_TAG_UNTAG_PREFIX}${COMPANY_TAG_KEY}`;
 const COMPANY_MARKER_TAG = "cn:company";
 
 const MAX_TAG_LENGTH = 64;
@@ -157,6 +160,11 @@ function normalizeRegexPatterns(raw: ReadonlyArray<string> | undefined): Array<s
 export function extractTitleTagRules(doc: AutoTagsDocument): AutoTagTitleRulesDocument {
   const rules: Array<AutoTagTitleRule> = [];
   for (const rule of doc.rules) {
+    // 客户端按规则顺序给大类配色。只保留名称，不下发公司资料的匹配条件。
+    if (rule.tag.trim().toLowerCase() === COMPANY_TAG_KEY) {
+      rules.push({ tag: COMPANY_TAG });
+      continue;
+    }
     const titlePatterns = normalizeRegexPatterns(rule.titlePatterns);
     const projectNamePatterns = normalizeRegexPatterns(rule.projectNamePatterns);
     if (titlePatterns === undefined && projectNamePatterns === undefined) continue;
@@ -1069,11 +1077,15 @@ function evaluateThreadTagEligibility(
   const untagKey = `${AUTO_TAG_UNTAG_PREFIX}${lowerKey}`;
   for (const raw of tags ?? []) {
     const normalized = raw.trim().toLowerCase();
-    if (normalized === lowerKey || normalized === untagKey) {
+    if (normalized === lowerKey || (lowerKey !== COMPANY_MARKER_TAG && normalized === untagKey)) {
       return "skip";
     }
   }
   return "apply";
+}
+
+function automaticTag(tag: string): string {
+  return tag.trim().toLowerCase() === COMPANY_TAG_KEY ? COMPANY_MARKER_TAG : tag;
 }
 
 function autoTagTargetsForThread(
@@ -1092,36 +1104,86 @@ function isDelegatedChildThread(
   return thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom != null;
 }
 
-/**
- * A delegated child is created with a copy of its parent's tags. It keeps only manual tags (and
- * `cn:company`, added first so company-data checks never see a gap); ETECH, auto tags with their
- * markers and `cn:untag:*` belong to the parent's own work.
- */
-function planInheritedTagCleanup(tags: ReadonlyArray<string>): {
+/** 公司标签只属于本人写下它的会话。普通 fork 仍照旧继承其他标签。 */
+function planInheritedTagCleanup(
+  tags: ReadonlyArray<string>,
+  delegated: boolean,
+): {
   readonly addCompanyMarker: boolean;
   readonly drop: ReadonlyArray<string>;
 } {
   const lower = (tag: string) => tag.trim().toLowerCase();
+  const keys = new Set(tags.map(lower));
   const autoKeys = new Set(
-    tags
-      .filter((tag) => lower(tag).startsWith(AUTO_TAG_MARKER_PREFIX))
-      .map((tag) => lower(tag).slice(AUTO_TAG_MARKER_PREFIX.length)),
+    [...keys]
+      .filter((key) => key.startsWith(AUTO_TAG_MARKER_PREFIX))
+      .map((key) => key.slice(AUTO_TAG_MARKER_PREFIX.length)),
   );
   const drop = tags.filter((tag) => {
     const key = lower(tag);
     return (
-      key === COMPANY_TAG ||
-      key.startsWith(AUTO_TAG_MARKER_PREFIX) ||
-      key.startsWith(AUTO_TAG_UNTAG_PREFIX) ||
-      autoKeys.has(key)
+      key === COMPANY_TAG_KEY ||
+      key === COMPANY_AUTO_TAG ||
+      key === COMPANY_UNTAG ||
+      (delegated &&
+        (key.startsWith(AUTO_TAG_MARKER_PREFIX) ||
+          key.startsWith(AUTO_TAG_UNTAG_PREFIX) ||
+          autoKeys.has(key)))
     );
   });
   return {
     addCompanyMarker:
-      tags.some((tag) => lower(tag) === COMPANY_TAG) &&
-      !tags.some((tag) => lower(tag) === COMPANY_MARKER_TAG),
+      (keys.has(COMPANY_TAG_KEY) || keys.has(COMPANY_AUTO_TAG)) && !keys.has(COMPANY_MARKER_TAG),
     drop,
   };
+}
+
+const COMPANY_HASHTAG = /(?:^|\s)#etech(?=\s|$)/iu;
+const CODE_FENCE = /^[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*(`{3,}|~{3,})([^\r\n]*)$/u;
+const CODE_FENCE_CLOSE = /^[ \t]*(`{3,}|~{3,})[ \t]*$/u;
+const QUOTE_LINE = /^[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*>/u;
+
+function hasExplicitCompanyHashtag(text: string): boolean {
+  if (!COMPANY_HASHTAG.test(text)) return false;
+
+  const prose: string[] = [];
+  let fence: string | undefined;
+  let quoted = false;
+  for (const line of text.split(/\r\n?|\n/u)) {
+    if (fence !== undefined) {
+      if (CODE_FENCE_CLOSE.exec(line)?.[1]?.startsWith(fence)) fence = undefined;
+      continue;
+    }
+    if (QUOTE_LINE.test(line)) {
+      quoted = true;
+      prose.push("");
+      continue;
+    }
+    const opener = CODE_FENCE.exec(line);
+    if (line.trim() === "" || opener) quoted = false;
+    if (quoted) continue;
+    if (opener?.[1] && (opener[1][0] === "~" || !opener[2]?.includes("`"))) {
+      fence = opener[1];
+      prose.push("");
+      continue;
+    }
+    if (/^(?: {4}| {0,3}\t)/u.test(line)) continue;
+    prose.push(line);
+  }
+
+  return COMPANY_HASHTAG.test(
+    prose
+      .join("\n")
+      .replace(
+        /<!--[\s\S]*?(?:-->|$)|<(pre|code|blockquote)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/giu,
+        "_",
+      )
+      .replace(/(?<![`\\])(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/gu, "_")
+      .replace(
+        /"(?:\\[^\r\n]|[^"\\\r\n])*"|(?<![\p{L}\p{N}])'(?:\\[^\r\n]|[^'\\\r\n])*'(?![\p{L}\p{N}])|“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』/gu,
+        "_",
+      ),
+  );
 }
 
 /** `#标签` only counts as a whole word: after the start, whitespace or punctuation, and not followed by a letter, digit or `-`. */
@@ -1143,6 +1205,9 @@ export class AutoTagReactor extends Context.Service<
 >()("t3/orchestration-v2/autoTagReactor.cn/AutoTagReactor") {}
 
 export interface AutoTagReactorDeps {
+  readonly engine: Pick<Orchestrator.OrchestratorV2Shape, "streamDomainEvents" | "dispatch">;
+  readonly projections: Pick<ProjectionStore.ProjectionStoreV2Shape, "findThread" | "getRun">;
+  readonly projects: Pick<ProjectService.ProjectService["Service"], "getById">;
   readonly loadDocument: () => AutoTagsDocument;
   readonly homeDir?: string;
 }
@@ -1150,9 +1215,7 @@ export interface AutoTagReactorDeps {
 export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(function* (
   deps: AutoTagReactorDeps,
 ) {
-  const engine = yield* Orchestrator.OrchestratorV2;
-  const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const projects = yield* ProjectService.ProjectService;
+  const { engine, projections, projects } = deps;
   const random = yield* SecureRandom.SecureRandom;
   const threadLocks = yield* KeyedLock.makeRunner<ThreadId>();
   const realpathCache = createRealpathCache();
@@ -1162,6 +1225,7 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
   const satisfiedTagsByThread = new Map<ThreadId, Set<string>>();
   // Maps event ThreadId -> rootThreadId (or null when non-delegated) to skip redundant lookups while streaming.
   const rootByEventThread = new Map<ThreadId, ThreadId | null>();
+  const handledCompanyMessages = new Set<string>();
 
   const markSatisfied = (threadId: ThreadId, tag: string) => {
     if (satisfiedTagsByThread.size >= MAX_CACHE_ENTRIES) satisfiedTagsByThread.clear();
@@ -1179,6 +1243,22 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
     const rootThreadId = rootByEventThread.get(eventThreadId) ?? null;
     return rootThreadId === null || isRuleSatisfiedOnThread(rootThreadId, tag);
   };
+
+  const setTag = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    sourceId: string,
+    tag: string,
+    tagged: boolean,
+  ) {
+    const suffix = yield* random.uuidV4();
+    yield* engine.dispatch({
+      type: "thread.tag.set",
+      commandId: CommandId.make(`server:cn-auto-tag:${threadId}:${sourceId}:${tag}:${suffix}`),
+      threadId,
+      tag,
+      tagged,
+    });
+  });
 
   const applyRuleToTarget = Effect.fnUntraced(function* (
     targetThreadId: ThreadId,
@@ -1205,26 +1285,9 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
           (thread.tags ?? []).map((existing) => existing.trim().toLowerCase()),
         );
 
-        const suffix = yield* random.uuidV4();
-        yield* engine.dispatch({
-          type: "thread.tag.set",
-          commandId: CommandId.make(
-            `server:cn-auto-tag:${targetThreadId}:${itemId}:${lowerKey}:tag:${suffix}`,
-          ),
-          threadId: targetThreadId,
-          tag,
-          tagged: true,
-        });
-        if (!manual && !existingLowerTags.has(markerTag)) {
-          yield* engine.dispatch({
-            type: "thread.tag.set",
-            commandId: CommandId.make(
-              `server:cn-auto-tag:${targetThreadId}:${itemId}:${lowerKey}:marker:${suffix}`,
-            ),
-            threadId: targetThreadId,
-            tag: markerTag,
-            tagged: true,
-          });
+        yield* setTag(targetThreadId, itemId, tag, true);
+        if (!manual && tag !== COMPANY_MARKER_TAG && !existingLowerTags.has(markerTag)) {
+          yield* setTag(targetThreadId, itemId, markerTag, true);
         }
         markSatisfied(targetThreadId, tag);
       }).pipe(
@@ -1241,28 +1304,20 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
     );
   });
 
-  const dropInheritedTags = Effect.fnUntraced(function* (threadId: ThreadId, eventId: string) {
+  const dropInheritedTags = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    eventId: string,
+    delegated: boolean,
+  ) {
     yield* threadLocks.run(
       threadId,
       Effect.gen(function* () {
         const thread = yield* projections.findThread(threadId);
         if (thread === null || thread.deletedAt !== null) return;
-        const { addCompanyMarker, drop } = planInheritedTagCleanup(thread.tags ?? []);
-        const changes = [
-          ...(addCompanyMarker ? [{ tag: COMPANY_MARKER_TAG, tagged: true }] : []),
-          ...drop.map((tag) => ({ tag, tagged: false })),
-        ];
-        for (const { tag, tagged } of changes) {
-          const suffix = yield* random.uuidV4();
-          yield* engine.dispatch({
-            type: "thread.tag.set",
-            commandId: CommandId.make(
-              `server:cn-auto-tag:${threadId}:${eventId}:inherit:${suffix}`,
-            ),
-            threadId,
-            tag,
-            tagged,
-          });
+        const { addCompanyMarker, drop } = planInheritedTagCleanup(thread.tags ?? [], delegated);
+        if (addCompanyMarker) yield* setTag(threadId, eventId, COMPANY_MARKER_TAG, true);
+        for (const tag of drop) {
+          yield* setTag(threadId, eventId, tag, false);
         }
       }).pipe(
         Effect.catchCause((cause) =>
@@ -1274,12 +1329,66 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
     );
   });
 
+  const tagFromExplicitCompanyInput = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    message: OrchestrationV2ConversationMessage,
+  ) {
+    if (
+      threadId !== message.threadId ||
+      message.role !== "user" ||
+      message.createdBy !== "user" ||
+      (message.creationSource !== "web" && message.creationSource !== "mobile") ||
+      message.scheduledTaskId !== undefined ||
+      message.senderThreadId !== undefined ||
+      message.linkedSender !== undefined ||
+      message.context?.guest !== undefined ||
+      message.workflowScript ||
+      message.notification !== undefined ||
+      message.delegatedCompletion !== undefined ||
+      !hasExplicitCompanyHashtag(message.text)
+    )
+      return;
+
+    const messageKey = `${threadId}\0${message.id}`;
+    yield* threadLocks.run(
+      threadId,
+      Effect.gen(function* () {
+        if (handledCompanyMessages.has(messageKey)) return;
+        const thread = yield* projections.findThread(threadId);
+        if (thread === null || thread.deletedAt !== null) return;
+        const tags = thread.tags ?? [];
+        const keys = tags.map((tag) => tag.trim().toLowerCase());
+
+        // 先保留公司保护，再清理旧自动标记和可见标签的撤销记录。
+        if (!keys.includes(COMPANY_MARKER_TAG))
+          yield* setTag(threadId, message.id, COMPANY_MARKER_TAG, true);
+        if (!keys.includes(COMPANY_TAG_KEY)) yield* setTag(threadId, message.id, COMPANY_TAG, true);
+        for (const tag of tags) {
+          const key = tag.trim().toLowerCase();
+          if (key === COMPANY_AUTO_TAG || key === COMPANY_UNTAG)
+            yield* setTag(threadId, message.id, tag, false);
+        }
+        if (handledCompanyMessages.size >= MAX_CACHE_ENTRIES) handledCompanyMessages.clear();
+        handledCompanyMessages.add(messageKey);
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("cn explicit company tag dispatch failed", { threadId, cause }),
+        ),
+      ),
+    );
+  });
+
   const tagFromFirstMessage = Effect.fnUntraced(function* (
     threadId: ThreadId,
     item: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>,
   ) {
     if (item.runId === null || !item.text.includes("#")) return;
-    const ruleTags = deps.loadDocument().rules.map((rule) => rule.tag);
+    const ruleTags = deps
+      .loadDocument()
+      .rules.map((rule) => rule.tag)
+      .filter((tag) => tag.trim().toLowerCase() !== COMPANY_TAG_KEY);
     const tags = findHashtaggedRuleTags(item.text, ruleTags);
     if (tags.length === 0) return;
 
@@ -1302,8 +1411,16 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
         return;
       }
 
-      if (event.type === "thread.created" && isDelegatedChildThread(event.payload)) {
-        yield* dropInheritedTags(event.threadId, event.id);
+      if (event.type === "message.updated") {
+        yield* tagFromExplicitCompanyInput(event.threadId, event.payload);
+        return;
+      }
+
+      if (event.type === "thread.created") {
+        const delegated = isDelegatedChildThread(event.payload);
+        if (delegated || event.payload.lineage.relationshipToParent === "fork") {
+          yield* dropInheritedTags(event.threadId, event.id, delegated);
+        }
       }
 
       if (event.type === "thread.created" || event.type === "thread.metadata-updated") {
@@ -1314,7 +1431,7 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
           (rule) =>
             ((rule.titlePatterns?.length ?? 0) > 0 ||
               (rule.projectNamePatterns?.length ?? 0) > 0) &&
-            !isRuleSatisfiedEverywhere(event.threadId, rule.tag),
+            !isRuleSatisfiedEverywhere(event.threadId, automaticTag(rule.tag)),
         );
         if (activeRules.length === 0) return;
 
@@ -1335,7 +1452,7 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
             continue;
           }
           for (const targetThreadId of targets) {
-            yield* applyRuleToTarget(targetThreadId, rule.tag, event.id);
+            yield* applyRuleToTarget(targetThreadId, automaticTag(rule.tag), event.id);
           }
         }
         return;
@@ -1361,7 +1478,7 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
       if (doc.rules.length === 0) return;
 
       const activeRules = doc.rules.filter(
-        (rule) => !isRuleSatisfiedEverywhere(event.threadId, rule.tag),
+        (rule) => !isRuleSatisfiedEverywhere(event.threadId, automaticTag(rule.tag)),
       );
       if (activeRules.length === 0) return;
 
@@ -1399,7 +1516,7 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
           continue;
         }
         for (const targetThreadId of targets) {
-          yield* applyRuleToTarget(targetThreadId, rule.tag, item.id);
+          yield* applyRuleToTarget(targetThreadId, automaticTag(rule.tag), item.id);
         }
       }
     },
@@ -1437,7 +1554,12 @@ const layer = Layer.effect(
     const { stateDir } = yield* ServerConfig.ServerConfig;
     const path = yield* Path.Path;
     const loadDocument = makeAutoTagsLoader(path.join(stateDir, AUTO_TAGS_FILE));
-    return yield* makeAutoTagReactorWithDeps({ loadDocument });
+    return yield* makeAutoTagReactorWithDeps({
+      loadDocument,
+      engine: yield* Orchestrator.OrchestratorV2,
+      projections: yield* ProjectionStore.ProjectionStoreV2,
+      projects: yield* ProjectService.ProjectService,
+    });
   }),
 );
 
