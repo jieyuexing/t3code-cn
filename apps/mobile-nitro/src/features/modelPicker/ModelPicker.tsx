@@ -12,7 +12,11 @@ import {
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
-import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
+import {
+  getProviderOptionCurrentValue,
+  supportsHighReasoning,
+  withDefaultReasoningEffort,
+} from "@t3tools/shared/model";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import {
   modelFavoriteChanges,
@@ -153,11 +157,18 @@ export function useThreadPicks(ref: ThreadRef | null) {
     (draftProjectId ? defaultNewThreadModel(config, project) : null);
   const options = buildModelOptions(config, selection, projectId);
   const current = findModelOption(config, options, selection);
+  const picks = withDefaultReasoningEffort(
+    current?.capabilities?.optionDescriptors,
+    selection?.options,
+  );
   return {
     config,
     projectId,
     options,
-    selection,
+    selection:
+      selection && picks && picks !== selection.options
+        ? { ...selection, options: picks }
+        : selection,
     current,
     runtimeMode:
       settings.runtimeMode ??
@@ -169,15 +180,13 @@ const NO_SHELL = Atom.make(null);
 const NO_PROJECT = Atom.make(null);
 const NO_SETTINGS = Atom.make<ComposerSettings>({});
 
-function descriptor(descriptors: ReadonlyArray<ProviderOptionDescriptor>, id: string) {
-  return descriptors.find((candidate) => candidate.id === id);
-}
-
 /** What the composer chip shows: the model's short name and its reasoning effort. */
 export function useModelSummary(ref: ThreadRef) {
   const m = useMessages();
   const { current, selection } = useThreadPicks(ref);
-  const effort = descriptor(optionDescriptors(current, selection), "effort");
+  const descriptors = optionDescriptors(current, selection);
+  const effort =
+    descriptors.find(supportsHighReasoning) ?? descriptors.find((d) => d.id === "effort");
   const effortValue = getProviderOptionCurrentValue(effort, selection);
   const effortLabel =
     effort?.type === "select"

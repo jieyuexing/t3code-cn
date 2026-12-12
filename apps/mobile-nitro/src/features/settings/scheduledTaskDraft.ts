@@ -12,7 +12,7 @@ import {
   type ServerProviderModel,
   type ThreadId,
 } from "@t3tools/contracts";
-import { withImplicitFastModeDefault } from "@t3tools/shared/model";
+import { withImplicitModelDefaults } from "@t3tools/shared/model";
 import {
   resolveProjectSettings,
   type LegacyProjectSettingsFields,
@@ -87,7 +87,7 @@ export function withImplicitFastModeSelection(
     .find((provider) => provider.instanceId === selection.instanceId)
     ?.models.find((model) => model.slug === selection.model)?.capabilities;
   const options = capabilities
-    ? withImplicitFastModeDefault(capabilities, selection.options)
+    ? withImplicitModelDefaults(capabilities, selection.options)
     : selection.options;
   return options === selection.options ? selection : { ...selection, options };
 }

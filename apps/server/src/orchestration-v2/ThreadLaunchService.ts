@@ -1,6 +1,7 @@
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import { resolveSelectableModel, withDefaultReasoningEffort } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
@@ -1604,6 +1605,30 @@ const make = Effect.gen(function* () {
       );
       const initialWorktreePath =
         workspaceStrategy.type === "existing_worktree" ? workspaceStrategy.worktreePath : null;
+      let modelSelection = input.modelSelection;
+      if (
+        Option.isNone(launchReceipt) &&
+        !input.importedNativeThread &&
+        !input.reuseExistingThread
+      ) {
+        const provider = (yield* providerRegistry.getProviders).find(
+          (entry) => entry.instanceId === modelSelection.instanceId,
+        );
+        if (provider) {
+          const cwd = initialWorktreePath ?? project.workspaceRoot;
+          const models =
+            provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd)?.models ??
+            provider.models;
+          const slug = resolveSelectableModel(provider.driver, modelSelection.model, models);
+          const caps = models.find((model) => model.slug === slug)?.capabilities;
+          const options = withDefaultReasoningEffort(
+            caps?.optionDescriptors,
+            modelSelection.options,
+          );
+          if (options && options !== modelSelection.options)
+            modelSelection = { ...modelSelection, options };
+        }
+      }
       const initialMessage =
         input.initialMessage === undefined
           ? undefined
@@ -1642,7 +1667,7 @@ const make = Effect.gen(function* () {
               projectId: input.projectId,
               title: input.title,
               ...(input.titleRenamed === true ? { titleRenamed: true } : {}),
-              modelSelection: input.modelSelection,
+              modelSelection,
               runtimeMode: input.runtimeMode,
               interactionMode: input.interactionMode,
               branch: initialBranch,
@@ -1696,7 +1721,7 @@ const make = Effect.gen(function* () {
               type: "message.dispatch",
               commandId: messageCommandId,
               threadId,
-              modelSelection: input.modelSelection,
+              modelSelection,
               dispatchMode: { type: "defer_start", workspaceStrategy },
               createdBy: input.createdBy,
               creationSource: input.creationSource,

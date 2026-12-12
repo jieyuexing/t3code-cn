@@ -72,7 +72,12 @@ import {
   liveQuestionRequestIds,
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
-import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
+import {
+  getProviderOptionCurrentValue,
+  supportsHighReasoning,
+  withDefaultReasoningEffort,
+  withLegacyUltracodeEffort,
+} from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -440,7 +445,9 @@ function advertisedModelsHint(models: ReadonlyArray<ServerProviderModel>, reques
 
 /** Option ids and allowed values are all a delegating agent needs; labels are UI copy. */
 function capabilityModelOption(descriptor: ProviderOptionDescriptor): OrchestratorMcpModelOption {
-  const defaultValue = getProviderOptionCurrentValue(descriptor);
+  const defaultValue = supportsHighReasoning(descriptor)
+    ? "high"
+    : getProviderOptionCurrentValue(descriptor);
   return {
     id: descriptor.id,
     values:
@@ -2010,6 +2017,10 @@ const make = Effect.gen(function* () {
         selections.set(selection.id, selection);
       }
       options = [...selections.values()];
+    }
+    // 显式清空选项要留给提供方决定；切换目录时不借用其他模型的能力。
+    if (requestedOptions?.length !== 0) {
+      options = withDefaultReasoningEffort(advertised?.capabilities?.optionDescriptors, options);
     }
     return {
       modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },

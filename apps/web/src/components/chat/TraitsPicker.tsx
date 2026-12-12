@@ -242,7 +242,7 @@ export function getTraitsSectionVisibility(input: {
 
 /**
  * `modelOptions` must already carry the composer's implicit defaults (see
- * `withImplicitFastModeDefault`) so the persisted selection matches what the
+ * `withImplicitModelDefaults`) so the persisted selection matches what the
  * picker would write.
  */
 export function getReasoningTraitStep(input: {

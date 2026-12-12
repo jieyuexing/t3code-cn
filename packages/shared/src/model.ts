@@ -126,6 +126,51 @@ export function draftModelPickMatchesThread(pick: ModelSelection, thread: ModelS
   return modelSelectionsEqual(withoutFastModeOff(pick), withoutFastModeOff(thread));
 }
 
+export const REASONING_EFFORT_OPTION_IDS: ReadonlyArray<string> = [
+  "reasoningEffort",
+  "effort",
+  "reasoning",
+  "variant",
+  "reasoning_effort",
+  "thinking_level",
+  "thought_level",
+];
+
+// fork(cn): 只下发模型明确提供的思考档，布尔开关和靠提示词触发的档位不参与。
+export function supportsHighReasoning(descriptor: ProviderOptionDescriptor): boolean {
+  return (
+    descriptor.type === "select" &&
+    descriptor.role !== "mode" &&
+    (descriptor.role === "reasoning" ||
+      descriptor.id === "thinking" ||
+      REASONING_EFFORT_OPTION_IDS.includes(descriptor.id)) &&
+    descriptor.options.some((choice) => choice.id === "high") &&
+    !descriptor.promptInjectedValues?.includes("high")
+  );
+}
+
+export function withDefaultReasoningEffort(
+  descriptors: ReadonlyArray<ProviderOptionDescriptor> | undefined,
+  options: ReadonlyArray<ProviderOptionSelection> | null | undefined,
+): ReadonlyArray<ProviderOptionSelection> | undefined {
+  const effort = descriptors?.find(supportsHighReasoning);
+  if (!effort || getRawSelectionValueById(options, effort.id) !== undefined) {
+    return options ?? undefined;
+  }
+  return [...(options ?? []), { id: effort.id, value: "high" }];
+}
+
+export function withImplicitModelDefaults(
+  caps: ModelCapabilities,
+  options: ReadonlyArray<ProviderOptionSelection> | null | undefined,
+) {
+  const selections = withImplicitFastModeDefault(caps, options);
+  const effort = caps.optionDescriptors?.find(supportsHighReasoning);
+  return !effort || getProviderOptionCurrentValue(effort) === "high"
+    ? selections
+    : withDefaultReasoningEffort([effort], selections);
+}
+
 /** Cursor ACP can default Fast to true; T3 requires a user selection. */
 export function withImplicitFastModeDefault(
   caps: ModelCapabilities,

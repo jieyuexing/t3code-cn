@@ -11,7 +11,11 @@ import {
   type RuntimeMode,
   type ServerConfig,
 } from "@t3tools/contracts";
-import { getProviderOptionDescriptors } from "@t3tools/shared/model";
+import {
+  createModelSelection,
+  getProviderOptionDescriptors,
+  withDefaultReasoningEffort,
+} from "@t3tools/shared/model";
 
 export type ModelOption = {
   readonly key: string;
@@ -149,7 +153,11 @@ function computeModelOptions(
         isLegacy: model.isLegacy === true,
         capabilities: model.capabilities,
         supportedRuntimeModes: provider.supportedRuntimeModes,
-        selection: { instanceId: provider.instanceId, model: model.slug },
+        selection: createModelSelection(
+          provider.instanceId,
+          model.slug,
+          withDefaultReasoningEffort(model.capabilities?.optionDescriptors, undefined),
+        ),
       });
     }
   }

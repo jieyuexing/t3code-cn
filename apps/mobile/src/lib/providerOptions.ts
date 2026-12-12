@@ -9,7 +9,7 @@ import type {
 import {
   buildProviderOptionSelectionsFromDescriptors,
   getProviderOptionDescriptors,
-  withImplicitFastModeDefault,
+  withImplicitModelDefaults,
 } from "@t3tools/shared/model";
 
 export function resolveProviderOptionDescriptors(input: {
@@ -21,7 +21,7 @@ export function resolveProviderOptionDescriptors(input: {
   }
   return getProviderOptionDescriptors({
     caps: input.capabilities,
-    selections: withImplicitFastModeDefault(input.capabilities, input.selections),
+    selections: withImplicitModelDefaults(input.capabilities, input.selections),
   });
 }
 
@@ -37,7 +37,7 @@ export function withImplicitFastModeSelection(
     .find((provider) => provider.instanceId === selection.instanceId)
     ?.models.find((model) => model.slug === selection.model)?.capabilities;
   const options = capabilities
-    ? withImplicitFastModeDefault(capabilities, selection.options)
+    ? withImplicitModelDefaults(capabilities, selection.options)
     : selection.options;
   return options === selection.options ? selection : { ...selection, options };
 }

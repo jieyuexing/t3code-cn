@@ -76,6 +76,34 @@ describe("getComposerProviderState", () => {
     });
   });
 
+  it("只给支持 high 且未选档的思考选项补 high", () => {
+    const low = { id: "low", label: "Low", isDefault: true };
+    const high = { id: "high", label: "High" };
+    const state = (id: string, options: Parameters<typeof selectDescriptor>[1], value?: string) =>
+      getComposerProviderState({
+        provider: PROVIDER,
+        model: MODEL,
+        models: modelWith([selectDescriptor(id, options), booleanDescriptor("fastMode")]),
+        modelOptions: value
+          ? selections([id, value], ["fastMode", true])
+          : selections(["fastMode", true]),
+      });
+    for (const id of ["reasoningEffort", "effort", "variant", "thought_level", "thinking"]) {
+      const implicit = state(id, [low, high]);
+      expect(implicit.promptEffort).toBe("high");
+      expect(implicit.modelOptionsForDispatch).toEqual(
+        selections([id, "high"], ["fastMode", true]),
+      );
+      expect(state(id, [low, high], "low").modelOptionsForDispatch).toEqual(
+        selections([id, "low"], ["fastMode", true]),
+      );
+    }
+    expect(state("effort", [low]).modelOptionsForDispatch).toEqual(selections(["fastMode", true]));
+    expect(state("serviceTier", [low, high]).modelOptionsForDispatch).toEqual(
+      selections(["fastMode", true]),
+    );
+  });
+
   it("preserves selections that match defaults so deepMerge can overwrite prior state", () => {
     const state = getComposerProviderState({
       provider: PROVIDER,
