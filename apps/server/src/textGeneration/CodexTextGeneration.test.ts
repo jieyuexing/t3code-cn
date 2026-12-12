@@ -234,6 +234,7 @@ function withFakeCodexEnv<A, E, R>(
     launchArgs?: string;
     environment?: NodeJS.ProcessEnv;
     models?: ReadonlyArray<string>;
+    capabilities?: ServerProvider["models"][number]["capabilities"];
     defaultModel?: string;
     customModels?: ReadonlyArray<string>;
     managedRuntime?: boolean;
@@ -260,7 +261,7 @@ function withFakeCodexEnv<A, E, R>(
           name: slug,
           isCustom: false,
           ...(slug === input.defaultModel ? { isDefault: true } : {}),
-          capabilities: null,
+          capabilities: input.capabilities ?? null,
         })),
       }),
       input.managedRuntime
@@ -332,6 +333,49 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
             expect(result.title).toBe("Live title");
           }),
       ),
+  );
+
+  it.effect.each([
+    { requested: "missing", choice: undefined, expected: "high" },
+    { requested: "available", choice: "low", expected: "low" },
+    { requested: "available", choice: undefined, expected: undefined },
+  ])("后台生成按实际模型能力和显式选择设置思考档 $expected", ({ requested, choice, expected }) =>
+    withFakeCodexEnv(
+      {
+        output: JSON.stringify({ title: "Verify reasoning defaults" }),
+        models: ["available"],
+        ...(expected
+          ? {
+              requireReasoningEffort: expected,
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id: "reasoningEffort",
+                    type: "select",
+                    label: "Effort",
+                    options: [
+                      { id: "low", label: "Low" },
+                      { id: "high", label: "High" },
+                    ],
+                  },
+                ],
+              },
+            }
+          : { forbidReasoningEffort: true }),
+      },
+      (service) =>
+        service
+          .generateThreadTitle({
+            cwd: process.cwd(),
+            message: "Generate title",
+            modelSelection: createModelSelection(
+              ProviderInstanceId.make("codex"),
+              requested,
+              choice ? [{ id: "reasoningEffort", value: choice }] : undefined,
+            ),
+          })
+          .pipe(Effect.asVoid),
+    ),
   );
 
   it.effect("preserves custom PR instructions while allowing checkout inspection", () =>
@@ -541,6 +585,7 @@ const PREFLIGHT_PRIMARY_STATES = [
   "ready",
   "pending",
   "exhausted",
+  "exhausted with selectable fallback effort",
   "not installed",
   "not installed, fallback disabled for project",
   "not installed, fallback model cannot generate text",
@@ -629,7 +674,31 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ...(primaryState.startsWith("disabled") && instanceId === primary
           ? { enabled: false, status: "disabled" }
           : {}),
-        ...(primaryState === "exhausted" && instanceId === primary
+        ...(primaryState === "exhausted with selectable fallback effort" && instanceId === fallback
+          ? {
+              models: [
+                {
+                  slug: threadDefault.model,
+                  name: threadDefault.model,
+                  isCustom: true,
+                  capabilities: {
+                    optionDescriptors: [
+                      {
+                        id: "effort",
+                        type: "select",
+                        label: "Effort",
+                        options: [
+                          { id: "low", label: "Low" },
+                          { id: "high", label: "High" },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              ],
+            }
+          : {}),
+        ...(primaryState.startsWith("exhausted") && instanceId === primary
           ? {
               usageLimits: {
                 checkedAt: "1970-01-01T00:00:00Z",
@@ -710,6 +779,15 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       return;
     }
     expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
+    if (primaryState === "exhausted with selectable fallback effort") {
+      expect(calls).toEqual([
+        {
+          ...threadDefault,
+          options: [...threadDefault.options, { id: "effort", value: "high" }],
+        },
+      ]);
+      return;
+    }
     expect(calls).toEqual([
       primaryState === "ready" ||
       primaryState === "pending" ||

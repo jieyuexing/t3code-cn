@@ -8,6 +8,7 @@ import {
   resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import { withDefaultReasoningEffort } from "@t3tools/shared/model";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
 import * as ServerSettings from "../serverSettings.ts";
@@ -166,6 +167,15 @@ export const make = Effect.gen(function* () {
           "No text generation provider is available. Enable a provider that can generate text in Settings → Providers.",
       });
     }
+    // 先选定实际执行的模型，避免把原模型的思考参数传给备用模型。
+    const model = snapshots
+      .find((provider) => provider.instanceId === selection.instanceId)
+      ?.models.find((candidate) => candidate.slug === selection.model);
+    const options = withDefaultReasoningEffort(
+      model?.capabilities?.optionDescriptors,
+      selection.options,
+    );
+    if (options && options !== selection.options) selection = { ...selection, options };
     return yield* installationGate.execute(
       selection.instanceId,
       resolveInstance(registry, operation, selection.instanceId).pipe(
