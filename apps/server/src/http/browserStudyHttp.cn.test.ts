@@ -1,18 +1,25 @@
-// @effect-diagnostics nodeBuiltinImport:off - Writes stub haken executables and reads golden samples.
-// @effect-diagnostics globalFetchInEffect:off - The live suite calls the real HTTP route.
+// oxlint-disable effecttsgo/node-builtin-import -- 写入隔离的 haken 测试程序并读取样本。
+// oxlint-disable effecttsgo/global-fetch-in-effect -- 通过本机 HTTP 请求验证真实路由。
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { AuthAdministrativeClientScopes, AuthSessionId } from "@t3tools/contracts";
+import { AuthStandardClientScopes } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpRouter, HttpServer } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import {
   BROWSER_STUDY_PATH,
@@ -168,6 +175,15 @@ describe("studySiteBlock", () => {
 // T3CODE_TEST_KEEP_PROVIDER_ENV=1 T3CODE_CN_HAKEN_LIVE=<scratch data dir>; history and vocabulary land there.
 const LIVE_DATA_DIR = process.env.T3CODE_CN_HAKEN_LIVE;
 
+const authLayer = EnvironmentAuth.layer.pipe(
+  Layer.provide(ManagedPolicy.layerTest()),
+  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provide(ServerSecretStore.layer),
+  Layer.provide(ServerEnvironment.layerIdentity),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "browser-study-test-" })),
+  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
+
 const serveLive = (env: NodeJS.ProcessEnv) =>
   Effect.gen(function* () {
     const routeLayer = makeBrowserStudyRouteLayer({
@@ -177,19 +193,19 @@ const serveLive = (env: NodeJS.ProcessEnv) =>
         rules: [{ tag: "ETECH", titlePatterns: ["(?<![a-z0-9])jira(?![a-z0-9])"] }],
       }),
     });
+    const auth = yield* Layer.build(authLayer);
+    const session = yield* Context.get(auth, SessionStore.SessionStore).issue({
+      scopes: AuthStandardClientScopes,
+      method: "bearer-access-token",
+    });
     const services = yield* Layer.build(
       HttpRouter.serve(routeLayer, { disableListenLog: true }).pipe(
         Layer.provideMerge(NodeHttpServer.layerTest),
         Layer.provide(
-          Layer.mock(EnvironmentAuth.EnvironmentAuth, {
-            authenticateWebSocketUpgrade: () =>
-              Effect.succeed({
-                sessionId: AuthSessionId.make("study-live"),
-                subject: "study-live",
-                method: "bearer-access-token" as const,
-                scopes: AuthAdministrativeClientScopes,
-              }),
-          }),
+          Layer.succeed(
+            EnvironmentAuth.EnvironmentAuth,
+            Context.get(auth, EnvironmentAuth.EnvironmentAuth),
+          ),
         ),
         Layer.provideMerge(NodeServices.layer),
       ),
@@ -200,7 +216,7 @@ const serveLive = (env: NodeJS.ProcessEnv) =>
       Effect.promise(() =>
         fetch(`${origin}${BROWSER_STUDY_PATH}/${path}`, {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "application/json", authorization: `Bearer ${session.token}` },
           body: JSON.stringify(body),
         }).then((response) => response.json() as Promise<Record<string, unknown>>),
       );
@@ -244,6 +260,53 @@ describe("browser study route with a stub haken", () => {
         pageUrl: "https://jira.example.com/browse/X-1",
       });
       expect(skipped).toEqual({ status: "skipped", reason: "company" });
+    }),
+  );
+
+  it.live("quick-composes with --quick, no context, and skips company pages", () =>
+    Effect.gen(function* () {
+      const result = yield* post("compose-quick", {
+        text: "谢谢分享",
+        context: "不该出现的上下文",
+        pageUrl: "https://x.com/someone/status/1",
+        pageTitle: "Post on X",
+      });
+      expect(result).toMatchObject({ status: "ok" });
+      expect(recorded("args").split("\n")).toEqual(["study", "compose", "--quick", "--json", ""]);
+      expect(JSON.parse(recorded("stdin"))).toEqual({
+        text: "谢谢分享",
+        source_url: "https://x.com/someone/status/1",
+      });
+
+      const skipped = yield* post("compose-quick", {
+        text: "谢谢分享",
+        pageUrl: "http://192.168.1.10/",
+      });
+      expect(skipped).toEqual({ status: "skipped", reason: "intranet" });
+      const company = yield* post("compose-quick", {
+        text: "谢谢分享",
+        pageUrl: "https://jira.example.com/browse/X-1",
+      });
+      expect(company).toEqual({ status: "skipped", reason: "company" });
+      const invalid = yield* post("compose-quick", { text: "  ", pageUrl: "https://x.com/" });
+      expect(invalid).toEqual({ error: "The request body is not valid." });
+    }),
+  );
+
+  it.live("reports an old haken without --quick as haken_outdated", () =>
+    Effect.gen(function* () {
+      const old = stub(
+        "old-haken",
+        `cat >/dev/null
+cat <<'EOF'
+{"schema_version":1,"error":"error: unexpected argument '--quick' found"}
+EOF
+exit 2`,
+      );
+      const outdated = yield* Effect.flatMap(serveLive({ [HAKEN_BIN_ENV]: old }), (call) =>
+        call("compose-quick", { text: "谢谢", pageUrl: "https://x.com/" }),
+      ).pipe(Effect.scoped);
+      expect(outdated).toMatchObject({ status: "error", code: "haken_outdated" });
     }),
   );
 

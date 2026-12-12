@@ -2,12 +2,15 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  composeScreen,
   composeView,
   explainView,
+  isMainlyChinese,
   isMainlyEnglish,
   lookupView,
   markdownBlocks,
   parseStudyOutcome,
+  quickCompose,
   sentenceAround,
 } from "./studyLogic.cn";
 
@@ -77,6 +80,98 @@ describe("划词学英语", () => {
       en: "strongly agree",
       zh: "强烈同意",
       note: "[expr] 修正语法错误，'very agree' 应改为 'strongly agree'",
+    });
+  });
+});
+
+describe("本机直译与完整版合并", () => {
+  const quickOutcome = parseStudyOutcome({
+    status: "ok",
+    data: {
+      schema_version: 1,
+      mode: "to_en",
+      options: [{ text: "Thanks for sharing.", tone: "neutral", note_zh: "本机直译" }],
+      changes: [],
+      expressions: [],
+      provider: "apple",
+    },
+  });
+  const quick = quickCompose(quickOutcome);
+
+  it("只有中文为主的文字才要直译", () => {
+    expect(isMainlyChinese("谢谢分享，回头试试")).toBe(true);
+    expect(isMainlyChinese("谢谢分享 ok")).toBe(true);
+    expect(isMainlyChinese("I am very agree with you.")).toBe(false);
+    expect(isMainlyChinese("用 Rust 写的")).toBe(true);
+    expect(isMainlyChinese("1234")).toBe(false);
+  });
+
+  it("直译只认成功的中转英，失败、跳过、改写模式都当没有", () => {
+    expect(quick?.options[0]).toMatchObject({ text: "Thanks for sharing.", note: "本机直译" });
+    expect(quickCompose(null)).toBeNull();
+    expect(quickCompose(parseStudyOutcome({ status: "skipped", reason: "company" }))).toBeNull();
+    expect(
+      quickCompose(parseStudyOutcome({ status: "error", code: "haken_outdated", message: "" })),
+    ).toBeNull();
+    expect(quickCompose(ok("compose-polish"))).toBeNull();
+  });
+
+  it("完整版没回来时先显示直译，没有直译就只显示生成中", () => {
+    expect(composeScreen(undefined, quick)).toMatchObject({ result: quick, loading: true });
+    expect(composeScreen(undefined, null)).toEqual({ result: null, loading: true, notice: null });
+  });
+
+  it("完整版成功：直译留在第一位，同样的说法去重，说明与表达来自完整版", () => {
+    const full = composeView(ok("compose-to-en"));
+    if (!("result" in full)) throw new Error("fixture must compose");
+    const duplicated = parseStudyOutcome({
+      status: "ok",
+      data: {
+        ...golden("compose-to-en"),
+        options: [
+          { text: "thanks for sharing", tone: "casual", note_zh: "口语" },
+          ...(golden("compose-to-en").options as ReadonlyArray<unknown>),
+        ],
+      },
+    });
+    const screen = composeScreen(duplicated, quick);
+    expect(screen.loading).toBe(false);
+    expect(screen.result?.options[0]).toEqual({
+      text: "Thanks for sharing.",
+      toneLabel: "口语",
+      note: "本机直译 · 口语",
+    });
+    expect(screen.result?.options.map((option) => option.text)).toEqual([
+      "Thanks for sharing.",
+      ...full.result.options.map((option) => option.text),
+    ]);
+    expect(screen.result?.expressions).toEqual(full.result.expressions);
+    expect(composeScreen(ok("compose-to-en"), null).result).toEqual(full.result);
+  });
+
+  it("不同词界与疑问语气不能合并", () => {
+    const variants = ["Nowhere", "Now here", "Now here?"];
+    const response = parseStudyOutcome({
+      status: "ok",
+      data: { mode: "to_en", options: variants.map((text) => ({ text, tone: "neutral" })) },
+    });
+    expect(composeScreen(response, quick).result?.options.map(({ text }) => text)).toEqual([
+      "Thanks for sharing.",
+      ...variants,
+    ]);
+  });
+
+  it("完整版失败：保留直译并给出失败说明；没有直译就只显示说明", () => {
+    const failed = parseStudyOutcome({ status: "error", code: "compose_timeout", message: "" });
+    expect(composeScreen(failed, quick)).toEqual({
+      result: quick,
+      loading: false,
+      notice: "生成超时，稍后再试",
+    });
+    expect(composeScreen(failed, null)).toEqual({
+      result: null,
+      loading: false,
+      notice: "生成超时，稍后再试",
     });
   });
 });

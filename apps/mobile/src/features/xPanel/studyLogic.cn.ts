@@ -269,3 +269,62 @@ export function composeView(
   const code = outcome?.status === "error" ? outcome.code : "";
   return { notice: studyNotice(outcome) ?? COMPOSE_NOTICES[code] ?? "生成失败，稍后再试" };
 }
+
+const HAN_LETTER = /\p{Script=Han}/gu;
+
+/** 中转英才有本机直译；英文改写与查词不走。 */
+export function isMainlyChinese(text: string): boolean {
+  // 与 haken auto 一样按英文单词计数，避免「用 Rust 写的」被当成英文改写。
+  return (text.match(HAN_LETTER)?.length ?? 0) > (text.match(/[a-z]+/giu)?.length ?? 0);
+}
+
+/** 直译只认成功的中转英结果，其余（失败、旧版没有接口）都当没有。 */
+export function quickCompose(outcome: StudyOutcome | null): ComposeResult | null {
+  if (
+    outcome?.status !== "ok" ||
+    outcome.data.mode !== "to_en" ||
+    outcome.data.provider !== "apple"
+  )
+    return null;
+  const view = composeView(outcome);
+  return "result" in view ? view.result : null;
+}
+
+const optionKey = (text: string) =>
+  text.trim().toLowerCase().replace(/\s+/gu, " ").replace(/\.$/u, "");
+
+export interface ComposeScreen {
+  readonly result: ComposeResult | null;
+  /** 完整版还没回来。 */
+  readonly loading: boolean;
+  /** 完整版失败的说明；直译在时与直译并列。 */
+  readonly notice: string | null;
+}
+
+/** `full` 为 undefined 表示完整版还在生成。直译永远排第一并留在原位，完整版成功时补在后面去重，失败时保留直译。 */
+export function composeScreen(
+  full: StudyOutcome | null | undefined,
+  quick: ComposeResult | null,
+): ComposeScreen {
+  if (full === undefined) return { result: quick, loading: true, notice: null };
+  const view = composeView(full);
+  if ("notice" in view) return { result: quick, loading: false, notice: view.notice };
+  if (quick === null) return { result: view.result, loading: false, notice: null };
+  const options = [...quick.options];
+  for (const option of view.result.options) {
+    const key = optionKey(option.text);
+    const index = options.findIndex((item) => optionKey(item.text) === key);
+    const match = options[index];
+    if (!match) {
+      options.push(option);
+    } else if (index < quick.options.length) {
+      // 已显示的文字留在原位，补上模型对同一句话的语气说明。
+      options[index] = {
+        ...match,
+        toneLabel: option.toneLabel,
+        note: [match.note, option.note].filter(Boolean).join(" · "),
+      };
+    }
+  }
+  return { result: { ...view.result, options }, loading: false, notice: null };
+}

@@ -9,11 +9,14 @@ import { Sheet } from "../../components/ui/Sheet";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { hubJson } from "./browserHub.cn";
 import {
-  composeView,
+  composeScreen,
   explainView,
+  isMainlyChinese,
   lookupView,
   markdownBlocks,
   parseStudyOutcome,
+  quickCompose,
+  type ComposeResult,
   type StudyOutcome,
 } from "./studyLogic.cn";
 
@@ -27,14 +30,19 @@ export interface StudyRequest {
 
 const LOOKUP_TIMEOUT_MS = 15_000;
 const MODEL_TIMEOUT_MS = 100_000;
+const QUICK_TIMEOUT_MS = 6_000;
 
 async function study(
   environmentId: EnvironmentId | null,
-  command: "lookup" | "explain" | "vocab" | "compose",
+  command: "lookup" | "explain" | "vocab" | "compose" | "compose-quick",
   body: Record<string, unknown>,
 ): Promise<StudyOutcome | null> {
   const timeoutMs =
-    command === "lookup" || command === "vocab" ? LOOKUP_TIMEOUT_MS : MODEL_TIMEOUT_MS;
+    command === "compose-quick"
+      ? QUICK_TIMEOUT_MS
+      : command === "lookup" || command === "vocab"
+        ? LOOKUP_TIMEOUT_MS
+        : MODEL_TIMEOUT_MS;
   return parseStudyOutcome(
     await hubJson(environmentId, `/browser/study/${command}`, { method: "POST", body, timeoutMs }),
   );
@@ -52,7 +60,12 @@ function SmallButton(props: { readonly label: string; readonly onPress: () => vo
   );
 }
 
-type Loaded = { readonly key: StudyRequest; readonly outcome: StudyOutcome | null };
+// 结果记下它属于哪次请求和哪个环境，换选区或换环境后旧结果不会串进来。
+type Keyed<T> = {
+  readonly request: StudyRequest;
+  readonly environmentId: EnvironmentId | null;
+  readonly value: T;
+};
 
 export function StudySheet(props: {
   readonly request: StudyRequest;
@@ -60,7 +73,8 @@ export function StudySheet(props: {
   readonly onDismiss: () => void;
 }) {
   const { request, environmentId } = props;
-  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [loaded, setLoaded] = useState<Keyed<StudyOutcome | null> | null>(null);
+  const [quick, setQuick] = useState<Keyed<ComposeResult | null> | null>(null);
   const [explained, setExplained] = useState<StudyOutcome | null | "loading" | undefined>();
   const [saved, setSaved] = useState<ReadonlyMap<string, string>>(new Map());
 
@@ -73,9 +87,22 @@ export function StudySheet(props: {
       pageTitle: request.pageTitle,
       ...(request.context ? { context: request.context } : {}),
     };
-    void study(environmentId, request.mode, body).then((outcome) => {
-      if (active) setLoaded({ key: request, outcome });
+    let fullShown = false;
+    void study(environmentId, request.mode, body).then((value) => {
+      fullShown = request.mode === "compose" && composeScreen(value, null).result !== null;
+      if (active) setLoaded({ request, environmentId, value });
     });
+    // 本机直译只管中转英，不带语境，与完整版并行，谁也不等谁；完整版成功后才到的直译不再插入，免得首项跳动。
+    if (request.mode === "compose" && isMainlyChinese(request.text)) {
+      void study(environmentId, "compose-quick", {
+        text: request.text,
+        pageUrl: request.pageUrl,
+        pageTitle: request.pageTitle,
+      }).then((outcome) => {
+        if (active && !fullShown)
+          setQuick({ request, environmentId, value: quickCompose(outcome) });
+      });
+    }
     return () => {
       active = false;
     };
@@ -105,7 +132,10 @@ export function StudySheet(props: {
     setSaved((prev) => new Map(prev).set(key, text));
   };
 
-  const outcome = loaded?.key === request ? loaded : null;
+  const belongs = (entry: Keyed<unknown> | null) =>
+    entry?.request === request && entry.environmentId === environmentId;
+  const outcome = loaded !== null && belongs(loaded) ? loaded.value : undefined;
+  const quickResult = quick !== null && belongs(quick) ? quick.value : null;
   const title = request.mode === "lookup" ? "查词翻译" : "中转英 / 改地道";
 
   return (
@@ -116,13 +146,81 @@ export function StudySheet(props: {
         <Text numberOfLines={3} className="text-sm text-muted-foreground">
           {request.text}
         </Text>
-        {outcome === null ? (
-          <Text className="text-sm text-muted-foreground">
-            {request.mode === "lookup" ? "查询中…" : "生成中，模型可能要十几秒…"}
-          </Text>
-        ) : request.mode === "lookup" ? (
+        {request.mode === "compose" ? (
           (() => {
-            const view = lookupView(outcome.outcome);
+            const screen = composeScreen(outcome, quickResult);
+            const { result } = screen;
+            return (
+              <View className="gap-3">
+                {result === null ? (
+                  <Text className="text-sm text-foreground">
+                    {screen.loading ? "生成中…" : screen.notice}
+                  </Text>
+                ) : null}
+                {result?.options.map((option) => (
+                  <View key={option.text} className="gap-1.5 rounded-xl border border-border p-3">
+                    <Text className="text-xs text-muted-foreground">{option.toneLabel}</Text>
+                    <Text selectable className="text-sm text-foreground">
+                      {option.text}
+                    </Text>
+                    {option.note ? (
+                      <Text className="text-xs text-muted-foreground">{option.note}</Text>
+                    ) : null}
+                    <View className="flex-row gap-2">
+                      <SmallButton
+                        label="复制"
+                        onPress={() => void tryCopyTextWithHaptic(option.text)}
+                      />
+                      <SmallButton
+                        label="朗读"
+                        onPress={() => {
+                          void Speech.stop();
+                          Speech.speak(option.text, { language: "en-US" });
+                        }}
+                      />
+                    </View>
+                  </View>
+                ))}
+                {result !== null && screen.loading ? (
+                  <Text className="text-sm text-muted-foreground">正在生成更多说法…</Text>
+                ) : null}
+                {result !== null && screen.notice !== null ? (
+                  <Text className="text-sm text-foreground">{screen.notice}</Text>
+                ) : null}
+                {result?.changes.length ? (
+                  <Text className="text-xs font-semibold text-muted-foreground">改动点</Text>
+                ) : null}
+                {result?.changes.map((change) => (
+                  <Text key={`${change.from}→${change.to}`} className="text-sm text-foreground">
+                    {change.from} → {change.to}
+                    {change.why ? `：${change.why}` : ""}
+                  </Text>
+                ))}
+                {result?.expressions.length ? (
+                  <Text className="text-xs font-semibold text-muted-foreground">地道表达</Text>
+                ) : null}
+                {result?.expressions.map((expression) => (
+                  <View key={expression.en} className="flex-row items-center gap-2">
+                    <Text className="min-w-0 flex-1 text-sm text-foreground">
+                      {expression.en}
+                      {expression.zh ? `　${expression.zh}` : ""}
+                    </Text>
+                    <SmallButton
+                      label={saved.get(expression.en) ?? "存表达"}
+                      onPress={() =>
+                        void saveVocab(expression.en, expression.en, expression.zh, expression.note)
+                      }
+                    />
+                  </View>
+                ))}
+              </View>
+            );
+          })()
+        ) : outcome === undefined ? (
+          <Text className="text-sm text-muted-foreground">查询中…</Text>
+        ) : (
+          (() => {
+            const view = lookupView(outcome);
             if ("notice" in view)
               return <Text className="text-sm text-foreground">{view.notice}</Text>;
             const { card } = view;
@@ -189,67 +287,6 @@ export function StudySheet(props: {
                     ));
                   })()
                 )}
-              </View>
-            );
-          })()
-        ) : (
-          (() => {
-            const view = composeView(outcome.outcome);
-            if ("notice" in view)
-              return <Text className="text-sm text-foreground">{view.notice}</Text>;
-            const { result } = view;
-            return (
-              <View className="gap-3">
-                {result.options.map((option) => (
-                  <View key={option.text} className="gap-1.5 rounded-xl border border-border p-3">
-                    <Text className="text-xs text-muted-foreground">{option.toneLabel}</Text>
-                    <Text selectable className="text-sm text-foreground">
-                      {option.text}
-                    </Text>
-                    {option.note ? (
-                      <Text className="text-xs text-muted-foreground">{option.note}</Text>
-                    ) : null}
-                    <View className="flex-row gap-2">
-                      <SmallButton
-                        label="复制"
-                        onPress={() => void tryCopyTextWithHaptic(option.text)}
-                      />
-                      <SmallButton
-                        label="朗读"
-                        onPress={() => {
-                          void Speech.stop();
-                          Speech.speak(option.text, { language: "en-US" });
-                        }}
-                      />
-                    </View>
-                  </View>
-                ))}
-                {result.changes.length > 0 ? (
-                  <Text className="text-xs font-semibold text-muted-foreground">改动点</Text>
-                ) : null}
-                {result.changes.map((change) => (
-                  <Text key={`${change.from}→${change.to}`} className="text-sm text-foreground">
-                    {change.from} → {change.to}
-                    {change.why ? `：${change.why}` : ""}
-                  </Text>
-                ))}
-                {result.expressions.length > 0 ? (
-                  <Text className="text-xs font-semibold text-muted-foreground">地道表达</Text>
-                ) : null}
-                {result.expressions.map((expression) => (
-                  <View key={expression.en} className="flex-row items-center gap-2">
-                    <Text className="min-w-0 flex-1 text-sm text-foreground">
-                      {expression.en}
-                      {expression.zh ? `　${expression.zh}` : ""}
-                    </Text>
-                    <SmallButton
-                      label={saved.get(expression.en) ?? "存表达"}
-                      onPress={() =>
-                        void saveVocab(expression.en, expression.en, expression.zh, expression.note)
-                      }
-                    />
-                  </View>
-                ))}
               </View>
             );
           })()

@@ -31,6 +31,7 @@ const reactTests = [
   "src/features/pull-requests/PullRequestInlineCommentScreen.test.tsx",
   "src/components/ui/AppBar.android.test.tsx",
   "src/components/ui/WorkspaceAppBar.cn.test.tsx",
+  "src/features/xPanel/StudySheet.cn.test.tsx",
   "src/components/ui/AppBar.test.tsx",
   "src/components/ui/SearchField.test.tsx",
   "src/features/files/ZipArchiveView.test.tsx",

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Finding haken on PATH needs synchronous executable checks per directory.
+// oxlint-disable effecttsgo/node-builtin-import -- 从 PATH 定位 haken 时需要同步检查可执行权限。
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -28,6 +28,8 @@ export const HAKEN_STUDY_COMMANDS = {
   explain: { args: ["study", "explain", "--json"], timeoutMs: 95_000 },
   vocab: { args: ["vocab", "add", "--json"], timeoutMs: 5_000 },
   compose: { args: ["study", "compose", "--json"], timeoutMs: 95_000 },
+  // Apple on-device translation, answers in about half a second; never carries context.
+  composeQuick: { args: ["study", "compose", "--quick", "--json"], timeoutMs: 5_000 },
 } as const;
 const COMPANY_RULE_TAG = "ETECH";
 const HAKEN_OUTDATED_MESSAGE = "haken 版本过旧，请更新";
@@ -177,8 +179,11 @@ export const runHakenStudy = Effect.fn("BrowserStudyHttp.runHaken")(function* (
   }
   const { stdout, stderr, code, timedOut } = result.success;
   if (timedOut) return failure("haken_timeout", "haken 超时未返回");
-  // haken's own failures print JSON to stdout; clap's usage errors exit 2 with nothing there.
-  if (stdout.trim() === "" && (code === 2 || /unrecognized subcommand/iu.test(stderr))) {
+  // Older builds report unknown flags on stderr or inside the JSON error.
+  if (
+    (code === 2 && /unexpected argument '--quick'/u.test(stdout)) ||
+    (stdout.trim() === "" && (code === 2 || /unrecognized subcommand/iu.test(stderr)))
+  ) {
     return failure("haken_outdated", HAKEN_OUTDATED_MESSAGE);
   }
   return parseHakenOutput(stdout, code);
@@ -297,8 +302,8 @@ const routes = (
     );
   });
 
-  /** Lookup and compose send page text out, so both answer only on ordinary pages. */
-  const onPage = (command: "lookup" | "compose", name: string) =>
+  /** Lookup and compose send page text out, so they answer only on ordinary pages. */
+  const onPage = (command: "lookup" | "compose" | "composeQuick", name: string) =>
     Effect.fn(name)(function* () {
       yield* authenticateMediaRequest(AuthOrchestrationOperateScope);
       const body = Option.flatMap(yield* readBody(), decodeLookup);
@@ -315,10 +320,12 @@ const routes = (
         command === "lookup"
           ? { pageUrl: body.value.pageUrl, record: true }
           : { pageUrl: body.value.pageUrl };
-      return respond(yield* run(command, [], studyStdin(text, body.value.context, page)));
+      const context = command === "composeQuick" ? undefined : body.value.context;
+      return respond(yield* run(command, [], studyStdin(text, context, page)));
     });
   const lookup = onPage("lookup", "BrowserStudyHttp.lookup");
   const compose = onPage("compose", "BrowserStudyHttp.compose");
+  const composeQuick = onPage("composeQuick", "BrowserStudyHttp.composeQuick");
 
   const explain = Effect.fn("BrowserStudyHttp.explain")(function* () {
     yield* authenticateMediaRequest(AuthOrchestrationOperateScope);
@@ -357,6 +364,11 @@ const routes = (
     HttpRouter.add("POST", `${BROWSER_STUDY_PATH}/explain`, Effect.interruptible(explain())),
     HttpRouter.add("POST", `${BROWSER_STUDY_PATH}/vocab`, Effect.interruptible(vocab())),
     HttpRouter.add("POST", `${BROWSER_STUDY_PATH}/compose`, Effect.interruptible(compose())),
+    HttpRouter.add(
+      "POST",
+      `${BROWSER_STUDY_PATH}/compose-quick`,
+      Effect.interruptible(composeQuick()),
+    ),
   );
 };
 
