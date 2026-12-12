@@ -13,6 +13,7 @@ import {
   getProviderOptionDescriptors,
   isClaudeUltrathinkPrompt,
   resolveSelectableModel,
+  withImplicitFastModeDefault,
   withImplicitModelDefaults,
 } from "@t3tools/shared/model";
 
@@ -29,6 +30,7 @@ type ComposerProviderStateInput = {
   model: string;
   models: ReadonlyArray<ServerProviderModel>;
   promptInjectionState?: ComposerPromptInjectionState;
+  applyReasoningDefault?: boolean;
   modelOptions: ReadonlyArray<ProviderOptionSelection> | null | undefined;
   includePlanAgent?: boolean | undefined;
 };
@@ -69,12 +71,14 @@ function resolveComposerOptionSelections(
   provider: ProviderDriverKind,
   modelOptions: ReadonlyArray<ProviderOptionSelection> | null | undefined,
   includePlanAgent: boolean | undefined,
+  applyReasoningDefault = false,
 ): {
   caps: ModelCapabilities;
   selections: ReadonlyArray<ProviderOptionSelection> | undefined;
 } {
   const caps = getProviderModelCapabilities(models, model, provider, includePlanAgent);
-  return { caps, selections: withImplicitModelDefaults(caps, modelOptions) };
+  const defaults = applyReasoningDefault ? withImplicitModelDefaults : withImplicitFastModeDefault;
+  return { caps, selections: defaults(caps, modelOptions) };
 }
 
 export function getComposerProviderState(input: ComposerProviderStateInput): ComposerProviderState {
@@ -105,6 +109,7 @@ export function getComposerProviderState(input: ComposerProviderStateInput): Com
     provider,
     modelOptions,
     includePlanAgent,
+    input.applyReasoningDefault,
   );
   const descriptors = getProviderOptionDescriptors({ caps, selections });
   const primarySelectDescriptor = descriptors.find(

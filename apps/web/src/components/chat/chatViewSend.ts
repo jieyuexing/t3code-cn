@@ -460,6 +460,7 @@ export function resolveMultipleModelTargets(input: {
     const providerBlockReason = getAntigravitySendBlockReason(provider.snapshot, selection.model);
     if (providerBlockReason) return { error: providerBlockReason };
     const providerState = getComposerProviderState({
+      applyReasoningDefault: true,
       provider: provider.driverKind,
       model: selection.model,
       models: provider.models,

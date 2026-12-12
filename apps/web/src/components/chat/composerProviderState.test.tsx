@@ -83,11 +83,24 @@ describe("getComposerProviderState", () => {
       getComposerProviderState({
         provider: PROVIDER,
         model: MODEL,
+        applyReasoningDefault: true,
         models: modelWith([selectDescriptor(id, options), booleanDescriptor("fastMode")]),
         modelOptions: value
           ? selections([id, value], ["fastMode", true])
           : selections(["fastMode", true]),
       });
+    const existing = {
+      provider: PROVIDER,
+      model: MODEL,
+      models: modelWith([selectDescriptor("effort", [low, high])]),
+      modelOptions: undefined,
+    };
+    expect(getComposerProviderState(existing).modelOptionsForDispatch).toBeUndefined();
+    expect(
+      getComposerProviderState({ ...existing, applyReasoningDefault: true })
+        .modelOptionsForDispatch,
+    ).toEqual(selections(["effort", "high"]));
+    expect(existing.modelOptions).toBeUndefined();
     for (const id of ["reasoningEffort", "effort", "variant", "thought_level", "thinking"]) {
       const implicit = state(id, [low, high]);
       expect(implicit.promptEffort).toBe("high");

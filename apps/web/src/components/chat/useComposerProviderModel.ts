@@ -86,6 +86,8 @@ export function useComposerProviderModel(
   });
   const selectedProviderModels = selection.selectedProviderEntry?.models ?? NO_PROVIDER_MODELS;
   const composerProviderState = getComposerProviderState({
+    // 按本次发送补默认值，保留已选档位，不改历史选择。
+    applyReasoningDefault: true,
     provider: selectedProvider,
     model: modelState.selectedModel,
     models: selectedProviderModels,
@@ -98,7 +100,12 @@ export function useComposerProviderModel(
     selectedInstanceId,
     selectedProvider,
     selectedProviderModels,
-    composerModelOptions: modelState.modelOptions,
+    composerModelOptions: composerProviderState.modelOptionsForDispatch
+      ? {
+          ...modelState.modelOptions,
+          [selectedInstanceId]: composerProviderState.modelOptionsForDispatch,
+        }
+      : modelState.modelOptions,
     selectedModel: modelState.selectedModel,
     composerProviderState,
   };
