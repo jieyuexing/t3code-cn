@@ -2,7 +2,6 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 
 import { findBookmarkTab, type BrowserBookmark } from "~/browser/bookmarks/bookmarkLogic.cn";
 import type { PreviewPanelMode } from "~/components/preview/PreviewPanelShell";
-import { isBrowserModeActive } from "~/browser/mode/browserMode.logic.cn";
 import type { ThreadPreviewState } from "~/previewStateStore";
 import type { RightPanelSurface } from "~/rightPanelStore";
 
@@ -16,19 +15,17 @@ export interface BrowserVerticalTabsInput {
 }
 
 /**
- * Only browser mode has the vertical bar: the maximized inline panel of a thread, on a browser
- * tab. Side by side, in the sheet and on the shared pages (no thread) the upstream strip stays.
+ * The maximized inline panel of a thread that holds a browser tab. It stays while a terminal or
+ * diff tab is active (tabs mix like in Bow); side by side, in the sheet and on the shared pages
+ * (no thread) the upstream strip stays.
  */
 export function isBrowserVerticalTabsAvailable(input: BrowserVerticalTabsInput): boolean {
   return (
     input.mode === "inline" &&
     input.threadRef != null &&
-    isBrowserModeActive({
-      isOpen: input.open !== false,
-      maximized: input.maximized,
-      surfaces: input.surfaces,
-      activeSurfaceId: input.activeSurfaceId,
-    })
+    input.open !== false &&
+    input.maximized === true &&
+    input.surfaces.some((surface) => surface.kind === "preview")
   );
 }
 

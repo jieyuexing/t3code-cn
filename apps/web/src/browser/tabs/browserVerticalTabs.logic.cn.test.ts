@@ -28,13 +28,18 @@ const browserMode: BrowserVerticalTabsInput = {
 };
 
 describe("isBrowserVerticalTabsAvailable", () => {
-  it("is on in browser mode only", () => {
+  it("is on while the maximized panel holds a browser tab, whichever tab is active", () => {
     expect(isBrowserVerticalTabsAvailable(browserMode)).toBe(true);
+    expect(isBrowserVerticalTabsAvailable({ ...browserMode, activeSurfaceId: DIFF.id })).toBe(true);
     expect(isBrowserVerticalTabsAvailable({ ...browserMode, maximized: false })).toBe(false);
     expect(isBrowserVerticalTabsAvailable({ ...browserMode, open: false })).toBe(false);
-    expect(isBrowserVerticalTabsAvailable({ ...browserMode, activeSurfaceId: DIFF.id })).toBe(
-      false,
-    );
+    expect(
+      isBrowserVerticalTabsAvailable({
+        ...browserMode,
+        surfaces: [DIFF],
+        activeSurfaceId: DIFF.id,
+      }),
+    ).toBe(false);
   });
 
   it("stays off in the sheet and on pages without a thread", () => {

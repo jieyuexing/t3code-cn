@@ -137,11 +137,18 @@ describe("browser vertical tabs", () => {
     await expect.element(page.getByRole("button", { name: "Docs" })).not.toBeInTheDocument();
   });
 
-  it("keeps the upstream strip side by side, on a non-browser tab and off a thread", async () => {
+  it("stays while a non-browser tab is active", async () => {
+    using _state = seedBrowserState();
+    await using _screen = await render(panel({ activeSurfaceId: DIFF.id }));
+    await expect.element(page.getByRole("navigation", { name: "竖排标签栏" })).toBeVisible();
+    expect(document.querySelector("[data-active-tab='true']")?.textContent).toContain("Diff");
+  });
+
+  it("keeps the upstream strip side by side, without a browser tab and off a thread", async () => {
     using _state = seedBrowserState();
     for (const overrides of [
       { maximized: false },
-      { activeSurfaceId: DIFF.id },
+      { surfaces: [DIFF], activeSurfaceId: DIFF.id },
       { threadRef: null },
     ]) {
       await using _screen = await render(panel(overrides));

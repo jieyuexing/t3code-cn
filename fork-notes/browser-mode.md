@@ -98,7 +98,7 @@
 
 ### 现行形态
 
-- **何时出现**：只在浏览器形态（`isBrowserModeActive` 为真）下，最大化面板的页面左侧多一条竖排栏，顶栏里的横排标签藏起来（`invisible`，仍挂着，所以 `mod+t` 的「添加面板」菜单照常能弹）。并排（非最大化）、窄窗口抽屉、PR／问题／工作流页的共享面板（没有 `threadRef`）都保持上游横排。判定集中在 `isBrowserVerticalTabsAvailable`（`browserVerticalTabs.logic.cn.ts`）。
+- **何时出现**：会话的右侧面板最大化、且面板里至少有一个浏览器标签时（进浏览器形态即满足；之后切到终端、Diff 等标签栏也不消失，照 Bow 混排），最大化面板的页面左侧多一条竖排栏，顶栏里的横排标签藏起来（`invisible`，仍挂着，所以 `mod+t` 的「添加面板」菜单照常能弹）。并排（非最大化）、窄窗口抽屉、PR／问题／工作流页的共享面板（没有 `threadRef`）都保持上游横排。判定集中在 `isBrowserVerticalTabsAvailable`（`browserVerticalTabs.logic.cn.ts`）。
 - **栏内容**（`apps/web/src/browser/tabs/BrowserVerticalTabs.cn.tsx`）：
   - 顶部「新建网页标签」，走面板自己的 `onAddBrowser`，浏览器不可用时置灰；右边是收起按钮。
   - 固定区：`pinToSidebar` 书签的图标格。点选先用 `findBookmarkTab` 找同站同账号的已开标签，找到就走面板的 `onActivate`，没有就 `openBrowserTab` 新开。
