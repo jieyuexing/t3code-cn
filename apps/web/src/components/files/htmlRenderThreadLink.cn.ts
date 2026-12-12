@@ -196,7 +196,7 @@ export function useOpenHtmlRenderThreadLink(
         openLinkedThreadRead({ panelRef, target, intent, navigate });
       },
       navigateToThread: (ref, shell) => {
-        const routeRef = resolveThreadOpenRoute(ref, shell);
+        const routeRef = resolveThreadOpenRoute(ref, shell, false);
         void navigate({
           to: "/$environmentId/$threadId",
           params: buildThreadRouteParams(routeRef),
