@@ -2,6 +2,7 @@
 # fork 自建安卓版本机出包：production 包名、关 OTA、自有签名、递增 versionCode，只出 arm64。
 # 用法：scripts/build-android-apk-cn.sh --signing-dir <目录> --out-dir <目录> [--init-script <gradle 初始化脚本>] [--install]
 # 签名目录内放 release.jks 与 signing.properties（storePassword、keyPassword、keyAlias）。
+# 可选环境变量：T3CODE_ANDROID_MAX_WORKERS（正整数或 auto，默认 8；只限 Gradle worker）。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -18,6 +19,12 @@ while [ $# -gt 0 ]; do
 done
 [ -f "$SIGNING_DIR/release.jks" ] && [ -f "$SIGNING_DIR/signing.properties" ] || { echo "签名目录缺 release.jks 或 signing.properties：$SIGNING_DIR" >&2; exit 2; }
 [ -n "$OUT_DIR" ] || { echo "缺 --out-dir" >&2; exit 2; }
+# 只限 Gradle worker 并发数，默认 8；auto 时不传 --max-workers，保留原行为。
+MAX_WORKERS="${T3CODE_ANDROID_MAX_WORKERS:-8}"
+if [ "$MAX_WORKERS" != auto ] && ! [[ "$MAX_WORKERS" =~ ^[1-9][0-9]*$ ]]; then
+  echo "T3CODE_ANDROID_MAX_WORKERS 必须为正整数或 auto：$MAX_WORKERS" >&2
+  exit 2
+fi
 # 只有 main 出的包进顶层：App「从电脑更新」只读顶层 latest.json，试用分支的包放 trial/，互不挤占。
 [ "$(git -C "$ROOT" rev-parse --abbrev-ref HEAD)" = main ] || OUT_DIR="$OUT_DIR/trial"
 mkdir -p "$OUT_DIR"
@@ -41,6 +48,8 @@ GRADLE_ARGS=(assembleRelease -PreactNativeArchitectures=arm64-v8a
   "-Pandroid.injected.signing.key.alias=$(prop keyAlias)"
   "-Pandroid.injected.signing.key.password=$(prop keyPassword)"
   -Dorg.gradle.internal.repository.max.retries=10 -Dorg.gradle.internal.repository.initial.backoff=1500)
+# 只限 Gradle worker，不约束原生编译器或 Metro 等其他子进程并发。
+[ "$MAX_WORKERS" = auto ] || GRADLE_ARGS+=("--max-workers=$MAX_WORKERS")
 [ -n "$INIT_SCRIPT" ] && GRADLE_ARGS=(--init-script "$INIT_SCRIPT" "${GRADLE_ARGS[@]}")
 # Java 不读 HTTPS_PROXY，按环境变量转成系统属性。
 if [ -n "${HTTPS_PROXY:-}" ]; then
