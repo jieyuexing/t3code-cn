@@ -9,11 +9,13 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
 import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { makeThreadFixture } from "../../test-fixtures";
+import { SidebarMenu, SidebarProvider } from "../ui/sidebar";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 
 type Machine = { readonly environment: { readonly label: string }; hostPressure: HostPressure };
@@ -145,35 +147,38 @@ function setup(
   );
 }
 
+const warning = (
+  <SidebarMenu>
+    <SidebarHostPressureWarning />
+  </SidebarMenu>
+);
+
 describe("SidebarHostPressureWarning", () => {
-  it("names the machine when only one of several is strained", async () => {
+  it("names the strained machine on the icon and in the details", async () => {
     setup({ cups: { memory: "severe" }, nucbox: {} });
-    await using screen = await render(<SidebarHostPressureWarning />);
-    expect(screen.container.querySelectorAll("[data-host-pressure]")).toHaveLength(1);
-    expect(screen.container.textContent).toBe("cups is low on memory");
+    await using screen = await render(<SidebarProvider>{warning}</SidebarProvider>);
+    const trigger = screen.getByRole("button", { name: "cups is low on memory" });
+    expect(trigger.element().textContent).toBe("");
+    await trigger.click();
+    await expect
+      .element(page.getByRole("heading", { name: "cups is low on memory" }))
+      .toBeVisible();
+    await expect.element(page.getByRole("group", { name: "Dismiss notice" })).toBeVisible();
   });
 
   it("stays hidden until the problem clears, then shows its return", async () => {
     using _dismissals = { [Symbol.dispose]: () => localStorage.clear() };
     setup({ cups: { cpu: "severe", severeSince: { cpu: 1_000 } } });
-    await using screen = await render(<SidebarHostPressureWarning />);
-    await act(() =>
-      screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]")!.click(),
-    );
-    const untilClear = await vi.waitFor(() => {
-      const button = [...document.querySelectorAll("button")].find(
-        (candidate) => candidate.textContent === "Until it clears",
-      );
-      expect(button).toBeDefined();
-      return button!;
-    });
-    await act(() => untilClear.click());
-    expect(screen.container.textContent).toBe("");
+    await using screen = await render(<SidebarProvider>{warning}</SidebarProvider>);
+    const trigger = screen.getByRole("button", { name: "cups is overloaded" });
+    await trigger.click();
+    await page.getByRole("button", { name: "Until it clears" }).click();
+    await expect.element(trigger).not.toBeInTheDocument();
 
     setup({ cups: { cpu: "severe", severeSince: { cpu: 90_000 } } });
     // The mocked configs are not reactive, so remount to read the new episode.
-    await screen.rerender(<SidebarHostPressureWarning key="returned" />);
-    expect(screen.container.textContent).toBe("cups is overloaded");
+    await screen.rerender(<SidebarProvider key="returned">{warning}</SidebarProvider>);
+    await expect.element(trigger).toBeVisible();
   });
 
   it("lists every machine's headroom only once the details are open", async () => {
@@ -183,7 +188,7 @@ describe("SidebarHostPressureWarning", () => {
       ["hub"],
     );
     state.failed.add("stale");
-    await using screen = await render(<SidebarHostPressureWarning />);
+    await using screen = await render(<SidebarProvider>{warning}</SidebarProvider>);
     expect(state.reads).toEqual([]);
     await act(() =>
       screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]")!.click(),
@@ -213,7 +218,7 @@ describe("SidebarHostPressureWarning", () => {
 
   it("skips the machine list when there is nothing to compare", async () => {
     setup({ cups: { memory: "severe" } });
-    await using screen = await render(<SidebarHostPressureWarning />);
+    await using screen = await render(<SidebarProvider>{warning}</SidebarProvider>);
     await act(() =>
       screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]")!.click(),
     );
@@ -246,7 +251,7 @@ describe("SidebarHostPressureWarning", () => {
         },
       }),
     );
-    await using screen = await render(<SidebarHostPressureWarning />);
+    await using screen = await render(<SidebarProvider>{warning}</SidebarProvider>);
     expect(state.reads).toEqual([]);
     await act(() =>
       screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]")!.click(),
@@ -271,7 +276,7 @@ describe("SidebarHostPressureWarning", () => {
       "t3code:host-pressure-dismissals",
       JSON.stringify([{ environmentId: "m3max", kind: "cpu", since: null, until: null }]),
     );
-    await using screen = await render(<SidebarHostPressureWarning />);
+    await using screen = await render(<SidebarProvider>{warning}</SidebarProvider>);
     await act(() =>
       screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]")!.click(),
     );

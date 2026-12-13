@@ -186,7 +186,9 @@ export function useModelSummary(ref: ThreadRef) {
   const { current, selection } = useThreadPicks(ref);
   const descriptors = optionDescriptors(current, selection);
   const effort =
-    descriptors.find(supportsHighReasoning) ?? descriptors.find((d) => d.id === "effort");
+    descriptors.find(supportsHighReasoning) ??
+    descriptors.find((d) => d.id === "effort") ??
+    descriptors.find((d) => d.id === "reasoningEffort");
   const effortValue = getProviderOptionCurrentValue(effort, selection);
   const effortLabel =
     effort?.type === "select"
