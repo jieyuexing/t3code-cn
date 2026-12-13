@@ -66,6 +66,7 @@ import {
 } from "@t3tools/provider-core/server/mcpSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as McpGateway from "../mcp/McpGateway.ts";
+import { readEtechMcpThreadContext, type EtechMcpTurnInput } from "../mcp/etechMcpPolicy.cn.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import {
   environmentReferenceNames,
@@ -609,7 +610,7 @@ export const layerWithOptions = (
             Effect.orElseSucceed(() => "off" as const),
           );
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
-        function* (threadId: ThreadId) {
+        function* (threadId: ThreadId, turnInput?: EtechMcpTurnInput) {
           if (Option.isNone(serverSettings))
             return {
               mcpProject: undefined,
@@ -622,6 +623,14 @@ export const layerWithOptions = (
             const settings = yield* serverSettings.value.getSettings;
             settingsRead = settings;
             const thread = yield* projectionStore.getThread(threadId);
+            const effective = resolveProjectSettings(settings, thread.projectId).settings;
+            const cnContext = yield* readEtechMcpThreadContext({
+              thread,
+              registeredMcpServers: effective.mcpServers,
+              reader: projectionStore,
+              projectService: Option.getOrUndefined(projectService),
+              turnInput,
+            });
             const mcpProject = {
               id: thread.projectId,
               servers: new Set(
@@ -652,18 +661,17 @@ export const layerWithOptions = (
                   // Project tool settings are keyed by id, so they apply without the project.
                   tools: yield* withEnvironmentReferences(
                     threadId,
-                    resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
+                    resolveAgentTools(settings, thread.projectId, thread.toolOverrides, cnContext),
                   ),
                 };
             }
-            const effective = resolveProjectSettings(settings, thread.projectId).settings;
             return {
               mcpProject,
               browser: effective.enableAgentBrowserAccess,
               device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
               tools: yield* withEnvironmentReferences(
                 threadId,
-                resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
+                resolveAgentTools(settings, thread.projectId, thread.toolOverrides, cnContext),
               ),
             };
           }).pipe(
@@ -808,6 +816,7 @@ export const layerWithOptions = (
       const prepareMcpSession = (
         threadId: ThreadId,
         providerInstanceId: ProviderInstanceId,
+        turnInput?: EtechMcpTurnInput,
       ): Effect.Effect<PreparedMcpCredential> =>
         mcpPrepareLock.withLock(
           threadId,
@@ -818,7 +827,7 @@ export const layerWithOptions = (
               browser: browserToolsAvailable,
               device: deviceToolsAvailable,
               tools,
-            } = yield* agentAccessSettings(threadId);
+            } = yield* agentAccessSettings(threadId, turnInput);
             const capabilities = new Set<import("../mcp/McpInvocationContext.ts").McpCapability>([
               "orchestration",
               "worktree",
@@ -2197,6 +2206,7 @@ export const layerWithOptions = (
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
         readonly providerInstanceId: ProviderInstanceId;
+        readonly turnInput?: EtechMcpTurnInput;
       }) =>
         Effect.suspend(() => {
           let attachedTo: ProviderAdapter.ProviderAdapterV2SessionRuntime | undefined;
@@ -2215,8 +2225,17 @@ export const layerWithOptions = (
               Effect.tap((runtime) => Effect.sync(() => (attachedTo = runtime))),
               Effect.uninterruptible,
             );
-            if (attached !== undefined) {
-              const prepared = yield* prepareMcpSession(input.threadId, input.providerInstanceId);
+            const alreadyAttached =
+              attached === undefined &&
+              (yield* Ref.get(sessions))
+                .get(sessionKey(input.providerSessionId))
+                ?.attachedThreadIds.has(input.threadId) === true;
+            if (attached !== undefined || alreadyAttached) {
+              const prepared = yield* prepareMcpSession(
+                input.threadId,
+                input.providerInstanceId,
+                input.turnInput,
+              );
               preparedForCleanup = prepared;
               if (prepared.mcpCredentialId !== undefined) {
                 const mcpCredentialId = prepared.mcpCredentialId;
@@ -2225,6 +2244,9 @@ export const layerWithOptions = (
                   const entry = current.get(key);
                   if (entry === undefined || !entry.attachedThreadIds.has(input.threadId)) {
                     return [false, current] as const;
+                  }
+                  if (entry.mcpCredentialIdByThread.get(input.threadId) === mcpCredentialId) {
+                    return [true, current] as const;
                   }
                   const mcpCredentialIdByThread = new Map(entry.mcpCredentialIdByThread);
                   mcpCredentialIdByThread.set(input.threadId, mcpCredentialId);
@@ -2237,6 +2259,8 @@ export const layerWithOptions = (
                   yield* mcpGateway.value.revokeCredential(mcpCredentialId);
                 }
               }
+            }
+            if (attached !== undefined) {
               const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
               if (entry !== undefined) {
                 yield* withActivityError(
@@ -2804,6 +2828,7 @@ export const layerWithOptions = (
             "threadId" | "providerThread" | "runOrdinal" | "runId"
           >,
           run: () => Effect.Effect<void, E>,
+          turnInput?: EtechMcpTurnInput,
         ) =>
           observeActivity(
             providerSessionId,
@@ -2811,6 +2836,7 @@ export const layerWithOptions = (
               providerSessionId,
               threadId: input.threadId,
               providerInstanceId: runtime.instanceId,
+              ...(turnInput === undefined ? {} : { turnInput }),
             }),
           ).pipe(
             // Failed or stopped starts may omit turn.terminal; clear their turns so sessions can idle.
@@ -2984,31 +3010,45 @@ export const layerWithOptions = (
               ),
             ),
           startTurn: (input) =>
-            busyTurn(input, () =>
-              prepareRtfText(input.message.attachments).pipe(
-                Effect.andThen(agentFeedbackMode),
-                Effect.flatMap((agentFeedback) => runtime.startTurn({ ...input, agentFeedback })),
-                turnMetrics("send", input.modelSelection.model),
-              ),
+            busyTurn(
+              input,
+              () =>
+                prepareRtfText(input.message.attachments).pipe(
+                  Effect.andThen(agentFeedbackMode),
+                  Effect.flatMap((agentFeedback) => runtime.startTurn({ ...input, agentFeedback })),
+                  turnMetrics("send", input.modelSelection.model),
+                ),
+              {
+                runId: input.runId,
+                message: input.message,
+                inlineContextLength: input.inlineContextLength,
+                ...(input.resume === undefined ? {} : { resume: input.resume }),
+              },
             ),
           ...(runtime.resumeTurn === undefined
             ? {}
             : {
                 resumeTurn: (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
-                  busyTurn(input, () =>
-                    runtime.resumeTurn!(input).pipe(
-                      turnMetrics("resume", input.modelSelection.model),
-                    ),
+                  busyTurn(
+                    input,
+                    () =>
+                      runtime.resumeTurn!(input).pipe(
+                        turnMetrics("resume", input.modelSelection.model),
+                      ),
+                    { runId: input.runId, resume: true },
                   ),
               }),
           ...(runtime.compactThread === undefined
             ? {}
             : {
                 compactThread: (input: ProviderAdapter.ProviderAdapterV2TurnInput) =>
-                  busyTurn(input, () =>
-                    runtime.compactThread!(input).pipe(
-                      turnMetrics("compact", input.modelSelection.model),
-                    ),
+                  busyTurn(
+                    input,
+                    () =>
+                      runtime.compactThread!(input).pipe(
+                        turnMetrics("compact", input.modelSelection.model),
+                      ),
+                    { runId: input.runId, resume: true },
                   ),
               }),
           steerTurn: (input) =>

@@ -34,8 +34,8 @@ export const AUTO_TAGS_FILE = "cn-auto-tags.json";
 const AUTO_TAG_MARKER_PREFIX = "cn:auto:";
 const AUTO_TAG_UNTAG_PREFIX = "cn:untag:";
 const COMPANY_TAG = "ETECH";
-const COMPANY_TAG_KEY = COMPANY_TAG.toLowerCase();
-const COMPANY_AUTO_TAG = `${AUTO_TAG_MARKER_PREFIX}${COMPANY_TAG_KEY}`;
+export const COMPANY_TAG_KEY = COMPANY_TAG.toLowerCase();
+export const COMPANY_AUTO_TAG = `${AUTO_TAG_MARKER_PREFIX}${COMPANY_TAG_KEY}`;
 const COMPANY_UNTAG = `${AUTO_TAG_UNTAG_PREFIX}${COMPANY_TAG_KEY}`;
 const COMPANY_MARKER_TAG = "cn:company";
 
@@ -912,7 +912,7 @@ function matchesDirectoryPrefix(candidate: string, prefix: string): boolean {
   return candidate.startsWith(`${prefix}/`);
 }
 
-function escapeRegExp(value: string): string {
+export function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
@@ -927,7 +927,7 @@ function globToRegExp(pattern: string): RegExp {
   return new RegExp(source, "iu");
 }
 
-function commandPatternToRegExp(pattern: string): RegExp {
+export function commandPatternToRegExp(pattern: string): RegExp {
   const parts = pattern
     .trim()
     .split(/\s+/u)
@@ -1142,10 +1142,51 @@ const COMPANY_HASHTAG = /(?:^|\s)#etech(?=\s|$)/iu;
 const CODE_FENCE = /^[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*(`{3,}|~{3,})([^\r\n]*)$/u;
 const CODE_FENCE_CLOSE = /^[ \t]*(`{3,}|~{3,})[ \t]*$/u;
 const QUOTE_LINE = /^[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*>/u;
+const HTML_NON_PROSE_RE =
+  /<!--[\s\S]*?(?:-->|$)|<(pre|code|blockquote)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/giu;
+const INLINE_CODE_SPAN_RE = /(?<![`\\])(`+)(?!`)([\s\S]*?)(?<!`)\1(?!`)/gu;
+const QUOTED_PROSE_RE =
+  /"(?:\\[\s\S]|[^"\\])*"|(?<![\p{L}\p{N}])'(?:\\[\s\S]|[^'\\])*'(?![\p{L}\p{N}])|“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』/gu;
+export const INLINE_CODE_OR_QUOTE_RE = new RegExp(
+  `${INLINE_CODE_SPAN_RE.source}|${QUOTED_PROSE_RE.source}`,
+  "gu",
+);
 
-function hasExplicitCompanyHashtag(text: string): boolean {
-  if (!COMPANY_HASHTAG.test(text)) return false;
+export type DirectUserInputMessage = Pick<
+  OrchestrationV2ConversationMessage,
+  | "threadId"
+  | "role"
+  | "createdBy"
+  | "creationSource"
+  | "scheduledTaskId"
+  | "senderThreadId"
+  | "linkedSender"
+  | "context"
+  | "workflowScript"
+  | "notification"
+  | "delegatedCompletion"
+>;
 
+export function isDirectUserInputMessage(
+  threadId: ThreadId,
+  message: DirectUserInputMessage,
+): boolean {
+  return (
+    threadId === message.threadId &&
+    message.role === "user" &&
+    message.createdBy === "user" &&
+    (message.creationSource === "web" || message.creationSource === "mobile") &&
+    message.scheduledTaskId === undefined &&
+    message.senderThreadId === undefined &&
+    message.linkedSender === undefined &&
+    message.context?.guest === undefined &&
+    !message.workflowScript &&
+    message.notification === undefined &&
+    message.delegatedCompletion === undefined
+  );
+}
+
+export function stripNonProseBlocks(text: string): string {
   const prose: string[] = [];
   let fence: string | undefined;
   let quoted = false;
@@ -1171,18 +1212,13 @@ function hasExplicitCompanyHashtag(text: string): boolean {
     prose.push(line);
   }
 
+  return prose.join("\n").replace(HTML_NON_PROSE_RE, "_");
+}
+
+export function hasExplicitCompanyHashtag(text: string): boolean {
+  if (!COMPANY_HASHTAG.test(text)) return false;
   return COMPANY_HASHTAG.test(
-    prose
-      .join("\n")
-      .replace(
-        /<!--[\s\S]*?(?:-->|$)|<(pre|code|blockquote)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/giu,
-        "_",
-      )
-      .replace(/(?<![`\\])(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/gu, "_")
-      .replace(
-        /"(?:\\[\s\S]|[^"\\])*"|(?<![\p{L}\p{N}])'(?:\\[\s\S]|[^'\\])*'(?![\p{L}\p{N}])|“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』/gu,
-        "_",
-      ),
+    stripNonProseBlocks(text).replace(INLINE_CODE_SPAN_RE, "_").replace(QUOTED_PROSE_RE, "_"),
   );
 }
 
@@ -1333,21 +1369,9 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
     threadId: ThreadId,
     message: OrchestrationV2ConversationMessage,
   ) {
-    if (
-      threadId !== message.threadId ||
-      message.role !== "user" ||
-      message.createdBy !== "user" ||
-      (message.creationSource !== "web" && message.creationSource !== "mobile") ||
-      message.scheduledTaskId !== undefined ||
-      message.senderThreadId !== undefined ||
-      message.linkedSender !== undefined ||
-      message.context?.guest !== undefined ||
-      message.workflowScript ||
-      message.notification !== undefined ||
-      message.delegatedCompletion !== undefined ||
-      !hasExplicitCompanyHashtag(message.text)
-    )
+    if (!isDirectUserInputMessage(threadId, message) || !hasExplicitCompanyHashtag(message.text)) {
       return;
+    }
 
     const messageKey = `${threadId}\0${message.id}`;
     yield* threadLocks.run(

@@ -105,4 +105,26 @@ describe("resolveAgentTools", () => {
       "figma",
     ]);
   });
+
+  it("withholds registered etech-mcp by default while keeping other servers and explicit overrides", () => {
+    const withEtech: ServerSettings = {
+      ...settings,
+      mcpServers: {
+        ...settings.mcpServers,
+        "etech-mcp": {
+          enabled: true,
+          transport: { type: "http", url: "https://desktop.local/mcp", headers: [] },
+        },
+      },
+    };
+    expect(resolveAgentTools(withEtech, projectId).servers.map((server) => server.name)).toEqual([
+      "docs",
+      "tracker",
+    ]);
+    expect(
+      resolveAgentTools(withEtech, projectId, { mcpServers: { "etech-mcp": true } }).servers.map(
+        (server) => server.name,
+      ),
+    ).toEqual(["docs", "etech-mcp", "tracker"]);
+  });
 });

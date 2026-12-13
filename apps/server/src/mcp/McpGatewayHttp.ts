@@ -24,6 +24,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
 import * as McpGateway from "./McpGateway.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
+import { readEtechMcpGatewayContext } from "./etechMcpPolicy.cn.ts";
 import { gatewayStillAllows } from "./mcpGatewayPolicy.ts";
 import * as McpSignInNotices from "./McpSignInNotices.ts";
 
@@ -101,11 +102,17 @@ const makeHandler = Effect.gen(function* () {
    */
   const stillAllowed = Effect.fn("McpGatewayHttp.stillAllowed")(
     function* (threadId: ThreadId, upstream: McpGateway.McpGatewayUpstream) {
-      return gatewayStillAllows(
-        yield* settings.getSettings,
-        yield* projections.getThreadShell(threadId),
-        upstream,
+      const [current, thread] = yield* Effect.all([
+        settings.getSettings,
+        projections.getThreadShell(threadId),
+      ]);
+      const cnContext = yield* readEtechMcpGatewayContext(
+        current,
+        thread,
+        upstream.name,
+        projections,
       );
+      return gatewayStillAllows(current, thread, upstream, cnContext);
     },
     (effect) => effect.pipe(Effect.orElseSucceed(() => false)),
   );

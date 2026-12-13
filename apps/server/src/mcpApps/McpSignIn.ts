@@ -37,6 +37,7 @@ import {
   environmentReferenceNames,
   expandEnvironmentReferences,
 } from "../mcp/mcpEnvironmentReferences.ts";
+import { readEtechMcpGatewayContext } from "../mcp/etechMcpPolicy.cn.ts";
 import { gatewayCandidate, gatewayStillAllows } from "../mcp/mcpGatewayPolicy.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -205,11 +206,17 @@ const make = Effect.gen(function* () {
     // A route was recorded when the session was prepared; the server must still be configured the
     // same way now. One added since isn't routed yet: signed in, its session reopens with it.
     // Configured differently since, the route gives way to the server as it is now.
+    const cnContext = yield* readEtechMcpGatewayContext(
+      current,
+      thread,
+      input.server,
+      threadManagement,
+    );
     const candidate =
-      routed !== undefined && gatewayStillAllows(current, thread, routed)
+      routed !== undefined && gatewayStillAllows(current, thread, routed, cnContext)
         ? routed
-        : gatewayCandidate(current, thread, input.server);
-    if (candidate === undefined || !gatewayStillAllows(current, thread, candidate)) {
+        : gatewayCandidate(current, thread, input.server, cnContext);
+    if (candidate === undefined || !gatewayStillAllows(current, thread, candidate, cnContext)) {
       return undefined;
     }
     const [server] = routed === candidate ? [candidate] : yield* expanded([candidate]);
@@ -452,7 +459,9 @@ const make = Effect.gen(function* () {
     const current = yield* settings.value.getSettings;
     // Every configured server, switched off ones included, so a sign-in they hold can go.
     const switchedOn = new Set(
-      resolveAgentTools(current, null).servers.map((server) => server.name),
+      resolveAgentTools(current, null, undefined, { includeGatedServers: true }).servers.map(
+        (server) => server.name,
+      ),
     );
     const saved = Object.entries(current.mcpServers)
       .map(([name, config]) => ({ name, transport: config.transport }))
@@ -796,7 +805,13 @@ const make = Effect.gen(function* () {
     ]).pipe(Effect.option);
     if (Option.isNone(read)) return;
     const [current, thread] = read.value;
-    const candidate = gatewayCandidate(current, thread, input.name);
+    const cnContext = yield* readEtechMcpGatewayContext(
+      current,
+      thread,
+      input.name,
+      threadManagement,
+    );
+    const candidate = gatewayCandidate(current, thread, input.name, cnContext);
     if (candidate?.transport.type !== "http" || candidate.transport.url !== after.url) return;
     const [server] = yield* expanded([candidate]);
     if (

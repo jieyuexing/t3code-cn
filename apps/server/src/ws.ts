@@ -16,6 +16,7 @@ import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
+import { readEtechMcpListContext } from "./mcp/etechMcpPolicy.cn.ts";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
@@ -3689,12 +3690,20 @@ export const layerWsRpc = (
               { concurrency: "unbounded", discard: true },
             );
           }
+          const settings = yield* serverSettings.getSettings;
+          const cnContext = yield* readEtechMcpListContext(
+            settings,
+            thread,
+            threadManagement,
+            projectService,
+          );
           return listAgentTools({
-            settings: yield* serverSettings.getSettings,
+            settings,
             projectId,
             overrides: thread?.toolOverrides,
             providers: yield* providerRegistry.getProviders,
             cwd,
+            cnContext,
           });
         }),
         [WS_METHODS.threadHandoffOptions]: ({ threadId }) =>

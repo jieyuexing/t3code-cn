@@ -2303,3 +2303,312 @@ it.effect(
       );
     }),
 );
+
+it.effect(
+  "ProviderSessionManagerV2 gates etech-mcp across Turn-1 timing, query switching, ETECH tag untag, overrides, and sibling threads",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const mcpConfigs = yield* Ref.make<
+        ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
+      >([]);
+      const projectId = ProjectId.make("project-provider-session-manager-etech");
+      const threadQuery = ThreadId.make("thread-etech-temp-query");
+      const threadTagged = ThreadId.make("thread-etech-tagged");
+      const threadSibling = ThreadId.make("thread-etech-sibling");
+      const threadDisabledOverride = ThreadId.make("thread-etech-override-false");
+
+      const etechSettingsLayer = ServerSettings.layerTest({
+        mcpServers: {
+          docs: {
+            enabled: true,
+            transport: { type: "http", url: "https://docs.example.com/mcp", headers: [] },
+          },
+          "etech-mcp": {
+            enabled: true,
+            transport: { type: "http", url: "https://desktop.local/mcp", headers: [] },
+          },
+        },
+      });
+
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+
+        yield* seedBrowserAccessProject(projectId);
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: threadQuery, now, projectId }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: threadTagged, now, projectId }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: threadSibling, now, projectId }),
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId: threadDisabledOverride,
+              now,
+              projectId,
+              toolOverrides: { mcpServers: { "etech-mcp": false } },
+            }),
+          ],
+        });
+
+        const threadServerNames = (threadId: ThreadId) =>
+          mcpSessions
+            .read(threadId)
+            .pipe(
+              Effect.map((session) =>
+                (session?.tools?.servers ?? []).map((server) => server.name).toSorted(),
+              ),
+            );
+
+        const openAndStart = Effect.fn("openAndStart")(function* (input: {
+          readonly threadId: ThreadId;
+          readonly ordinal: number;
+          readonly text: string;
+          readonly creationSource?: "web" | "server";
+          readonly createdBy?: "user" | "agent";
+          readonly senderThreadId?: ThreadId;
+          readonly existingRuntime?: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+          readonly existingProviderThread?: OrchestrationV2ProviderThread;
+        }) {
+          const psId = yield* idAllocator.allocate.providerSession({
+            providerInstanceId: modelSelection.instanceId,
+            threadId: input.threadId,
+          });
+          const runtime =
+            input.existingRuntime ??
+            (yield* manager.open({
+              threadId: input.threadId,
+              providerSessionId: psId,
+              modelSelection,
+              runtimePolicy,
+            }));
+          const appThread = yield* projectionStore.getThread(input.threadId);
+          const providerThread: OrchestrationV2ProviderThread =
+            input.existingProviderThread ??
+            makeProviderThread({
+              idAllocator,
+              threadId: input.threadId,
+              providerSessionId: psId,
+              now,
+              nativeThreadId: `native-${input.threadId}`,
+            });
+          const runId = idAllocator.derive.run({
+            threadId: input.threadId,
+            ordinal: input.ordinal,
+          });
+          const rootNodeId = idAllocator.derive.rootNode({ runId });
+          const messageId = yield* idAllocator.allocate.message({
+            threadId: input.threadId,
+            ordinal: input.ordinal,
+          });
+          yield* eventSink.write({
+            events: [
+              {
+                id: yield* idAllocator.allocate.event({ threadId: input.threadId }),
+                type: "message.updated",
+                threadId: input.threadId,
+                occurredAt: now,
+                payload: {
+                  id: messageId,
+                  threadId: input.threadId,
+                  runId,
+                  nodeId: rootNodeId,
+                  role: "user",
+                  text: input.text,
+                  attachments: [],
+                  streaming: false,
+                  createdBy: input.createdBy ?? "user",
+                  creationSource: input.creationSource ?? "web",
+                  ...(input.senderThreadId === undefined
+                    ? {}
+                    : { senderThreadId: input.senderThreadId }),
+                  createdAt: now,
+                  updatedAt: now,
+                },
+              },
+              {
+                id: yield* idAllocator.allocate.event({ threadId: input.threadId }),
+                type: "run.created",
+                threadId: input.threadId,
+                occurredAt: now,
+                payload: {
+                  id: runId,
+                  threadId: input.threadId,
+                  ordinal: input.ordinal,
+                  activeAttemptId: null,
+                  rootNodeId,
+                  providerInstanceId: modelSelection.instanceId,
+                  providerThreadId: providerThread.id,
+                  modelSelection,
+                  userMessageId: messageId,
+                  status: "running",
+                  requestedAt: now,
+                  startedAt: now,
+                  completedAt: null,
+                  checkpointId: null,
+                  contextHandoffId: null,
+                },
+              },
+            ],
+          });
+          yield* runtime.resumeThread({
+            providerThread,
+            threadId: input.threadId,
+            modelSelection,
+            runtimePolicy,
+          });
+          yield* runtime.startTurn({
+            appThread,
+            threadId: input.threadId,
+            runId,
+            runOrdinal: input.ordinal,
+            providerTurnOrdinal: input.ordinal,
+            attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+            rootNodeId,
+            providerThread,
+            message: {
+              createdBy: input.createdBy ?? "user",
+              creationSource: input.creationSource ?? "web",
+              messageId,
+              text: input.text,
+              attachments: [],
+            },
+            modelSelection,
+            runtimePolicy,
+          });
+          return { runtime, providerThread };
+        });
+
+        // 1. Live multi-turn temporary query switching: ordinary -> business query -> ordinary
+        const querySession = yield* openAndStart({
+          threadId: threadQuery,
+          ordinal: 1,
+          text: "你好，先随便聊聊",
+        });
+        assert.deepEqual(yield* threadServerNames(threadQuery), ["docs"]);
+
+        yield* openAndStart({
+          threadId: threadQuery,
+          ordinal: 2,
+          text: "帮我查公司代码里 acme 登录逻辑在哪里",
+          existingRuntime: querySession.runtime,
+          existingProviderThread: querySession.providerThread,
+        });
+        assert.deepEqual(yield* threadServerNames(threadQuery), ["docs", "etech-mcp"]);
+
+        yield* openAndStart({
+          threadId: threadQuery,
+          ordinal: 3,
+          text: "谢谢，换个话题",
+          existingRuntime: querySession.runtime,
+          existingProviderThread: querySession.providerThread,
+        });
+        assert.deepEqual(yield* threadServerNames(threadQuery), ["docs"]);
+
+        // 2. First-message #etech race (before ETECH tag lands), persistence, untag, sibling isolation
+        const taggedBefore = yield* projectionStore.getThread(threadTagged);
+        const taggedSession = yield* openAndStart({
+          threadId: threadTagged,
+          ordinal: 1,
+          text: "帮忙看下 #etech 这段配置",
+        });
+        assert.deepEqual(yield* threadServerNames(threadTagged), ["docs", "etech-mcp"]);
+
+        // Persist ETECH + cn:company tags, then follow up with an ordinary message -> stays on.
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId: threadTagged }),
+              type: "thread.tags-updated",
+              threadId: threadTagged,
+              occurredAt: now,
+              payload: { ...taggedBefore, tags: ["ETECH", "cn:company"], updatedAt: now },
+            },
+          ],
+        });
+        yield* openAndStart({
+          threadId: threadTagged,
+          ordinal: 2,
+          text: "继续看下一个问题",
+          existingRuntime: taggedSession.runtime,
+          existingProviderThread: taggedSession.providerThread,
+        });
+        assert.deepEqual(yield* threadServerNames(threadTagged), ["docs", "etech-mcp"]);
+
+        // Sibling thread stays isolated even with legacy cn:auto:etech or forwarded #etech messages.
+        const siblingBefore = yield* projectionStore.getThread(threadSibling);
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId: threadSibling }),
+              type: "thread.tags-updated",
+              threadId: threadSibling,
+              occurredAt: now,
+              payload: {
+                ...siblingBefore,
+                tags: ["ETECH", "cn:auto:etech", "cn:company"],
+                updatedAt: now,
+              },
+            },
+          ],
+        });
+        yield* openAndStart({
+          threadId: threadSibling,
+          ordinal: 1,
+          text: "转发自 #etech 会话",
+          creationSource: "web",
+          senderThreadId: threadTagged,
+        });
+        assert.deepEqual(yield* threadServerNames(threadSibling), ["docs"]);
+
+        // User untags ETECH (cn:company remains) -> Turn 3 unmounts etech-mcp.
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId: threadTagged }),
+              type: "thread.tags-updated",
+              threadId: threadTagged,
+              occurredAt: now,
+              payload: {
+                ...taggedBefore,
+                tags: ["cn:company", "cn:untag:etech"],
+                updatedAt: now,
+              },
+            },
+          ],
+        });
+        yield* openAndStart({
+          threadId: threadTagged,
+          ordinal: 3,
+          text: "收尾总结",
+          existingRuntime: taggedSession.runtime,
+          existingProviderThread: taggedSession.providerThread,
+        });
+        assert.deepEqual(yield* threadServerNames(threadTagged), ["docs"]);
+
+        // 3. Explicit thread override false blocks even #etech + business query.
+        yield* openAndStart({
+          threadId: threadDisabledOverride,
+          ordinal: 1,
+          text: "查公司代码 #etech",
+        });
+        assert.deepEqual(yield* threadServerNames(threadDisabledOverride), ["docs"]);
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            mcpConfigs,
+            serverSettingsLayer: etechSettingsLayer,
+            idleTimeoutMs: 60_000,
+          }),
+        ),
+        Effect.scoped,
+      );
+    }),
+);

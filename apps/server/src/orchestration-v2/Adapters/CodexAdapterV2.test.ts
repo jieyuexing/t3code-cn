@@ -2910,6 +2910,226 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect(
+    "reloads a loaded native thread when mcpSession tools toggle etech-mcp across turns",
+    () =>
+      Effect.gen(function* () {
+        const scenario = "etech-mcp-turn-switch";
+        const threadId = ThreadId.make(`thread-${scenario}`);
+        const providerSessionId = ProviderSessionId.make(`provider-session-${scenario}`);
+        const nativeThreadId = "etech-switch-native-thread";
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const docsServer = {
+          name: "docs",
+          transport: { type: "http" as const, url: "https://docs.example.com/mcp", headers: [] },
+        };
+        const etechServer = {
+          name: "etech-mcp",
+          transport: { type: "http" as const, url: "https://desktop.local/mcp", headers: [] },
+        };
+        const setSessionServers = (
+          servers: ReadonlyArray<typeof docsServer>,
+          fingerprint: string,
+        ) =>
+          mcpSessions.set({
+            environmentId: EnvironmentId.make("environment-codex-mcp-switch"),
+            threadId,
+            providerSessionId,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            endpoint: "http://127.0.0.1:43123/mcp",
+            authorizationHeader: "Bearer secret-codex-token",
+            browserToolsAvailable: false,
+            tools: { servers: [...servers], disabledSkills: [], fingerprint },
+          });
+
+        yield* setSessionServers([docsServer], "no-etech");
+
+        const input = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+        const emit = (frame: unknown) =>
+          Queue.offer(input, new TextEncoder().encode(JSON.stringify(frame) + "\n"));
+        const outputEnded = yield* Deferred.make<void>();
+        const threadStartedFrame = codexReplayPreamble({
+          nativeThreadId,
+          nativeTurnId: "unused",
+          prompt: "unused",
+        })[4]!;
+        const threadStartedResult =
+          threadStartedFrame.type === "emit_inbound" && Predicate.isObject(threadStartedFrame.frame)
+            ? threadStartedFrame.frame.result
+            : undefined;
+        let turnCounter = 0;
+        const unsubscribes: Array<unknown> = [];
+        const capturedConfigs: Array<{
+          readonly method: string;
+          readonly config: Record<string, unknown>;
+        }> = [];
+
+        const client = yield* CodexClient.make(
+          Stdio.make({
+            args: Effect.succeed([]),
+            stdin: Stream.fromQueue(input),
+            stdout: () =>
+              Sink.forEach((chunk: string | Uint8Array) =>
+                Effect.gen(function* () {
+                  const text = typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
+                  for (const line of text.split("\n")) {
+                    if (line.trim().length === 0) continue;
+                    const frame = JSON.parse(line) as {
+                      readonly id?: number;
+                      readonly method: string;
+                      readonly params?: Record<string, unknown>;
+                    };
+                    if (frame.method === "initialize") {
+                      yield* emit({
+                        id: frame.id,
+                        result: {
+                          userAgent: "T3 Code/0.156.1",
+                          codexHome: "/tmp/codex-home",
+                          platformFamily: "unix",
+                          platformOs: "macos",
+                        },
+                      });
+                    } else if (frame.method === "config/read") {
+                      yield* emit({ id: frame.id, result: { config: {}, origins: {} } });
+                    } else if (frame.method === "thread/name/set") {
+                      yield* emit({ id: frame.id, result: {} });
+                    } else if (
+                      frame.method === "thread/start" ||
+                      frame.method === "thread/resume"
+                    ) {
+                      if (frame.params !== undefined && Predicate.isObject(frame.params.config)) {
+                        capturedConfigs.push({
+                          method: frame.method,
+                          config: frame.params.config as Record<string, unknown>,
+                        });
+                      }
+                      yield* emit({ id: frame.id, result: threadStartedResult });
+                    } else if (frame.method === "thread/unsubscribe") {
+                      unsubscribes.push(frame.params);
+                      yield* emit({ id: frame.id, result: { status: "unsubscribed" } });
+                    } else if (frame.method === "turn/start") {
+                      turnCounter += 1;
+                      const nativeTurnId = `turn-${turnCounter}`;
+                      yield* emit({
+                        id: frame.id,
+                        result: {
+                          turn: makeCodexReplayTurn({ id: nativeTurnId, status: "inProgress" }),
+                        },
+                      });
+                      yield* emit({
+                        method: "turn/started",
+                        params: {
+                          threadId: nativeThreadId,
+                          turn: makeCodexReplayTurn({ id: nativeTurnId, status: "inProgress" }),
+                        },
+                      });
+                      yield* emit({
+                        method: "turn/completed",
+                        params: {
+                          threadId: nativeThreadId,
+                          turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                        },
+                      });
+                    }
+                  }
+                }),
+              ).pipe(Sink.ensuring(Deferred.succeed(outputEnded, undefined))),
+            stderr: () => Sink.drain,
+          }),
+          {},
+          Effect.succeed(new CodexError.CodexAppServerProcessExitedError({ code: 0, pid: 1 })),
+        );
+
+        const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
+          instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+          settings: DEFAULT_CODEX_SETTINGS,
+          environment: {},
+          clientFactory: { open: () => Effect.succeed(client) },
+          digest: yield* Digest.Digest,
+          fileSystem: yield* FileSystem.FileSystem,
+          idAllocator: yield* IdAllocator.IdAllocatorV2,
+          serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig(scenario).pipe(
+            Effect.orDie,
+          ),
+        });
+
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId,
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        });
+
+        let completedCount = 0;
+        const doneSignal = yield* Queue.unbounded<number>();
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) =>
+            event.type === "turn.terminal"
+              ? Effect.sync(() => {
+                  completedCount += 1;
+                }).pipe(Effect.andThen(Queue.offer(doneSignal, completedCount)))
+              : Effect.void,
+          ),
+          Effect.forkScoped,
+        );
+
+        const now = yield* DateTime.now;
+        yield* runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId,
+            providerThread,
+            now,
+            attemptId: RunAttemptId.make("attempt-1"),
+            text: "hello",
+          }),
+        );
+        yield* Queue.take(doneSignal);
+
+        yield* setSessionServers([docsServer, etechServer], "with-etech");
+        yield* runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId,
+            providerThread,
+            now,
+            attemptId: RunAttemptId.make("attempt-2"),
+            text: "查公司代码",
+          }),
+        );
+        yield* Queue.take(doneSignal);
+
+        yield* setSessionServers([docsServer], "no-etech");
+        yield* runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId,
+            providerThread,
+            now,
+            attemptId: RunAttemptId.make("attempt-3"),
+            text: "继续聊",
+          }),
+        );
+        yield* Queue.take(doneSignal);
+
+        assert.equal(unsubscribes.length, 2);
+        assert.deepEqual(
+          capturedConfigs.map((entry) => ({
+            method: entry.method,
+            hasDocs: "mcp_servers.docs" in entry.config,
+            hasEtech: "mcp_servers.etech-mcp" in entry.config,
+          })),
+          [
+            { method: "thread/start", hasDocs: true, hasEtech: false },
+            { method: "thread/resume", hasDocs: true, hasEtech: true },
+            { method: "thread/resume", hasDocs: true, hasEtech: false },
+          ],
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("waits for native start before interrupting an acknowledged queued turn", () =>
     Effect.gen(function* () {
       const nativeThreadId = "early-stop-thread";

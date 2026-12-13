@@ -18,6 +18,10 @@ import {
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
 import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
+import {
+  applyEtechMcpPolicyToEffectiveTools,
+  type EtechMcpThreadContext,
+} from "./etechMcpPolicy.cn.ts";
 
 /**
  * A thread's tools from secret-materialized settings: project overrides, then
@@ -28,10 +32,12 @@ export function resolveAgentTools(
   settings: ServerSettings,
   projectId: ProjectId | null,
   threadOverrides?: ThreadToolOverrides,
+  cnContext?: EtechMcpThreadContext,
 ): McpProviderSessionTools {
-  const effective = applyThreadToolOverrides(
-    resolveProjectSettings(settings, projectId).settings,
+  const effective = applyEtechMcpPolicyToEffectiveTools(
+    applyThreadToolOverrides(resolveProjectSettings(settings, projectId).settings, threadOverrides),
     threadOverrides,
+    cnContext,
   );
   const servers: ResolvedMcpServer[] = Object.entries(effective.mcpServers)
     .filter(([, server]) => server.enabled)
@@ -78,9 +84,14 @@ export function listAgentTools(input: {
   readonly providers: ReadonlyArray<ServerProvider>;
   /** The folder the thread's agents work in; its scanned skills replace the machine's, as in the composer. */
   readonly cwd?: string | undefined;
+  readonly cnContext?: EtechMcpThreadContext | undefined;
 }): AgentToolsList {
   const project = resolveProjectSettings(input.settings, input.projectId).settings;
-  const effective = applyThreadToolOverrides(project, input.overrides);
+  const effective = applyEtechMcpPolicyToEffectiveTools(
+    applyThreadToolOverrides(project, input.overrides),
+    input.overrides,
+    input.cnContext,
+  );
   const projectEntries =
     input.projectId === null
       ? undefined
