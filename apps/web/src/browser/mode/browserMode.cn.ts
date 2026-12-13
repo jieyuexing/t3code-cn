@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
 
+import { activePinnedBrowserSourceForWindow } from "~/browser/pin/pinnedBrowserWindow.cn";
 import { findBookmarkTab, type BrowserBookmark } from "~/browser/bookmarks/bookmarkLogic.cn";
 import { getBrowserDefaults } from "~/browser/browserDefaults";
 import { previewRuntimeFor } from "~/browser/previewRuntime";
@@ -249,6 +250,24 @@ export async function toggleBrowserMode(
   }
   const routeTarget = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
   const routeRef = routeTarget ? refOfTarget(routeTarget) : null;
+  const pinnedRef = routeRef !== null ? activePinnedBrowserSourceForWindow() : null;
+  if (pinnedRef !== null) {
+    const blocked = browserModeBlockedReason(pinnedRef.environmentId);
+    if (blocked !== null) {
+      notify("这里不能用浏览器形态", blocked);
+      return;
+    }
+    const panels = useRightPanelStore.getState();
+    if (
+      options.bookmark === undefined &&
+      isBrowserModeActive(selectThreadRightPanelState(panels.byThreadKey, pinnedRef))
+    ) {
+      panels.setMaximized(pinnedRef, false);
+      return;
+    }
+    await showBrowser(pinnedRef, options.bookmark);
+    return;
+  }
   if (routeRef !== null && options.bookmark === undefined) {
     const hostRef = rightPanelHostRef(routeRef);
     const panels = useRightPanelStore.getState();

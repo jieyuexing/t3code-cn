@@ -26,6 +26,7 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
   type RightPanelSurface,
+  type ThreadRightPanelState,
 } from "~/rightPanelStore";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 
@@ -53,6 +54,8 @@ export interface RailBuiltinAction {
 
 export interface AppRailProps {
   readonly threadRef: ScopedThreadRef;
+  /** Overrides the active thread's panel state (for example when a pinned browser owns the panel). */
+  readonly panelOverride?: Pick<ThreadRightPanelState, "isOpen" | "activeSurfaceId" | "surfaces">;
   /** The same controls the title bar would show; the details card's open state and its popover trigger come from here. */
   readonly controls: PanelLayoutControlsProps;
   /** Shows a tab the thread already has, opening the panel if it was folded. */
@@ -173,9 +176,10 @@ export function AppRail(props: AppRailProps) {
   const plan = useThreadPlanProgress(threadRef);
   const runningPlan = plan !== null && !plan.complete && !plan.stopped ? plan : null;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const panel = useRightPanelStore((state) =>
+  const storePanel = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, threadRef),
   );
+  const panel = props.panelOverride ?? storePanel;
 
   const [nav, setNav] = useState<HTMLElement | null>(null);
   const topRef = useRef<HTMLDivElement>(null);

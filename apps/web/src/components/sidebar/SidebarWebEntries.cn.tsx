@@ -8,6 +8,8 @@ import { useEffect, type MouseEvent } from "react";
 import { useBrowserBookmarksStore } from "~/browser/bookmarks/bookmarksStore.cn";
 import { isBrowserModeActive } from "~/browser/mode/browserMode.logic.cn";
 import { toggleBrowserMode } from "~/browser/mode/browserMode.cn";
+import { usePinnedBrowserStore } from "~/browser/pin/pinnedBrowserStore.cn";
+import { selectPinnedBrowserSurfaces } from "~/browser/pin/pinnedBrowserLogic.cn";
 import { useDesktopLoadsLoopback } from "~/browser/previewRuntime";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { contextMenuSourceOf } from "~/contextMenuSource";
@@ -61,13 +63,25 @@ function BrowserEntry(props: {
   readonly onOpen: () => void;
 }) {
   const router = useRouter();
-  const active = useRightPanelStore((store) =>
-    props.threadRef === null
+  const pinnedSourceRef = usePinnedBrowserStore((state) => state.sourceThreadRef);
+  const active = useRightPanelStore((store) => {
+    const pinnedState =
+      pinnedSourceRef === null
+        ? null
+        : selectThreadRightPanelState(store.byThreadKey, pinnedSourceRef);
+    const pinnedActive =
+      pinnedState !== null &&
+      pinnedState.isOpen &&
+      selectPinnedBrowserSurfaces(pinnedState).length > 0;
+    const effectiveRef = pinnedActive
+      ? pinnedSourceRef
+      : props.threadRef
+        ? rightPanelHostRef(props.threadRef)
+        : null;
+    return effectiveRef === null
       ? false
-      : isBrowserModeActive(
-          selectThreadRightPanelState(store.byThreadKey, rightPanelHostRef(props.threadRef)),
-        ),
-  );
+      : isBrowserModeActive(selectThreadRightPanelState(store.byThreadKey, effectiveRef));
+  });
   const items = useBrowserBookmarksStore((state) => state.items);
   const pinned = selectPinnedSidebarBookmarks(items);
 

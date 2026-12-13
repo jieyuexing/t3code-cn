@@ -58,6 +58,9 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
 interface RightPanelActionsInput {
   readonly activeThreadRef: ScopedThreadRef | null;
+  readonly panelOwnerRef?: ScopedThreadRef | null;
+  readonly pinnedOverlayActive?: boolean;
+  readonly onClosePinnedOverlay?: (() => void) | undefined;
   readonly activeProject: EnvironmentProject | null;
   readonly activeRightPanelSurface: RightPanelSurface | null;
   readonly activePreviewState: ThreadPreviewState;
@@ -100,6 +103,9 @@ export function needsDeviceSetup(
 export function useRightPanelActions(input: RightPanelActionsInput) {
   const {
     activeThreadRef,
+    panelOwnerRef,
+    pinnedOverlayActive = false,
+    onClosePinnedOverlay,
     activeProject,
     activeRightPanelSurface,
     activePreviewState,
@@ -126,6 +132,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
 
   // The window that shows this chat, whose panel and focus these actions move.
   const view = useOwnerWindow();
+  const effectiveOwnerRef = panelOwnerRef ?? activeThreadRef;
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
   const onToggleDiff = () => {
     if (!activeThreadRef) return false;
@@ -143,9 +150,9 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const onToggleDiffStable = useStableCallback(onToggleDiff);
   const createBrowserSurface = (profileId?: string, duplicateFrom?: PreviewSessionSnapshot) => {
-    if (!activeThreadRef || !canOperatePreview) return;
+    if (!effectiveOwnerRef || !canOperatePreview) return;
     void addBrowserSurface({
-      threadRef: activeThreadRef,
+      threadRef: effectiveOwnerRef,
       openPreview,
       ...(profileId === undefined ? {} : { profileId }),
       ...(duplicateFrom === undefined ? {} : { duplicateFrom }),
@@ -216,6 +223,10 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const keepFileSurfaceStable = useStableCallback(keepFileSurface);
   const closePreviewPanel = () => {
+    if (pinnedOverlayActive && onClosePinnedOverlay) {
+      onClosePinnedOverlay();
+      return;
+    }
     if (activeThreadRef) {
       const source = panelSurfaceMiniPlayerSource(activeRightPanelSurface);
       // A browser tab floats on close only when the fork's setting turns it on; devices are not affected.
@@ -233,6 +244,10 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const closePreviewPanelStable = useStableCallback(closePreviewPanel);
   const togglePreviewPanel = () => {
+    if (pinnedOverlayActive && onClosePinnedOverlay) {
+      onClosePinnedOverlay();
+      return;
+    }
     if (!activeThreadRef || !browserAvailable) return;
     if (previewPanelOpen) {
       closePreviewPanel();
@@ -256,18 +271,18 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const togglePreviewPanelStable = useStableCallback(togglePreviewPanel);
   const activateRightPanelSurface = (surface: RightPanelSurface) => {
-    if (!activeThreadRef) return;
-    useRightPanelStore.getState().activateSurface(activeThreadRef, surface.id);
-    dockFloatingPreviewInPanel(activeThreadRef);
+    if (!effectiveOwnerRef) return;
+    useRightPanelStore.getState().activateSurface(effectiveOwnerRef, surface.id);
+    dockFloatingPreviewInPanel(effectiveOwnerRef);
     if (surface.kind === "preview" && surface.resourceId) {
-      setActivePreviewTab(activeThreadRef, surface.resourceId);
+      setActivePreviewTab(effectiveOwnerRef, surface.resourceId);
     }
     if (surface.kind === "terminal") {
-      focusTerminal(activeThreadRef, surface.activeTerminalId);
+      focusTerminal(effectiveOwnerRef, surface.activeTerminalId);
     }
     if (surface.kind === "thread") {
       const kind = sideThreadKindOf(
-        readThreadShell(scopeThreadRef(activeThreadRef.environmentId, surface.threadId)),
+        readThreadShell(scopeThreadRef(effectiveOwnerRef.environmentId, surface.threadId)),
       );
       // A thread with no composer, or one not known yet, takes focus as any other tab does.
       requestWorkspaceFocus(
@@ -285,6 +300,10 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const activateRightPanelSurfaceStable = useStableCallback(activateRightPanelSurface);
   const toggleRightPanel = () => {
+    if (pinnedOverlayActive && onClosePinnedOverlay) {
+      onClosePinnedOverlay();
+      return;
+    }
     if (!activeThreadRef) return;
     if (rightPanelOpen) {
       closePreviewPanel();
@@ -312,22 +331,22 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const toggleThreadPanelStable = useStableCallback(toggleThreadPanel);
   const toggleRightPanelMaximized = () => {
-    if (!activeThreadRef) return;
+    if (!effectiveOwnerRef) return;
     if (!rightPanelOpen) {
       // A closed panel opens straight into maximized.
       requestWorkspaceFocus({ area: "panel" }, view.document);
-      useRightPanelStore.getState().requestMaximize(activeThreadRef);
+      useRightPanelStore.getState().requestMaximize(effectiveOwnerRef);
       toggleRightPanel();
       return;
     }
     if (!canMaximizeRightPanel) return;
     if (!rightPanelMaximized) requestWorkspaceFocus({ area: "panel" }, view.document);
-    useRightPanelStore.getState().setMaximized(activeThreadRef, !rightPanelMaximized);
+    useRightPanelStore.getState().setMaximized(effectiveOwnerRef, !rightPanelMaximized);
   };
   const toggleRightPanelMaximizedStable = useStableCallback(toggleRightPanelMaximized);
   const moveRightPanelSurfaces = (surfaceIds: readonly string[], targetId: string) => {
-    if (activeThreadRef)
-      useRightPanelStore.getState().moveSurfaces(activeThreadRef, surfaceIds, targetId);
+    if (effectiveOwnerRef)
+      useRightPanelStore.getState().moveSurfaces(effectiveOwnerRef, surfaceIds, targetId);
   };
   const moveRightPanelSurfacesStable = useStableCallback(moveRightPanelSurfaces);
   const copyRightPanelFilePath = (relativePath: string) => {

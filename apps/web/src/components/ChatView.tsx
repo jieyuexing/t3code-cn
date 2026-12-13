@@ -220,6 +220,17 @@ import {
   withoutConversationSurfaces,
   useRightPanelStore,
 } from "../rightPanelStore";
+import {
+  BrowserComposerContext,
+  PINNED_BROWSER_WIDTH_STORAGE_KEY,
+  usePinnedBrowserStore,
+} from "../browser/pin/pinnedBrowserStore.cn";
+import { usePinnedBrowserHost } from "../browser/pin/usePinnedBrowserHost.cn";
+import { getFloatBrowserOnClose } from "../browser/floatBrowserOnClose.cn";
+import {
+  floatPanelSurfaceOnClose,
+  panelSurfaceMiniPlayerSource,
+} from "./preview/agentOpenedPreviews";
 import { isPreviewSupportedInRuntime, useThreadPreviewState } from "../previewStateStore";
 import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
 import { ThreadPreviewMiniPlayerHost } from "./preview/ThreadPreviewMiniPlayerHost";
@@ -1328,9 +1339,21 @@ export default function ChatView(props: ChatViewProps) {
   const storedRightPanelState = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, activeThreadRef),
   );
-  const rightPanelState = poppedOut
+  const baseRightPanelState = poppedOut
     ? withoutConversationSurfaces(storedRightPanelState)
     : storedRightPanelState;
+  const pinnedBrowser = usePinnedBrowserHost({
+    activeThreadRef,
+    embedded,
+    poppedOut,
+    prefersPlanSidebarSheet,
+  });
+  const pinnedOverlayActive = pinnedBrowser.overlayActive;
+  const rightPanelState = pinnedOverlayActive ? pinnedBrowser.panelState : baseRightPanelState;
+  const effectivePanelThreadRef =
+    pinnedOverlayActive && pinnedBrowser.sourceThreadRef !== null
+      ? pinnedBrowser.sourceThreadRef
+      : activeThreadRef;
   const shouldUsePlanSidebarSheet = prefersPlanSidebarSheet && rightPanelState.maximized !== true;
   const activeRightPanelSurface = rightPanelState.isOpen
     ? (rightPanelState.surfaces.find((surface) => surface.id === rightPanelState.activeSurfaceId) ??
@@ -1338,30 +1361,41 @@ export default function ChatView(props: ChatViewProps) {
     : null;
   const diffOpen = activeRightPanelSurface?.kind === "diff";
   const activePreviewState = useThreadPreviewState(activeThreadRef);
-  const activePreviewServerEpoch = activePreviewState.serverEpoch;
-  const resolvePreviewRuntimeTabId = activeThreadRef
-    ? (tabId: string) => previewRuntimeTabId(activeThreadRef, activePreviewServerEpoch, tabId)
+  const effectivePreviewState = pinnedOverlayActive
+    ? pinnedBrowser.previewState
+    : activePreviewState;
+  const effectivePreviewServerEpoch = effectivePreviewState.serverEpoch;
+  const resolvePreviewRuntimeTabId = effectivePanelThreadRef
+    ? (tabId: string) =>
+        previewRuntimeTabId(effectivePanelThreadRef, effectivePreviewServerEpoch, tabId)
     : undefined;
   const activePreviewMiniPlayer = usePreviewMiniPlayerStore((state) =>
     selectThreadPreviewMiniPlayer(state.byThreadKey, activeThreadRef),
   );
   const panelTerminalIds = new Set(
-    rightPanelState.surfaces.flatMap((surface) =>
+    baseRightPanelState.surfaces.flatMap((surface) =>
       surface.kind === "terminal" ? surface.terminalIds : [],
     ),
   );
   const canReuseTerminal = activeThreadKnownSessionsRaw !== null;
-  const previewPanelOpen = activeRightPanelSurface?.kind === "preview" && browserAvailable;
+  const effectiveBrowserAvailable = pinnedOverlayActive
+    ? isPreviewSupportedInRuntime() || pinnedBrowser.serverBrowser
+    : browserAvailable;
+  const previewPanelOpen = activeRightPanelSurface?.kind === "preview" && effectiveBrowserAvailable;
   const rightPanelOpen = rightPanelState.isOpen;
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
+  const rightPanelPresenceScopeKey =
+    pinnedOverlayActive && pinnedBrowser.sourceThreadRef !== null
+      ? `pinned:${scopedThreadKey(pinnedBrowser.sourceThreadRef)}`
+      : activeThreadKey;
   // `usePanelPresence` keeps the last open value and compares it by identity, so it takes the
   // store's own object. An object built in this render is new each time, and renders forever.
   const rightPanelPresence = usePanelPresence(
     rightPanelOpen && activeThreadRef !== null,
-    storedRightPanelState,
+    pinnedOverlayActive ? rightPanelState : storedRightPanelState,
     panelAnimationsActive,
-    activeThreadKey,
+    rightPanelPresenceScopeKey,
     panelAnimationDurationMs,
   );
   const rightPanelPresent = rightPanelPresence.present;
@@ -1380,7 +1414,7 @@ export default function ChatView(props: ChatViewProps) {
     ) ?? null;
   const previewMiniPlayerVisible = shouldRenderPreviewMiniPlayer(
     activePreviewMiniPlayer?.source ?? null,
-    renderedRightPanelSurface,
+    pinnedOverlayActive && !pinnedBrowser.isSourceActiveThread ? null : renderedRightPanelSurface,
   );
   const canMaximizeRightPanel = rightPanelOpen;
   // An embedded side chat has no panel; a stale maximized flag would hide its own column.
@@ -2484,10 +2518,32 @@ export default function ChatView(props: ChatViewProps) {
     closeSurfacesToRight: closeRightPanelSurfacesToRightStable,
     closeAllSurfaces: closeAllRightPanelSurfacesStable,
   } = useRightPanelSurfaceClose({
-    threadRef: activeThreadRef,
+    threadRef: effectivePanelThreadRef,
+    ...(pinnedOverlayActive ? { visibleSurfaces: rightPanelState.surfaces } : {}),
     terminalLabelsById: activeTerminalLabelsById,
   });
   const closeRightPanelSurfaceStable = closeRightPanelSurface;
+  const effectiveCanOperatePreview = pinnedOverlayActive
+    ? pinnedBrowser.canOperatePreview
+    : canOperatePreview;
+  const closePinnedOverlay = () => {
+    const sourceRef = pinnedBrowser.sourceThreadRef;
+    const sameThread = pinnedBrowser.isSourceActiveThread;
+    usePinnedBrowserStore.getState().unpin();
+    if (sameThread && sourceRef) {
+      const source = panelSurfaceMiniPlayerSource(activeRightPanelSurface);
+      if (source && (source.kind !== "browser" || getFloatBrowserOnClose())) {
+        floatPanelSurfaceOnClose(sourceRef, source, {
+          autoShowFloatingPreview: settings.browserAutoShowFloatingPreview,
+          previewState: effectivePreviewState,
+          deviceState: null,
+        });
+      }
+      useRightPanelStore.getState().setMaximized(sourceRef, false);
+      useRightPanelStore.getState().close(sourceRef);
+    }
+  };
+  const closePinnedOverlayStable = useStableCallback(closePinnedOverlay);
   const persistThreadSettingsForNextTurn = async (input: {
     threadId: ThreadId;
     createdAt: string;
@@ -2852,17 +2908,20 @@ export default function ChatView(props: ChatViewProps) {
     shortcuts: rightPanelShortcuts,
   } = useRightPanelActions({
     activeThreadRef,
+    panelOwnerRef: effectivePanelThreadRef,
+    pinnedOverlayActive,
+    onClosePinnedOverlay: pinnedOverlayActive ? closePinnedOverlayStable : undefined,
     activeProject,
     activeRightPanelSurface,
-    activePreviewState,
+    activePreviewState: effectivePreviewState,
     serverSettings: serverConfig?.settings ?? null,
     pullRequestPanelTarget,
     threadPanelPresentation,
     isServerThread,
     embedded,
     diffAvailable,
-    browserAvailable,
-    canOperatePreview,
+    browserAvailable: effectiveBrowserAvailable,
+    canOperatePreview: effectiveCanOperatePreview,
     diffOpen,
     previewPanelOpen,
     rightPanelOpen,
@@ -3876,22 +3935,32 @@ export default function ChatView(props: ChatViewProps) {
     return embedded ? null : <NoActiveThreadState />;
   }
 
-  const rightPanelContent = activeThreadRef ? (
+  const rightPanelContent = effectivePanelThreadRef ? (
     <RightPanelSurfaceContent
       surface={renderedRightPanelSurface}
       activeSurfaceId={activeRightPanelSurface?.id ?? null}
-      threadRef={activeThreadRef}
+      threadRef={effectivePanelThreadRef}
       serverThreadRef={routeKind === "server" ? routeThreadRef : null}
-      environmentId={activeThread.environmentId}
+      environmentId={effectivePanelThreadRef.environmentId}
       visible={rightPanelOpen}
       composerDraftTarget={composerDraftTarget}
       keybindings={keybindings}
-      previewScripts={activeProject ? activeProjectScripts : undefined}
+      previewScripts={
+        pinnedOverlayActive && !pinnedBrowser.isSourceActiveThread
+          ? undefined
+          : activeProject
+            ? activeProjectScripts
+            : undefined
+      }
       workspaceMutationId={workspaceMutationId}
       workspaceRevision={workspaceRevision.revision}
       getShortcutContext={getShortcutContextStable}
-      onSendAnnotation={sendPreviewAnnotationStable}
-      onCloseSurface={closeRightPanelSurface}
+      onSendAnnotation={
+        pinnedOverlayActive && !pinnedBrowser.isSourceActiveThread
+          ? undefined
+          : sendPreviewAnnotationStable
+      }
+      onCloseSurface={closeRightPanelSurfaceStable}
       sideChatParentPanel={sideChatParentPanel}
       onBackToSubagents={subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined}
       onOpenInMainView={openSurfaceInMainView}
@@ -3942,7 +4011,7 @@ export default function ChatView(props: ChatViewProps) {
     threadPanelPresentation,
     threadPanelPopoverHandle,
     threadPanelShortcutLabel: shortcutLabelForCommand(keybindings, "threadPanel.toggle"),
-    rightPanelAvailable: activeProject !== null,
+    rightPanelAvailable: activeProject !== null || pinnedOverlayActive,
     rightPanelOpen,
     rightPanelShortcutLabel: shortcutLabelForCommand(keybindings, "rightPanel.toggle"),
     onToggleTerminal: toggleTerminalVisibilityStable,
@@ -4592,6 +4661,13 @@ export default function ChatView(props: ChatViewProps) {
             {canOperatePreview && activeThreadRef && activeEnvironmentServerBrowser && !embedded ? (
               <PreviewSessionSync threadRef={activeThreadRef} />
             ) : null}
+            {pinnedBrowser.sourceThreadRef &&
+            !pinnedBrowser.isSourceActiveThread &&
+            pinnedBrowser.canOperatePreview &&
+            pinnedBrowser.serverBrowser &&
+            !embedded ? (
+              <PreviewSessionSync threadRef={pinnedBrowser.sourceThreadRef} />
+            ) : null}
             {activeThreadRef && shownPreviewMiniPlayer && !embedded ? (
               <ThreadPreviewMiniPlayerHost
                 key={`${activeThreadKey}:${previewMiniPlayerSourceKey(shownPreviewMiniPlayer.source)}`}
@@ -4713,12 +4789,16 @@ export default function ChatView(props: ChatViewProps) {
         ) : null}
       </div>
 
-      {rightPanelPresent && activeThreadRef && !embedded ? (
+      {rightPanelPresent && effectivePanelThreadRef && !embedded ? (
         <ChatRightPanel
           ref={rightPanelTabsRef}
           sheet={shouldUsePlanSidebarSheet}
           workspaceLayoutElement={workspaceLayoutElement}
-          widthStorageKey={`t3code:preview-panel-width:${activeThreadKey}`}
+          widthStorageKey={
+            pinnedOverlayActive
+              ? PINNED_BROWSER_WIDTH_STORAGE_KEY
+              : `t3code:preview-panel-width:${activeThreadKey}`
+          }
           sheetAnimationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}
           onCloseSheet={closePreviewPanelStable}
           open={rightPanelOpen}
@@ -4738,12 +4818,16 @@ export default function ChatView(props: ChatViewProps) {
             ) : null
           }
           surfaces={renderedRightPanelSurfaces}
-          selectionScope={activeThreadKey}
-          environmentId={activeThreadRef.environmentId}
+          selectionScope={
+            pinnedOverlayActive && pinnedBrowser.sourceThreadRef
+              ? scopedThreadKey(pinnedBrowser.sourceThreadRef)
+              : activeThreadKey
+          }
+          environmentId={effectivePanelThreadRef.environmentId}
           activeSurfaceId={renderedRightPanelSurface?.id ?? null}
           pendingSurfaceIds={pendingFileSurfaceIds}
-          previewSessions={activePreviewState.sessions}
-          desktopByTabId={activePreviewState.desktopByTabId}
+          previewSessions={effectivePreviewState.sessions}
+          desktopByTabId={effectivePreviewState.desktopByTabId}
           previewRuntimeTabId={resolvePreviewRuntimeTabId}
           terminalLabelsById={activeTerminalLabelsById}
           onActivate={activateRightPanelSurfaceStable}
@@ -4769,26 +4853,31 @@ export default function ChatView(props: ChatViewProps) {
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
-          onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
-          onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
-          browserAvailable={canOperatePreview && browserAvailable}
-          terminalAvailable={activeProject !== null && canOperateTerminal}
-          diffAvailable={diffAvailable}
-          filesAvailable={activeProject !== null}
-          pullRequestAvailable={pullRequestSurfaceAvailable}
-          pullRequestsAvailable={linkedItemsSurfaceAvailable}
-          deviceAvailable={activeThreadRef !== null}
-          subagentsAvailable={subagentsSurfaceAvailable}
+          onAddSubagents={
+            !pinnedOverlayActive && isServerThread ? addSubagentsSurfaceStable : undefined
+          }
+          onAddSideChat={!pinnedOverlayActive && sideChatsOffered ? openSideChatStable : undefined}
+          browserAvailable={effectiveCanOperatePreview && effectiveBrowserAvailable}
+          terminalAvailable={!pinnedOverlayActive && activeProject !== null && canOperateTerminal}
+          diffAvailable={!pinnedOverlayActive && diffAvailable}
+          filesAvailable={!pinnedOverlayActive && activeProject !== null}
+          pullRequestAvailable={!pinnedOverlayActive && pullRequestSurfaceAvailable}
+          pullRequestsAvailable={!pinnedOverlayActive && linkedItemsSurfaceAvailable}
+          deviceAvailable={!pinnedOverlayActive && activeThreadRef !== null}
+          subagentsAvailable={!pinnedOverlayActive && subagentsSurfaceAvailable}
           subagentsStatus={subagentsTabStatus}
-          sideChatAvailable={sideChat.available}
+          sideChatAvailable={!pinnedOverlayActive && sideChat.available}
           sideChatDisabledReason={sideChatDisabledReason}
         >
-          {rightPanelContent}
+          <BrowserComposerContext value={pinnedOverlayActive ? activeThreadRef : null}>
+            {rightPanelContent}
+          </BrowserComposerContext>
         </ChatRightPanel>
       ) : null}
       {activeThreadRef && !embedded ? (
         <AppRail
           threadRef={activeThreadRef}
+          {...(pinnedOverlayActive ? { panelOverride: rightPanelState } : {})}
           controls={panelToggleControlProps}
           onActivate={activateRightPanelSurfaceStable}
           onCollapse={closePreviewPanelStable}
@@ -4814,7 +4903,10 @@ export default function ChatView(props: ChatViewProps) {
             device: { available: true, open: addDeviceSurfaceStable },
             sideChat:
               sideChatsOffered && !sideChatDisabledReason
-                ? { available: sideChat.available, open: openSideChatStable }
+                ? {
+                    available: sideChat.available,
+                    open: openSideChatStable,
+                  }
                 : undefined,
           }}
         />

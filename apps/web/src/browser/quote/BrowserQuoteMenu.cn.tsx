@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
+import { useBrowserComposerRef } from "~/browser/pin/pinnedBrowserStore.cn";
 import { useCompanionPage } from "~/browser/companion/useCompanionPage.cn";
 import { restoreSideBySide } from "~/browser/mode/browserMode.cn";
 import {
@@ -76,6 +77,7 @@ export function BrowserQuoteMenu(props: {
   readonly threadRef: ScopedThreadRef;
   readonly tabId: string | null | undefined;
 }) {
+  const composerRef = useBrowserComposerRef(props.threadRef);
   const page = useCompanionPage(props.threadRef, props.tabId);
   const previewState = useThreadPreviewState(props.threadRef);
   const [extracting, setExtracting] = useState(false);
@@ -114,7 +116,7 @@ export function BrowserQuoteMenu(props: {
 
   const deliver = (quote: ExtractedPageQuote) => {
     try {
-      deliverQuoteToThread(props.threadRef, quote);
+      deliverQuoteToThread(composerRef, quote);
       return true;
     } catch (error) {
       toastManager.add({ type: "error", title: "写入输入框失败", description: errorText(error) });
@@ -132,8 +134,8 @@ export function BrowserQuoteMenu(props: {
     if (!deliver(extracted)) return;
     if (preset) {
       const store = useComposerDraftStore.getState();
-      const current = store.getComposerDraft(props.threadRef)?.prompt ?? "";
-      store.setPrompt(props.threadRef, appendPromptText(current, preset.prompt));
+      const current = store.getComposerDraft(composerRef)?.prompt ?? "";
+      store.setPrompt(composerRef, appendPromptText(current, preset.prompt));
     }
     const kindLabel = formatQuoteKindLabel(extracted.kind);
     toChat(
@@ -266,7 +268,7 @@ export function BrowserQuoteMenu(props: {
               </MenuItem>
               <MenuItem data-browser-quote-all onClick={() => void handleQuoteAllTabs()}>
                 <Layers />
-                <span>引用本会话全部标签（最多 {QUOTE_ALL_TABS_LIMIT} 个）</span>
+                <span>引用当前浏览器全部标签（最多 {QUOTE_ALL_TABS_LIMIT} 个）</span>
               </MenuItem>
             </>
           ) : null}
@@ -312,7 +314,7 @@ export function BrowserQuoteMenu(props: {
       {dialogQuote ? (
         <QuoteTargetDialog
           quote={dialogQuote}
-          currentThreadRef={props.threadRef}
+          currentThreadRef={composerRef}
           onClose={() => setDialogQuote(null)}
         />
       ) : null}

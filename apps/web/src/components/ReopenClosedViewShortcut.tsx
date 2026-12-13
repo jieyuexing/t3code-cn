@@ -25,6 +25,8 @@ import { effectiveShortcutsForCommand, resolveShortcutCommand } from "../keybind
 import { isEditableFocused } from "../lib/editableFocus";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { isPreviewFocused } from "../lib/previewFocus";
+import { isSamePinnedThreadRef, usePinnedBrowserStore } from "../browser/pin/pinnedBrowserStore.cn";
+import { isPinnedBrowserWindowOpen } from "../browser/pin/pinnedBrowserWindow.cn";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import {
@@ -138,12 +140,16 @@ export function ReopenClosedViewShortcut() {
     (state) =>
       selectThreadTerminalUiState(state.terminalUiStateByThreadKey, threadRef).terminalOpen,
   );
-  const previewOpen = useRightPanelStore(
-    (state) => selectActiveRightPanel(state.byThreadKey, threadRef) === "preview",
-  );
-  const rightPanelOpen = useRightPanelStore(
-    (state) => selectThreadRightPanelState(state.byThreadKey, threadRef).isOpen,
-  );
+  const pinnedSourceRef = usePinnedBrowserStore((state) => state.sourceThreadRef);
+  const pinnedWindowOpen = pinnedSourceRef !== null && isPinnedBrowserWindowOpen();
+  const previewOpen =
+    useRightPanelStore(
+      (state) => selectActiveRightPanel(state.byThreadKey, threadRef) === "preview",
+    ) || pinnedWindowOpen;
+  const rightPanelOpen =
+    useRightPanelStore(
+      (state) => selectThreadRightPanelState(state.byThreadKey, threadRef).isOpen,
+    ) || pinnedWindowOpen;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const hasHistory = useClosedViewStore((state) => state.entries.length > 0);
   const openPreview = useAtomCommand(previewEnvironment.open);
@@ -273,6 +279,13 @@ export function ReopenClosedViewShortcut() {
       ) {
         useClosedViewStore.getState().defer(restore.id);
         return;
+      }
+      const pin = usePinnedBrowserStore.getState();
+      if (
+        !isSamePinnedThreadRef(pin.sourceThreadRef, ref) ||
+        (restore.kind === "panel-tab" && restore.surface.kind !== "preview")
+      ) {
+        pin.unpin();
       }
       useClosedViewStore.getState().remove(restore.id);
     }

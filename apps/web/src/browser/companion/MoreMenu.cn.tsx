@@ -6,6 +6,7 @@ import { BookmarkStarButton } from "~/browser/bookmarks/BookmarkStarButton.cn";
 import { BrowserBookmarksMenu } from "~/browser/bookmarks/BrowserBookmarksMenu.cn";
 import { BrowserExtensionsMenu } from "~/browser/extensions/BrowserExtensionsMenu.cn";
 import { isPseudoPanelRef } from "~/browser/mode/browserMode.logic.cn";
+import { BrowserPinButton } from "~/browser/pin/BrowserPinButton.cn";
 import { BrowserQuoteMenu } from "~/browser/quote/BrowserQuoteMenu.cn";
 
 import {
@@ -48,6 +49,11 @@ export function PreviewMoreMenu(props: ComponentProps<typeof UpstreamPreviewMore
         <BrowserToolbarItem id="companion">
           <BrowserCompanionToggle threadRef={page.threadRef} tabId={page.tabId} />
         </BrowserToolbarItem>
+      ) : null}
+      {page && !isPseudoPanelRef(page.threadRef) ? (
+        <span className="inline-flex shrink-0 items-center" style={{ order: 998 }}>
+          <BrowserPinButton threadRef={page.threadRef} tabId={page.tabId} />
+        </span>
       ) : null}
       <span className="inline-flex shrink-0 items-center" style={{ order: 999 }}>
         <UpstreamPreviewMoreMenu

@@ -5,6 +5,10 @@ import { msg } from "gt-react";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { m } from "~/i18n/messages";
 import { isPreviewAvailableFor } from "../browser/previewRuntime";
+import {
+  activePinnedBrowserSourceForWindow,
+  isPinnedBrowserWindowOpen,
+} from "../browser/pin/pinnedBrowserWindow.cn";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { dispatchPreviewAction, type PreviewAction } from "../components/preview/previewActionBus";
@@ -75,6 +79,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       : (useComposerDraftStore.getState().getDraftSession(target.draftId)?.environmentId ?? null);
   };
   const readPreviewOpen = () => {
+    if (isPinnedBrowserWindowOpen()) return true;
     const threadRef = readRouteThreadRef();
     // Store-only on purpose: the URL-aware arbitration lives in ChatView's
     // preview toggle, which the action bus reaches.
@@ -135,7 +140,8 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
     (event) => {
       if (!isBrowserSurfaceFocused()) return false;
       claim(event);
-      const environmentId = readRouteEnvironmentId();
+      const environmentId =
+        activePinnedBrowserSourceForWindow()?.environmentId ?? readRouteEnvironmentId();
       if (environmentId && canOperatePreview(environmentId)) dispatchPreviewAction(action);
     };
 
@@ -188,6 +194,10 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       },
       "preview.toggle": (event) => {
         claim(event);
+        if (isPinnedBrowserWindowOpen()) {
+          dispatchPreviewAction("toggle-panel");
+          return;
+        }
         const threadRef = readRouteThreadRef();
         if (!threadRef || (!canOperatePreview(threadRef.environmentId) && !readPreviewOpen())) {
           return;
@@ -211,7 +221,8 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       "preview.resetZoom": previewCommand("reset-zoom"),
       "preview.find": (event) => {
         if (!isPanelFindAvailable()) return false;
-        const environmentId = readRouteEnvironmentId();
+        const environmentId =
+          activePinnedBrowserSourceForWindow()?.environmentId ?? readRouteEnvironmentId();
         if (!environmentId || !canOperatePreview(environmentId)) return false;
         claim(event);
         dispatchPreviewAction("find");
@@ -231,7 +242,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
                 threadRef,
               ).terminalOpen
             : false,
-          rightPanelOpen: isRightPanelOpen(threadRef),
+          rightPanelOpen: isRightPanelOpen(threadRef) || isPinnedBrowserWindowOpen(),
           previewOpen: readPreviewOpen(),
           draftThreadRoute: readRouteTarget()?.kind === "draft",
         };
