@@ -88,6 +88,10 @@ import { BrowserDeviceToolbar } from "~/browser/BrowserDeviceToolbar";
 import { lockedViewportAspectRatio } from "~/browser/browserDeviceToolbarState";
 import { BROWSER_DEVICE_TOOLBAR_HEIGHT } from "~/browser/browserViewportLayout";
 import { useBrowserLayoutZoomFactor } from "~/browser/useBrowserLayoutZoomFactor";
+import {
+  usePreviewExternalUrl,
+  YoutubeFallbackBanner,
+} from "~/browser/youtube/YoutubeFallbackBanner.cn";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { isBrowserSettingsReadError } from "~/browser/openFileInPreview";
 import { PreviewFileNotShown, PreviewUnreachable } from "./PreviewUnreachable";
@@ -476,11 +480,16 @@ export function PreviewView({
     else if (previewBridge && runtimeTabId) void previewBridge.goForward(runtimeTabId);
   };
 
+  const externalPreviewUrl = usePreviewExternalUrl({
+    runtimeTabId,
+    currentUrl: url,
+    isServerTab,
+    environmentId: threadRef.environmentId,
+    resolveServerUrl: resolveExternalServerUrl,
+  });
   const handleOpenInBrowser = () => {
-    if (!localApi || !url) return;
-    // A desktop tab's localhost is the environment's; the system browser needs its own route there.
-    const externalUrl = isServerTab ? url : resolveExternalServerUrl(threadRef.environmentId, url);
-    void localApi.shell.openExternal(externalUrl).catch(() => undefined);
+    if (!localApi || !externalPreviewUrl) return;
+    void localApi.shell.openExternal(externalPreviewUrl).catch(() => undefined);
   };
 
   const moveTarget = alternatePreviewRuntime(
@@ -1021,7 +1030,9 @@ export function PreviewView({
         onRefresh={handleRefresh}
         onStopLoading={handleStopLoading}
         onSubmit={(next) => void handleSubmitUrl(next)}
-        onOpenInBrowser={tabId ? handleOpenInBrowser : undefined}
+        onOpenInBrowser={
+          tabId && (!url || externalPreviewUrl !== null) ? handleOpenInBrowser : undefined
+        }
         onCapture={previewBridge && tabId && !isServerTab ? handleCapture : undefined}
         captureDisabled={!desktopOverlay || isUnreachable}
         recording={recordingRuntimeTabId !== null}
@@ -1076,6 +1087,12 @@ export function PreviewView({
             />
           ) : null
         }
+      />
+      <YoutubeFallbackBanner
+        runtimeTabId={runtimeTabId}
+        url={url}
+        openUrl={externalPreviewUrl}
+        onOpenInBrowser={handleOpenInBrowser}
       />
 
       <div ref={serverBodyRef} className="relative min-h-0 flex-1 overflow-hidden">

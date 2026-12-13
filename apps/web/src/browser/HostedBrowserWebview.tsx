@@ -38,6 +38,7 @@ import { acquireDesktopTab, type AcquiredDesktopTab, withDesktopTab } from "./de
 import { resolveHostedBrowserWebviewWrapperStyle } from "./hostedBrowserWebviewStyle";
 import { usePreviewWebviewConfig } from "./previewWebviewConfigState";
 import { attachBrowserStudy } from "./study/browserStudy.cn";
+import { attachYoutubeFallback } from "./youtube/youtubeFallback.cn";
 import { useBrowserLayoutZoomFactor } from "./useBrowserLayoutZoomFactor";
 import { useBrowserViewportResize } from "./useBrowserViewportResize";
 import {
@@ -224,6 +225,7 @@ export function HostedBrowserWebview(props: {
     webview.addEventListener("focus", dismissHostPopups);
     webview.addEventListener("ipc-message", guestPointerDown);
     const detachStudy = attachBrowserStudy(webview, runtimeTabId);
+    const detachYoutubeFallback = attachYoutubeFallback(webview, runtimeTabId);
     register();
     return () => {
       disposed = true;
@@ -235,6 +237,7 @@ export function HostedBrowserWebview(props: {
       webview.removeEventListener("focus", dismissHostPopups);
       webview.removeEventListener("ipc-message", guestPointerDown);
       detachStudy();
+      detachYoutubeFallback();
     };
   }, [
     clientSettingsHydrated,
