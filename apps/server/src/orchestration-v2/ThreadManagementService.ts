@@ -79,10 +79,17 @@ import {
 } from "./RestartBackgroundNote.ts";
 import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
 import { routineSpan } from "@t3tools/shared/observability";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import {
+  isDispatchBalancerEnabledCn,
+  planTurnBoundaryFailoverCn,
+} from "../mcp/dispatchBalancer.cn.ts";
 
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
 
@@ -661,6 +668,9 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const worktreeRestore = yield* ThreadWorktreeRestore;
+  const providerRegistryOpt = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+  const projectServiceOpt = yield* Effect.serviceOption(ProjectService.ProjectService);
+  const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
 
   const assertProviderInstanceEnabled: ThreadManagementServiceShape["assertProviderInstanceEnabled"] =
     (input) =>
@@ -856,10 +866,76 @@ const make = Effect.gen(function* () {
     }
   };
 
+  const resolveTurnBoundaryFailover = (
+    command: OrchestrationV2ServerCommand,
+  ): Effect.Effect<OrchestrationV2ServerCommand> => {
+    const balancerStateDir = Option.isSome(serverConfigOpt)
+      ? serverConfigOpt.value.stateDir
+      : undefined;
+    if (
+      Option.isNone(providerRegistryOpt) ||
+      command.type !== "message.dispatch" ||
+      command.dispatchMode.type !== "start_immediately" ||
+      command.usageLimitContinuationOfRunId !== undefined ||
+      !isDispatchBalancerEnabledCn(balancerStateDir)
+    ) {
+      return Effect.succeed(command);
+    }
+    return Effect.gen(function* () {
+      if (yield* hasReceipt(command.commandId)) return command;
+      const projection = yield* orchestrator.getThreadRecords(
+        command.threadId,
+        ["runs", "messages"],
+        { messageRoles: ["user"] },
+      );
+      if (isDelegatedAppThread(projection.thread) || projection.runs.some(isActiveRun)) {
+        return command;
+      }
+      // 尊重本条消息显式切到其他模型的要求；若未传 modelSelection 或与线程现用模型一致（如 Web 端回带当前选择），允许做触红故障转移。
+      if (
+        command.modelSelection !== undefined &&
+        (command.modelSelection.instanceId !== projection.thread.modelSelection.instanceId ||
+          command.modelSelection.model !== projection.thread.modelSelection.model)
+      ) {
+        return command;
+      }
+      const providers = yield* providerRegistryOpt.value.getProviders;
+      const failover = yield* planTurnBoundaryFailoverCn({
+        thread: projection.thread,
+        messageText: command.text,
+        threadMessageTexts: projection.messages.map((message) => message.text),
+        providers,
+        threadManagement: {
+          listActiveShellIndex: orchestrator.listActiveShellIndex,
+          readShellSnapshot: orchestrator.readShellSnapshot,
+        },
+        projects: Option.getOrUndefined(projectServiceOpt),
+        stateDir: Option.isSome(serverConfigOpt) ? serverConfigOpt.value.stateDir : undefined,
+      });
+      if (failover === null) return command;
+      return {
+        ...command,
+        modelSelection: failover.modelSelection,
+      };
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("cn.dispatchBalancer turn-boundary failover failed open", {
+          threadId: command.threadId,
+          commandId: command.commandId,
+          cause,
+        }).pipe(Effect.as(command)),
+      ),
+    );
+  };
+
   const dispatch: ThreadManagementServiceShape["dispatch"] = (command) =>
     ensureCommandTranscripts(command).pipe(
-      Effect.andThen(assertDispatchTargetEnabled(command)),
-      Effect.andThen(orchestrator.dispatch(command)),
+      Effect.andThen(resolveTurnBoundaryFailover(command)),
+      Effect.flatMap((resolvedCommand) =>
+        assertDispatchTargetEnabled(resolvedCommand).pipe(
+          Effect.andThen(orchestrator.dispatch(resolvedCommand)),
+        ),
+      ),
     );
 
   const getProjectThreadRecords: ThreadManagementServiceShape["getProjectThreadRecords"] = (

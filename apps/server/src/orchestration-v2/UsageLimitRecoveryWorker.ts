@@ -1,12 +1,17 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import { CommandId, MessageId, type OrchestrationV2DomainEvent } from "@t3tools/contracts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { planUsageLimitFailoverCn } from "../mcp/dispatchBalancer.cn.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -27,7 +32,68 @@ const makeSweep = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const providerRegistryOpt = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+  const projectServiceOpt = yield* Effect.serviceOption(ProjectService.ProjectService);
+  const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
   const due = DueHint.make();
+  const tryUsageLimitFailover = (
+    threadId: ProjectionStore.ProjectionLimitRecoveryCandidate["id"],
+    commandId: CommandId,
+    recovery: NonNullable<
+      Extract<
+        ReturnType<typeof limitRecoveryCommand>,
+        { readonly type: "thread.metadata.update" }
+      >["limitRecovery"]
+    >,
+    nowMs: number,
+  ) => {
+    if (Option.isNone(providerRegistryOpt)) return Effect.succeed(false);
+    return Effect.gen(function* () {
+      const projection = yield* orchestrator.getThreadRecords(threadId, ["messages"], {
+        messageRoles: ["user"],
+      });
+      const providers = yield* providerRegistryOpt.value.getProviders;
+      const failover = yield* planUsageLimitFailoverCn({
+        thread: projection.thread,
+        providers,
+        resetAt: recovery.resetAt,
+        threadMessageTexts: projection.messages.map((message) => message.text),
+        threadManagement: threads,
+        projects: Option.getOrUndefined(projectServiceOpt),
+        stateDir: Option.isSome(serverConfigOpt) ? serverConfigOpt.value.stateDir : undefined,
+        nowMs,
+      });
+      if (failover === null) return false;
+      const waitLabel =
+        failover.resetWaitMinutes !== null
+          ? `约 ${Number((failover.resetWaitMinutes / 60).toFixed(1))} 小时`
+          : "较长时间";
+      // 单条原子 message.dispatch 同时切换 modelSelection 并立即续跑：
+      // 既避开 Orchestrator 对 usageLimitContinuationOfRunId 的同实例/已到期门禁，也杜绝两步拆分的状态撕裂。
+      yield* threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${commandId}:failover-resume`),
+        messageId: MessageId.make(`${commandId}:failover-resume`),
+        threadId,
+        modelSelection: failover.modelSelection,
+        text:
+          `原模型 ${failover.fromSelection.instanceId}/${failover.fromSelection.model} 触发限流（重置等待${waitLabel}），` +
+          `已自动切换至 ${failover.modelSelection.instanceId}/${failover.modelSelection.model}，请继续上一轮未尽工作。`,
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+      return true;
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("orchestration-v2.limit-recovery.failover-failed-open", {
+          threadId,
+          cause,
+        }).pipe(Effect.as(false)),
+      ),
+    );
+  };
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
       affectsLimitRecovery(event) ? due.invalidate : Effect.void,
@@ -57,11 +123,21 @@ const makeSweep = Effect.gen(function* () {
       acted = true;
       yield* Effect.gen(function* () {
         if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
-          yield* orchestrator.autoArmLimitRecovery({
-            commandId: command.commandId,
-            threadId: command.threadId,
-            limitRecovery: command.limitRecovery,
-          });
+          const failedOver = preferences.autoResumeLimitedThreads
+            ? yield* tryUsageLimitFailover(
+                thread.id,
+                command.commandId,
+                command.limitRecovery,
+                nowMs,
+              )
+            : false;
+          if (!failedOver) {
+            yield* orchestrator.autoArmLimitRecovery({
+              commandId: command.commandId,
+              threadId: thread.id,
+              limitRecovery: command.limitRecovery,
+            });
+          }
         } else {
           yield* threads.dispatch(command);
         }

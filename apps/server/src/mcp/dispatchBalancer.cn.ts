@@ -7,6 +7,7 @@ import * as NodeURL from "node:url";
 import {
   OrchestratorMcpFailure,
   ProviderInstanceId,
+  isDelegatedAppThread,
   type ModelSelection,
   type OrchestrationV2ThreadShell,
   type OrchestratorMcpTarget,
@@ -91,6 +92,40 @@ interface ModelpaceModule {
     readonly reason: string;
     readonly selectedCandidateId: string | null;
     readonly originalCandidateId: string | null;
+  };
+  readonly failoverTarget?: (input: {
+    readonly snapshot: unknown;
+    readonly policy: unknown;
+    readonly scoresSummary?: unknown;
+    readonly currentTarget?: {
+      readonly providerInstanceId?: string;
+      readonly model?: string;
+      readonly options?: Record<string, unknown>;
+    } | null;
+    readonly role?: string | null;
+    readonly task?: string | null;
+    readonly slot?: string | null;
+    readonly tier?: string | null;
+    readonly activeCounts?: Record<string, number> | null;
+    readonly now?: number;
+    readonly trigger?: "usage_limit" | "turn_boundary";
+    readonly resetAt?: string | null;
+    readonly minResetWaitMinutes?: number;
+    readonly pinned?: boolean;
+  }) => {
+    readonly changed: boolean;
+    readonly target: {
+      readonly providerInstanceId?: string;
+      readonly model?: string;
+      readonly options?: Record<string, unknown>;
+    } | null;
+    readonly slot: string | null;
+    readonly task: string | null;
+    readonly reason: string;
+    readonly selectedCandidateId: string | null;
+    readonly originalCandidateId: string | null;
+    readonly trigger: string;
+    readonly resetWaitMinutes: number | null;
   };
 }
 
@@ -819,3 +854,198 @@ export const keepsCompanyDataLocal = (
   stateDir?: string,
 ) =>
   Effect.isFailure(refuseCompanyDataOnRequestedTarget("delegate_task", target, context, stateDir));
+
+export type FailoverThread = Pick<
+  OrchestrationV2ThreadShell,
+  "modelSelection" | "tags" | "title" | "projectId" | "worktreePath" | "lineage" | "delegatedFrom"
+>;
+
+export interface FailoverPlanResult {
+  readonly modelSelection: ModelSelection;
+  readonly fromSelection: ModelSelection;
+  readonly reason: string;
+  readonly resetWaitMinutes: number | null;
+}
+
+function isFailoverTargetAvailable(
+  providers: ReadonlyArray<ServerProvider>,
+  instanceId: string,
+  model: string,
+): boolean {
+  const provider = providers.find(
+    (candidate) =>
+      candidate.instanceId === instanceId &&
+      candidate.enabled &&
+      candidate.status !== "disabled" &&
+      candidate.status !== "error",
+  );
+  if (!provider) return false;
+  if (provider.models.length === 0) return true;
+  const lowered = model.toLowerCase();
+  return provider.models.some(
+    (candidate) =>
+      candidate.slug === model ||
+      candidate.aliases?.some((alias) => alias.toLowerCase() === lowered) === true,
+  );
+}
+
+const planFailoverCore = Effect.fn("cn.dispatchBalancer.planFailover")(function* (input: {
+  readonly trigger: "usage_limit" | "turn_boundary";
+  readonly thread: FailoverThread;
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly resetAt?: string | null | undefined;
+  readonly messageText?: string | undefined;
+  readonly threadMessageTexts?: ReadonlyArray<string> | undefined;
+  readonly threadManagement?: ActiveThreadReader | undefined;
+  readonly projects?: Pick<ProjectService.ProjectService["Service"], "getById"> | undefined;
+  readonly nowMs?: number | undefined;
+  readonly stateDir?: string | undefined;
+}) {
+  const pinnedByText =
+    hasPinDirective(input.messageText) ||
+    (input.threadMessageTexts?.some((text) => hasPinDirective(text)) ?? false);
+  if (isDelegatedAppThread(input.thread) || pinnedByText) {
+    return null;
+  }
+
+  const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
+  const stateDir = yield* resolveStateDir(input.stateDir);
+  const bridge = readBridgeConfig(stateDir);
+  if (!bridge?.enabled) return null;
+
+  const policy = readPolicyJson(bridge.configPath);
+  if (!policy) return null;
+
+  const mod = yield* Effect.tryPromise({
+    try: () => loadModelpace(bridge.modelpaceEntry),
+    catch: (cause) => new DispatchBalancerLoadError({ cause }),
+  });
+  if (typeof mod.failoverTarget !== "function") return null;
+
+  const snapshot = mod.normalizeT3ConfigToSnapshot({ providers: input.providers }, nowMs);
+  const scoresSummary = readScoresSummary(mod, bridge.scoresPath, policy.scoring);
+
+  const fallbackCompanyContext: CompanyDataContext = {
+    threadTags: input.thread.tags,
+    threadTitle: input.thread.title,
+    projectTitle: null,
+    workspaceRoot: null,
+    worktreePath: input.thread.worktreePath,
+    cwd: undefined,
+    text: input.messageText,
+  };
+  let projectResolved = false;
+  const companyContext =
+    input.projects && typeof input.projects.getById === "function"
+      ? yield* threadCompanyDataContext({
+          thread: input.thread,
+          projects: input.projects,
+          cwd: undefined,
+          text: input.messageText,
+        }).pipe(
+          Effect.tap((ctx) =>
+            Effect.sync(() => {
+              projectResolved = ctx.workspaceRoot !== null || ctx.projectTitle !== null;
+            }),
+          ),
+          Effect.catchCause(() => Effect.succeed(fallbackCompanyContext)),
+        )
+      : fallbackCompanyContext;
+  const companyReason = yield* findCompanyData(companyContext, stateDir);
+  // 纵深防御：命中公司资料或无法核实所属项目元数据时，强制收紧到 T3 上限（绝不切入 T4）。
+  const tier = companyReason !== null || !projectResolved ? COMPANY_DATA_MAX_TIER : null;
+
+  const activeCounts = yield* collectActiveInstanceCounts(input.threadManagement, nowMs);
+  const currentOptions = optionListToRecord(input.thread.modelSelection.options);
+  const result = mod.failoverTarget({
+    snapshot,
+    policy,
+    scoresSummary,
+    currentTarget: {
+      providerInstanceId: input.thread.modelSelection.instanceId,
+      model: input.thread.modelSelection.model,
+      ...(currentOptions !== undefined ? { options: currentOptions } : {}),
+    },
+    tier,
+    activeCounts,
+    now: nowMs,
+    trigger: input.trigger,
+    ...(input.trigger === "usage_limit" ? { resetAt: input.resetAt ?? null } : {}),
+    pinned: pinnedByText,
+  });
+
+  if (
+    !result.changed ||
+    typeof result.target?.providerInstanceId !== "string" ||
+    result.target.providerInstanceId.trim().length === 0 ||
+    typeof result.target.model !== "string" ||
+    result.target.model.trim().length === 0
+  ) {
+    return null;
+  }
+
+  const targetInstanceId = result.target.providerInstanceId.trim();
+  const targetModel = result.target.model.trim();
+  if (!isFailoverTargetAvailable(input.providers, targetInstanceId, targetModel)) {
+    return null;
+  }
+
+  const mappedOptions = recordToOptionList(result.target.options);
+  const modelSelection: ModelSelection = {
+    instanceId: ProviderInstanceId.make(targetInstanceId),
+    model: targetModel,
+    ...(mappedOptions !== undefined ? { options: mappedOptions } : {}),
+  };
+  recordInFlightLease(targetInstanceId, nowMs);
+
+  yield* Effect.logInfo("cn.dispatchBalancer planned failover", {
+    trigger: input.trigger,
+    reason: result.reason,
+    resetWaitMinutes: result.resetWaitMinutes,
+    fromInstance: input.thread.modelSelection.instanceId,
+    fromModel: input.thread.modelSelection.model,
+    toInstance: modelSelection.instanceId,
+    toModel: modelSelection.model,
+    tier,
+    activeCounts,
+  });
+
+  return {
+    modelSelection,
+    fromSelection: input.thread.modelSelection,
+    reason: result.reason,
+    resetWaitMinutes: result.resetWaitMinutes,
+  } satisfies FailoverPlanResult;
+});
+
+/** 同步快检均衡器是否已启用（命中 mtime 缓存，未启用时零 SQL 额外开销）。 */
+export function isDispatchBalancerEnabledCn(explicitStateDir?: string): boolean {
+  const stateDir = explicitStateDir ?? NodePath.join(NodeOS.homedir(), ".t3", "userdata");
+  return readBridgeConfig(stateDir)?.enabled === true;
+}
+
+/** 撞限长等待自动跨号故障转移规划；任何异常或未配置一律 fail-open 返回 null。 */
+export const planUsageLimitFailoverCn = (
+  input: Omit<Parameters<typeof planFailoverCore>[0], "trigger" | "messageText">,
+): Effect.Effect<FailoverPlanResult | null> =>
+  planFailoverCore({ ...input, trigger: "usage_limit" }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("cn.dispatchBalancer failed open on usage_limit failover", {
+        error: Cause.pretty(cause),
+      }).pipe(Effect.as(null)),
+    ),
+  );
+
+/** 空闲轮次边界跨号故障转移规划；任何异常或未配置一律 fail-open 返回 null。 */
+export const planTurnBoundaryFailoverCn = (
+  input: Omit<Parameters<typeof planFailoverCore>[0], "trigger" | "resetAt"> & {
+    readonly messageText: string;
+  },
+): Effect.Effect<FailoverPlanResult | null> =>
+  planFailoverCore({ ...input, trigger: "turn_boundary" }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("cn.dispatchBalancer failed open on turn_boundary failover", {
+        error: Cause.pretty(cause),
+      }).pipe(Effect.as(null)),
+    ),
+  );

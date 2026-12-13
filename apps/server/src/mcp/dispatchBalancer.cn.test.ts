@@ -6,8 +6,10 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
 import {
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ThreadId,
   type ModelSelection,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -20,9 +22,12 @@ import {
   balanceScheduledModelSelection,
   guardCompanyDataTarget,
   keepsCompanyDataLocal,
+  planTurnBoundaryFailoverCn,
+  planUsageLimitFailoverCn,
   refuseCompanyDataOnRequestedTarget,
   refuseDispatchBelowLead,
   resetDispatchBalancerStateForTests,
+  type FailoverThread,
 } from "./dispatchBalancer.cn.ts";
 import { AUTO_TAGS_FILE } from "../orchestration-v2/autoTagReactor.cn.ts";
 
@@ -790,5 +795,409 @@ describe("dispatch authority and company data tiers (cn)", () => {
       );
       expect(blocked.message).toContain("只给 T0–T3");
     }),
+  );
+});
+
+describe("cross-account failover (usage_limit & turn_boundary)", () => {
+  const makeThread = (
+    instanceId: string,
+    model: string,
+    overrides?: Partial<FailoverThread>,
+  ): FailoverThread => ({
+    modelSelection: {
+      instanceId: ProviderInstanceId.make(instanceId),
+      model,
+    },
+    tags: [],
+    title: "Normal thread",
+    projectId: ProjectId.make("project:failover-test"),
+    worktreePath: null,
+    lineage: {
+      parentThreadId: null,
+      relationshipToParent: null,
+      rootThreadId: ThreadId.make("thread:failover-root"),
+    },
+    delegatedFrom: undefined,
+    ...overrides,
+  });
+
+  const makeFailoverPolicy = () => ({
+    schemaVersion: 2,
+    tiers: ["T0", "T1", "T2", "T3", "T4"],
+    defaultTier: "T4",
+    taskToSlot: {
+      general: "worker",
+      research: "worker",
+      review: "lead",
+      slice: "worker",
+      long: "lead",
+    },
+    instances: {
+      codex: {
+        driver: "codex",
+        enabled: true,
+        modelTiers: { "gpt-6.3-astra": "T1", "gpt-6.2-sol": "T2" },
+      },
+      claudeAgent: {
+        driver: "claudeAgent",
+        enabled: true,
+        modelTiers: { "claude-opus-5-5": "T1", "claude-sonnet-5-5": "T2" },
+      },
+      antigravity: {
+        driver: "antigravity",
+        enabled: true,
+        modelTiers: { "gemini-4-neon": "T1", "gemini-4-hydrogen": "T2" },
+      },
+      opencode: {
+        driver: "opencode",
+        enabled: true,
+        thirdParty: true,
+        modelTiers: { "*": "T4" },
+      },
+    },
+    slots: {
+      lead: {
+        balanceMode: "quality-first",
+        maxTier: "T1",
+        candidates: [
+          {
+            id: "codex-astra-lead",
+            instanceId: "codex",
+            model: "gpt-6.3-astra",
+            effort: "high",
+            priority: 1,
+          },
+          {
+            id: "claude-opus-lead",
+            instanceId: "claudeAgent",
+            model: "claude-opus-5-5",
+            effort: "high",
+            priority: 1,
+          },
+          {
+            id: "antigravity-neon-lead",
+            instanceId: "antigravity",
+            model: "gemini-4-neon",
+            pool: "gemini",
+            effort: "high",
+            priority: 1,
+          },
+        ],
+      },
+      worker: {
+        balanceMode: "pace-first",
+        candidates: [
+          {
+            id: "codex-sol-worker",
+            instanceId: "codex",
+            model: "gpt-6.2-sol",
+            tiers: ["T2", "T3", "T4"],
+            effort: "high",
+            priority: 1,
+          },
+          {
+            id: "opencode-neon-worker",
+            instanceId: "opencode",
+            model: "google-ai-plan/gemini-4-neon",
+            tiers: ["T4"],
+            priority: 1,
+          },
+        ],
+      },
+    },
+    pacing: { paceMarginPercent: 10, concurrencyPenaltyPercent: 8 },
+    scoring: { mode: "demote", minPassRate: 0.85, minSamples: 5 },
+  });
+
+  const makeFailoverProviders = (codexWeeklyUsedPercent = 100): Array<ServerProvider> => [
+    makeProvider("codex", "codex", [
+      {
+        id: "session",
+        label: "Session",
+        usedPercent: 20,
+        resetsAt: hoursLater(4),
+        windowDurationMins: 300,
+      },
+      {
+        id: "weekly",
+        label: "Weekly",
+        usedPercent: codexWeeklyUsedPercent,
+        resetsAt: hoursLater(120),
+        windowDurationMins: 10080,
+      },
+    ]),
+    makeProvider("claudeAgent", "claudeAgent", [
+      {
+        id: "five_hour",
+        label: "Session",
+        usedPercent: 10,
+        resetsAt: hoursLater(4),
+        windowDurationMins: 300,
+      },
+      {
+        id: "seven_day",
+        label: "Weekly",
+        // remaining 15% vs remainingTime ~57.1% => conserve
+        usedPercent: 85,
+        resetsAt: hoursLater(96),
+        windowDurationMins: 10080,
+      },
+    ]),
+    makeProvider("antigravity", "antigravity", [
+      {
+        id: "gemini-5h",
+        label: "Gemini 5h",
+        usedPercent: 10,
+        resetsAt: hoursLater(4.5),
+        windowDurationMins: 300,
+      },
+      {
+        id: "gemini-weekly",
+        label: "Gemini Weekly",
+        usedPercent: 20,
+        resetsAt: hoursLater(96),
+        windowDurationMins: 10080,
+      },
+    ]),
+    makeProvider("opencode", "opencode", []),
+  ];
+
+  it.effect(
+    "planUsageLimitFailoverCn switches long Codex weekly limit to antigravity/gemini-4-neon skipping conserve Claude",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = setupBridgeDir({ policy: makeFailoverPolicy() });
+        const plan = yield* planUsageLimitFailoverCn({
+          stateDir,
+          nowMs: NOW,
+          thread: makeThread("codex", "gpt-6.3-astra"),
+          providers: makeFailoverProviders(),
+          resetAt: hoursLater(120),
+        });
+        expect(plan).not.toBeNull();
+        expect(plan?.modelSelection).toEqual({
+          instanceId: "antigravity",
+          model: "gemini-4-neon",
+          options: [{ id: "thought_level", value: "high" }],
+        });
+        expect(plan?.fromSelection.instanceId).toBe("codex");
+        expect(plan?.resetWaitMinutes).toBeCloseTo(120 * 60, 1);
+
+        // Short reset (20 minutes) returns null
+        const shortReset = yield* planUsageLimitFailoverCn({
+          stateDir,
+          nowMs: NOW,
+          thread: makeThread("codex", "gpt-6.3-astra"),
+          providers: makeFailoverProviders(),
+          resetAt: hoursLater(20 / 60),
+        });
+        expect(shortReset).toBeNull();
+      }),
+  );
+
+  it.effect(
+    "planUsageLimitFailoverCn enforces ETECH T3 ceiling, bridge enablement, and provider model checks",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = setupBridgeDir({ policy: makeFailoverPolicy() });
+        const providers = makeFailoverProviders();
+
+        // Non-ETECH worker (with verified non-company project) can fail over to T4 opencode when only opencode is healthy in worker slot
+        const personalProjects = {
+          getById: () =>
+            Effect.succeedSome({
+              id: "project:failover",
+              title: "personal-tool",
+              workspaceRoot: "/tmp/personal-tool",
+            } as never),
+        };
+        const plainWorker = yield* planUsageLimitFailoverCn({
+          stateDir,
+          nowMs: NOW,
+          thread: makeThread("codex", "gpt-6.2-sol"),
+          providers,
+          projects: personalProjects,
+          resetAt: hoursLater(120),
+        });
+        expect(plainWorker?.modelSelection.instanceId).toBe("opencode");
+
+        // Defense-in-depth: missing projects clamps tier to T3 and never routes to T4 opencode
+        const unknownProjectWorker = yield* planUsageLimitFailoverCn({
+          stateDir,
+          nowMs: NOW,
+          thread: makeThread("codex", "gpt-6.2-sol"),
+          providers,
+          resetAt: hoursLater(120),
+        });
+        expect(unknownProjectWorker).toBeNull();
+
+        // Delegated subagent thread and pinned thread (强制模型：) are never switched on usage_limit
+        expect(
+          yield* planUsageLimitFailoverCn({
+            stateDir,
+            nowMs: NOW,
+            thread: makeThread("codex", "gpt-6.3-astra", {
+              lineage: {
+                parentThreadId: ThreadId.make("thread:parent"),
+                rootThreadId: ThreadId.make("thread:parent"),
+                relationshipToParent: "subagent",
+              },
+            }),
+            providers,
+            projects: personalProjects,
+            resetAt: hoursLater(120),
+          }),
+        ).toBeNull();
+        expect(
+          yield* planUsageLimitFailoverCn({
+            stateDir,
+            nowMs: NOW,
+            thread: makeThread("codex", "gpt-6.3-astra"),
+            threadMessageTexts: ["强制模型：codex/gpt-6.3-astra\n继续执行"],
+            providers,
+            projects: personalProjects,
+            resetAt: hoursLater(120),
+          }),
+        ).toBeNull();
+
+        // Provider in error status is rejected (falls back to next healthy or null)
+        const errorProviders = providers.map((provider) =>
+          provider.instanceId === "antigravity"
+            ? ({ ...provider, status: "error" } as unknown as ServerProvider)
+            : provider,
+        );
+        const errorFallback = yield* planUsageLimitFailoverCn({
+          stateDir,
+          nowMs: NOW,
+          thread: makeThread("codex", "gpt-6.3-astra"),
+          providers: errorProviders,
+          projects: personalProjects,
+          resetAt: hoursLater(120),
+        });
+        // Antigravity is errored so it falls back to conserve Claude rather than picking errored Antigravity
+        expect(errorFallback?.modelSelection.instanceId).toBe("claudeAgent");
+
+        // ETECH-tagged thread never routes to T4 opencode
+        const etechWorker = yield* planUsageLimitFailoverCn({
+          stateDir,
+          nowMs: NOW,
+          thread: makeThread("codex", "gpt-6.2-sol", { tags: ["ETECH"] }),
+          providers,
+          projects: personalProjects,
+          resetAt: hoursLater(120),
+        });
+        expect(etechWorker).toBeNull();
+
+        // Disabled bridge or missing bridge returns null
+        const disabledDir = setupBridgeDir({ enabled: false, policy: makeFailoverPolicy() });
+        expect(
+          yield* planUsageLimitFailoverCn({
+            stateDir: disabledDir,
+            nowMs: NOW,
+            thread: makeThread("codex", "gpt-6.3-astra"),
+            providers,
+            resetAt: hoursLater(120),
+          }),
+        ).toBeNull();
+
+        const emptyDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-no-bridge-"));
+        tempDirs.push(emptyDir);
+        expect(
+          yield* planUsageLimitFailoverCn({
+            stateDir: emptyDir,
+            nowMs: NOW,
+            thread: makeThread("codex", "gpt-6.3-astra"),
+            providers,
+            resetAt: hoursLater(120),
+          }),
+        ).toBeNull();
+
+        // Target model absent from provider's advertised models => fail-open null
+        const providersWithoutTargetModel = providers.map((provider) =>
+          provider.instanceId === "antigravity"
+            ? ({
+                ...provider,
+                models: [
+                  {
+                    slug: "gemini-4-hydrogen",
+                    name: "Hydrogen",
+                    isCustom: false,
+                    capabilities: null,
+                  },
+                ],
+              } as unknown as ServerProvider)
+            : provider,
+        );
+        expect(
+          yield* planUsageLimitFailoverCn({
+            stateDir,
+            nowMs: NOW,
+            thread: makeThread("codex", "gpt-6.3-astra"),
+            providers: providersWithoutTargetModel,
+            resetAt: hoursLater(120),
+          }),
+        ).toBeNull();
+      }),
+  );
+
+  it.effect(
+    "planTurnBoundaryFailoverCn handles low 5d quota, skips conserve-only, pin directives, and subagents",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = setupBridgeDir({ policy: makeFailoverPolicy() });
+
+        // Codex 1% remaining (usedPercent: 99) and 5-day weekly reset => switches to antigravity/gemini-4-neon
+        const blocked = yield* planTurnBoundaryFailoverCn({
+          stateDir,
+          nowMs: NOW,
+          thread: makeThread("codex", "gpt-6.3-astra"),
+          messageText: "继续下一步",
+          providers: makeFailoverProviders(99),
+        });
+        expect(blocked?.modelSelection).toEqual({
+          instanceId: "antigravity",
+          model: "gemini-4-neon",
+          options: [{ id: "thought_level", value: "high" }],
+        });
+
+        // Only conserve (usedPercent: 50 vs remainingTime 120/168=71.4%) => null
+        expect(
+          yield* planTurnBoundaryFailoverCn({
+            stateDir,
+            nowMs: NOW,
+            thread: makeThread("codex", "gpt-6.3-astra"),
+            messageText: "继续下一步",
+            providers: makeFailoverProviders(50),
+          }),
+        ).toBeNull();
+
+        // Pin directive => null
+        expect(
+          yield* planTurnBoundaryFailoverCn({
+            stateDir,
+            nowMs: NOW,
+            thread: makeThread("codex", "gpt-6.3-astra"),
+            messageText: "强制模型：codex/gpt-6.3-astra\n继续",
+            providers: makeFailoverProviders(99),
+          }),
+        ).toBeNull();
+
+        // Delegated subagent thread => null
+        expect(
+          yield* planTurnBoundaryFailoverCn({
+            stateDir,
+            nowMs: NOW,
+            thread: makeThread("codex", "gpt-6.3-astra", {
+              lineage: {
+                parentThreadId: ThreadId.make("thread:failover-root"),
+                relationshipToParent: "subagent",
+                rootThreadId: ThreadId.make("thread:failover-root"),
+              },
+            }),
+            messageText: "继续",
+            providers: makeFailoverProviders(99),
+          }),
+        ).toBeNull();
+      }),
   );
 });
