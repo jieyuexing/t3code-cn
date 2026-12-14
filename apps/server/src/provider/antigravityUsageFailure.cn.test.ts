@@ -1,8 +1,10 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Tracer from "effect/Tracer";
 
@@ -45,7 +47,7 @@ const readSpanAttributes = Effect.fn("readSpanAttributes")(function* (script: st
 });
 
 describe("Antigravity usage failure evidence (cn)", () => {
-  it.layer(NodeServices.layer)((it) => {
+  it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
     it.effect("keeps the exit code and stderr of a failed read on its own span", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;

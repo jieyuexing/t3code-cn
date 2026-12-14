@@ -38,7 +38,7 @@ import { FetchHttpClient, HttpRouter } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
-import * as ClaudeAdapterV2 from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import * as ClaudeAdapter from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import { makeAutoTagReactorWithDeps } from "../orchestration-v2/autoTagReactor.cn.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
@@ -718,13 +718,13 @@ describe("etech-mcp session lifecycle & enforcement", () => {
       }).pipe(Effect.scoped),
   );
 
-  it("ClaudeAdapterV2 invalidates its effective query policy key when etech-mcp toggles", () => {
-    const queryPolicy = ClaudeAdapterV2.claudeRuntimeQueryPolicyForRuntimePolicy({
+  it("ClaudeAdapter invalidates its effective query policy key when etech-mcp toggles", () => {
+    const queryPolicy = ClaudeAdapter.claudeRuntimeQueryPolicyForRuntimePolicy({
       runtimeMode: "full-access",
       interactionMode: "default",
       cwd: "/workspace",
       nativeResume: "new",
-    } as ProviderAdapter.ProviderAdapterV2RuntimePolicy);
+    } as ProviderAdapter.ProviderAdapterRuntimePolicy);
 
     const makeSession = (
       servers: ReadonlyArray<ResolvedMcpServer>,
@@ -749,23 +749,23 @@ describe("etech-mcp session lifecycle & enforcement", () => {
       transport: { type: "http", url: "https://desktop.local/mcp", headers: [] },
     };
 
-    const turn1Key = ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(
+    const turn1Key = ClaudeAdapter.claudeEffectiveQueryPolicyKey(
       queryPolicy,
-      ClaudeAdapterV2.claudeMcpQueryOverrides({
+      ClaudeAdapter.claudeMcpQueryOverrides({
         mcpSession: makeSession([docsOnly], "no-etech"),
         readOnlySandbox: false,
       }),
     );
-    const turn2Key = ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(
+    const turn2Key = ClaudeAdapter.claudeEffectiveQueryPolicyKey(
       queryPolicy,
-      ClaudeAdapterV2.claudeMcpQueryOverrides({
+      ClaudeAdapter.claudeMcpQueryOverrides({
         mcpSession: makeSession([docsOnly, etechServer], "with-etech"),
         readOnlySandbox: false,
       }),
     );
-    const turn3Key = ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(
+    const turn3Key = ClaudeAdapter.claudeEffectiveQueryPolicyKey(
       queryPolicy,
-      ClaudeAdapterV2.claudeMcpQueryOverrides({
+      ClaudeAdapter.claudeMcpQueryOverrides({
         mcpSession: makeSession([docsOnly], "no-etech"),
         readOnlySandbox: false,
       }),

@@ -1,7 +1,13 @@
+await vi.hoisted(() => import("../../../test/connectedEnvironment.cn"));
+
+import {
+  ENVIRONMENT_ID,
+  installFakeEnvironment,
+  threadWithHistory,
+} from "../../../test/fakeEnvironment";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -11,55 +17,9 @@ import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
-import {
-  ENVIRONMENT_ID,
-  installFakeEnvironment,
-  threadWithHistory,
-  type FakeDriver,
-} from "../../../test/fakeEnvironment";
-import { render } from "../../../test/render";
+import { applyPreviewServerSnapshot, clearThreadPreviewState } from "~/previewStateStore";
+import { render, stubGlobal } from "../../../test/render";
 import { installBrowserModeCommands, toggleBrowserMode } from "./browserMode.cn";
-
-const desktop = vi.hoisted(() => {
-  const stub = (): unknown =>
-    new Proxy(() => stub(), { get: (_target, key) => (key === "then" ? undefined : stub()) });
-  return { bridge: stub() };
-});
-
-vi.mock(
-  "../../../../../packages/client-runtime/src/connection/driver.ts",
-  async (importOriginal) => {
-    const [actual, { fakeDriver }, Layer] = await Promise.all([
-      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
-      import("../../../test/fakeEnvironment"),
-      import("effect/Layer"),
-    ]);
-    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
-  },
-);
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
-vi.mock(import("~/components/preview/previewBridge"), async (original) => ({
-  ...(await original()),
-  previewBridge: desktop.bridge as never,
-}));
-// Every thread already holds one desktop browser tab, so browser mode only has to maximize it.
-vi.mock(import("~/previewStateStore"), async (original) => {
-  const actual = await original();
-  const withTab = <T extends object>(state: T) => ({ ...state, activeTabId: "tab-1" });
-  return {
-    ...actual,
-    isPreviewSupportedInRuntime: () => true,
-    readThreadPreviewState: ((ref: never) => withTab(actual.readThreadPreviewState(ref))) as never,
-    useThreadPreviewState: ((ref: never) => withTab(actual.useThreadPreviewState(ref))) as never,
-  };
-});
-vi.mock(import("~/components/preview/usePreviewSession"), async (original) => ({
-  ...(await original()),
-  usePreviewSession: () => {},
-}));
 
 async function openApp(threadIds: ReadonlyArray<string>) {
   await page.viewport(1600, 1000);
@@ -78,12 +38,37 @@ async function openApp(threadIds: ReadonlyArray<string>) {
   let uninstall = installBrowserModeCommands(router);
   stack.defer(() => uninstall());
   await expect.element(page.getByText(`Answer 0 for ${threadIds[0]}.`)).toBeVisible();
+
+  for (const thread of threads) {
+    const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+    applyPreviewServerSnapshot(ref, {
+      threadId: thread.id,
+      tabId: "tab-1",
+      runtime: "desktop",
+      navStatus: { _tag: "Success", url: "https://example.com/", title: "Example" },
+      canGoBack: false,
+      canGoForward: false,
+      updatedAt: "2026-07-13T00:00:00.000Z",
+    });
+    stack.defer(() => clearThreadPreviewState(ref));
+  }
   // A restart forgets everything in memory; only what was persisted comes back.
   const restart = () => {
     uninstall();
     uninstall = installBrowserModeCommands(router);
   };
   return { app: stack.move(), router, restart };
+}
+
+async function toggleDesktopBrowser(router: ReturnType<typeof getRouter>) {
+  using _desktop = stubGlobal("desktopBridge", {
+    preview: {},
+    getWindowZoomFactor: () => 1,
+    onMenuAction: () => () => {},
+    getLocalEnvironmentBootstraps: () => [],
+    getLocalEnvironmentEnabled: () => true,
+  });
+  await toggleBrowserMode(router);
 }
 
 const maximized = (threadId: string) =>
@@ -101,7 +86,7 @@ it("leaving a thread in browser mode restores its panel, and the next thread kee
   const { app, router, restart } = await openApp(["mode-a", "mode-b"]);
   await using _app = app;
 
-  await toggleBrowserMode(router);
+  await toggleDesktopBrowser(router);
   expect(maximized("mode-a")).toBe(true);
   restart();
 
@@ -116,8 +101,8 @@ it("leaving a thread in browser mode restores its panel, and the next thread kee
 it("a panel the user maximized by hand stays maximized across thread switches", async () => {
   const { app, router } = await openApp(["hand-a", "hand-b"]);
   await using _app = app;
-  await toggleBrowserMode(router);
-  await toggleBrowserMode(router);
+  await toggleDesktopBrowser(router);
+  await toggleDesktopBrowser(router);
   expect(maximized("hand-a")).toBe(false);
   useRightPanelStore
     .getState()

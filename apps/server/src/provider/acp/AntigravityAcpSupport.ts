@@ -365,6 +365,7 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
     >;
     readonly model: string | null | undefined;
     readonly defaultModel?: string | undefined;
+    readonly reapplyModel?: boolean;
     readonly mapError: (cause: EffectAcpErrors.AcpError) => E;
   }): Effect.fn.Return<string | undefined, E> {
     const configOptions = yield* input.runtime.getConfigOptions;
@@ -396,7 +397,7 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
         ),
       );
     }
-    if (resolved === current) return resolved;
+    if (resolved === current && !input.reapplyModel) return resolved;
     yield* input.runtime.setModel(resolved).pipe(Effect.mapError(input.mapError));
     return resolved;
   },

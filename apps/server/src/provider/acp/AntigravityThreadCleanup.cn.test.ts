@@ -22,7 +22,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 
-import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
+import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import * as ServerConfig from "../../config.ts";
 import * as GitManager from "../../git/GitManager.ts";
 import * as GitWorkflowService from "../../git/GitWorkflowService.ts";
@@ -504,7 +504,7 @@ describe("AntigravityThreadCleanup", () => {
             status: "stopped",
             cwd: config.stateDir,
             model: null,
-            capabilities: AcpProviderCapabilitiesV2,
+            capabilities: AcpProviderCapabilities,
             createdAt: DateTime.makeUnsafe(NOW_MS - 60_000),
             updatedAt: DateTime.makeUnsafe(NOW_MS),
             lastError: null,

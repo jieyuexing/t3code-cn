@@ -482,6 +482,7 @@ describe("IdleCompactionService (antigravity)", () => {
           scheduledTask: {
             id: taskId,
             title: "Scheduled check",
+            sendMode: "queue",
             prompt: "Check status",
             enabled,
             schedule: { type: "interval", everyMs: 2 * 60 * MINUTE_MS },
@@ -556,6 +557,7 @@ describe("IdleCompactionService (antigravity)", () => {
         scheduledTask: {
           id: taskId,
           title: "Scheduled continue",
+          sendMode: "queue",
           prompt: "Continue check",
           enabled: true,
           schedule: { type: "interval", everyMs: 2 * 60 * MINUTE_MS },

@@ -1,7 +1,14 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- fork(cn): written before upstream banned mocks (#53201); not in its legacy allowlist.
+await vi.hoisted(() => import("../../../../test/connectedEnvironment.cn"));
+
+import {
+  ENVIRONMENT_ID,
+  dispatchedCommands,
+  installFakeEnvironment,
+  threadWithHistory,
+} from "../../../../test/fakeEnvironment";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -11,13 +18,6 @@ import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { isMacPlatform } from "~/lib/utils";
 import { getRouter } from "~/router";
-import {
-  ENVIRONMENT_ID,
-  dispatchedCommands,
-  installFakeEnvironment,
-  threadWithHistory,
-  type FakeDriver,
-} from "../../../../test/fakeEnvironment";
 import { render } from "../../../../test/render";
 import type { PromptRefineOutcome } from "./promptRefinerClient";
 
@@ -26,24 +26,6 @@ const client = vi.hoisted(() => ({ requestPromptRefine: vi.fn() }));
 vi.mock("./promptRefinerClient", () => ({
   requestPromptRefine: client.requestPromptRefine,
   readAccess: async () => null,
-}));
-
-// The socket is the only fake layer, so a send lands in `dispatchedCommands` and goes nowhere else.
-vi.mock(
-  "../../../../../../packages/client-runtime/src/connection/driver.ts",
-  async (importOriginal) => {
-    const [actual, { fakeDriver }, Layer] = await Promise.all([
-      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
-      import("../../../../test/fakeEnvironment"),
-      import("effect/Layer"),
-    ]);
-    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
-  },
-);
-
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
 }));
 
 const refined = (text: string, usedWorkspaceContext = true): PromptRefineOutcome => ({

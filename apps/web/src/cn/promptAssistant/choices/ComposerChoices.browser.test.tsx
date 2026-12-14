@@ -1,7 +1,15 @@
+await vi.hoisted(() => import("../../../../test/connectedEnvironment.cn"));
+
+import {
+  ENVIRONMENT_ID,
+  assistantItem,
+  dispatchedCommands,
+  installFakeEnvironment,
+  threadWithHistory,
+} from "../../../../test/fakeEnvironment";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { RunId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -10,35 +18,9 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
-import {
-  ENVIRONMENT_ID,
-  assistantItem,
-  dispatchedCommands,
-  installFakeEnvironment,
-  threadWithHistory,
-  type FakeDriver,
-} from "../../../../test/fakeEnvironment";
 import { render } from "../../../../test/render";
 import { PROMPT_ADVISOR_PREFIX } from "@t3tools/client-runtime/composer-choices-cn";
 import { useAdvisorSwitchStore } from "../settings/advisorSwitch.cn";
-
-// The socket is the only fake layer, so a send lands in `dispatchedCommands` and goes nowhere else.
-vi.mock(
-  "../../../../../../packages/client-runtime/src/connection/driver.ts",
-  async (importOriginal) => {
-    const [actual, { fakeDriver }, Layer] = await Promise.all([
-      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
-      import("../../../../test/fakeEnvironment"),
-      import("effect/Layer"),
-    ]);
-    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
-  },
-);
-
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
 
 const LISTED = "两条路：\n\n- **甲（推荐）**：只改检查\n- **乙**：再拦一道\n";
 const ONLY_PENDING = "做完了。\n\n## 待你定\n1. 要不要合并？\n";
