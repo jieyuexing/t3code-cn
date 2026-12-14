@@ -753,7 +753,7 @@ export function XPanelScreen() {
             {scriptNotice.title}
           </Text>
           {scriptNotice.text ? (
-            <Text numberOfLines={2} className="text-xs text-muted-foreground">
+            <Text numberOfLines={2} className="text-xs text-foreground-muted">
               {scriptNotice.text}
             </Text>
           ) : null}

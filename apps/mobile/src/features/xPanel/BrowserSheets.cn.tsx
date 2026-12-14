@@ -35,7 +35,7 @@ function Row(props: {
           {props.title}
         </Text>
         {props.subtitle ? (
-          <Text numberOfLines={1} className="mt-0.5 text-xs text-muted-foreground">
+          <Text numberOfLines={1} className="mt-0.5 text-xs text-foreground-muted">
             {props.subtitle}
           </Text>
         ) : null}
@@ -44,9 +44,9 @@ function Row(props: {
         <Pressable
           accessibilityRole="button"
           onPress={props.trailing.onPress}
-          className="h-8 items-center justify-center rounded-lg border border-border px-2.5 active:opacity-75"
+          className="h-8 items-center justify-center rounded-lg border border-foreground-muted/40 bg-secondary px-3 active:opacity-75"
         >
-          <Text className="text-xs text-muted-foreground">{props.trailing.label}</Text>
+          <Text className="text-xs font-medium text-foreground">{props.trailing.label}</Text>
         </Pressable>
       ) : null}
     </View>
@@ -98,7 +98,7 @@ export function BrowserBookmarksSheet(props: {
     <Sheet title="书签" onClose={props.onDismiss}>
       <ScrollView contentContainerStyle={listStyle}>
         {props.notice ? (
-          <Text className="pb-1 text-xs text-muted-foreground">{props.notice}</Text>
+          <Text className="pb-1 text-xs text-foreground-muted">{props.notice}</Text>
         ) : null}
         {props.doc.items.map((item) => (
           <Row
@@ -140,7 +140,7 @@ export function BrowserAiSheet(props: {
   return (
     <Sheet title="AI" dismissDisabled={props.busy} onClose={props.onDismiss}>
       <ScrollView contentContainerStyle={listStyle}>
-        <Text className="text-xs text-muted-foreground">
+        <Text className="text-xs text-foreground-muted">
           选区优先，没有选区引用页面正文；写进会话输入框，不会自动发送。
         </Text>
         <View className="flex-row flex-wrap gap-2 py-1">
@@ -158,7 +158,7 @@ export function BrowserAiSheet(props: {
             </Pressable>
           ))}
         </View>
-        <Text className="pt-2 text-xs text-muted-foreground">发到哪个会话</Text>
+        <Text className="pt-2 text-xs text-foreground-muted">发到哪个会话</Text>
         {latest ? (
           <Row
             title="+ 新建草稿"
@@ -173,7 +173,7 @@ export function BrowserAiSheet(props: {
             }
           />
         ) : (
-          <Text className="text-xs text-muted-foreground">
+          <Text className="text-xs text-foreground-muted">
             还没有会话，先连上电脑并建一个会话。
           </Text>
         )}
@@ -231,7 +231,7 @@ export function BrowserContextSheet(props: {
   return (
     <Sheet title={props.text || props.link || props.image} onClose={props.onDismiss}>
       <ScrollView contentContainerStyle={listStyle}>
-        <Text numberOfLines={2} className="text-xs text-muted-foreground">
+        <Text numberOfLines={2} className="text-xs text-foreground-muted">
           {props.link || props.image}
         </Text>
         {actions.map(([action, title]) => (

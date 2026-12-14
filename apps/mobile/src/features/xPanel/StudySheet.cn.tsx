@@ -143,7 +143,7 @@ export function StudySheet(props: {
       <ScrollView
         contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 32, gap: 12 }}
       >
-        <Text numberOfLines={3} className="text-sm text-muted-foreground">
+        <Text numberOfLines={3} className="text-sm text-foreground-muted">
           {request.text}
         </Text>
         {request.mode === "compose" ? (
@@ -159,12 +159,12 @@ export function StudySheet(props: {
                 ) : null}
                 {result?.options.map((option) => (
                   <View key={option.text} className="gap-1.5 rounded-xl border border-border p-3">
-                    <Text className="text-xs text-muted-foreground">{option.toneLabel}</Text>
+                    <Text className="text-xs text-foreground-muted">{option.toneLabel}</Text>
                     <Text selectable className="text-sm text-foreground">
                       {option.text}
                     </Text>
                     {option.note ? (
-                      <Text className="text-xs text-muted-foreground">{option.note}</Text>
+                      <Text className="text-xs text-foreground-muted">{option.note}</Text>
                     ) : null}
                     <View className="flex-row gap-2">
                       <SmallButton
@@ -182,13 +182,13 @@ export function StudySheet(props: {
                   </View>
                 ))}
                 {result !== null && screen.loading ? (
-                  <Text className="text-sm text-muted-foreground">正在生成更多说法…</Text>
+                  <Text className="text-sm text-foreground-muted">正在生成更多说法…</Text>
                 ) : null}
                 {result !== null && screen.notice !== null ? (
                   <Text className="text-sm text-foreground">{screen.notice}</Text>
                 ) : null}
                 {result?.changes.length ? (
-                  <Text className="text-xs font-semibold text-muted-foreground">改动点</Text>
+                  <Text className="text-xs font-semibold text-foreground-muted">改动点</Text>
                 ) : null}
                 {result?.changes.map((change) => (
                   <Text key={`${change.from}→${change.to}`} className="text-sm text-foreground">
@@ -197,7 +197,7 @@ export function StudySheet(props: {
                   </Text>
                 ))}
                 {result?.expressions.length ? (
-                  <Text className="text-xs font-semibold text-muted-foreground">地道表达</Text>
+                  <Text className="text-xs font-semibold text-foreground-muted">地道表达</Text>
                 ) : null}
                 {result?.expressions.map((expression) => (
                   <View key={expression.en} className="flex-row items-center gap-2">
@@ -217,7 +217,7 @@ export function StudySheet(props: {
             );
           })()
         ) : outcome === undefined ? (
-          <Text className="text-sm text-muted-foreground">查询中…</Text>
+          <Text className="text-sm text-foreground-muted">查询中…</Text>
         ) : (
           (() => {
             const view = lookupView(outcome);
@@ -229,7 +229,7 @@ export function StudySheet(props: {
               <View className="gap-2.5">
                 <Text className="text-lg font-semibold text-foreground">{card.text}</Text>
                 {card.phonetics ? (
-                  <Text className="text-sm text-muted-foreground">{card.phonetics}</Text>
+                  <Text className="text-sm text-foreground-muted">{card.phonetics}</Text>
                 ) : null}
                 {card.senses.map((sense, index) => (
                   // oxlint-disable-next-line react/no-array-index-key -- senses come in haken's order and have no ids
@@ -266,7 +266,7 @@ export function StudySheet(props: {
                   />
                 </View>
                 {explained === undefined ? null : explained === "loading" ? (
-                  <Text className="text-sm text-muted-foreground">讲解生成中，可能要十几秒…</Text>
+                  <Text className="text-sm text-foreground-muted">讲解生成中，可能要十几秒…</Text>
                 ) : (
                   (() => {
                     const explanation = explainView(explained);

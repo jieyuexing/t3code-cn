@@ -50,12 +50,12 @@ export function ScriptsSheet(props: {
           onPress={() => !props.syncing && props.onSync()}
         />
         {props.notice ? (
-          <Text className="text-xs text-muted-foreground">{props.notice}</Text>
+          <Text className="text-xs text-foreground-muted">{props.notice}</Text>
         ) : null}
         {props.dirty ? <ActionRow label="开关已改，刷新本页生效" onPress={props.onReload} /> : null}
         {props.commands.length > 0 ? (
           <>
-            <Text className="pt-1 text-xs text-muted-foreground">本页脚本命令</Text>
+            <Text className="pt-1 text-xs text-foreground-muted">本页脚本命令</Text>
             {props.commands.map((command) => (
               <ActionRow
                 key={`${command.scriptId}:${command.id}`}
@@ -65,7 +65,7 @@ export function ScriptsSheet(props: {
             ))}
           </>
         ) : null}
-        <Text className="pt-1 text-xs text-muted-foreground">
+        <Text className="pt-1 text-xs text-foreground-muted">
           {props.library.scripts.length === 0
             ? "手机上还没有脚本，连上电脑后点上面的同步。"
             : "脚本库（与电脑同一份）"}
@@ -89,14 +89,14 @@ export function ScriptsSheet(props: {
                   {meta.name}
                 </Text>
                 {meta.description ? (
-                  <Text numberOfLines={2} className="mt-0.5 text-xs text-muted-foreground">
+                  <Text numberOfLines={2} className="mt-0.5 text-xs text-foreground-muted">
                     {meta.description}
                   </Text>
                 ) : null}
-                <Text numberOfLines={1} className="mt-0.5 text-xs text-muted-foreground">
+                <Text numberOfLines={1} className="mt-0.5 text-xs text-foreground-muted">
                   {notes.join(" · ")}
                 </Text>
-                <Text numberOfLines={1} className="mt-0.5 text-xs text-muted-foreground">
+                <Text numberOfLines={1} className="mt-0.5 text-xs text-foreground-muted">
                   {meta.matches.join("  ")}
                 </Text>
               </View>
