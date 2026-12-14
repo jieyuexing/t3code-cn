@@ -4,6 +4,10 @@
   "type": "module",
   "exports": {
     "./read-aloud": "./src/readAloud.ts",
+    "./browserTranslateSupport.cn": {
+      "types": "./src/browserTranslateSupport.cn.ts",
+      "import": "./src/browserTranslateSupport.cn.ts"
+    },
     "./formatBytes": {
       "types": "./src/formatBytes.ts",
       "import": "./src/formatBytes.ts"

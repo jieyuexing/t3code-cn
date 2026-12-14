@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Script files are hashed and read whole; sizes stay a few MiB.
+// oxlint-disable effecttsgo/node-builtin-import -- Script files are hashed and read whole; sizes stay a few MiB.
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -21,6 +21,14 @@ import {
 } from "../orchestration-v2/autoTagReactor.cn.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { companyPatternsOf, runHakenStudy, studySiteBlock } from "./browserStudyHttp.cn.ts";
+import {
+  BrowserTranslateCache,
+  WarmProviderBalancer,
+  fetchPublicImageAsDataUrl,
+  isAllowedPublicImageUrl,
+  runDesktopOcr,
+  splitOcrParagraphs,
+} from "@t3tools/shared/browserTranslateSupport.cn";
 
 // Contract: .local/tmp/t3code-cn/1210-mobile-browser-unify/CONTRACT.md §1.2. Mirrors the desktop
 // bridge (apps/desktop/src/preview/extensions/BrowserTranslateBridge.cn.ts) for the phone.
@@ -146,6 +154,7 @@ function normalizeTranslateLanguageTag(raw: string | undefined, fallback: string
 }
 
 interface TranslateBody {
+  readonly mode: "text";
   readonly from: string;
   readonly to: string | undefined;
   readonly pageUrl: string;
@@ -153,7 +162,19 @@ interface TranslateBody {
   readonly segments: ReadonlyArray<{ readonly key: string; readonly text: string }>;
 }
 
-function validateTranslateBody(raw: unknown): TranslateBody | string {
+interface ImageTranslateBody {
+  readonly mode: "image";
+  readonly from: string;
+  readonly to: string | undefined;
+  readonly pageUrl: string;
+  readonly pageTitle: string | undefined;
+  readonly imageUrl?: string;
+  readonly imageDataUrl?: string;
+}
+
+type AnyTranslateBody = TranslateBody | ImageTranslateBody;
+
+function validateTranslateBody(raw: unknown): AnyTranslateBody | string {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw))
     return "请求体必须是 JSON 对象";
   const body = raw as Record<string, unknown>;
@@ -164,6 +185,28 @@ function validateTranslateBody(raw: unknown): TranslateBody | string {
     if (body[field] !== undefined && typeof body[field] !== "string") {
       return `${field} 必须是字符串`;
     }
+  }
+  if (body.mode === "image") {
+    const imageUrl = typeof body.imageUrl === "string" ? body.imageUrl.trim() : "";
+    const imageDataUrl = typeof body.imageDataUrl === "string" ? body.imageDataUrl.trim() : "";
+    if (!imageUrl && !imageDataUrl) {
+      return "图片翻译缺少 imageUrl 或 imageDataUrl";
+    }
+    if (imageUrl && !isAllowedPublicImageUrl(imageUrl)) {
+      return "imageUrl 必须是公开 HTTPS 图片地址";
+    }
+    if (imageDataUrl && !/^data:image\/[a-z0-9.+-]+;base64,/i.test(imageDataUrl)) {
+      return "imageDataUrl 格式不合法";
+    }
+    return {
+      mode: "image",
+      from: normalizeTranslateLanguageTag(body.from as string | undefined, "auto"),
+      to: typeof body.to === "string" && body.to.trim() ? body.to.trim() : undefined,
+      pageUrl: body.pageUrl.trim(),
+      pageTitle: body.pageTitle as string | undefined,
+      ...(imageUrl ? { imageUrl } : {}),
+      ...(imageDataUrl ? { imageDataUrl } : {}),
+    };
   }
   if (
     !Array.isArray(body.segments) ||
@@ -187,6 +230,7 @@ function validateTranslateBody(raw: unknown): TranslateBody | string {
     segments.push({ key, text });
   }
   return {
+    mode: "text",
     from: normalizeTranslateLanguageTag(body.from as string | undefined, "auto"),
     to: typeof body.to === "string" && body.to.trim() ? body.to.trim() : undefined,
     pageUrl: body.pageUrl.trim(),
@@ -257,6 +301,10 @@ const routes = (
 ) => {
   const env = options.env ?? process.env;
   const dirs = () => userscriptDirs(env, options.stateDir);
+  const cache = new BrowserTranslateCache({
+    filePath: NodePath.join(options.stateDir, "cn-browser-translate-cache.json"),
+  });
+  const balancer = new WarmProviderBalancer();
 
   const list = Effect.fn("BrowserUserscriptsHttp.list")(function* () {
     yield* authenticateMediaRequest(AuthOrchestrationOperateScope);
@@ -284,7 +332,7 @@ const routes = (
     runHakenStudy(runner, { args, stdin, timeoutMs, env: options.env });
 
   const callProvider = (
-    body: TranslateBody,
+    from: string,
     to: string,
     provider: string,
     segments: TranslateBody["segments"],
@@ -293,7 +341,7 @@ const routes = (
     haken(
       ["translate", "--json"],
       timeoutMs,
-      JSON.stringify({ from: body.from, to, provider, segments }),
+      JSON.stringify({ from, to, provider, segments }),
     ).pipe(
       Effect.map((outcome) => {
         if (outcome.status !== "ok") return outcome;
@@ -307,6 +355,128 @@ const routes = (
           : { status: "ok" as const, results };
       }),
     );
+
+  const translateSegmentsWithCacheAndBalance = Effect.fn(
+    "BrowserUserscriptsHttp.translateSegments",
+  )(function* (
+    from: string,
+    to: string,
+    primary: string,
+    fallback: string | null,
+    segments: TranslateBody["segments"],
+  ) {
+    const results: Array<SegmentResult | null> = segments.map((seg) => {
+      const hit = cache.getText(to, seg.text);
+      if (!hit) return null;
+      return {
+        key: seg.key,
+        text: hit.text,
+        ...(hit.detected ? { detected: hit.detected } : {}),
+      };
+    });
+
+    const missingIndexes: Array<number> = [];
+    for (let i = 0; i < results.length; i += 1) {
+      if (results[i] === null) missingIndexes.push(i);
+    }
+
+    if (missingIndexes.length === 0) {
+      return {
+        status: "ok" as const,
+        provider: "cache",
+        cached: true,
+        results: results as Array<SegmentResult>,
+      };
+    }
+
+    const missingSegments = missingIndexes.map((idx) => segments[idx]!);
+    const order = yield* Effect.promise(() => balancer.chooseOrder(primary, fallback));
+    const firstProvider = order[0]!;
+    const secondProvider = order[1] ?? null;
+
+    const first = yield* callProvider(
+      from,
+      to,
+      firstProvider,
+      missingSegments,
+      PRIMARY_TRANSLATE_TIMEOUT_MS,
+    );
+    if (first.status === "skipped") {
+      return { status: "skipped" as const, reason: first.reason };
+    }
+
+    let usedProvider = firstProvider;
+    let missingResults: Array<SegmentResult>;
+
+    if (first.status === "error") {
+      balancer.noteFailure(firstProvider);
+      const retryable =
+        secondProvider !== null &&
+        !["haken_missing", "haken_outdated", "translate_invalid_input"].includes(first.code);
+      if (!retryable) {
+        return { status: "error" as const, code: first.code, message: first.message };
+      }
+      const second = yield* callProvider(
+        from,
+        to,
+        secondProvider,
+        missingSegments,
+        FALLBACK_TRANSLATE_TIMEOUT_MS,
+      );
+      if (second.status !== "ok") {
+        balancer.noteFailure(secondProvider);
+        return { status: "error" as const, code: first.code, message: first.message };
+      }
+      balancer.noteSuccess(secondProvider);
+      usedProvider = secondProvider;
+      missingResults = [...second.results];
+    } else {
+      balancer.noteSuccess(firstProvider);
+      missingResults = [...first.results];
+      const failed = missingResults.flatMap((result, idx) =>
+        result.error === undefined ? [] : [idx],
+      );
+      if (failed.length > 0 && secondProvider !== null) {
+        const retry = yield* callProvider(
+          from,
+          to,
+          secondProvider,
+          failed.map((idx) => missingSegments[idx]!),
+          FALLBACK_TRANSLATE_TIMEOUT_MS,
+        );
+        if (retry.status === "ok") {
+          balancer.noteSuccess(secondProvider);
+          failed.forEach((idx, at) => {
+            const replacement = retry.results[at];
+            if (replacement !== undefined && replacement.error === undefined) {
+              missingResults[idx] = replacement;
+            }
+          });
+        }
+      }
+    }
+
+    for (let i = 0; i < missingIndexes.length; i += 1) {
+      const targetIdx = missingIndexes[i]!;
+      const seg = segments[targetIdx]!;
+      const res = missingResults[i]!;
+      results[targetIdx] = res;
+      if (res.error === undefined && res.text.length > 0) {
+        cache.setText(to, seg.text, {
+          text: res.text,
+          ...(res.detected ? { detected: res.detected } : {}),
+          provider: usedProvider,
+        });
+      }
+    }
+
+    return {
+      status: "ok" as const,
+      provider: usedProvider,
+      cached: false,
+      results: results as Array<SegmentResult>,
+    };
+  });
 
   const translate = Effect.fn("BrowserUserscriptsHttp.translate")(function* () {
     yield* authenticateMediaRequest(AuthOrchestrationOperateScope);
@@ -352,59 +522,97 @@ const routes = (
       text(config.data.target_language) || "zh-Hans",
     );
 
-    const first = yield* callProvider(
-      body,
-      to,
-      primary,
-      body.segments,
-      PRIMARY_TRANSLATE_TIMEOUT_MS,
-    );
-    if (first.status === "skipped") {
-      return json({ schema_version: 1, status: "skipped", reason: first.reason });
-    }
-    if (first.status === "error") {
-      const retryable =
-        fallback !== null &&
-        !["haken_missing", "haken_outdated", "translate_invalid_input"].includes(first.code);
-      if (retryable) {
-        const second = yield* callProvider(
-          body,
-          to,
-          fallback,
-          body.segments,
-          FALLBACK_TRANSLATE_TIMEOUT_MS,
-        );
-        if (second.status === "ok") {
-          return json({
-            schema_version: 1,
-            status: "ok",
-            provider: fallback,
-            results: second.results,
-          });
-        }
-      }
-      return translateError(first.code, first.message);
-    }
-    const results = [...first.results];
-    const failed = results.flatMap((result, index) => (result.error === undefined ? [] : [index]));
-    if (failed.length > 0 && fallback !== null) {
-      const retry = yield* callProvider(
-        body,
-        to,
-        fallback,
-        failed.map((index) => body.segments[index]!),
-        FALLBACK_TRANSLATE_TIMEOUT_MS,
-      );
-      if (retry.status === "ok") {
-        failed.forEach((index, at) => {
-          const replacement = retry.results[at];
-          if (replacement !== undefined && replacement.error === undefined) {
-            results[index] = replacement;
-          }
+    if (body.mode === "image") {
+      const imageIdentity = body.imageUrl || body.imageDataUrl || "";
+      const cachedImage = cache.getImage(to, imageIdentity);
+      if (cachedImage) {
+        return json({
+          schema_version: 1,
+          status: "ok",
+          cached: true,
+          ocrModel: cachedImage.ocrModel,
+          provider: cachedImage.provider,
+          paragraphs: cachedImage.paragraphs,
         });
       }
+
+      let dataUrl = body.imageDataUrl ?? "";
+      if (!dataUrl && body.imageUrl) {
+        const fetched = yield* Effect.promise(() => fetchPublicImageAsDataUrl(body.imageUrl!));
+        if (!fetched.ok) {
+          return translateError("image_fetch_failed", fetched.message);
+        }
+        dataUrl = fetched.dataUrl;
+      }
+
+      const ocr = yield* Effect.promise(() => runDesktopOcr(dataUrl, env));
+      if (!ocr.ok) {
+        return translateError(ocr.code, ocr.message);
+      }
+
+      const rawParagraphs = splitOcrParagraphs(ocr.text);
+      if (rawParagraphs.length === 0) {
+        return translateError("ocr_empty", "图片中未识别出可翻译的文字段落");
+      }
+
+      const ocrSegments = rawParagraphs.map((paragraph, idx) => ({
+        key: String(idx),
+        text: paragraph,
+      }));
+      const translated = yield* translateSegmentsWithCacheAndBalance(
+        body.from,
+        to,
+        primary,
+        fallback,
+        ocrSegments,
+      );
+      if (translated.status === "skipped") {
+        return json({ schema_version: 1, status: "skipped", reason: translated.reason });
+      }
+      if (translated.status === "error") {
+        return translateError(translated.code, translated.message);
+      }
+
+      const paragraphs = rawParagraphs.map((original, idx) => ({
+        original,
+        translation: translated.results[idx]?.text || "",
+      }));
+      cache.setImage(to, imageIdentity, {
+        paragraphs,
+        ocrModel: ocr.model,
+        provider: translated.provider,
+      });
+
+      return json({
+        schema_version: 1,
+        status: "ok",
+        cached: false,
+        ocrModel: ocr.model,
+        provider: translated.provider,
+        paragraphs,
+      });
     }
-    return json({ schema_version: 1, status: "ok", provider: primary, results });
+
+    const translated = yield* translateSegmentsWithCacheAndBalance(
+      body.from,
+      to,
+      primary,
+      fallback,
+      body.segments,
+    );
+    if (translated.status === "skipped") {
+      return json({ schema_version: 1, status: "skipped", reason: translated.reason });
+    }
+    if (translated.status === "error") {
+      return translateError(translated.code, translated.message);
+    }
+    return json({
+      schema_version: 1,
+      status: "ok",
+      provider: translated.provider,
+      ...(translated.cached ? { cached: true } : {}),
+      results: translated.results,
+    });
   });
 
   return Layer.mergeAll(

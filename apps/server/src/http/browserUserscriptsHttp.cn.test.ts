@@ -1,19 +1,30 @@
-// @effect-diagnostics nodeBuiltinImport:off - Writes script fixtures and stub haken executables.
-// @effect-diagnostics globalFetchInEffect:off - Calls the real HTTP routes.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch-in-effect -- Writes script fixtures, stub haken executables, and exercises the real HTTP routes.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { AuthAdministrativeClientScopes, AuthSessionId } from "@t3tools/contracts";
+import { AuthAdministrativeClientScopes } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpRouter, HttpServer } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { HAKEN_BIN_ENV } from "./browserStudyHttp.cn.ts";
+import {
+  OCR_BASE_URL_ENV,
+  isAllowedPublicImageUrl,
+  splitOcrParagraphs,
+} from "@t3tools/shared/browserTranslateSupport.cn";
 import {
   BROWSER_SCRIPTS_DIR_ENV,
   BROWSER_TRANSLATE_PATH,
@@ -55,8 +66,25 @@ const haken = stub(
   ].join("\n"),
 );
 
+const authLayer = EnvironmentAuth.layer.pipe(
+  Layer.provideMerge(SessionStore.layer),
+  Layer.provide(ManagedPolicy.layerTest()),
+  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provide(ServerSecretStore.layer),
+  Layer.provide(ServerEnvironment.layerIdentity),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "browser-userscripts-test-" })),
+  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
+
 const serve = (env: NodeJS.ProcessEnv) =>
   Effect.gen(function* () {
+    const authServices = yield* Layer.build(authLayer);
+    const auth = Context.get(authServices, EnvironmentAuth.EnvironmentAuth);
+    const sessions = Context.get(authServices, SessionStore.SessionStore);
+    const session = yield* sessions.issue({
+      scopes: AuthAdministrativeClientScopes,
+      method: "bearer-access-token",
+    });
     const routeLayer = makeBrowserUserscriptsRouteLayer({
       stateDir: NodePath.join(root, "state"),
       env,
@@ -65,29 +93,23 @@ const serve = (env: NodeJS.ProcessEnv) =>
     const services = yield* Layer.build(
       HttpRouter.serve(routeLayer, { disableListenLog: true }).pipe(
         Layer.provideMerge(NodeHttpServer.layerTest),
-        Layer.provide(
-          Layer.mock(EnvironmentAuth.EnvironmentAuth, {
-            authenticateWebSocketUpgrade: () =>
-              Effect.succeed({
-                sessionId: AuthSessionId.make("userscripts"),
-                subject: "userscripts",
-                method: "bearer-access-token" as const,
-                scopes: AuthAdministrativeClientScopes,
-              }),
-          }),
-        ),
+        Layer.provideMerge(Layer.succeed(EnvironmentAuth.EnvironmentAuth, auth)),
         Layer.provideMerge(NodeServices.layer),
       ),
     );
     const origin = HttpServer.formatAddress(Context.get(services, HttpServer.HttpServer).address);
     return (path: string, init?: RequestInit) =>
-      Effect.promise(() =>
-        fetch(`${origin}${path}`, init).then(async (response) => ({
+      Effect.promise(() => {
+        const headers = new Headers(init?.headers);
+        if (!headers.has("authorization")) {
+          headers.set("authorization", `Bearer ${session.token}`);
+        }
+        return fetch(`${origin}${path}`, { ...init, headers }).then(async (response) => ({
           status: response.status,
           type: response.headers.get("content-type"),
           text: await response.text(),
-        })),
-      );
+        }));
+      });
   });
 
 const env = { HOME: home, [BROWSER_SCRIPTS_DIR_ENV]: customDir, [HAKEN_BIN_ENV]: haken };
@@ -192,6 +214,124 @@ describe("browser userscripts routes", () => {
       );
       expect(invalid.status).toBe(400);
       expect(JSON.parse(invalid.text)).toMatchObject({ code: "translate_invalid_input" });
+
+      // Second request with identical text hits persistent/in-memory cache without re-invoking haken
+      const cached = yield* call(
+        BROWSER_TRANSLATE_PATH,
+        post({ pageUrl: "https://x.com/home", segments }),
+      );
+      expect(JSON.parse(cached.text)).toEqual({
+        schema_version: 1,
+        status: "ok",
+        provider: "cache",
+        cached: true,
+        results: [
+          { key: "a", text: "甲" },
+          { key: "b", text: "乙" },
+        ],
+      });
     }).pipe(Effect.scoped),
   );
+
+  it.live("runs OCR + translation + cache for mode=image and blocks private SSRF image URLs", () =>
+    Effect.gen(function* () {
+      const nodeHttp = yield* Effect.promise(() => import("node:http"));
+      let ocrHits = 0;
+      const ocrServer = nodeHttp.createServer((_req, res) => {
+        ocrHits += 1;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: "12:24\n\nFirst paragraph from image.\n\nSecond paragraph from image.",
+                },
+              },
+            ],
+          }),
+        );
+      });
+      yield* Effect.acquireRelease(
+        Effect.promise(
+          () =>
+            new Promise<void>((resolve) => {
+              ocrServer.listen(0, "127.0.0.1", () => resolve());
+            }),
+        ),
+        () => Effect.sync(() => ocrServer.close()),
+      );
+      const addr = ocrServer.address();
+      const ocrPort = typeof addr === "object" && addr ? addr.port : 0;
+
+      const imgHaken = stub(
+        "haken-img",
+        [
+          `if [ "$1" = browser ]; then echo '{"schema_version":1,"enabled":true,"provider":"p1","fallback_provider":"off","target_language":"zh-Hans"}'; exit 0; fi`,
+          `echo '{"schema_version":1,"results":[{"key":"0","status":"ok","translation":"图片第一段"},{"key":"1","status":"ok","translation":"图片第二段"}]}'`,
+        ].join("\n"),
+      );
+      const call = yield* serve({
+        HOME: home,
+        [BROWSER_SCRIPTS_DIR_ENV]: customDir,
+        [HAKEN_BIN_ENV]: imgHaken,
+        [OCR_BASE_URL_ENV]: `http://127.0.0.1:${ocrPort}/v1`,
+      });
+
+      // Rejects private/intranet SSRF imageUrl
+      const ssrf = yield* call(
+        BROWSER_TRANSLATE_PATH,
+        post({
+          mode: "image",
+          pageUrl: "https://x.com/u/status/1/photo/1",
+          imageUrl: "https://127.0.0.1/secret.png",
+        }),
+      );
+      expect(ssrf.status).toBe(400);
+
+      // Valid data URL runs OCR + translates + caches
+      const payload = {
+        mode: "image",
+        pageUrl: "https://x.com/u/status/1/photo/1",
+        imageDataUrl: "data:image/png;base64,iVBORw0KGgo=",
+      };
+      const first = yield* call(BROWSER_TRANSLATE_PATH, post(payload));
+      expect(JSON.parse(first.text)).toEqual({
+        schema_version: 1,
+        status: "ok",
+        cached: false,
+        ocrModel: "glm-ocr",
+        provider: "p1",
+        paragraphs: [
+          { original: "First paragraph from image.", translation: "图片第一段" },
+          { original: "Second paragraph from image.", translation: "图片第二段" },
+        ],
+      });
+      expect(ocrHits).toBe(1);
+
+      const second = yield* call(BROWSER_TRANSLATE_PATH, post(payload));
+      expect(JSON.parse(second.text)).toMatchObject({
+        status: "ok",
+        cached: true,
+        paragraphs: [
+          { original: "First paragraph from image.", translation: "图片第一段" },
+          { original: "Second paragraph from image.", translation: "图片第二段" },
+        ],
+      });
+      expect(ocrHits).toBe(1);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("browserTranslateSupport helpers", () => {
+  it("validates public HTTPS image URLs and filters OCR status bar noise", () => {
+    expect(isAllowedPublicImageUrl("https://pbs.twimg.com/media/abc.jpg?name=large")).toBe(true);
+    expect(isAllowedPublicImageUrl("http://pbs.twimg.com/media/abc.jpg")).toBe(false);
+    expect(isAllowedPublicImageUrl("https://192.168.31.1/a.png")).toBe(false);
+    expect(isAllowedPublicImageUrl("https://desktop2037.taile43431.ts.net:8800/a.png")).toBe(false);
+
+    expect(
+      splitOcrParagraphs("12:24\n\n4G 45\n\nHow to Use\nSystems Thinking\n\nMost problems repeat."),
+    ).toEqual(["How to Use Systems Thinking", "Most problems repeat."]);
+  });
 });

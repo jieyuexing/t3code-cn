@@ -1,10 +1,18 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off -- Local loopback HTTP bridge and haken subprocess invocation run directly in the Electron main process outside an Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-date -- Local loopback HTTP bridge and haken subprocess invocation run directly in the Electron main process outside an Effect runtime.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import {
+  BrowserTranslateCache,
+  WarmProviderBalancer,
+  fetchPublicImageAsDataUrl,
+  isAllowedPublicImageUrl,
+  runDesktopOcr,
+  splitOcrParagraphs,
+} from "@t3tools/shared/browserTranslateSupport.cn";
 
 const HAKEN_BIN_ENV = "T3CODE_CN_HAKEN_BIN";
 export const KISS_SCRIPT_PATH_ENV = "T3CODE_CN_KISS_SCRIPT_PATH";
@@ -379,16 +387,18 @@ function parseBrowserConfig(record: Record<string, unknown>): HakenBrowserConfig
   };
 }
 
-function parseHakenTranslateResults(
-  record: Record<string, unknown>,
-  expectedSegments: ReadonlyArray<TranslateSegmentInput>,
-): Array<{
+interface TranslateSegmentOutcome {
   readonly key: string;
   readonly ok: boolean;
   readonly text: string;
   readonly detected?: string;
   readonly error?: string;
-}> | null {
+}
+
+function parseHakenTranslateResults(
+  record: Record<string, unknown>,
+  expectedSegments: ReadonlyArray<TranslateSegmentInput>,
+): Array<TranslateSegmentOutcome> | null {
   if (!Array.isArray(record.results)) return null;
   const byKey = new Map<string, Record<string, unknown>>();
   for (const item of record.results) {
@@ -437,13 +447,26 @@ function parseVocabEntries(record: Record<string, unknown>): ReadonlyArray<Vocab
   return entries;
 }
 
-interface ValidatedTranslateBody {
+interface ValidatedTextTranslateBody {
+  readonly mode: "text";
   readonly from: string;
   readonly to: string | undefined;
   readonly pageUrl: string;
   readonly pageTitle: string | undefined;
   readonly segments: ReadonlyArray<TranslateSegmentInput>;
 }
+
+interface ValidatedImageTranslateBody {
+  readonly mode: "image";
+  readonly from: string;
+  readonly to: string | undefined;
+  readonly pageUrl: string;
+  readonly pageTitle: string | undefined;
+  readonly imageUrl?: string;
+  readonly imageDataUrl?: string;
+}
+
+type ValidatedTranslateBody = ValidatedTextTranslateBody | ValidatedImageTranslateBody;
 
 function validateTranslateBody(
   raw: unknown,
@@ -465,6 +488,31 @@ function validateTranslateBody(
   }
   if (obj.to !== undefined && typeof obj.to !== "string") {
     return { ok: false, message: "to 必须是字符串" };
+  }
+  if (obj.mode === "image") {
+    const imageUrl = typeof obj.imageUrl === "string" ? obj.imageUrl.trim() : "";
+    const imageDataUrl = typeof obj.imageDataUrl === "string" ? obj.imageDataUrl.trim() : "";
+    if (!imageUrl && !imageDataUrl) {
+      return { ok: false, message: "图片翻译缺少 imageUrl 或 imageDataUrl" };
+    }
+    if (imageUrl && !isAllowedPublicImageUrl(imageUrl)) {
+      return { ok: false, message: "imageUrl 必须是公开 HTTPS 图片地址" };
+    }
+    if (imageDataUrl && !/^data:image\/[a-z0-9.+-]+;base64,/i.test(imageDataUrl)) {
+      return { ok: false, message: "imageDataUrl 格式不合法" };
+    }
+    return {
+      ok: true,
+      body: {
+        mode: "image",
+        from: normalizeTranslateLanguageTag(obj.from, "auto"),
+        to: obj.to !== undefined && obj.to.trim().length > 0 ? obj.to.trim() : undefined,
+        pageUrl: obj.pageUrl.trim(),
+        pageTitle: obj.pageTitle,
+        ...(imageUrl ? { imageUrl } : {}),
+        ...(imageDataUrl ? { imageDataUrl } : {}),
+      },
+    };
   }
   if (
     !Array.isArray(obj.segments) ||
@@ -504,6 +552,7 @@ function validateTranslateBody(
   return {
     ok: true,
     body: {
+      mode: "text",
       from: normalizeTranslateLanguageTag(obj.from, "auto"),
       to: obj.to !== undefined && obj.to.trim().length > 0 ? obj.to.trim() : undefined,
       pageUrl: obj.pageUrl.trim(),
@@ -701,6 +750,10 @@ export async function startBrowserTranslateBridge(
   const now = options.now ?? (() => Date.now());
   const token = options.token ?? NodeCrypto.randomBytes(32).toString("hex");
   const loadCompanyPatterns = createCompanyPatternsLoader(NodePath.join(stateDir, AUTO_TAGS_FILE));
+  const translateCache = new BrowserTranslateCache({
+    filePath: NodePath.join(stateDir, "cn-browser-translate-cache.json"),
+  });
+  const providerBalancer = new WarmProviderBalancer();
 
   let cachedConfig: { readonly value: HakenBrowserConfig; readonly expiresAt: number } | null =
     null;
@@ -1022,79 +1075,229 @@ export async function startBrowserTranslateBridge(
           ? config.fallback_provider
           : null;
 
-      const primary = await callTranslateProvider({
-        from: body.from,
-        to,
-        provider: primaryProvider,
-        segments: body.segments,
-        timeoutMs: PRIMARY_TRANSLATE_TIMEOUT_MS,
-      });
+      const translateSegmentsBalanced = async (
+        fromLang: string,
+        segments: ReadonlyArray<TranslateSegmentInput>,
+      ): Promise<
+        | {
+            readonly ok: true;
+            readonly provider: string;
+            readonly cached: boolean;
+            readonly results: ReadonlyArray<TranslateSegmentOutcome>;
+          }
+        | { readonly ok: false; readonly code: string; readonly message: string }
+      > => {
+        const finalResults: Array<TranslateSegmentOutcome | null> = segments.map((seg) => {
+          const hit = translateCache.getText(to, seg.text);
+          if (!hit) return null;
+          return {
+            key: seg.key,
+            ok: true as const,
+            text: hit.text,
+            ...(hit.detected ? { detected: hit.detected } : {}),
+          };
+        });
+        const missingIndexes: Array<number> = [];
+        for (let i = 0; i < finalResults.length; i += 1) {
+          if (finalResults[i] === null) missingIndexes.push(i);
+        }
+        if (missingIndexes.length === 0) {
+          return {
+            ok: true,
+            provider: "cache",
+            cached: true,
+            results: finalResults as Array<TranslateSegmentOutcome>,
+          };
+        }
 
-      if (!primary.ok) {
-        const canFallback =
-          fallbackProvider !== null &&
-          primary.code !== "haken_missing" &&
-          primary.code !== "haken_outdated" &&
-          primary.code !== "translate_invalid_input";
-        if (canFallback) {
-          const fallback = await callTranslateProvider({
-            from: body.from,
+        const missingSegments = missingIndexes.map((idx) => segments[idx]!);
+        const order = await providerBalancer.chooseOrder(primaryProvider, fallbackProvider);
+        const firstProvider = order[0]!;
+        const secondProvider = order[1] ?? null;
+
+        const first = await callTranslateProvider({
+          from: fromLang,
+          to,
+          provider: firstProvider,
+          segments: missingSegments,
+          timeoutMs: PRIMARY_TRANSLATE_TIMEOUT_MS,
+        });
+
+        let usedProvider = firstProvider;
+        let missingOutcomes: Array<TranslateSegmentOutcome>;
+
+        if (!first.ok) {
+          providerBalancer.noteFailure(firstProvider);
+          const canFallback =
+            secondProvider !== null &&
+            first.code !== "haken_missing" &&
+            first.code !== "haken_outdated" &&
+            first.code !== "translate_invalid_input";
+          if (!canFallback) {
+            return { ok: false, code: first.code, message: first.message };
+          }
+          const second = await callTranslateProvider({
+            from: fromLang,
             to,
-            provider: fallbackProvider,
-            segments: body.segments,
+            provider: secondProvider,
+            segments: missingSegments,
             timeoutMs: FALLBACK_TRANSLATE_TIMEOUT_MS,
           });
-          if (fallback.ok) {
+          if (!second.ok) {
+            providerBalancer.noteFailure(secondProvider);
+            return { ok: false, code: first.code, message: first.message };
+          }
+          providerBalancer.noteSuccess(secondProvider);
+          usedProvider = secondProvider;
+          missingOutcomes = [...second.results];
+        } else {
+          providerBalancer.noteSuccess(firstProvider);
+          missingOutcomes = [...first.results];
+          const failedIndexes: Array<number> = [];
+          for (let index = 0; index < missingOutcomes.length; index += 1) {
+            if (!missingOutcomes[index]!.ok) failedIndexes.push(index);
+          }
+          if (failedIndexes.length > 0 && secondProvider !== null) {
+            const retry = await callTranslateProvider({
+              from: fromLang,
+              to,
+              provider: secondProvider,
+              segments: failedIndexes.map((idx) => missingSegments[idx]!),
+              timeoutMs: FALLBACK_TRANSLATE_TIMEOUT_MS,
+            });
+            if (retry.ok) {
+              providerBalancer.noteSuccess(secondProvider);
+              for (let i = 0; i < failedIndexes.length; i += 1) {
+                const targetIndex = failedIndexes[i]!;
+                const replacement = retry.results[i];
+                if (replacement?.ok) {
+                  missingOutcomes[targetIndex] = replacement;
+                }
+              }
+            }
+          }
+        }
+
+        for (let i = 0; i < missingIndexes.length; i += 1) {
+          const targetIdx = missingIndexes[i]!;
+          const seg = segments[targetIdx]!;
+          const outcome = missingOutcomes[i]!;
+          finalResults[targetIdx] = outcome;
+          if (outcome.ok && outcome.text.length > 0) {
+            translateCache.setText(to, seg.text, {
+              text: outcome.text,
+              ...(outcome.detected ? { detected: outcome.detected } : {}),
+              provider: usedProvider,
+            });
+          }
+        }
+
+        return {
+          ok: true,
+          provider: usedProvider,
+          cached: false,
+          results: finalResults as Array<TranslateSegmentOutcome>,
+        };
+      };
+
+      if (body.mode === "image") {
+        const imageIdentity = body.imageUrl || body.imageDataUrl || "";
+        const cachedImage = translateCache.getImage(to, imageIdentity);
+        if (cachedImage) {
+          sendJson(res, 200, {
+            schema_version: 1,
+            status: "ok",
+            cached: true,
+            ocrModel: cachedImage.ocrModel,
+            provider: cachedImage.provider,
+            paragraphs: cachedImage.paragraphs,
+          });
+          return;
+        }
+        let dataUrl = body.imageDataUrl ?? "";
+        if (!dataUrl && body.imageUrl) {
+          const fetched = await fetchPublicImageAsDataUrl(body.imageUrl);
+          if (!fetched.ok) {
             sendJson(res, 200, {
               schema_version: 1,
-              status: "ok",
-              provider: fallbackProvider,
-              results: fallback.results.map(toContractResult),
+              status: "error",
+              code: "image_fetch_failed",
+              message: fetched.message,
             });
             return;
           }
+          dataUrl = fetched.dataUrl;
         }
+        const ocr = await runDesktopOcr(dataUrl, env);
+        if (!ocr.ok) {
+          sendJson(res, 200, {
+            schema_version: 1,
+            status: "error",
+            code: ocr.code,
+            message: ocr.message,
+          });
+          return;
+        }
+        const rawParagraphs = splitOcrParagraphs(ocr.text);
+        if (rawParagraphs.length === 0) {
+          sendJson(res, 200, {
+            schema_version: 1,
+            status: "error",
+            code: "ocr_empty",
+            message: "图片中未识别出可翻译的文字段落",
+          });
+          return;
+        }
+        const translated = await translateSegmentsBalanced(
+          body.from,
+          rawParagraphs.map((paragraph, idx) => ({ key: String(idx), text: paragraph })),
+        );
+        if (!translated.ok) {
+          sendJson(res, 200, {
+            schema_version: 1,
+            status: "error",
+            code: translated.code,
+            message: translated.message,
+          });
+          return;
+        }
+        const paragraphs = rawParagraphs.map((original, idx) => ({
+          original,
+          translation: translated.results[idx]?.ok ? translated.results[idx]!.text : "",
+        }));
+        translateCache.setImage(to, imageIdentity, {
+          paragraphs,
+          ocrModel: ocr.model,
+          provider: translated.provider,
+        });
         sendJson(res, 200, {
           schema_version: 1,
-          status: "error",
-          code: primary.code,
-          message: primary.message,
+          status: "ok",
+          cached: false,
+          ocrModel: ocr.model,
+          provider: translated.provider,
+          paragraphs,
         });
         return;
       }
 
-      let finalResults = primary.results;
-      const failedIndexes: Array<number> = [];
-      for (let index = 0; index < finalResults.length; index += 1) {
-        if (!finalResults[index]!.ok) failedIndexes.push(index);
-      }
-
-      if (failedIndexes.length > 0 && fallbackProvider !== null) {
-        const retrySegments = failedIndexes.map((index) => body.segments[index]!);
-        const fallback = await callTranslateProvider({
-          from: body.from,
-          to,
-          provider: fallbackProvider,
-          segments: retrySegments,
-          timeoutMs: FALLBACK_TRANSLATE_TIMEOUT_MS,
+      const translated = await translateSegmentsBalanced(body.from, body.segments);
+      if (!translated.ok) {
+        sendJson(res, 200, {
+          schema_version: 1,
+          status: "error",
+          code: translated.code,
+          message: translated.message,
         });
-        if (fallback.ok) {
-          finalResults = [...finalResults];
-          for (let i = 0; i < failedIndexes.length; i += 1) {
-            const targetIndex = failedIndexes[i]!;
-            const replacement = fallback.results[i];
-            if (replacement?.ok) {
-              finalResults[targetIndex] = replacement;
-            }
-          }
-        }
+        return;
       }
 
       sendJson(res, 200, {
         schema_version: 1,
         status: "ok",
-        provider: primaryProvider,
-        results: finalResults.map(toContractResult),
+        provider: translated.provider,
+        ...(translated.cached ? { cached: true } : {}),
+        results: translated.results.map(toContractResult),
       });
       return;
     }
