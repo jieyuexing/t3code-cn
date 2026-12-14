@@ -56,7 +56,7 @@ describe("claudeUsageResponseToLimits", () => {
           {
             id: "seven_day_fable",
             kind: "weekly",
-            label: "Weekly · Fable",
+            label: "Fable",
             modelScope: { kind: "patterns", includePrefixes: ["claude-fable-"] },
             usedPercent: 73,
             windowDurationMins: 10080,

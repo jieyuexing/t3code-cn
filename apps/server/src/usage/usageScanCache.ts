@@ -10,7 +10,7 @@ import { CLAUDE_SYNTHETIC_MODEL } from "../provider/Drivers/claudeUsage.ts";
 import { mergeUsageCopies } from "./usageAggregation.ts";
 import { GUARD_LENGTH, type TranscriptParsePosition } from "./usageTranscriptReader.ts";
 
-const USAGE_SCAN_CACHE_VERSION = 20 as const;
+const USAGE_SCAN_CACHE_VERSION = 21 as const;
 const SPEED_COMPATIBLE_SINCE_VERSION = 4;
 
 /**
@@ -18,8 +18,9 @@ const SPEED_COMPATIBLE_SINCE_VERSION = 4;
  * replace it, dropping saved usage for deleted transcripts. Separate files keep
  * the newer one; older files are removed once it is saved.
  */
-export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v20.json";
+export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v21.json";
 export const LEGACY_SCAN_CACHE_FILE_NAMES = [
+  "usage-scan-cache-v20.json",
   "usage-scan-cache-v19.json",
   "usage-scan-cache-v18.json",
   "usage-scan-cache-v17.json",
@@ -386,9 +387,9 @@ export function decodeScanCache(
     }
     // Keep deleted history, but re-parse incompatible reducer state or newly dated providers:
     // v17 keys Grok turns by time; v18 dates Claude/Codex requests;
-    // v19 counts Grok model calls; v20 dates Pi assistant requests.
+    // v19 counts Grok model calls; v20 dates Pi assistant requests; v21 counts Claude thinking tokens.
     const legacy =
-      (entry.p === "claude" && version < 18) ||
+      (entry.p === "claude" && version < 21) ||
       (entry.p === "codex" && version < 18) ||
       (entry.p === "grok" && version < 19) ||
       (entry.p === "pi" && version < 20) ||

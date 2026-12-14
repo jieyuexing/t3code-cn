@@ -59,7 +59,7 @@ vi.mock("@effect/atom-react", async (importOriginal) => {
 });
 vi.mock("../../state/entities", () => ({
   useServerConfigs: () => state.configs,
-  useThreadShell: () => null,
+  useQuietThreadShell: () => null,
   useVisibleThreadShells: (enabled: boolean) => (enabled ? state.shells : []),
 }));
 vi.mock(import("../../state/server"), async (original) => {

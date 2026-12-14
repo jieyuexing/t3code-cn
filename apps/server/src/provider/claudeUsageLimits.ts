@@ -81,7 +81,7 @@ function scopedWindow(
   return {
     id: scopedWindowId(displayName),
     kind: "weekly",
-    label: `Weekly · ${displayName}`,
+    label: displayName,
     ...(KNOWN_CLAUDE_SCOPED_FAMILIES.has(token)
       ? { modelScope: { kind: "patterns" as const, includePrefixes: [`claude-${token}-`] } }
       : {}),
