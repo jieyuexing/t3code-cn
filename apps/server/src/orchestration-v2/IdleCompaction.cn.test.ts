@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- fork(cn): mirrors upstream IdleCompaction.test.ts Layer.mock setup; not in its legacy allowlist.
 import { describe, expect, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -12,6 +13,8 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunId,
+  ScheduledTaskId,
+  type ScheduledTask,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -259,6 +262,7 @@ describe("IdleCompactionService (antigravity)", () => {
     readonly driver?: "antigravity" | "claudeAgent";
     readonly instanceId?: ProviderInstanceId;
     readonly projectDisabled?: boolean;
+    readonly scheduledTask?: ScheduledTask | null;
   }) =>
     Effect.gen(function* () {
       const instanceId =
@@ -303,13 +307,15 @@ describe("IdleCompactionService (antigravity)", () => {
               }
               return { sequence: 1, storedEvents: [] };
             }),
+          hasUnsettledCheckpointCapture: () => Effect.succeed(false),
         }),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({
-          findSettled: () => Effect.succeed(null),
+          findSettled: () => Effect.succeed(input.scheduledTask ?? null),
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThread: () => Effect.succeed(input.data.thread),
-          getMessagesById: () => Effect.succeed(new Map()),
+          getMessagesById: () =>
+            Effect.succeed(new Map(input.data.messages.map((message) => [message.id, message]))),
           getThreadRecords: () =>
             Effect.sync(() => {
               historyReads++;
@@ -351,7 +357,7 @@ describe("IdleCompactionService (antigravity)", () => {
     });
 
   it.effect(
-    "waits 55 minutes before dispatching /compact for Antigravity when global mode is onReturn",
+    "waits 55 minutes before dispatching /compact for Antigravity when global mode is beforeCacheExpires",
     () =>
       Effect.gen(function* () {
         yield* TestClock.setTime(COMPLETED_MS);
@@ -359,7 +365,7 @@ describe("IdleCompactionService (antigravity)", () => {
         const data = toProjection(makeRecords({ instanceId: customInstance, usedTokens: 210_000 }));
         const { serviceDone, getHistoryReads, dispatched } = yield* setupService({
           data,
-          idleCompaction: "onReturn",
+          idleCompaction: "beforeCacheExpires",
           instanceId: customInstance,
         });
 
@@ -377,13 +383,30 @@ describe("IdleCompactionService (antigravity)", () => {
       }),
   );
 
+  it.effect("does not read history or trigger for Antigravity when global mode is onReturn", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(COMPLETED_MS);
+      const customInstance = ProviderInstanceId.make("agy_work");
+      const data = toProjection(makeRecords({ instanceId: customInstance, usedTokens: 250_000 }));
+      const { serviceDone, getHistoryReads, dispatched } = yield* setupService({
+        data,
+        idleCompaction: "onReturn",
+        instanceId: customInstance,
+      });
+
+      yield* Deferred.await(serviceDone);
+      expect(getHistoryReads()).toBe(0);
+      expect(dispatched).toEqual([]);
+    }),
+  );
+
   it.effect("does not trigger when 60 minutes have already elapsed", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(COMPLETED_MS + 60 * MINUTE_MS);
       const data = toProjection(makeRecords({ usedTokens: 250_000 }));
       const { serviceDone, getHistoryReads, dispatched } = yield* setupService({
         data,
-        idleCompaction: "onReturn",
+        idleCompaction: "beforeCacheExpires",
       });
 
       yield* Deferred.await(serviceDone);
@@ -398,7 +421,7 @@ describe("IdleCompactionService (antigravity)", () => {
       const data = toProjection(makeRecords({ usedTokens: 199_999 }));
       const { serviceDone, getHistoryReads, dispatched } = yield* setupService({
         data,
-        idleCompaction: "onReturn",
+        idleCompaction: "beforeCacheExpires",
       });
 
       yield* Deferred.await(serviceDone);
@@ -428,13 +451,138 @@ describe("IdleCompactionService (antigravity)", () => {
       const data = toProjection(makeRecords({ usedTokens: 250_000 }));
       const { serviceDone, getHistoryReads, dispatched } = yield* setupService({
         data,
-        idleCompaction: "onReturn",
+        idleCompaction: "beforeCacheExpires",
         projectDisabled: true,
       });
 
       yield* Deferred.await(serviceDone);
       expect(getHistoryReads()).toBe(0);
       expect(dispatched).toEqual([]);
+    }),
+  );
+
+  it.effect.each([
+    { label: "fresh_session", threadMode: "fresh_session", enabled: true },
+    { label: "paused fresh_session", threadMode: "fresh_session", enabled: false },
+    { label: "new_thread", threadMode: "new_thread", enabled: true },
+  ] as const)(
+    "skips Antigravity idle compaction for $label scheduled run even under beforeCacheExpires",
+    ({ threadMode, enabled }) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(COMPLETED_MS);
+        const taskId = ScheduledTaskId.make("sched-skip");
+        const base = makeRecords({ usedTokens: 250_000 });
+        const data = toProjection({
+          ...base,
+          messages: [{ ...base.messages[0]!, scheduledTaskId: taskId }],
+        });
+        const { serviceDone, getHistoryReads, dispatched } = yield* setupService({
+          data,
+          idleCompaction: "beforeCacheExpires",
+          scheduledTask: {
+            id: taskId,
+            title: "Scheduled check",
+            prompt: "Check status",
+            enabled,
+            schedule: { type: "interval", everyMs: 2 * 60 * MINUTE_MS },
+            projectId: data.thread.projectId,
+            threadId: threadMode === "new_thread" ? null : threadId,
+            threadMode,
+            workspaceStrategy: { type: "root" },
+            modelSelection: data.thread.modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            createdBy: "user",
+            creationSource: "web",
+            createdAt: DateTime.formatIso(at(-MINUTE_MS)),
+            updatedAt: DateTime.formatIso(at()),
+            lastRunAt: DateTime.formatIso(at(-MINUTE_MS)),
+            nextRunAt: DateTime.formatIso(at(2 * 60 * MINUTE_MS)),
+            lastRunStatus: "succeeded",
+            lastRunError: null,
+            runCount: 1,
+          },
+        });
+
+        yield* Deferred.await(serviceDone);
+        expect(getHistoryReads()).toBe(0);
+        expect(dispatched).toEqual([]);
+      }),
+  );
+
+  it.effect(
+    "still compacts a thread under beforeCacheExpires when a completed one-time scheduled task was deleted",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(COMPLETED_MS);
+        const taskId = ScheduledTaskId.make("sched-once-deleted");
+        const base = makeRecords({
+          driver: "claudeAgent",
+          usedTokens: 250_000,
+          claudeCacheExpiresInMs: 60 * MINUTE_MS,
+        });
+        const data = toProjection({
+          ...base,
+          messages: [{ ...base.messages[0]!, scheduledTaskId: taskId }],
+        });
+        const { serviceDone, getHistoryReads, dispatched } = yield* setupService({
+          data,
+          idleCompaction: "beforeCacheExpires",
+          driver: "claudeAgent",
+          scheduledTask: null,
+        });
+
+        yield* TestClock.adjust("58 minutes");
+        yield* Deferred.await(serviceDone);
+        expect(getHistoryReads()).toBeGreaterThanOrEqual(1);
+        expect(dispatched).toEqual([
+          { text: IDLE_COMPACTION_TEXT, idleCompaction: "beforeCacheExpires" },
+        ]);
+      }),
+  );
+
+  it.effect("continues compacting Antigravity scheduled runs in continue mode", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(COMPLETED_MS);
+      const taskId = ScheduledTaskId.make("sched-continue");
+      const base = makeRecords({ usedTokens: 250_000 });
+      const data = toProjection({
+        ...base,
+        messages: [{ ...base.messages[0]!, scheduledTaskId: taskId }],
+      });
+      const { serviceDone, getHistoryReads, dispatched } = yield* setupService({
+        data,
+        idleCompaction: "beforeCacheExpires",
+        scheduledTask: {
+          id: taskId,
+          title: "Scheduled continue",
+          prompt: "Continue check",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 2 * 60 * MINUTE_MS },
+          projectId: data.thread.projectId,
+          threadId,
+          threadMode: "continue",
+          workspaceStrategy: { type: "root" },
+          modelSelection: data.thread.modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: DateTime.formatIso(at(-MINUTE_MS)),
+          updatedAt: DateTime.formatIso(at()),
+          lastRunAt: DateTime.formatIso(at(-MINUTE_MS)),
+          nextRunAt: DateTime.formatIso(at(2 * 60 * MINUTE_MS)),
+          lastRunStatus: "succeeded",
+          lastRunError: null,
+          runCount: 1,
+        },
+      });
+
+      yield* Deferred.await(serviceDone);
+      expect(getHistoryReads()).toBe(1);
+      expect(dispatched).toEqual([
+        { text: IDLE_COMPACTION_TEXT, idleCompaction: "beforeCacheExpires" },
+      ]);
     }),
   );
 

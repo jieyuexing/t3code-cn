@@ -7,7 +7,12 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { type CodexSettings, type ServerProvider, TextGenerationError } from "@t3tools/contracts";
+import {
+  type CodexSettings,
+  DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
+  type ServerProvider,
+  TextGenerationError,
+} from "@t3tools/contracts";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 
@@ -29,7 +34,6 @@ import {
   codexModelFamily,
   getModelSelectionStringOptionValue,
   readCustomModelEntries,
-  supportsHighReasoning,
 } from "@t3tools/shared/model";
 import { getCodexServiceTierOptionValue } from "../codexModelOptions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -313,11 +317,23 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       const launchArgs = resolveCodexLaunchArgs(effectiveConfig.launchArgs, effectiveEnvironment);
       const descriptors = models.find((candidate) => candidate.slug === model)?.capabilities
         ?.optionDescriptors;
+      const reasoningEffortDescriptor = descriptors?.find(
+        (descriptor): descriptor is Extract<typeof descriptor, { type: "select" }> =>
+          descriptor.id === "reasoningEffort" && descriptor.type === "select",
+      );
+      const supportsEffort = (effort: string) =>
+        descriptors === undefined ||
+        (reasoningEffortDescriptor !== undefined &&
+          (reasoningEffortDescriptor.options.length === 0 ||
+            reasoningEffortDescriptor.options.some((option) => option.id === effort)));
+      const explicitEffort = fellBack
+        ? undefined
+        : getModelSelectionStringOptionValue(modelSelection, "reasoningEffort");
       const reasoningEffort =
-        (fellBack
-          ? undefined
-          : getModelSelectionStringOptionValue(modelSelection, "reasoningEffort")) ??
-        (descriptors?.some(supportsHighReasoning) ? "high" : undefined);
+        (explicitEffort && supportsEffort(explicitEffort) ? explicitEffort : undefined) ??
+        (supportsEffort(DEFAULT_TEXT_GENERATION_REASONING_EFFORT)
+          ? DEFAULT_TEXT_GENERATION_REASONING_EFFORT
+          : undefined);
       const serviceTier =
         resolved || fellBack ? undefined : getCodexServiceTierOptionValue(modelSelection);
       const binary = effectiveConfig.binaryPath || "codex";

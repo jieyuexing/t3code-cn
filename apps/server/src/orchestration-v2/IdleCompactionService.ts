@@ -32,27 +32,27 @@ export const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
 
-  /** When the scheduled task that sent this run fires again in the same session, or null. */
-  const nextScheduledRunMs = Effect.fn("IdleCompactionService.nextScheduledRunMs")(function* (
-    threadId: ThreadId,
-    userMessageId: MessageId,
-  ) {
-    const message = (yield* projections.getMessagesById(threadId, [userMessageId])).get(
-      userMessageId,
-    );
-    if (message?.scheduledTaskId === undefined) return null;
-    const task = yield* scheduledTasks.findSettled(message.scheduledTaskId);
-    if (
-      task === null ||
-      !task.enabled ||
-      task.threadId !== threadId ||
-      scheduledTaskThreadMode(task) !== "continue" ||
-      task.nextRunAt === null
-    )
-      return null;
-    const nextRunMs = Date.parse(task.nextRunAt);
-    return Number.isFinite(nextRunMs) ? nextRunMs : null;
-  });
+  /** Resolves whether a scheduled run will reuse this session or should skip idle compaction. */
+  const resolveScheduledRunPolicy = Effect.fn("IdleCompactionService.resolveScheduledRunPolicy")(
+    function* (threadId: ThreadId, userMessageId: MessageId) {
+      const message = (yield* projections.getMessagesById(threadId, [userMessageId])).get(
+        userMessageId,
+      );
+      if (message?.scheduledTaskId === undefined) return { kind: "not_scheduled" as const };
+      const task = yield* scheduledTasks.findSettled(message.scheduledTaskId);
+      if (task !== null && scheduledTaskThreadMode(task) !== "continue") {
+        return { kind: "skip" as const };
+      }
+      if (task === null || !task.enabled || task.threadId !== threadId) {
+        return { kind: "not_scheduled" as const };
+      }
+      const nextRunMs = task.nextRunAt === null ? null : Date.parse(task.nextRunAt);
+      return {
+        kind: "continue" as const,
+        nextRunMs: nextRunMs !== null && Number.isFinite(nextRunMs) ? nextRunMs : null,
+      };
+    },
+  );
 
   const compactWhenDue = Effect.fn("IdleCompactionService.compactWhenDue")(
     function* (
@@ -60,6 +60,16 @@ export const make = Effect.gen(function* () {
       completedRun: { readonly id: RunId; readonly userMessageId: MessageId },
     ) {
       let run = completedRun;
+      // Cache per run so sleeping across a one-time task's auto-deletion does not flip its policy.
+      let cachedPolicy:
+        | {
+            readonly runId: RunId;
+            readonly policy:
+              | { readonly kind: "not_scheduled" }
+              | { readonly kind: "skip" }
+              | { readonly kind: "continue"; readonly nextRunMs: number | null };
+          }
+        | undefined;
       // Loops after the wait or a retarget: the thread may have moved on.
       while (true) {
         const current = yield* settings.getSettings;
@@ -78,7 +88,13 @@ export const make = Effect.gen(function* () {
           )
         )
           return;
-        const nextRunMs = yield* nextScheduledRunMs(threadId, run.userMessageId);
+        const scheduledPolicy =
+          cachedPolicy?.runId === run.id
+            ? cachedPolicy.policy
+            : yield* resolveScheduledRunPolicy(threadId, run.userMessageId);
+        cachedPolicy = { runId: run.id, policy: scheduledPolicy };
+        if (scheduledPolicy.kind === "skip") return;
+        const nextRunMs = scheduledPolicy.kind === "continue" ? scheduledPolicy.nextRunMs : null;
         if (mode !== "beforeCacheExpires" && nextRunMs === null) return;
         const activeProviderThreadIds =
           thread.activeProviderThreadId === null ? [] : [thread.activeProviderThreadId];

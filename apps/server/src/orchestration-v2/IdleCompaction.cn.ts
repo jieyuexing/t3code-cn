@@ -47,14 +47,14 @@ export function isAntigravityInstanceCn(
     : instanceId === "antigravity";
 }
 
-// Antigravity 无独立闲置压缩设置与 onReturn 弹窗，全局非 off 即启用 55 分钟定时。
+// Antigravity 无独立闲置压缩设置与 onReturn 弹窗，仅全局为 beforeCacheExpires 时启用 55 分钟定时（onReturn 下有意跳过，含 continue 定时任务）。
 export function resolveIdleCompactionCn(
   settings: IdleCompactionSettings,
   instanceId: ProviderInstanceId,
 ): IdleCompactionMode {
   const mode = resolveIdleCompaction(settings, instanceId);
   if (isAntigravityInstanceCn(settings, instanceId)) {
-    return mode === "off" ? "off" : "beforeCacheExpires";
+    return mode === "beforeCacheExpires" ? "beforeCacheExpires" : "off";
   }
   return mode;
 }

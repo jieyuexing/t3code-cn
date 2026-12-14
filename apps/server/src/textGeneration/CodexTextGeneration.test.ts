@@ -336,46 +336,70 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
   );
 
   it.effect.each([
-    { requested: "missing", choice: undefined, expected: "high" },
-    { requested: "available", choice: "low", expected: "low" },
-    { requested: "available", choice: undefined, expected: undefined },
-  ])("后台生成按实际模型能力和显式选择设置思考档 $expected", ({ requested, choice, expected }) =>
-    withFakeCodexEnv(
-      {
-        output: JSON.stringify({ title: "Verify reasoning defaults" }),
-        models: ["available"],
-        ...(expected
-          ? {
-              requireReasoningEffort: expected,
-              capabilities: {
-                optionDescriptors: [
-                  {
-                    id: "reasoningEffort",
-                    type: "select",
-                    label: "Effort",
-                    options: [
-                      { id: "low", label: "Low" },
-                      { id: "high", label: "High" },
-                    ],
-                  },
-                ],
-              },
-            }
-          : { forbidReasoningEffort: true }),
-      },
-      (service) =>
-        service
-          .generateThreadTitle({
-            cwd: process.cwd(),
-            message: "Generate title",
-            modelSelection: createModelSelection(
-              ProviderInstanceId.make("codex"),
-              requested,
-              choice ? [{ id: "reasoningEffort", value: choice }] : undefined,
-            ),
-          })
-          .pipe(Effect.asVoid),
-    ),
+    { requested: "missing", choice: "high", capabilities: "low-high", expected: "low" },
+    { requested: "available", choice: "medium", capabilities: "low-high", expected: "medium" },
+    { requested: "available", choice: undefined, capabilities: "low-high", expected: "low" },
+    { requested: "available", choice: undefined, capabilities: "none", expected: "low" },
+    { requested: "available", choice: undefined, capabilities: "empty", expected: undefined },
+    { requested: "available", choice: "low", capabilities: "no-low", expected: undefined },
+  ] as const)(
+    "后台生成按实际模型能力和显式选择设置思考档 $expected ($capabilities, choice=$choice)",
+    ({ requested, choice, capabilities, expected }) =>
+      withFakeCodexEnv(
+        {
+          output: JSON.stringify({ title: "Verify reasoning defaults" }),
+          models: ["available"],
+          ...(capabilities === "low-high"
+            ? {
+                capabilities: {
+                  optionDescriptors: [
+                    {
+                      id: "reasoningEffort",
+                      type: "select",
+                      label: "Effort",
+                      options: [
+                        { id: "low", label: "Low" },
+                        { id: "medium", label: "Medium" },
+                        { id: "high", label: "High" },
+                      ],
+                    },
+                  ],
+                },
+              }
+            : capabilities === "empty"
+              ? { capabilities: { optionDescriptors: [] } }
+              : capabilities === "no-low"
+                ? {
+                    capabilities: {
+                      optionDescriptors: [
+                        {
+                          id: "reasoningEffort",
+                          type: "select",
+                          label: "Effort",
+                          options: [
+                            { id: "medium", label: "Medium" },
+                            { id: "high", label: "High" },
+                          ],
+                        },
+                      ],
+                    },
+                  }
+                : {}),
+          ...(expected ? { requireReasoningEffort: expected } : { forbidReasoningEffort: true }),
+        },
+        (service) =>
+          service
+            .generateThreadTitle({
+              cwd: process.cwd(),
+              message: "Generate title",
+              modelSelection: createModelSelection(
+                ProviderInstanceId.make("codex"),
+                requested,
+                choice ? [{ id: "reasoningEffort", value: choice }] : undefined,
+              ),
+            })
+            .pipe(Effect.asVoid),
+      ),
   );
 
   it.effect("preserves custom PR instructions while allowing checkout inspection", () =>
@@ -780,12 +804,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     }
     expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
     if (primaryState === "exhausted with selectable fallback effort") {
-      expect(calls).toEqual([
-        {
-          ...threadDefault,
-          options: [...threadDefault.options, { id: "effort", value: "high" }],
-        },
-      ]);
+      expect(calls).toEqual([threadDefault]);
       return;
     }
     expect(calls).toEqual([
