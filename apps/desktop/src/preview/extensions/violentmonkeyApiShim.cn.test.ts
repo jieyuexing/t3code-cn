@@ -114,4 +114,12 @@ describe("violentmonkeyApiShim", () => {
     ).contains({ permissions: ["downloads"] });
     assert.strictEqual(hasPerm, false);
   });
+
+  it("constrains managed script rows so long descriptions never push action buttons off-screen", () => {
+    const serialized = installViolentmonkeyApiShim.toString();
+    assert.include(serialized, "grid-template-columns:minmax(0,1fr)");
+    assert.include(serialized, ".t3cn-ms-row{");
+    assert.include(serialized, "min-width:0;max-width:100%;box-sizing:border-box;");
+    assert.include(serialized, "flex-shrink:0;white-space:nowrap;");
+  });
 });

@@ -1,4 +1,4 @@
-// @effect-diagnostics globalFetch:off -- Serialized into the extension page main world outside any Effect runtime.
+// oxlint-disable effecttsgo/global-fetch -- Serialized into the extension page main world outside any Effect runtime.
 interface ChromeEventStub {
   addListener(listener: (...args: ReadonlyArray<unknown>) => void): void;
   removeListener(listener: (...args: ReadonlyArray<unknown>) => void): void;
@@ -228,19 +228,19 @@ export function installViolentmonkeyApiShim(
       const style = document.createElement("style");
       style.id = "t3cn-managed-scripts-style";
       style.textContent = [
-        "#t3cn-managed-scripts-host{margin:10px 16px 6px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:8px;padding:10px 12px;font-size:13px;background:color-mix(in srgb,currentColor 3%,transparent);}",
+        "#t3cn-managed-scripts-host{margin:10px 16px 6px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:8px;padding:10px 12px;font-size:13px;background:color-mix(in srgb,currentColor 3%,transparent);box-sizing:border-box;max-width:100%;overflow:hidden;}",
         "#t3cn-managed-scripts-host[data-hidden='true']{display:none;}",
-        ".t3cn-ms-head{display:flex;align-items:center;gap:8px;justify-content:space-between;}",
-        ".t3cn-ms-title{font-weight:600;display:flex;align-items:center;gap:6px;}",
+        ".t3cn-ms-head{display:flex;align-items:center;gap:8px;justify-content:space-between;flex-wrap:wrap;}",
+        ".t3cn-ms-title{font-weight:600;display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap;}",
         ".t3cn-ms-sub{font-size:11px;opacity:.68;font-weight:400;}",
-        ".t3cn-ms-actions{display:flex;align-items:center;gap:6px;}",
-        ".t3cn-ms-btn{border:1px solid color-mix(in srgb,currentColor 22%,transparent);background:transparent;color:inherit;border-radius:5px;padding:3px 9px;font-size:12px;cursor:pointer;line-height:1.4;}",
+        ".t3cn-ms-actions{display:flex;align-items:center;gap:6px;flex-shrink:0;}",
+        ".t3cn-ms-btn{border:1px solid color-mix(in srgb,currentColor 22%,transparent);background:transparent;color:inherit;border-radius:5px;padding:3px 9px;font-size:12px;cursor:pointer;line-height:1.4;flex-shrink:0;white-space:nowrap;}",
         ".t3cn-ms-btn:hover{background:color-mix(in srgb,currentColor 8%,transparent);}",
         ".t3cn-ms-btn-primary{background:#2563eb;border-color:#2563eb;color:#fff;}",
         ".t3cn-ms-btn-primary:hover{background:#1d4ed8;}",
-        ".t3cn-ms-list{margin-top:8px;display:grid;gap:6px;}",
-        ".t3cn-ms-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 9px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 11%,transparent);background:color-mix(in srgb,currentColor 2%,transparent);}",
-        ".t3cn-ms-meta{min-width:0;flex:1;}",
+        ".t3cn-ms-list{margin-top:8px;display:grid;grid-template-columns:minmax(0,1fr);gap:6px;}",
+        ".t3cn-ms-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 9px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 11%,transparent);background:color-mix(in srgb,currentColor 2%,transparent);min-width:0;max-width:100%;box-sizing:border-box;}",
+        ".t3cn-ms-meta{min-width:0;flex:1;overflow:hidden;}",
         ".t3cn-ms-name{font-weight:600;display:flex;align-items:center;gap:6px;flex-wrap:wrap;}",
         ".t3cn-ms-ver{font-size:11px;opacity:.7;font-family:ui-monospace,monospace;}",
         ".t3cn-ms-badge{font-size:11px;padding:1px 6px;border-radius:999px;border:1px solid color-mix(in srgb,currentColor 18%,transparent);}",
