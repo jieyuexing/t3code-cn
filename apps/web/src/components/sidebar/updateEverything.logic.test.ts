@@ -279,7 +279,7 @@ describe("runUpdateEverything", () => {
   it("still updates remote machines when the local download fails", async () => {
     const calls: string[] = [];
     const result = await runUpdateEverything({
-      downloadLocal: async () => false,
+      prepareLocal: async () => null,
       updateProviders: () => {
         calls.push("providers");
         return new Map([[fast, Promise.resolve("updated")]]);
@@ -290,7 +290,7 @@ describe("runUpdateEverything", () => {
     });
 
     expect(calls).toEqual(["providers", "servers"]);
-    expect(result.localReady).toBe(false);
+    expect(result.localVersion).toBeNull();
     expect(result.providers).toEqual(["updated"]);
   });
   it("starts a machine's server once its own providers finish, while another machine's are still running", async () => {

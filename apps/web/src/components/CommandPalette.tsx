@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { m, type MessageResolver } from "../i18n/messages";
+import { type MessageResolver } from "../i18n/messages";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
@@ -2425,7 +2425,9 @@ function OpenCommandPaletteDialog(props: {
         void updateProject({
           environmentId: existing.environmentId,
           input: { projectId: existing.id, archived: false },
-        }).then((result) => reportProjectFailure(gt`Failed to unarchive project`, result));
+        }).then((result) =>
+          reportProjectFailure(gt`Failed to unarchive project`, result, messages),
+        );
       }
       if (await moveDraftToAddedProject(existing, router.latestLocation.pathname)) {
         closeProjectView();
@@ -2453,7 +2455,7 @@ function OpenCommandPaletteDialog(props: {
             stackedThreadToast({
               type: "error",
               title: gt`Failed to open project`,
-              description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+              description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
             }),
           );
           return;
@@ -2493,7 +2495,7 @@ function OpenCommandPaletteDialog(props: {
           stackedThreadToast({
             type: "error",
             title: gt`Failed to add project`,
-            description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+            description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
           }),
         );
       }
@@ -2513,7 +2515,7 @@ function OpenCommandPaletteDialog(props: {
         stackedThreadToast({
           type: "error",
           title: gt`Failed to add project`,
-          description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+          description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
         }),
       );
       return;
@@ -2551,7 +2553,7 @@ function OpenCommandPaletteDialog(props: {
       setWorkspaceFolderPending(false);
       if (result._tag === "Failure") {
         const message =
-          thrownErrorMessage(squashAtomCommandFailure(result), m) ??
+          thrownErrorMessage(squashAtomCommandFailure(result), messages) ??
           gt`Could not change the workspace.`;
         if (isCurrent()) {
           setWorkspaceFolderError(message);
@@ -2672,7 +2674,7 @@ function OpenCommandPaletteDialog(props: {
       const incompleteOwnerMessage = githubIncompleteOwnerRepositoryMessage(
         addProjectCloneFlow.source,
         rawRepository,
-        m,
+        messages,
       );
       if (incompleteOwnerMessage) {
         toastManager.add(
@@ -2723,7 +2725,7 @@ function OpenCommandPaletteDialog(props: {
             stackedThreadToast({
               type: "error",
               title: gt`Repository lookup failed`,
-              description: errorMessage(squashAtomCommandFailure(lookupResult), m),
+              description: errorMessage(squashAtomCommandFailure(lookupResult), messages),
             }),
           );
         }
@@ -2818,7 +2820,7 @@ function OpenCommandPaletteDialog(props: {
           stackedThreadToast({
             type: "error",
             title: gt`Clone failed`,
-            description: errorMessage(squashAtomCommandFailure(startResult), m),
+            description: errorMessage(squashAtomCommandFailure(startResult), messages),
           }),
         );
       }
@@ -2856,7 +2858,7 @@ function OpenCommandPaletteDialog(props: {
         stackedThreadToast({
           type: "error",
           title: gt`Failed to open project`,
-          description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+          description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
         }),
       );
     }
@@ -3384,7 +3386,7 @@ function OpenCommandPaletteDialog(props: {
         stackedThreadToast({
           type: "error",
           title: gt`Unable to run command`,
-          description: thrownErrorMessage(error, m) ?? gt`An unexpected error occurred.`,
+          description: thrownErrorMessage(error, messages) ?? gt`An unexpected error occurred.`,
         }),
       );
     });

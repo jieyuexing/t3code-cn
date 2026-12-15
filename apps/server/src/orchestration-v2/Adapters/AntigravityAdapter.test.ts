@@ -53,6 +53,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -391,6 +392,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
   const promptSettledWithBackgroundWork = yield* Queue.unbounded<void>();
   const promptCallbacks = yield* Queue.unbounded<void>();
   const inactivityChecks = yield* Queue.unbounded<"done" | "rearm" | "retired">();
+  const parkedPollerAsleep = yield* Latch.make(false);
   const controllers: Array<FakeAcpRuntimeController> = [];
   let spawnCount = 0;
 
@@ -460,6 +462,8 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
           afterPromptSettledWithBackgroundWork: () =>
             Queue.offer(promptSettledWithBackgroundWork, undefined),
           onPromptInactivityCheck: (outcome) => Queue.offer(inactivityChecks, outcome),
+          onParkedSubagentPollSleep: (asleep) =>
+            Effect.asVoid(asleep ? parkedPollerAsleep.open : parkedPollerAsleep.close),
         },
       })
     : yield* makeAntigravityAdapter(adapterOptions);
@@ -502,6 +506,8 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
     promptSettledWithBackgroundWork,
     promptCallbacks,
     inactivityChecks,
+    /** Runs the parked-subagent poller's next read; advancing during a real file read would skip it. */
+    pollParkedSubagents: Effect.andThen(parkedPollerAsleep.await, TestClock.adjust("3 seconds")),
     continuation: { createdBy: "agent" as const, creationSource: "provider" as const },
   };
 });
@@ -2626,12 +2632,12 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         const second = [...first, tStep(2, "PLANNER_RESPONSE", "Second.")];
         yield* profile.writeTranscript("worker-1", second);
         yield* profile.writeMembers("worker-1", "working");
-        yield* TestClock.adjust("3 seconds");
+        yield* agy.pollParkedSubagents;
         yield* Queue.take(agy.offered);
         assert.lengthOf(agy.offers, 1);
         assert.isTrue(Option.isSome(yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void)));
         yield* agy.offers[0]!.onRunEndedWithoutStarting!();
-        yield* TestClock.adjust("3 seconds");
+        yield* agy.pollParkedSubagents;
         yield* Queue.take(agy.offered);
         assert.lengthOf(agy.offers, 2);
         assert.isTrue(Option.isSome(yield* agy.offers[1]!.dispatchIfCurrent!(Effect.void)));
@@ -2667,7 +2673,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
 
         // The worker can reply and park again before its queued continuation starts.
         yield* profile.writeMembers("worker-1", "working");
-        yield* TestClock.adjust("3 seconds");
+        yield* agy.pollParkedSubagents;
         yield* Queue.take(agy.offered);
         assert.isTrue(Option.isSome(yield* agy.offers[2]!.dispatchIfCurrent!(Effect.void)));
         yield* profile.writeTranscript("worker-1", [
@@ -2677,7 +2683,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         yield* profile.writeMembers("worker-1", "mentions");
         // If the offer is cancelled now, the parked worker still needs a turn for its reply.
         yield* agy.offers[2]!.onRunEndedWithoutStarting!();
-        yield* TestClock.adjust("3 seconds");
+        yield* agy.pollParkedSubagents;
         yield* Queue.take(agy.offered);
         assert.isTrue(Option.isSome(yield* agy.offers[3]!.dispatchIfCurrent!(Effect.void)));
         const quick = yield* agy.thread.startTurn("quick", agy.continuation);
@@ -2695,7 +2701,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         yield* profile.writeJson(SESSION_ID, "swarm", "members.json", {
           members: { author: { conversation_id: "worker-1", role: "worker", killed: true } },
         });
-        yield* TestClock.adjust("3 seconds");
+        yield* agy.pollParkedSubagents;
         const killed = yield* agy.harness.awaitEventOf(
           "subagent.updated",
           (e) => e.sessionScoped === true && e.subagent.status === "idle" && !e.subagent.parked,
@@ -3191,6 +3197,44 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         );
         assert.deepEqual(wakeUpdate.providerThread.pendingBackgroundTasks ?? [], []);
       }).pipe(Effect.provide(layerSession)),
+  );
+
+  // regression: #56585 a detached command blocked on stdin must not hold a finished thread forever
+  it.effect("stops awaiting a detached command that never reports again", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-silent-");
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        {
+          profileDirectory: profile.dir,
+          agentVersion: "1.5.29",
+          holdsFirstPrompt: true,
+          skipInitialUsage: true,
+        },
+      );
+      const turn1 = yield* agy.thread.startTurn("turn 1");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message",
+      );
+      yield* profile.writePlannerStep(0, { status: 3 });
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+      const settledUpdates = new Set(agy.harness.eventsOf("provider_thread.updated"));
+      assert.lengthOf([...settledUpdates].at(-1)?.providerThread.pendingBackgroundTasks ?? [], 1);
+
+      yield* TestClock.adjust("3 hours");
+      yield* Effect.yieldNow;
+      const released = agy.harness
+        .eventsOf("provider_thread.updated")
+        .find(
+          (event) =>
+            !settledUpdates.has(event) &&
+            (event.providerThread.pendingBackgroundTasks ?? []).length === 0,
+        );
+      assert.isDefined(released, "the thread still awaits a command silent for 3 hours");
+    }).pipe(Effect.provide(layerSession)),
   );
 
   it.effect("keeps an open prompt running when PLANNER_RESPONSE still has pending tool calls", () =>
