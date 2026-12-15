@@ -9,7 +9,7 @@ import {
   SshConnectionProfile,
   SshConnectionTarget,
 } from "@t3tools/client-runtime/connection";
-import { m } from "../../i18n/messages";
+import { mSource as m } from "gt-react";
 import type { EnvironmentPresentation } from "../../state/environments";
 import {
   compareHostHeadroomTightness,

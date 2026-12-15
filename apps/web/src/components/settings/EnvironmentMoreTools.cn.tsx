@@ -25,7 +25,6 @@ import { useState } from "react";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
-import { m } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { readProjects, readThreadShells } from "~/state/entities";
@@ -557,7 +556,7 @@ function EnvironmentPortForwardsBody({
     }
     setAdding(true);
     setErrorMessage(null);
-    const outcome = await forwardPort(environmentId, parsedPort).then(
+    const outcome = await forwardPort(environmentId, parsedPort, messages).then(
       (forward) => ({ ok: true as const, forward }),
       (error: unknown) => ({
         ok: false as const,
@@ -607,7 +606,7 @@ function EnvironmentPortForwardsBody({
         toastManager.add({
           type: "error",
           title: gt`Could not copy address`,
-          description: thrownErrorMessage(error, m) ?? gt`Please try again.`,
+          description: thrownErrorMessage(error, messages) ?? gt`Please try again.`,
         }),
     );
   };
@@ -619,7 +618,7 @@ function EnvironmentPortForwardsBody({
       toastManager.add({
         type: "error",
         title: gt`Could not open in browser`,
-        description: thrownErrorMessage(error, m) ?? gt`Please try again.`,
+        description: thrownErrorMessage(error, messages) ?? gt`Please try again.`,
       }),
     );
   };

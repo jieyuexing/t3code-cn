@@ -1,4 +1,4 @@
-import { mFallback, msg, part, plural, type M } from "gt-i18n";
+import { mSource, msg, part, plural, type M } from "gt-i18n";
 import {
   diskSpaceLevel,
   type DiskSpaceLevel,
@@ -60,7 +60,7 @@ export function machineSummaryParts(
     HostResourcesSnapshot,
     "cpuUtilization" | "availableMemoryBytes" | "totalMemoryBytes" | "storage"
   >,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<MachineSummaryPart> | null {
   const parts: Array<MachineSummaryPart> = [];
   if (snapshot.cpuUtilization !== null) {
@@ -90,7 +90,7 @@ export function machineSummaryParts(
 
 export function machineCpuDetail(
   snapshot: Pick<HostResourcesSnapshot, "cpuCount" | "cpuModel" | "loadAverage">,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   const load = snapshot.loadAverage;
   return [

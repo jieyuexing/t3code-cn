@@ -1,6 +1,7 @@
 import { summarizeToolGroup } from "@t3tools/client-runtime/work-log/presentation";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import { mSource } from "gt-react";
+import type { MessageResolver } from "../../i18n/messages";
 import { workLogEntryIsToolLike, type WorkLogEntry } from "../../session-logic";
 
 /**
@@ -11,7 +12,7 @@ import { workLogEntryIsToolLike, type WorkLogEntry } from "../../session-logic";
  */
 export function liveStepDigest(
   entries: ReadonlyArray<WorkLogEntry>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   const tools = entries.filter(
     (entry) => entry.itemType !== "reasoning" && workLogEntryIsToolLike(entry),

@@ -1,5 +1,6 @@
 import { msg, part, plural } from "gt-react-native";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { mSource } from "gt-react-native";
+import type { MessageResolver } from "../../i18n/messages";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { machineGpuMemory } from "@t3tools/client-runtime/machine-resources";
 import type { HostGpu, HostResourcesSnapshot } from "@t3tools/contracts";
@@ -10,7 +11,7 @@ export function formatShare(share: number): string {
 
 export function machineMemoryDetail(
   snapshot: Pick<HostResourcesSnapshot, "availableMemoryBytes" | "swap">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const swap = snapshot.swap;
   return [
@@ -26,7 +27,7 @@ export function machineMemoryDetail(
 }
 
 /** Dedicated memory as used/total; a unified-memory GPU shows what its driver holds. */
-export function machineGpuDetail(gpu: HostGpu, resolve: MessageResolver = m): string | null {
+export function machineGpuDetail(gpu: HostGpu, resolve: MessageResolver = mSource): string | null {
   const memory = machineGpuMemory(gpu);
   if (memory.kind === "unified")
     return resolve(msg`Unified memory · ${{ bytes: formatBytes(memory.usedBytes) }} in use`);
@@ -40,7 +41,7 @@ export function machineGpuDetail(gpu: HostGpu, resolve: MessageResolver = m): st
 
 export function machineCoresSummary(
   cores: ReadonlyArray<number>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (cores.length === 0) return "";
   const busiest = Math.max(...cores);

@@ -6,10 +6,9 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
-import { msg } from "gt-react";
+import { getMessages, msg, type M } from "gt-react";
 
 import { connectionAtomRuntime } from "~/connection/runtime";
-import { m } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentSession } from "~/state/session";
 
@@ -62,7 +61,7 @@ export type FileUploadOutcome =
       readonly message: string;
     };
 
-function mapUploadErrorMessage(status: number, serverError: string | null): string {
+function mapUploadErrorMessage(status: number, serverError: string | null, m: M): string {
   if (status === 401) return m(msg("Session expired. Reconnect and try again."));
   if (status === 403) return m(msg("This session does not have permission to write files here."));
   if (status === 404) {
@@ -89,6 +88,7 @@ export async function uploadWorkspaceFile(input: {
   readonly overwrite: boolean;
   readonly signal?: AbortSignal | undefined;
 }): Promise<FileUploadOutcome> {
+  const m = await getMessages();
   if (input.file.size > FILE_UPLOAD_MAX_BYTES) {
     return {
       ok: false,
@@ -163,6 +163,7 @@ export async function uploadWorkspaceFile(input: {
         message: mapUploadErrorMessage(
           response.status,
           typeof payload?.error === "string" ? payload.error : null,
+          m,
         ),
       };
     }

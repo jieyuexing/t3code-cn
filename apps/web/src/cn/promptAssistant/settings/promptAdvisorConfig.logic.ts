@@ -3,7 +3,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import { mSource } from "gt-react";
+import type { MessageResolver } from "~/i18n/messages";
 
 export const PROMPT_ADVISOR_PATHS = {
   config: "/prompt-advisor/config",
@@ -302,7 +303,7 @@ export const PROMPT_ADVISOR_COPY = {
   invalid: msg("The server rejected these settings."),
 } as const;
 
-export function configFailureMessage(status: number, resolve: MessageResolver = m): string {
+export function configFailureMessage(status: number, resolve: MessageResolver = mSource): string {
   switch (status) {
     case 503:
       return resolve(
@@ -443,7 +444,7 @@ export const choicesWith = (
 const formatSeconds = (ms: number): string => `${(ms / 1000).toFixed(1)}s`;
 
 /** One line of facts for a role's status bar; the state and its source come first. */
-export function describeRoleStatus(status: RoleStatus, resolve: MessageResolver = m): string {
+export function describeRoleStatus(status: RoleStatus, resolve: MessageResolver = mSource): string {
   const state =
     status.state === "warm"
       ? resolve(msg({ context: "helper process state, already running" })`Warm`)
@@ -478,7 +479,10 @@ export function describeRoleStatus(status: RoleStatus, resolve: MessageResolver 
 }
 
 /** Where the refiner's helper comes from, for its status bar. */
-export function describeSlotSharing(status: RoleStatus, resolve: MessageResolver = m): string {
+export function describeSlotSharing(
+  status: RoleStatus,
+  resolve: MessageResolver = mSource,
+): string {
   return status.sharesSlot
     ? resolve(msg("Shares the context advisor's warm process."))
     : resolve(msg("Runs on its own warm process."));
@@ -487,7 +491,7 @@ export function describeSlotSharing(status: RoleStatus, resolve: MessageResolver
 /** Where a test run actually ran, as a short line. */
 export function describeRan(
   ran: PromptAdvisorTestRun["ran"],
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const auto = resolve(msg({ context: "automatic model choice" })`auto`);
   return [
@@ -534,7 +538,10 @@ const SPRITE_BLOCK_REASON_MESSAGES = {
 } as const satisfies Record<string, string>;
 
 /** Turns known internal sprite block codes into readable copy while keeping custom errors intact. */
-export function describeSpriteBlockReason(reason: string, resolve: MessageResolver = m): string {
+export function describeSpriteBlockReason(
+  reason: string,
+  resolve: MessageResolver = mSource,
+): string {
   if (!Object.hasOwn(SPRITE_BLOCK_REASON_MESSAGES, reason)) return reason;
   const key = reason as keyof typeof SPRITE_BLOCK_REASON_MESSAGES;
   return resolve(SPRITE_BLOCK_REASON_MESSAGES[key]);

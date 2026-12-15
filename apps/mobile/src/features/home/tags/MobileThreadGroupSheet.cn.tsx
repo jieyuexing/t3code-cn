@@ -12,13 +12,13 @@ import type { ScopedThreadRef, ThreadGroup } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import * as Crypto from "expo-crypto";
 import * as Haptics from "expo-haptics";
+import { useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text, AppTextInput } from "../../../components/ui/AppText";
 import * as Dialog from "../../../components/ui/Dialog";
 import { Sheet } from "../../../components/ui/Sheet";
-import { m } from "../../../i18n/messages";
 import { cn } from "../../../lib/cn";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { serverEnvironment } from "../../../state/server";
@@ -62,6 +62,7 @@ const DISABLED_GROUP_ATOM = Atom.make(false).pipe(
 export function MobileThreadGroupSheet(props: {
   readonly allThreads: ReadonlyArray<EnvironmentThreadShell>;
 }) {
+  const m = useMessages();
   const targetRef = useAtomValue(mobileGroupEditorThreadAtom);
   const executeSetGroup = useAtomCommand(threadEnvironment.setGroup, { reportFailure: false });
   const targetKey = targetRef === null ? null : scopedThreadKey(targetRef);

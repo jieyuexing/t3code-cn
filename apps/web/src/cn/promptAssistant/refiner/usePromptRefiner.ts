@@ -1,8 +1,8 @@
 import type { EnvironmentId } from "@t3tools/contracts";
+import { useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { m } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 
@@ -80,6 +80,7 @@ export function usePromptRefiner(options: {
     readDraft,
     replaceRange,
   } = options;
+  const m = useMessages();
   const [held, setHeld] = useState<{
     readonly ownerKey: string;
     readonly state: PromptRefinerState;

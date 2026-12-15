@@ -6,10 +6,9 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 
 import { connectionAtomRuntime } from "~/connection/runtime";
-import { m } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentSession } from "~/state/session";
 
@@ -62,6 +61,7 @@ export async function requestPromptRefine(
   input: Parameters<typeof buildRefineRequest>[0],
   signal: AbortSignal,
 ): Promise<PromptRefineOutcome> {
+  const m = await getMessages();
   const body = JSON.stringify(buildRefineRequest(input));
   for (const renew of [false, true]) {
     const access = await readAccess(environmentId, renew);
@@ -82,11 +82,11 @@ export async function requestPromptRefine(
       return failed(m(msg("Could not reach the server. Check your connection and try again.")));
     }
     if (response.status === 401 && !renew) continue;
-    if (!response.ok) return failed(refineFailureMessage(response.status));
+    if (!response.ok) return failed(refineFailureMessage(response.status, m));
     const result = parseRefineResponse(await response.json().catch(() => null));
     return result === null
       ? failed(m(msg("The server returned an unrecognized response.")))
       : { ok: true, result };
   }
-  return failed(refineFailureMessage(401));
+  return failed(refineFailureMessage(401, m));
 }

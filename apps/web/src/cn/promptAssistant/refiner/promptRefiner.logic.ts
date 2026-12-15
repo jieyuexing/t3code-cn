@@ -1,7 +1,8 @@
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { msg, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import { mSource } from "gt-react";
+import type { MessageResolver } from "~/i18n/messages";
 import { resolveShortcutCommand } from "~/keybindings";
 
 const PROMPT_REFINE_PATH = "/prompt-refine";
@@ -171,13 +172,13 @@ export const PROMPT_REFINER_COPY = {
   selectionChanged: msg("Selection changed; select again and retry."),
   replaceRefused: msg("Draft changed and could not be replaced; refine again."),
   failed: msg("Refinement failed. Try again."),
-  tooltip: (shortcut: string | null, resolve: MessageResolver = m) =>
+  tooltip: (shortcut: string | null, resolve: MessageResolver = mSource) =>
     shortcut === null
       ? resolve(msg("Refine prompt"))
       : resolve(msg`Refine prompt (${{ shortcut }})`),
 } as const;
 
-export function refineFailureMessage(status: number, resolve: MessageResolver = m): string {
+export function refineFailureMessage(status: number, resolve: MessageResolver = mSource): string {
   switch (status) {
     case 503:
       return resolve(

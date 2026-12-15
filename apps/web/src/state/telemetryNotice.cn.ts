@@ -1,7 +1,8 @@
 import type { ManagedPolicySummary } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import { mSource } from "gt-react";
+import type { MessageResolver } from "../i18n/messages";
 import { managedTelemetryOffMessage } from "./managedPolicy";
 
 /**
@@ -10,7 +11,7 @@ import { managedTelemetryOffMessage } from "./managedPolicy";
  */
 export function telemetryNoticeMessage(
   policy: ManagedPolicySummary | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return (
     managedTelemetryOffMessage(policy, resolve) ??

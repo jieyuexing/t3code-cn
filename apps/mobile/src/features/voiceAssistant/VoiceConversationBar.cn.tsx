@@ -6,14 +6,13 @@ import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input"
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useIsFocused } from "@react-navigation/native";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
-import { msg, useGT } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useSyncExternalStore } from "react";
 import { Platform, Pressable, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
-import { m } from "../../i18n/messages";
 import { useAppForeground } from "../../lib/appState";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentThreadDetails } from "../../state/threads";
@@ -67,6 +66,8 @@ export function VoiceConversationBar(props: {
   readonly onSend: () => Promise<void>;
 }) {
   const gt = useGT();
+  const messages = useMessages();
+  const m = useEffectEvent((message: Parameters<typeof messages>[0]) => messages(message));
   const key = voiceConversationKey(props.environmentId, props.threadId);
   const conversation = useSyncExternalStore(voiceConversation.subscribe, voiceConversation.get);
   const mine = voiceConversationSupported && conversation?.key === key ? conversation : null;

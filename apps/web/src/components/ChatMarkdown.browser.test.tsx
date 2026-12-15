@@ -1761,6 +1761,7 @@ describe("ChatMarkdown inline code paths of another OS", () => {
     { host: "host-older", labels: ["app.ts · ci/src", "app.ts · project/src"] },
   ])("names chips on $host: $labels", async ({ host, labels }) => {
     setup();
+    filesystemMetadata.mockResolvedValue(AsyncResult.success({ entries: [{ kind: "file" }] }));
     await using screen = await renderText("See `C:\\ci\\src\\app.ts` and `src/app.ts`.", {
       cwd: host === "host-windows" ? "C:/Users/alice/project" : "/home/alice/project",
       environmentId: EnvironmentId.make(host),

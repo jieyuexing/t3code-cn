@@ -10,6 +10,7 @@ import {
   type OrchestrationV2AppThreadLineage,
   type ThreadId,
 } from "@t3tools/contracts";
+import { useMessages } from "gt-react";
 import { CheckIcon, TagIcon, XIcon } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
 
@@ -24,7 +25,6 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
-import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 
 import { useServerAutoTagTitleRules } from "./autoTagRulesStore.cn";
@@ -83,6 +83,7 @@ export function ThreadTagsDialogView<T extends ThreadTagDialogThread>(
     projectTitleOf,
     setThreadTag,
   } = props;
+  const m = useMessages();
   const serverAutoTagRules = useServerAutoTagTitleRules();
   const threadKey = thread
     ? scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))

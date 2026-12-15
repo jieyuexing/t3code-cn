@@ -1,5 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import { m } from "~/i18n/messages";
+import { getMessages } from "gt-react";
 
 import { readAccess } from "../refiner/promptRefinerClient";
 import {
@@ -49,6 +49,7 @@ async function call<T>(
   parse: (value: unknown) => T | null,
   signal: AbortSignal,
 ): Promise<PromptAdvisorOutcome<T>> {
+  const m = await getMessages();
   for (const renew of [false, true]) {
     const access = await readAccess(environmentId, renew);
     if (access === null) return failed(m(PROMPT_ADVISOR_COPY.notConnected));
@@ -71,12 +72,12 @@ async function call<T>(
     const json: unknown = await response.json().catch(() => null);
     if (!response.ok) {
       const failure = parsePromptAdvisorFailure(json);
-      return failed(failure.error ?? configFailureMessage(response.status), failure.status);
+      return failed(failure.error ?? configFailureMessage(response.status, m), failure.status);
     }
     const value = parse(json);
     return value === null ? failed(m(PROMPT_ADVISOR_COPY.unrecognized)) : { ok: true, value };
   }
-  return failed(configFailureMessage(401));
+  return failed(configFailureMessage(401, m));
 }
 
 export const loadPromptAdvisorConfig = (

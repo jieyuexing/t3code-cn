@@ -10,13 +10,13 @@ import {
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
+import { useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
 import type { MenuAction } from "@react-native-menu/menu";
 import { AppText as Text, AppTextInput } from "../../../components/ui/AppText";
 import { Sheet } from "../../../components/ui/Sheet";
-import { m } from "../../../i18n/messages";
 import { cn } from "../../../lib/cn";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { threadEnvironment } from "../../../state/threads";
@@ -58,6 +58,7 @@ export function MobileThreadTagsSheet(props: {
   readonly projectTitleByKey: ReadonlyMap<string, string>;
   readonly serverRules: ReadonlyArray<ServerAutoTagTitleRule>;
 }) {
+  const m = useMessages();
   const targetRef = useAtomValue(mobileTagEditorThreadAtom);
   const executeSetTag = useAtomCommand(threadEnvironment.setTag, { reportFailure: false });
   const targetKey = targetRef === null ? null : scopedThreadKey(targetRef);
