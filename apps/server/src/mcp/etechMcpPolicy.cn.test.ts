@@ -292,6 +292,8 @@ describe("etechMcpPolicy.cn", () => {
       makeMessage("别碰 work/ 下的文件，帮我改一下 apps/web"),
       makeMessage("在 t3code-cn 里 etech-mcp 默认不挂载，怎么用 resolveAgentTools 控制？"),
       makeMessage("测试一下提到 etech 会不会误触发"),
+      makeMessage("公司代码不要查，帮我改下 README"),
+      makeMessage("etech-mcp 是怎么挂载的？"),
       makeMessage("#-etech"),
     ];
 

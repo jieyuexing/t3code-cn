@@ -63,6 +63,7 @@ const GENERIC_ID_EXCLUSIONS = new Set([
 ]);
 
 const NON_COMPANY_COMPOUND_RE = /\bjira-session\b/giu;
+const ETECH_MCP_GLOBAL_RE = /(?<![a-z0-9_-])etech[-_\s]+mcp(?![a-z0-9_-])/giu;
 const ETECH_MCP_RE = /(?<![a-z0-9_-])etech[-_\s]+mcp(?![a-z0-9_-])/iu;
 const EXPLICIT_COMPANY_TARGET_RE =
   /(?:公司代码|公司仓库|公司仓|公司项目|公司业务|公司系统|公司库|公司线|公司内网|公司生产|公司环境)|(?<![a-z0-9_-])etech(?![a-z0-9_-])/iu;
@@ -73,11 +74,14 @@ const EXPLICIT_DISABLE_ETECH_MCP_RE =
 const CLAUSE_NEGATION_RE =
   /(?:不要|不用|不想用|不想开|不想启|不想挂|别|无需|不需要|勿|禁止|不能|不许|不让|跳过|排除|忽略|不涉及|无关|没关系|不要用|别用|不查|别查|不看|别看|不碰|别碰)\s*(?:去|再|来|把|用|开|启|挂载|调用|查|查询|搜|搜索|找|看|读|分析|排查|碰|涉及|改)?[\s\S]{0,16}(?:etech[-_\s]+mcp|etech|公司代码|公司仓|公司业务|公司项目|业务代码|work\/)/iu;
 
+const CLAUSE_TRAILING_NEGATION_RE =
+  /(?:etech[-_\s]+mcp|etech|公司代码|公司仓|公司业务|公司项目|业务代码|work\/)[\s\S]{0,4}(?:不要|不用|无需|不需要|别|勿|不|禁止)\s*(?:去|再|来)?\s*(?:查|查询|搜|搜索|找|看|读|分析|排查|碰|涉及|改|挂载|调用|使用)/iu;
+
 const CLAUSE_MENTION_OR_EXAMPLE_RE =
   /(?:^|[\s，,])(?:比如|例如|譬如|示例|例子|举例|比方说|假设|假如|如果只是|只是提|顺便提|顺便说|顺口提|顺口说|提到|提及|聊到|说到|谈到|引用|原文|原话|转述)|(?:测试|验证|检查|看看).*?(?:会不会|是否会|能否)?\s*(?:触发|误触发|误挂载)/iu;
 
 const CLAUSE_META_CONFIG_RE =
-  /(?:resolveAgentTools|threadOverrides|cn-auto-tags|cn:company|cn:auto|McpGateway|tools\.list|mcpServers|settings\.json|t3code-cn|默认不挂载|按需挂载|临时挂载|显式开关|摘标|测试会话|怎么判断|如何判断|怎么配置|如何配置)/iu;
+  /(?:resolveAgentTools|threadOverrides|cn-auto-tags|cn:company|cn:auto|McpGateway|tools\.list|mcpServers|settings\.json|t3code-cn|默认不挂载|按需挂载|临时挂载|显式开关|摘标|测试会话|怎么判断|如何判断|怎么配置|如何配置|怎么挂载|如何挂载|怎么开启|如何开启|怎么启用|如何启用)/iu;
 
 const QUERY_INTENT_RE =
   /(?:查|查询|查一?[下查]|搜|搜索|检索|找|找一下|翻|看|看一下|看下|读|读一下|追踪|跟踪|排查|定位|梳理|核对|确认|分析|调研|对照|比对|解释一下|在哪|哪里|怎么|如何|什么作用|哪些地方)|(?<![a-z0-9])(?:search|query|lookup|look\s+up|find|check|inspect|read|trace|debug|investigate|analyze|analyse|verify|compare|callers?|callees?|code[_-]?graph|hybrid[_-]?rrf)(?![a-z0-9])/iu;
@@ -327,7 +331,11 @@ export function detectTurnEtechMcpDemand(input: {
   }
 
   for (const clause of clauses) {
-    if (CLAUSE_NEGATION_RE.test(clause.prose) || CLAUSE_MENTION_OR_EXAMPLE_RE.test(clause.prose)) {
+    if (
+      CLAUSE_NEGATION_RE.test(clause.prose) ||
+      CLAUSE_TRAILING_NEGATION_RE.test(clause.prose) ||
+      CLAUSE_MENTION_OR_EXAMPLE_RE.test(clause.prose)
+    ) {
       continue;
     }
     const isMetaOnly = CLAUSE_META_CONFIG_RE.test(clause.prose);
@@ -342,7 +350,7 @@ export function detectTurnEtechMcpDemand(input: {
       !TOOL_USE_INTENT_RE.test(clause.prose) &&
       !matchers.keywordRegexes.some((re) =>
         [clause.prose, ...clause.inlineCodeSpans].some((part) =>
-          re.test(part.replace(NON_COMPANY_COMPOUND_RE, "_")),
+          re.test(part.replace(NON_COMPANY_COMPOUND_RE, "_").replace(ETECH_MCP_GLOBAL_RE, "_")),
         ),
       ) &&
       !clause.inlineCodeSpans.some((span) =>
