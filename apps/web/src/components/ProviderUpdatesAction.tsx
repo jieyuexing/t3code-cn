@@ -127,8 +127,24 @@ export function useProviderUpdates() {
       ]),
     );
 
-  const updateAll = async ({ quiet = false }: { readonly quiet?: boolean } = {}) => {
-    const runs = (await Promise.all(updateMachines().values())).flat();
+  const updateAll = async ({
+    quiet = false,
+    onMachineFinished,
+  }: {
+    readonly quiet?: boolean;
+    readonly onMachineFinished?: (
+      environmentId: ProviderUpdateRun["environmentId"],
+      runs: readonly ProviderUpdateRun[],
+    ) => void;
+  } = {}) => {
+    const batches = await Promise.all(
+      Array.from(updateMachines(), async ([environmentId, update]) => {
+        const runs = await update;
+        onMachineFinished?.(environmentId, runs);
+        return runs;
+      }),
+    );
+    const runs = batches.flat();
     const view = quiet ? null : getProviderUpdateRunToastView(runs, m);
     if (view) {
       toastManager.add(

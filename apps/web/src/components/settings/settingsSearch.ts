@@ -459,12 +459,6 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("copy markdown plain text formatting rich html message")],
   },
   {
-    id: "minimap-system-audio",
-    title: msg("Sync minimap to system audio"),
-    to: "/settings/appearance",
-    desktopOnly: true,
-  },
-  {
     id: "panel-animations",
     title: msg("Panel animations"),
     to: "/settings/appearance",

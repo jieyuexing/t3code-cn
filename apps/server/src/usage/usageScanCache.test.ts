@@ -369,7 +369,7 @@ describe("scan cache round trip", () => {
     const restored = decodeScanCache(parse(makeScanCacheWriter()(original, {})), TEST_FORMAT_MAP);
     expect(restored).toEqual(original);
   });
-  it("keeps v19 Grok entries warm and re-parses Claude for thinking tokens and Pi for request spans", () => {
+  it("re-parses v19 Claude, Grok, and Pi entries and records v23 cache metadata", () => {
     const span = { startMs: 1_785_999_990_000, endMs: 1_786_000_000_000 };
     const original = cacheWith([["/claude.jsonl", 100, [record({ request: span })]]]);
     original.set("/grok.jsonl", {
@@ -391,7 +391,8 @@ describe("scan cache round trip", () => {
     });
     const v19 = { ...parse(makeScanCacheWriter()(original, {})), version: 19 };
     const restored = decodeScanCache(v19, TEST_FORMAT_MAP);
-    expect(SCAN_CACHE_FILE_NAME).toBe("usage-scan-cache-v22.json");
+    expect(SCAN_CACHE_FILE_NAME).toBe("usage-scan-cache-v23.json");
+    expect(LEGACY_SCAN_CACHE_FILE_NAMES).toContain("usage-scan-cache-v22.json");
     expect(LEGACY_SCAN_CACHE_FILE_NAMES).toContain("usage-scan-cache-v21.json");
     expect(LEGACY_SCAN_CACHE_FILE_NAMES).toContain("usage-scan-cache-v20.json");
     expect(LEGACY_SCAN_CACHE_FILE_NAMES).toContain("usage-scan-cache-v19.json");
@@ -400,7 +401,11 @@ describe("scan cache round trip", () => {
       size: -1,
       position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
     });
-    expect(restored.get("/grok.jsonl")).toEqual(original.get("/grok.jsonl"));
+    expect(restored.get("/grok.jsonl")).toEqual({
+      ...original.get("/grok.jsonl")!,
+      size: -1,
+      position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
+    });
     expect(restored.get("/pi.jsonl")).toEqual({
       ...original.get("/pi.jsonl")!,
       size: -1,
@@ -460,6 +465,32 @@ describe("scan cache round trip", () => {
         position: { resumeOffset: 0, state: null },
       });
     }
+  });
+
+  it("re-parses v20 and v22 Grok transcripts and keeps their saved usage", () => {
+    const original = cacheWith([
+      ["/grok/updates.jsonl", 100, [record({ provider: "grok", model: "grok-4.5" })]],
+    ]);
+    original.set("/grok/updates.jsonl", {
+      ...original.get("/grok/updates.jsonl")!,
+      provider: "grok",
+    });
+    const encoded = parse(makeScanCacheWriter()(original, {}));
+    for (const version of [20, 22]) {
+      expect(decodeScanCache({ ...encoded, version }, TEST_FORMAT_MAP)).toEqual(
+        new Map([
+          [
+            "/grok/updates.jsonl",
+            {
+              ...original.get("/grok/updates.jsonl"),
+              size: -1,
+              position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
+            },
+          ],
+        ]),
+      );
+    }
+    expect(decodeScanCache(encoded, TEST_FORMAT_MAP)).toEqual(original);
   });
   it("rewrites only changed entries and still restores the whole cache", () => {
     const write = makeScanCacheWriter();
