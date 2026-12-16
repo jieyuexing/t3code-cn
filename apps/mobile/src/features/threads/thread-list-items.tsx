@@ -120,11 +120,6 @@ import { useSwipeRowDormant } from "../home/swipe-row-activation";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regeneration-menu";
 import {
-  MOBILE_MANAGE_GROUP_MENU_ID,
-  mobileManageGroupMenuAction,
-  openMobileGroupEditor,
-} from "../home/tags/MobileThreadGroupSheet.cn";
-import {
   MOBILE_MANAGE_TAGS_MENU_ID,
   mobileManageTagsMenuAction,
   openMobileTagEditor,
@@ -1737,7 +1732,6 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const secondaryMetaItems = useMemo<MenuAction[]>(
     () => [
       mobileManageTagsMenuAction(),
-      mobileManageGroupMenuAction(),
       ...(thread.latestRun?.completedAt != null && threadCanArchive(thread.runtime)
         ? [{ id: "mark-unread", title: gt`Mark unread`, image: "envelope.badge" }]
         : []),
@@ -1953,7 +1947,6 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "archive") handleArchive();
       if (nativeEvent.event === "rename") handleRename();
       if (nativeEvent.event === MOBILE_MANAGE_TAGS_MENU_ID) openMobileTagEditor(thread);
-      if (nativeEvent.event === MOBILE_MANAGE_GROUP_MENU_ID) openMobileGroupEditor(thread);
       if (nativeEvent.event === "regenerate-title") handleRegenerateTitle();
       if (nativeEvent.event === "turn-into-project") void turnThreadIntoProject(thread);
       if (nativeEvent.event === "mark-unread") {
