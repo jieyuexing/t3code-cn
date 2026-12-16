@@ -14,9 +14,9 @@ const PROBE_TTL_MS = 8_000;
 const WARM_HINT_TTL_MS = 4 * 60 * 1_000;
 
 export const OCR_BASE_URL_ENV = "T3CODE_CN_OCR_BASE_URL";
-export const OCR_MODEL_ENV = "T3CODE_CN_OCR_MODEL";
-export const DEFAULT_OCR_BASE_URL = "https://desktop2037.taile43431.ts.net:8800/internal/local/v1";
-export const DEFAULT_OCR_MODEL = "glm-ocr";
+const OCR_MODEL_ENV = "T3CODE_CN_OCR_MODEL";
+const DEFAULT_OCR_BASE_URL = "https://desktop2037.taile43431.ts.net:8800/internal/local/v1";
+const DEFAULT_OCR_MODEL = "glm-ocr";
 
 export interface CachedTextEntry {
   readonly text: string;
