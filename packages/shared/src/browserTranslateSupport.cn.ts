@@ -302,7 +302,7 @@ async function probeDesktopTranslateWarm(timeoutMs: number): Promise<boolean> {
 }
 
 const PRIVATE_HOST_RE =
-  /^(?:localhost|.*\.local|.*\.internal|.*\.ts\.net|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|169\.254\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|\[?::1\]?|\[?fe80:.*|\[?fc.*|\[?fd.*)$/i;
+  /^(?:localhost|.*\.local|.*\.internal|.*\.ts\.net|0\.\d+\.\d+\.\d+|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|169\.254\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|\[(?:::1?|::ffff:.*|fe[89ab][0-9a-f]:.*|f[cd][0-9a-f]{2}:.*)\])$/i;
 
 export function isAllowedPublicImageUrl(raw: string): boolean {
   let parsed: URL;
@@ -312,7 +312,8 @@ export function isAllowedPublicImageUrl(raw: string): boolean {
     return false;
   }
   if (parsed.protocol !== "https:") return false;
-  if (!parsed.hostname || PRIVATE_HOST_RE.test(parsed.hostname)) return false;
+  const host = parsed.hostname.replace(/\.$/, "");
+  if (!host || PRIVATE_HOST_RE.test(host)) return false;
   return true;
 }
 

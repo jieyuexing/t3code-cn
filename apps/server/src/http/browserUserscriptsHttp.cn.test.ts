@@ -357,6 +357,14 @@ describe("browserTranslateSupport helpers", () => {
     expect(isAllowedPublicImageUrl("http://pbs.twimg.com/media/abc.jpg")).toBe(false);
     expect(isAllowedPublicImageUrl("https://192.168.31.1/a.png")).toBe(false);
     expect(isAllowedPublicImageUrl("https://desktop2037.taile43431.ts.net:8800/a.png")).toBe(false);
+    expect(isAllowedPublicImageUrl("https://0.0.0.0/a.png")).toBe(false);
+    expect(isAllowedPublicImageUrl("https://[::ffff:7f00:1]/a")).toBe(false);
+    expect(isAllowedPublicImageUrl("https://[::1]/a")).toBe(false);
+    expect(isAllowedPublicImageUrl("https://[fd12:3456::1]/a")).toBe(false);
+    expect(isAllowedPublicImageUrl("https://[fe80::1]/a")).toBe(false);
+    expect(isAllowedPublicImageUrl("https://localhost./x")).toBe(false);
+    expect(isAllowedPublicImageUrl("https://fdic.gov/x")).toBe(true);
+    expect(isAllowedPublicImageUrl("https://fcbank.com/x")).toBe(true);
 
     expect(
       splitOcrParagraphs("12:24\n\n4G 45\n\nHow to Use\nSystems Thinking\n\nMost problems repeat."),
