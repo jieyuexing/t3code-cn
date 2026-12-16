@@ -3210,6 +3210,57 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const deliveredAppContext = yield* Ref.make(new Map<string, ReadonlyMap<string, string>>());
         const hashRuntimeInstructions = (text: string) =>
           NodeCrypto.createHash("sha256").update(text).digest("hex");
+        const clearDeliveredInstructions = (
+          metadata: OrchestrationV2ProviderThreadNativeMetadata | null | undefined,
+        ): OrchestrationV2ProviderThreadNativeMetadata | undefined =>
+          metadata?.acpDeliveredInstructions == null
+            ? undefined
+            : { ...metadata, acpDeliveredInstructions: null };
+        const buildDeliveredInstructionsMetadata = Effect.fnUntraced(function* (
+          sessionId: string,
+          baseMetadata: OrchestrationV2ProviderThreadNativeMetadata | null | undefined,
+        ) {
+          const deliveredInstructionState = (yield* Ref.get(promptInstructionStates)).get(
+            sessionId,
+          );
+          if (deliveredInstructionState === undefined) return undefined;
+          const deliveredRuntimeDigest = (yield* Ref.get(promptRuntimeInstructions)).get(sessionId);
+          return {
+            ...baseMetadata,
+            acpDeliveredInstructions: {
+              interactionMode: deliveredInstructionState.interactionMode,
+              hasT3Mcp: deliveredInstructionState.hasT3Mcp,
+              hasDeviceTools: deliveredInstructionState.hasDeviceTools,
+              hasBrowserTools: deliveredInstructionState.hasBrowserTools,
+              ...(deliveredRuntimeDigest === undefined
+                ? {}
+                : { runtimeInstructionsDigest: deliveredRuntimeDigest }),
+            },
+          } satisfies OrchestrationV2ProviderThreadNativeMetadata;
+        });
+        const publishSessionNativeMetadata = Effect.fnUntraced(function* (
+          sessionId: string,
+          providerThread: OrchestrationV2ProviderThread,
+          nextMetadata: OrchestrationV2ProviderThreadNativeMetadata,
+        ) {
+          const updatedThread: OrchestrationV2ProviderThread = {
+            ...providerThread,
+            nativeMetadata: nextMetadata,
+            updatedAt: yield* DateTime.now,
+          };
+          yield* Ref.update(nativeMetadataBySessionId, (current) =>
+            new Map(current).set(sessionId, nextMetadata),
+          );
+          yield* Ref.update(providerThreadByNativeSessionId, (current) =>
+            new Map(current).set(sessionId, updatedThread),
+          );
+          yield* emitProviderEvent({
+            type: "provider_thread.updated",
+            driver,
+            providerThread: updatedThread,
+            sessionScoped: true,
+          });
+        });
         const hydrateDeliveredInstructionsFromProviderThread = Effect.fnUntraced(function* (
           sessionId: string,
           providerThread: OrchestrationV2ProviderThread,
@@ -3266,56 +3317,29 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 new Map(current).set(sessionId, Symbol()),
               );
               const clearedMetadata = yield* Ref.modify(nativeMetadataBySessionId, (current) => {
-                const existing = current.get(sessionId);
-                if (existing?.acpDeliveredInstructions == null)
-                  return [undefined, current] as const;
-                const cleared: OrchestrationV2ProviderThreadNativeMetadata = {
-                  ...existing,
-                  acpDeliveredInstructions: null,
-                };
-                return [cleared, new Map(current).set(sessionId, cleared)] as const;
+                const cleared = clearDeliveredInstructions(current.get(sessionId));
+                return cleared === undefined
+                  ? ([undefined, current] as const)
+                  : ([cleared, new Map(current).set(sessionId, cleared)] as const);
               });
               const active = yield* Ref.get(activeTurn);
               if (active?.nativeThreadId === sessionId) {
-                if (clearedMetadata !== undefined) {
-                  active.nativeMetadata = clearedMetadata;
-                } else if (active.nativeMetadata?.acpDeliveredInstructions != null) {
-                  active.nativeMetadata = {
-                    ...active.nativeMetadata,
-                    acpDeliveredInstructions: null,
-                  };
+                const nextMetadata =
+                  clearedMetadata ?? clearDeliveredInstructions(active.nativeMetadata);
+                if (nextMetadata !== undefined) {
+                  active.nativeMetadata = nextMetadata;
                 }
               } else {
                 const knownProviderThread = (yield* Ref.get(providerThreadByNativeSessionId)).get(
                   sessionId,
                 );
-                if (
-                  knownProviderThread !== undefined &&
-                  (clearedMetadata !== undefined ||
-                    knownProviderThread.nativeMetadata?.acpDeliveredInstructions != null)
-                ) {
-                  const now = yield* DateTime.now;
-                  const nextMetadata: OrchestrationV2ProviderThreadNativeMetadata = {
-                    ...(clearedMetadata ?? knownProviderThread.nativeMetadata),
-                    acpDeliveredInstructions: null,
-                  };
-                  const providerThread: OrchestrationV2ProviderThread = {
-                    ...knownProviderThread,
-                    nativeMetadata: nextMetadata,
-                    updatedAt: now,
-                  };
-                  yield* Ref.update(nativeMetadataBySessionId, (current) =>
-                    new Map(current).set(sessionId, nextMetadata),
-                  );
-                  yield* Ref.update(providerThreadByNativeSessionId, (current) =>
-                    new Map(current).set(sessionId, providerThread),
-                  );
-                  yield* emitProviderEvent({
-                    type: "provider_thread.updated",
-                    driver,
-                    providerThread,
-                    sessionScoped: true,
-                  });
+                const nextMetadata =
+                  knownProviderThread === undefined
+                    ? undefined
+                    : (clearedMetadata ??
+                      clearDeliveredInstructions(knownProviderThread.nativeMetadata));
+                if (knownProviderThread !== undefined && nextMetadata !== undefined) {
+                  yield* publishSessionNativeMetadata(sessionId, knownProviderThread, nextMetadata);
                 }
               }
             }),
@@ -11583,49 +11607,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           });
           yield* instructionMetadataPermit.withPermit(
             Effect.gen(function* () {
-              const deliveredInstructionState = (yield* Ref.get(promptInstructionStates)).get(
-                context.nativeThreadId,
-              );
-              const deliveredRuntimeDigest = (yield* Ref.get(promptRuntimeInstructions)).get(
-                context.nativeThreadId,
-              );
               const sessionPendingCompaction = (yield* Ref.get(compactionMarkers)).has(
                 context.nativeThreadId,
               );
-              if (
+              const nextMetadata =
                 settledStatus === "completed" &&
                 !sessionPendingCompaction &&
                 !context.pendingInstructionDelivery
-              ) {
-                if (deliveredInstructionState !== undefined) {
-                  const nextNativeMetadata: OrchestrationV2ProviderThreadNativeMetadata = {
-                    ...context.nativeMetadata,
-                    acpDeliveredInstructions: {
-                      interactionMode: deliveredInstructionState.interactionMode,
-                      hasT3Mcp: deliveredInstructionState.hasT3Mcp,
-                      hasDeviceTools: deliveredInstructionState.hasDeviceTools,
-                      hasBrowserTools: deliveredInstructionState.hasBrowserTools,
-                      ...(deliveredRuntimeDigest === undefined
-                        ? {}
-                        : { runtimeInstructionsDigest: deliveredRuntimeDigest }),
-                    },
-                  };
-                  context.nativeMetadata = nextNativeMetadata;
-                  yield* Ref.update(nativeMetadataBySessionId, (current) =>
-                    new Map(current).set(context.nativeThreadId, nextNativeMetadata),
-                  );
-                }
-              } else if (
-                (sessionPendingCompaction || context.pendingInstructionDelivery) &&
-                context.nativeMetadata?.acpDeliveredInstructions != null
-              ) {
-                const clearedMetadata: OrchestrationV2ProviderThreadNativeMetadata = {
-                  ...context.nativeMetadata,
-                  acpDeliveredInstructions: null,
-                };
-                context.nativeMetadata = clearedMetadata;
+                  ? yield* buildDeliveredInstructionsMetadata(
+                      context.nativeThreadId,
+                      context.nativeMetadata,
+                    )
+                  : sessionPendingCompaction || context.pendingInstructionDelivery
+                    ? clearDeliveredInstructions(context.nativeMetadata)
+                    : undefined;
+              if (nextMetadata !== undefined) {
+                context.nativeMetadata = nextMetadata;
                 yield* Ref.update(nativeMetadataBySessionId, (current) =>
-                  new Map(current).set(context.nativeThreadId, clearedMetadata),
+                  new Map(current).set(context.nativeThreadId, nextMetadata),
                 );
               }
               // A native /goal ends with the prompt that set it.
@@ -12619,53 +12618,26 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         });
                         context.pendingInstructionDelivery = false;
                         if (
-                          context.finalized &&
-                          context.finalizedStatus === "completed" &&
-                          !(yield* Ref.get(compactionMarkers)).has(context.nativeThreadId)
+                          !context.finalized ||
+                          context.finalizedStatus !== "completed" ||
+                          (yield* Ref.get(compactionMarkers)).has(context.nativeThreadId)
                         ) {
-                          const deliveredInstructionState = (yield* Ref.get(
-                            promptInstructionStates,
-                          )).get(context.nativeThreadId);
-                          const deliveredRuntimeDigest = (yield* Ref.get(
-                            promptRuntimeInstructions,
-                          )).get(context.nativeThreadId);
-                          const knownProviderThread = (yield* Ref.get(
-                            providerThreadByNativeSessionId,
-                          )).get(context.nativeThreadId);
-                          if (
-                            deliveredInstructionState !== undefined &&
-                            knownProviderThread !== undefined
-                          ) {
-                            const nextMetadata: OrchestrationV2ProviderThreadNativeMetadata = {
-                              ...knownProviderThread.nativeMetadata,
-                              acpDeliveredInstructions: {
-                                interactionMode: deliveredInstructionState.interactionMode,
-                                hasT3Mcp: deliveredInstructionState.hasT3Mcp,
-                                hasDeviceTools: deliveredInstructionState.hasDeviceTools,
-                                hasBrowserTools: deliveredInstructionState.hasBrowserTools,
-                                ...(deliveredRuntimeDigest === undefined
-                                  ? {}
-                                  : { runtimeInstructionsDigest: deliveredRuntimeDigest }),
-                              },
-                            };
-                            const reconciledThread: OrchestrationV2ProviderThread = {
-                              ...knownProviderThread,
-                              nativeMetadata: nextMetadata,
-                              updatedAt: yield* DateTime.now,
-                            };
-                            yield* Ref.update(nativeMetadataBySessionId, (current) =>
-                              new Map(current).set(context.nativeThreadId, nextMetadata),
-                            );
-                            yield* Ref.update(providerThreadByNativeSessionId, (current) =>
-                              new Map(current).set(context.nativeThreadId, reconciledThread),
-                            );
-                            yield* emitProviderEvent({
-                              type: "provider_thread.updated",
-                              driver,
-                              providerThread: reconciledThread,
-                              sessionScoped: true,
-                            });
-                          }
+                          return;
+                        }
+                        const knownProviderThread = (yield* Ref.get(
+                          providerThreadByNativeSessionId,
+                        )).get(context.nativeThreadId);
+                        if (knownProviderThread === undefined) return;
+                        const nextMetadata = yield* buildDeliveredInstructionsMetadata(
+                          context.nativeThreadId,
+                          knownProviderThread.nativeMetadata,
+                        );
+                        if (nextMetadata !== undefined) {
+                          yield* publishSessionNativeMetadata(
+                            context.nativeThreadId,
+                            knownProviderThread,
+                            nextMetadata,
+                          );
                         }
                       }),
                     );
@@ -13993,13 +13965,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         sessionId,
                       );
                       const baseMetadata = threadInput.providerThread.nativeMetadata ?? null;
-                      const resumedMetadata =
-                        compactedDuringActivation && baseMetadata?.acpDeliveredInstructions != null
-                          ? {
-                              ...baseMetadata,
-                              acpDeliveredInstructions: null,
-                            }
-                          : baseMetadata;
+                      const resumedMetadata = compactedDuringActivation
+                        ? (clearDeliveredInstructions(baseMetadata) ?? baseMetadata)
+                        : baseMetadata;
                       const now = yield* DateTime.now;
                       const resumedProviderThread: OrchestrationV2ProviderThread = {
                         ...threadInput.providerThread,
