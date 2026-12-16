@@ -134,6 +134,7 @@ export const REASONING_EFFORT_OPTION_IDS: ReadonlyArray<string> = [
   "reasoning_effort",
   "thinking_level",
   "thought_level",
+  "thinking",
 ];
 
 // fork(cn): 只下发模型明确提供的思考档，布尔开关和靠提示词触发的档位不参与。
