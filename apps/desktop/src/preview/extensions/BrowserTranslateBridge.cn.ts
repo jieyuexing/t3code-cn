@@ -1265,6 +1265,15 @@ export async function startBrowserTranslateBridge(
           original,
           translation: translated.results[idx]?.ok ? translated.results[idx]!.text : "",
         }));
+        if (paragraphs.some((paragraph) => paragraph.translation.length === 0)) {
+          sendJson(res, 200, {
+            schema_version: 1,
+            status: "error",
+            code: "translate_failed",
+            message: "图片中有段落翻译失败，请稍后重试",
+          });
+          return;
+        }
         translateCache.setImage(to, imageIdentity, {
           paragraphs,
           ocrModel: ocr.model,

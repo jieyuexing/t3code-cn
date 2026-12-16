@@ -319,6 +319,34 @@ describe("browser userscripts routes", () => {
         ],
       });
       expect(ocrHits).toBe(1);
+
+      // A failed paragraph returns an error and is not cached for later requests
+      const partialHaken = stub(
+        "haken-img-partial",
+        [
+          `if [ "$1" = browser ]; then echo '{"schema_version":1,"enabled":true,"provider":"p1","fallback_provider":"off","target_language":"zh-Hans"}'; exit 0; fi`,
+          `echo '{"schema_version":1,"results":[{"key":"0","status":"ok","translation":"部分第一段"},{"key":"1","status":"error","error":"boom"}]}'`,
+        ].join("\n"),
+      );
+      const partialCall = yield* serve({
+        HOME: home,
+        [BROWSER_SCRIPTS_DIR_ENV]: customDir,
+        [HAKEN_BIN_ENV]: partialHaken,
+        [OCR_BASE_URL_ENV]: `http://127.0.0.1:${ocrPort}/v1`,
+      });
+      const partialPayload = {
+        mode: "image",
+        pageUrl: "https://x.com/u/status/2/photo/1",
+        imageDataUrl: "data:image/png;base64,iVBORw0KGgoAAAA=",
+      };
+      for (const expectedHits of [2, 3]) {
+        const partial = yield* partialCall(BROWSER_TRANSLATE_PATH, post(partialPayload));
+        expect(JSON.parse(partial.text)).toMatchObject({
+          status: "error",
+          code: "translate_failed",
+        });
+        expect(ocrHits).toBe(expectedHits);
+      }
     }).pipe(Effect.scoped),
   );
 });

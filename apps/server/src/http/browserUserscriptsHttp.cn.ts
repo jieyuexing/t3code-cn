@@ -577,6 +577,9 @@ const routes = (
         original,
         translation: translated.results[idx]?.text || "",
       }));
+      if (paragraphs.some((paragraph) => paragraph.translation.length === 0)) {
+        return translateError("translate_failed", "图片中有段落翻译失败，请稍后重试");
+      }
       cache.setImage(to, imageIdentity, {
         paragraphs,
         ocrModel: ocr.model,
