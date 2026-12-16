@@ -271,11 +271,7 @@ import {
 } from "./sidebar/SidebarThreadGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
-import {
-  useHiddenGroupTraits,
-  visibleGroupDifferences,
-  workingSoloRow,
-} from "./sidebar/groupRowLayout.cn";
+import { useHiddenGroupTraits, workingSoloRow } from "./sidebar/groupRowLayout.cn";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
@@ -1489,13 +1485,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
 
   const setThreadGroups = useSetThreadGroups();
-  const logicalProjectKeys = new Map(
-    projectGroups.flatMap((project) =>
-      project.memberProjectRefs.map(
-        (ref) => [`${ref.environmentId}:${ref.projectId}`, project.projectKey] as const,
-      ),
-    ),
-  );
   const { outlines, groupOutlines, groupOutlinesByGroup, toggleGroup, orderedThreadKeys } =
     useSidebarOutlines({
       sections: [
@@ -1507,7 +1496,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ],
       routeKey: routeRowThreadKey,
       threadKeys: allOrderedThreadKeys,
-      projects: logicalProjectKeys,
       settledThreads,
       loadedThreads: threads,
     });
@@ -3935,12 +3923,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         workingSoloRows,
                       );
                       // Working lists a group's members like loose threads under a small caption.
-                      const groupRow =
-                        solo?.differences ??
-                        (outline && section !== "working"
-                          ? visibleGroupDifferences(outline.differences, hiddenGroupTraits)
-                          : undefined);
-                      const rowVariant = groupRow
+                      const isOutlineRow =
+                        solo !== null || (outline !== undefined && section !== "working");
+                      const rowVariant = isOutlineRow
                         ? "outline"
                         : folderRow
                           ? folderRowsMultiline
@@ -3961,7 +3946,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           thread={thread}
                           variant={rowVariant}
-                          showsModelName={groupRow?.model}
                           lastInGroup={
                             outline?.collapsed === true || outline?.members.at(-1) === thread
                           }
@@ -3976,7 +3960,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           groupTint={
                             groupTintEnabled ? groupIconColor(outline?.group.icon) : undefined
                           }
-                          layout={groupRow?.layout ?? rowLayout}
+                          layout={solo?.layout ?? rowLayout}
                           section={section}
                           navigationParent={
                             outline?.id ??

@@ -2,9 +2,7 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   threadGroupPullRequestCount,
-  groupDifferences,
   threadGroups,
-  type GroupDifferences,
 } from "@t3tools/client-runtime/state/thread-groups";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import {
@@ -82,7 +80,6 @@ interface Outline {
   /** The Settled page lists only some of the group's loaded settled threads. */
   readonly partial: boolean;
   readonly section: SidebarSection;
-  readonly differences: GroupDifferences;
   readonly active: boolean;
   readonly collapsed: boolean;
   readonly sharedWakeAt: string | null;
@@ -146,16 +143,11 @@ function sidebarOutlines(
   sections: ReadonlyArray<readonly [SidebarSection, readonly Thread[]]>,
   toggled: ReadonlySet<string>,
   activeKey: string | null,
-  projects: ReadonlyMap<string, string>,
   settledThreads: readonly Thread[],
   loadedThreads: readonly Thread[],
 ) {
   const result = new Map<string, Outline>();
   const settledGroups = threadGroups(settledThreads);
-  const projectKey = (t: Thread) => {
-    const key = `${t.environmentId}:${t.projectId}`;
-    return projects.get(key) ?? key;
-  };
   // A group's icon lives on its members; the first that has one shows in every section.
   const groupIcons = new Map<string, NonNullable<ThreadGroup["icon"]>>();
   for (const thread of loadedThreads) {
@@ -180,7 +172,6 @@ function sidebarOutlines(
         collapsed:
           section !== "working" &&
           toggled.has(collapseKey(section, groupId)) !== startsCollapsed(section),
-        differences: groupDifferences(members, projectKey),
         sharedWakeAt:
           section === "snoozed" && members.every((t) => t.snoozedUntil === members[0]!.snoozedUntil)
             ? (members[0]!.snoozedUntil ?? null)
@@ -207,8 +198,6 @@ export function useSidebarOutlines(input: {
   readonly routeKey: string | null;
   /** Every thread key the sections list, in order. */
   readonly threadKeys: readonly string[];
-  /** The logical project of each `environmentId:projectId`. */
-  readonly projects: ReadonlyMap<string, string>;
   /** Every loaded settled thread, to tell a group the Settled page shows in part. */
   readonly settledThreads: readonly Thread[];
   /** Every loaded thread, so a heading finds its group's icon in a closed section. */
@@ -233,7 +222,6 @@ export function useSidebarOutlines(input: {
     input.sections,
     new Set(stored),
     routeKey,
-    input.projects,
     input.settledThreads,
     input.loadedThreads,
   );

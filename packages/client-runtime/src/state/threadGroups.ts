@@ -130,7 +130,7 @@ const DIFFERENCES: readonly GroupDifferences[] = Array.from({ length: 16 }, (_, 
   };
 });
 
-export function groupDifferences<T extends GroupMember>(
+function groupDifferences<T extends GroupMember>(
   members: readonly T[],
   projectKey: (thread: T) => string,
 ): GroupDifferences {

@@ -1,4 +1,4 @@
-import { activeDateKey } from "@t3tools/client-runtime/active-date-cn";
+import { threadDateKey } from "@t3tools/client-runtime/active-date-cn";
 import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 
 type FolderThread = Parameters<typeof resolveThreadListStatus>[0] & {
@@ -26,23 +26,11 @@ function folderStatusTier(thread: FolderThread): number {
   }
 }
 
-const DATED_TITLE = /^(\d{2})(\d{2})_(.*)$/;
-const UNDATED = -10000;
-
 // `MMDD_<rest>` titles: newest day first, then the rest; a day after today is last year's.
 // A title without the prefix takes its activity date on the same scale.
 function titleKey(thread: FolderThread, now: Date): { day: number; rest: string } {
-  const today = (now.getMonth() + 1) * 100 + now.getDate();
-  const match = DATED_TITLE.exec(thread.title);
-  if (match) {
-    const day = Number(match[1]) * 100 + Number(match[2]);
-    return { day: day > today ? day - 10000 : day, rest: match[3] ?? "" };
-  }
-  const active =
-    thread.createdAt === undefined
-      ? null
-      : activeDateKey({ ...thread, createdAt: thread.createdAt }, now);
-  return active === null ? { day: UNDATED, rest: "" } : { day: active, rest: thread.title };
+  const dated = threadDateKey(thread, now);
+  return dated === null ? { day: 0, rest: "" } : { day: dated.yyyymmdd, rest: dated.rest };
 }
 
 /**

@@ -872,10 +872,8 @@ type SidebarThreadRowProps = {
   thread: SidebarThreadSummary;
   // "folder" is a one-line row inside a boring sidebar project folder;
   // "folder-multiline" adds the card's top and bottom line items under it.
-  // "outline" is a row under a thread group. Its layout holds only what differs in the group.
+  // "outline" is a row under a thread group.
   variant: "card" | "slim" | "folder" | "folder-multiline" | "outline";
-  /** Outline rows: the group names its model when members use different ones. */
-  showsModelName?: boolean | undefined;
   /** The heading of this row's group is being dragged, and the row moves with it. */
   lastInGroup?: boolean | undefined;
   followsGroupDrag?: boolean | undefined;
@@ -1368,7 +1366,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         props.layout[line].some((token) => token.id === "spacer"),
     );
   // Cards can let a long title wrap onto a second line; slim and folder rows stay one line.
-  // fork：分组行也跟随外观里的「换行至两行」（布局见 groupRowLayout.cn.ts）。
+  // fork：分组行也跟随外观里的「换行至两行」。
   const titleWraps =
     (variant === "card" || variant === "outline") &&
     (["top", "middle", "bottom"] as const).some((line) =>
@@ -1716,17 +1714,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         return issueBadge;
       case "agents":
         return (
-          <span
-            aria-hidden
-            className={cn(
-              "pointer-events-none inline-flex items-center gap-1",
-              props.showsModelName ? "min-w-0" : "shrink-0",
-            )}
-          >
+          <span aria-hidden className="pointer-events-none inline-flex shrink-0 items-center gap-1">
             {providerIcon}
-            {props.showsModelName ? (
-              <span className="truncate text-secondary-label text-xs">{modelLabel}</span>
-            ) : null}
           </span>
         );
       case "spacer":
@@ -1784,6 +1773,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const inFolderVariant = variant !== "card" && variant !== "slim";
   // Folder and outline rows sit under a heading and draw the title themselves: the title's line
   // keeps its other items, and every other line joins one line under it.
+  // An outline row ends the line under its title with its pull request and provider icon.
+  const endsOutline = (token: SidebarRowToken) =>
+    variant === "outline" &&
+    props.section !== "working" &&
+    (token.id === "pullRequest" || token.id === "agents");
   const withoutFolderItems = (tokens: ReadonlyArray<SidebarRowToken>) =>
     tokens.filter(
       // Folder rows show the time in their own slot.
@@ -1791,7 +1785,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         token.id !== "projectIcon" &&
         token.id !== "projectName" &&
         token.id !== "title" &&
-        token.id !== "time",
+        token.id !== "time" &&
+        !endsOutline(token),
     );
   const resolvedLines = resolveSidebarRowLines(
     inFolderVariant
@@ -1802,12 +1797,25 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             bottom: withoutStraySpacers(
               (["top", "middle", "bottom"] as const)
                 .filter((line) => line !== titleLine)
-                .flatMap((line) => withoutFolderItems(props.layout[line])),
+                .flatMap((line) => withoutFolderItems(props.layout[line]))
+                .concat(
+                  (["pullRequest", "agents"] as const).flatMap((id) =>
+                    [...props.layout.top, ...props.layout.middle, ...props.layout.bottom].filter(
+                      (token) => endsOutline(token) && token.id === id,
+                    ),
+                  ),
+                ),
             ),
           },
           titleLine: "middle",
-          // The merged line keeps whenever any of the card's lines is kept.
-          keepLines: props.layout.keepLines.length > 0 ? ["bottom"] : [],
+          // The merged line keeps whenever any of the card's lines is kept. Ordinary outline rows
+          // always keep it so the provider icon stays under the title; Working compact rows collapse
+          // to one line when they have no bottom items.
+          keepLines:
+            props.layout.keepLines.length > 0 ||
+            (variant === "outline" && props.section !== "working")
+              ? ["bottom"]
+              : [],
           hasContent: (token) => nodeFor(token) !== null,
         }
       : {
@@ -1967,7 +1975,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 ) : null}
               </span>
             )}
-            {outline && shows("projectIcon") ? projectFavicon : null}
+            {outline && shows("projectIcon") && projectFavicon ? (
+              // 项目图标放进缩进留白，组员标题仍与组名左对齐。
+              <span className="-ms-5.5 -me-2.5 flex w-5.5 shrink-0 items-center justify-start">
+                {projectFavicon}
+              </span>
+            ) : null}
             {draftIndicator}
             {title}
             {outline ? (

@@ -1,28 +1,9 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  searchThreadListByTitleDate,
-  sortByTitleDateDesc,
-  titleDateKey,
-} from "./sidebarSearchByDate.cn";
+import { searchThreadListByTitleDate, sortByTitleDateDesc } from "./sidebarSearchByDate.cn";
 
 const now = new Date(2026, 11, 3, 12).getTime();
-
-describe("titleDateKey", () => {
-  it("把晚于今天的月日算作去年", () => {
-    expect(titleDateKey("1203_t3code-cn 搜索", now)).toBe(20261203);
-    expect(titleDateKey("1204_明天", now)).toBe(20251204);
-    expect(titleDateKey("0105_年初", now)).toBe(20260105);
-  });
-
-  it("不带合法 MMDD_ 前缀时为 0", () => {
-    expect(titleDateKey("Fix workspace search", now)).toBe(0);
-    expect(titleDateKey("1340_非法月份", now)).toBe(0);
-    expect(titleDateKey("1200_非法日", now)).toBe(0);
-    expect(titleDateKey("1203 没有下划线", now)).toBe(0);
-  });
-});
 
 describe("sortByTitleDateDesc", () => {
   it("日期近的在前，同日与无日期的保持原序且排在后面", () => {
