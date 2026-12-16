@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 import { AuthAdministrativeClientScopes } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -22,6 +22,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { HAKEN_BIN_ENV } from "./browserStudyHttp.cn.ts";
 import {
   OCR_BASE_URL_ENV,
+  fetchPublicImageAsDataUrl,
   isAllowedPublicImageUrl,
   splitOcrParagraphs,
 } from "@t3tools/shared/browserTranslateSupport.cn";
@@ -369,5 +370,57 @@ describe("browserTranslateSupport helpers", () => {
     expect(
       splitOcrParagraphs("12:24\n\n4G 45\n\nHow to Use\nSystems Thinking\n\nMost problems repeat."),
     ).toEqual(["How to Use Systems Thinking", "Most problems repeat."]);
+  });
+
+  it("does not request redirect targets that fail the public URL check", async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(null, { status: 302, headers: { location: "https://127.0.0.1:9/hit" } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const result = await fetchPublicImageAsDataUrl("https://img.example.com/a.png");
+      expect(result.ok).toBe(false);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("follows public redirects and stops reading oversized image bodies", async () => {
+    let pulled = 0;
+    const big = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1;
+        controller.enqueue(new Uint8Array(1024 * 1024));
+      },
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 301, headers: { location: "/b.png" } }))
+      .mockResolvedValueOnce(
+        new Response(big, { status: 200, headers: { "content-type": "image/png" } }),
+      )
+      .mockResolvedValueOnce(
+        new Response(new Uint8Array([1, 2, 3]), {
+          status: 200,
+          headers: { "content-type": "image/png" },
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const oversized = await fetchPublicImageAsDataUrl("https://img.example.com/a.png");
+      expect(oversized.ok).toBe(false);
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        2,
+        "https://img.example.com/b.png",
+        expect.objectContaining({ redirect: "manual" }),
+      );
+      expect(pulled).toBeLessThan(10);
+      const small = await fetchPublicImageAsDataUrl("https://img.example.com/c.png");
+      expect(small).toEqual({ ok: true, dataUrl: "data:image/png;base64,AQID" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

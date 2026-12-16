@@ -9,6 +9,7 @@ const DEFAULT_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1_000;
 const FLUSH_DEBOUNCE_MS = 1_500;
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 const IMAGE_FETCH_TIMEOUT_MS = 10_000;
+const MAX_IMAGE_REDIRECTS = 3;
 const OCR_TIMEOUT_MS = 25_000;
 const PROBE_TTL_MS = 8_000;
 const WARM_HINT_TTL_MS = 4 * 60 * 1_000;
@@ -355,14 +356,32 @@ export async function fetchPublicImageAsDataUrl(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), IMAGE_FETCH_TIMEOUT_MS);
   try {
-    const res = await fetch(imageUrl, {
-      method: "GET",
-      redirect: "follow",
-      signal: controller.signal,
-    });
-    if (!isAllowedPublicImageUrl(res.url || imageUrl)) {
-      return { ok: false, message: "图片重定向目标不在公开 HTTPS 允许范围内" };
+    // 手动跟随重定向：每一跳在发请求前先校验目标，内网地址不会收到请求。
+    let currentUrl = imageUrl;
+    let res: Response | undefined;
+    for (let hop = 0; hop <= MAX_IMAGE_REDIRECTS; hop += 1) {
+      res = await fetch(currentUrl, {
+        method: "GET",
+        redirect: "manual",
+        signal: controller.signal,
+      });
+      if (res.status < 300 || res.status >= 400) break;
+      const location = res.headers.get("location");
+      await res.body?.cancel();
+      if (!location) return { ok: false, message: "图片重定向缺少目标地址" };
+      let next: string;
+      try {
+        next = new URL(location, currentUrl).toString();
+      } catch {
+        return { ok: false, message: "图片重定向目标地址无效" };
+      }
+      if (!isAllowedPublicImageUrl(next)) {
+        return { ok: false, message: "图片重定向目标不在公开 HTTPS 允许范围内" };
+      }
+      currentUrl = next;
+      res = undefined;
     }
+    if (!res) return { ok: false, message: "图片重定向次数过多" };
     if (!res.ok) {
       return { ok: false, message: `图片拉取失败（HTTP ${res.status}）` };
     }
@@ -370,11 +389,24 @@ export async function fetchPublicImageAsDataUrl(
     if (!contentType.startsWith("image/")) {
       return { ok: false, message: "目标链接不是图片内容" };
     }
-    const arrayBuf = await res.arrayBuffer();
-    if (arrayBuf.byteLength === 0 || arrayBuf.byteLength > MAX_IMAGE_BYTES) {
-      return { ok: false, message: "图片为空或超过 6 MB 上限" };
+    // 边读边计数，超过上限立即中止，避免整个响应体先占满内存。
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    if (res.body) {
+      const reader = res.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > MAX_IMAGE_BYTES) {
+          await reader.cancel();
+          return { ok: false, message: "图片为空或超过 6 MB 上限" };
+        }
+        chunks.push(value);
+      }
     }
-    const base64 = Buffer.from(arrayBuf).toString("base64");
+    if (total === 0) return { ok: false, message: "图片为空或超过 6 MB 上限" };
+    const base64 = Buffer.concat(chunks).toString("base64");
     return { ok: true, dataUrl: `data:${contentType};base64,${base64}` };
   } catch (err) {
     return {
