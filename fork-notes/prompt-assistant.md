@@ -41,7 +41,7 @@
 
 **开关**（用户 12-11：「新机器同步后会不会默默开始跑、耗额度？要不要 fork 里保持默认关？」）：顾问用 fork 自己的开关，存在 `cn-prompt-advisor.json` 的 `advisor.enabled`，默认关，不改上游 contracts 默认值；上游 #53066 把 `promptSuggestionsEnabled` 默认改开后，顾问也不会跟着开。
 
-- 设置页 `/settings/assistant` 顶部「上下文顾问 › 运行上下文顾问」开关，经 `GET/PUT /api/cn/prompt-advisor/enabled` 读写（`advisorSwitch.cn.ts` 按环境缓存）。整份配置的 `PUT /api/cn/prompt-advisor/config` 不改这个值，免得旧草稿把开关改回去。
+- 设置页 `/settings/assistant` 顶部「上下文顾问 › 运行上下文顾问」开关，经 `GET/PUT /api/cn/prompt-advisor/enabled` 读写（`advisorSwitch.cn.ts` 按环境缓存）。整份配置的 `PUT /api/cn/prompt-advisor/config` 不改这个值，免得旧草稿把开关改回去。浏览器 API 的 CORS 只放行 `GET`/`POST`/`OPTIONS`，桌面端（`t3code://app` 跨源）的 PUT 会在预检被拦；`httpCors.cn.ts` 只给这两条精确路径（带 query 也算）的预检补 `PUT`，且仅在 CORS 层已放行该 origin 时才补，其余路径、鉴权与 MCP 例外都不变。
 - 迁移：文件里还没写过 `advisor.enabled` 时，启动时沿用 `settings.json` 里**显式存过**的 `promptSuggestionsEnabled`，没存过就是关（`readSavedPromptSuggestions`）。只读设置文件，不写。
 - 服务端每轮实时读（`promptAdvisorEnabled`）。上游各 adapter 自带的预测（`nativeSuggestions`）跟上游开关走，只在顾问开着且有可用顾问时让位。
 

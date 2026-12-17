@@ -86,6 +86,7 @@ import {
   MCP_HTTP_PATH,
 } from "./httpCors.ts";
 import { matchesConditionalHeaders, matchesIfNoneMatch, weakFileEtag } from "./httpConditional.ts";
+import { withPutPreflight } from "./httpCors.cn.ts";
 import { allowLongUpload } from "./httpResponseErrorGuard.ts";
 import { requestUrl } from "./requestUrl.ts";
 
@@ -589,10 +590,15 @@ export const layerBrowserApiCors = Layer.unwrap(
         return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
           const path = request.url.split("?", 1)[0];
           if (path === MCP_HTTP_PATH || path?.startsWith(`${MCP_HTTP_PATH}/up/`)) return httpEffect;
-          if (!withDevCors) return withWildcardCors;
-          if (request.headers.origin !== undefined) return withDevCors;
+          if (!withDevCors)
+            return Effect.map(withWildcardCors, (r) => withPutPreflight(request, r));
+          if (request.headers.origin !== undefined) {
+            return Effect.map(withDevCors, (r) => withPutPreflight(request, r));
+          }
           if (request.method === "OPTIONS") {
-            return Effect.map(withWildcardCors, withVaryOrigin);
+            return Effect.map(withWildcardCors, (r) =>
+              withPutPreflight(request, withVaryOrigin(r)),
+            );
           }
           return HttpEffect.appendPreResponseHandler((_request, response) =>
             Effect.succeed(withVaryOrigin(response)),

@@ -267,6 +267,110 @@ describe("browser API CORS", () => {
       await dispose();
     }
   });
+
+  describe("prompt advisor saves", () => {
+    const SAVE_PATHS = ["/api/cn/prompt-advisor/config", "/api/cn/prompt-advisor/enabled"] as const;
+    const OTHER_PATHS = [
+      "/api/cn/prompt-advisor/test-run",
+      "/api/cn/prompt-advisor/config/extra",
+      "/api/cn/prompt-advisor/configs",
+      "/api/cn/prompt-advisor",
+      "/api/environment",
+    ] as const;
+    const layerRoutes = Layer.effectDiscard(
+      Effect.gen(function* () {
+        const router = yield* HttpRouter.HttpRouter;
+        for (const path of [...SAVE_PATHS, ...OTHER_PATHS]) {
+          yield* router.add("GET", path, HttpServerResponse.empty());
+        }
+      }),
+    );
+    const preflight = (
+      handler: (request: Request) => Promise<Response>,
+      target: string,
+      origin?: string,
+    ) =>
+      handler(
+        new Request(`https://backend.example${target}`, {
+          method: "OPTIONS",
+          headers: {
+            ...(origin === undefined ? {} : { origin }),
+            "access-control-request-method": "PUT",
+            "access-control-request-headers": "content-type",
+          },
+        }),
+      );
+    const allowedMethods = (response: Response) =>
+      (response.headers.get("access-control-allow-methods") ?? "")
+        .split(",")
+        .map((method) => method.trim());
+
+    it("lets a browser preflight PUT on the two saves only, query string included", async () => {
+      const layerApp = Layer.merge(layerRoutes, ServerHttp.layerBrowserApiCors).pipe(
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "http-cors-test-" })),
+        Layer.provide(NodeServices.layer),
+      );
+      const { handler, dispose } = HttpRouter.toWebHandler(layerApp, { disableLogger: true });
+      try {
+        for (const path of SAVE_PATHS) {
+          for (const target of [path, `${path}?wsTicket=abc`]) {
+            const response = await preflight(handler, target, "t3code://app");
+            expect(response.status).toBe(204);
+            expect(response.headers.get("access-control-allow-origin")).toBe("*");
+            expect(allowedMethods(response)).toEqual(["GET", "POST", "OPTIONS", "PUT"]);
+          }
+        }
+        for (const path of OTHER_PATHS) {
+          const response = await preflight(handler, `${path}?wsTicket=abc`, "t3code://app");
+          expect(allowedMethods(response)).not.toContain("PUT");
+          expect(allowedMethods(response)).toEqual(["GET", "POST", "OPTIONS"]);
+        }
+      } finally {
+        await dispose();
+      }
+    });
+
+    it("keeps the dev origin rules when it adds PUT to a save preflight", async () => {
+      const layerDevConfig = Layer.effect(
+        ServerConfig.ServerConfig,
+        Effect.map(ServerConfig.ServerConfig, (config) => ({
+          ...config,
+          devUrl: new URL("http://127.0.0.1:5733"),
+        })),
+      ).pipe(
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "http-dev-cors-test-" })),
+      );
+      const layerApp = Layer.merge(layerRoutes, ServerHttp.layerBrowserApiCors).pipe(
+        Layer.provide(layerDevConfig),
+        Layer.provide(NodeServices.layer),
+      );
+      const { handler, dispose } = HttpRouter.toWebHandler(layerApp, { disableLogger: true });
+      const save = "/api/cn/prompt-advisor/enabled";
+      try {
+        const allowed = await preflight(handler, save, "http://127.0.0.1:5733");
+        expect(allowed.headers.get("access-control-allow-origin")).toBe("http://127.0.0.1:5733");
+        expect(allowed.headers.get("access-control-allow-credentials")).toBe("true");
+        expect(allowedMethods(allowed)).toContain("PUT");
+
+        const desktop = await preflight(handler, save, "t3code://app");
+        expect(desktop.headers.get("access-control-allow-origin")).toBe("t3code://app");
+        expect(allowedMethods(desktop)).toContain("PUT");
+
+        const originless = await preflight(handler, save);
+        expect(originless.headers.get("access-control-allow-origin")).toBe("*");
+        expect(allowedMethods(originless)).toContain("PUT");
+
+        const disallowed = await preflight(handler, save, "https://evil.example");
+        expect(disallowed.headers.get("access-control-allow-origin")).toBeNull();
+        expect(allowedMethods(disallowed)).not.toContain("PUT");
+
+        const other = await preflight(handler, "/api/cn/prompt-advisor/test-run", "t3code://app");
+        expect(allowedMethods(other)).not.toContain("PUT");
+      } finally {
+        await dispose();
+      }
+    });
+  });
 });
 
 const layerBrowserTraceAuth = EnvironmentAuth.layer.pipe(
