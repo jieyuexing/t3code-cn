@@ -33,11 +33,13 @@ import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
 import { isCheckpointsDisabledCn } from "./checkpointDisabled.cn.ts";
 import * as CheckpointService from "./CheckpointService.ts";
+import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
@@ -474,6 +476,7 @@ it.layer(NodeServices.layer)("RunExecutionServiceV2.forkBaseline with disableChe
               ThreadViewers.layer,
               McpAppModelContext.layerEmpty,
               PreviewAgentActivity.layer,
+              DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
               Layer.mock(CheckpointService.CheckpointServiceV2)({
                 captureBaseline: (input) =>
                   Ref.update(baselineCalls, (cwds) => [...cwds, input.scope.cwd]),

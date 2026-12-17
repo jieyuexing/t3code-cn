@@ -1,6 +1,5 @@
 import { type ServerProvider, TextGenerationError } from "@t3tools/contracts";
-import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
-import { windowLimitsModel } from "../provider/claudeUsageLimits.ts";
+import { exhaustedUsageWindow, windowLimitsModel } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

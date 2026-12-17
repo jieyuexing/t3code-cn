@@ -27,6 +27,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as IdleCompactionService from "./IdleCompactionService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -286,6 +287,7 @@ describe("IdleCompactionService (antigravity)", () => {
         },
       });
       const dependencies = Layer.mergeAll(
+        BackgroundCompactionService.layer,
         Layer.mock(Orchestrator.OrchestratorV2)({
           streamDomainEvents: Stream.make({
             id: EventId.make("idle-completed"),
