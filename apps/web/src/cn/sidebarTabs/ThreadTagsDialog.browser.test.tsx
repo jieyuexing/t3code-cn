@@ -198,8 +198,69 @@ it.each([
   await expect.element(current).toBeVisible();
   await expect.element(screen.getByText("#保留", { exact: true })).toBeVisible();
   expect(changes.slice(expectedAdd.length)).toEqual([
+    { tag: "cn:untag:etech", tagged: true },
     { tag: "ETECH", tagged: false },
+    { tag: "cn:untag:etech", tagged: false },
     { tag: "ETECH", tagged: true },
+  ]);
+});
+
+it("输入已有的自动 ETECH 可直接改为手动", async () => {
+  using stack = new DisposableStack();
+  installNeutralAutoTagRules(stack);
+  const thread = withTags(
+    makeThreadFixture({ environmentId: ENV_A, projectId: PROJECT_A, title: "核对事项" }),
+    ["cn:company", "cn:auto-visible:etech", "ETECH"],
+  );
+  const writes: TagWrite[] = [];
+  await using screen = await render(
+    <TagEditor
+      initialThread={thread}
+      onWrite={(write) => {
+        writes.push(write);
+      }}
+    />,
+  );
+  const badge = screen.getByText("自动", { exact: true });
+  await expect.element(badge).toBeVisible();
+  await userEvent.fill(screen.getByPlaceholder("输入新标签，回车添加…"), "etech");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(badge).not.toBeInTheDocument();
+  await expect.element(screen.getByText("#ETECH")).toBeVisible();
+  expect(writes.map(({ input }) => [input.tag, input.tagged])).toEqual([
+    ["cn:auto-visible:etech", false],
+  ]);
+});
+
+it("自动 ETECH 可撤标，重新添加后不再显示自动标记", async () => {
+  using stack = new DisposableStack();
+  installNeutralAutoTagRules(stack);
+  const thread = withTags(
+    makeThreadFixture({ environmentId: ENV_A, projectId: PROJECT_A, title: "核对事项" }),
+    ["cn:company", "cn:auto-visible:etech", "ETECH"],
+  );
+  const writes: TagWrite[] = [];
+  await using screen = await render(
+    <TagEditor
+      initialThread={thread}
+      onWrite={(write) => {
+        writes.push(write);
+      }}
+    />,
+  );
+  const badge = screen.getByText("自动", { exact: true });
+  await expect.element(badge).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "移除标签 ETECH" }));
+  await expect.element(screen.getByText("#ETECH")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "ETECH", exact: true }));
+  await expect.element(screen.getByText("#ETECH")).toBeVisible();
+  await expect.element(badge).not.toBeInTheDocument();
+  expect(writes.map(({ input }) => [input.tag, input.tagged])).toEqual([
+    ["cn:untag:etech", true],
+    ["ETECH", false],
+    ["cn:auto-visible:etech", false],
+    ["cn:untag:etech", false],
+    ["ETECH", true],
   ]);
 });
 

@@ -276,6 +276,26 @@ describe("threadTags.logic", () => {
     expect(tags.has("cn:auto:etech")).toBe(false);
   });
 
+  it("规则自动打上的 ETECH 正常显示，移除时写撤标记录，手动添加则升为手动", () => {
+    const auto = ["ETECH", "cn:auto-visible:etech", "cn:company", "紧急"];
+    expect(getEffectiveThreadTags({ tags: auto })).toContainEqual({ tag: "ETECH", source: "auto" });
+    expect(getEffectiveThreadTagNames({ tags: auto })).toEqual(["ETECH", "紧急"]);
+    expect(planThreadTagEdit({ tags: auto }, "ETECH", false, null)).toEqual([
+      { tag: "cn:untag:etech", tagged: true },
+      { tag: "ETECH", tagged: false },
+      { tag: "cn:auto-visible:etech", tagged: false },
+    ]);
+    expect(planThreadTagEdit({ tags: auto }, "ETECH", true, null)).toEqual([
+      { tag: "cn:auto-visible:etech", tagged: false },
+    ]);
+    const removed = ["cn:untag:etech", "cn:company", "紧急"];
+    expect(planThreadTagEdit({ tags: removed }, "ETECH", false, null)).toEqual([]);
+    expect(planThreadTagEdit({ tags: removed }, "ETECH", true, null)).toEqual([
+      { tag: "cn:untag:etech", tagged: false },
+      { tag: "ETECH", tagged: true },
+    ]);
+  });
+
   it("infers WORK from server title/project rules including known bad samples and local rules", () => {
     setServerAutoTagTitleRules(NEUTRAL_SERVER_RULES);
 

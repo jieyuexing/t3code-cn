@@ -1842,10 +1842,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   );
   const middleFolds = resolvedLines.middle === null;
   const bottomFolds = resolvedLines.bottom === null;
-  // fork: one-line folder rows put the date and tags the layout shows on a line under the title.
+  // 单行文件夹显示日期和标签，已完成等精简行只在有标签时增加一行。
   const tagLineTokens =
-    variant === "folder"
-      ? visibleCnRowTokens(props.layout).filter((token) => nodeFor(token) !== null)
+    variant === "folder" || variant === "slim"
+      ? visibleCnRowTokens(props.layout).filter(
+          (token) => (variant === "folder" || token.id === "tags") && nodeFor(token) !== null,
+        )
       : [];
   const hasTags = tagLineTokens.length > 0;
   const folderStatusIconOnly = useSidebarListOption("folderStatusIconOnly");

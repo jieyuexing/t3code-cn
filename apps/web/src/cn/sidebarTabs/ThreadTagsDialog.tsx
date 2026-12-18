@@ -192,7 +192,10 @@ export function ThreadTagsDialogView<T extends ThreadTagDialogThread>(
       return;
     }
     if (isTagPending(parsed.value)) return;
-    if (isTagInList(currentTags, parsed.value)) {
+    const promoteEtech =
+      parsed.value.toUpperCase() === "ETECH" &&
+      effectiveTags.some((item) => item.source === "auto" && item.tag.toUpperCase() === "ETECH");
+    if (!promoteEtech && isTagInList(currentTags, parsed.value)) {
       setDraftState((prev) => ({ ...prev, error: "该标签已存在" }));
       return;
     }
@@ -347,7 +350,7 @@ export function ThreadTagsDialogView<T extends ThreadTagDialogThread>(
           </div>
 
           <p className="text-xs text-muted-foreground">
-            点常用标签即可添加或移除。ETECH 由你手动添加，修改会自动保存。
+            点常用标签即可添加或移除，修改自动保存。手动移除 ETECH 后，本会话不会再自动加回。
           </p>
         </DialogPanel>
 

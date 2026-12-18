@@ -123,6 +123,7 @@ describe("etechMcpPolicy.cn", () => {
     expect(hasVisibleUserEtechTag(["cn:company"])).toBe(false);
     expect(hasVisibleUserEtechTag(["cn:untag:etech", "cn:company"])).toBe(false);
     expect(hasVisibleUserEtechTag(["ETECH", "cn:auto:etech"])).toBe(false);
+    expect(hasVisibleUserEtechTag(["ETECH", "cn:company", "cn:auto-visible:etech"])).toBe(false);
     expect(hasVisibleUserEtechTag(["ETECH"])).toBe(true);
     expect(hasVisibleUserEtechTag(["cn:company", "etech"])).toBe(true);
   });

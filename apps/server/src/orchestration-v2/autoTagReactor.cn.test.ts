@@ -40,6 +40,7 @@ import {
   makeAutoTagsLoader,
   matchAutoTagMetadataRule,
   matchAutoTagRule,
+  matchVisibleTitleRule,
   normalizeDynamicToolMcp,
   parseAutoTagsDocument,
 } from "./autoTagReactor.cn.ts";
@@ -169,6 +170,34 @@ describe("autoTagReactor.cn pure extraction and matching", () => {
     ]);
   });
 
+  it("visibleTitlePatterns 只读取有效正则，不下发给客户端，旧配置缺省时标题不触发可见标签", () => {
+    const parsed = parseAutoTagsDocument(
+      JSON.stringify({
+        version: 1,
+        rules: [
+          {
+            tag: "ETECH",
+            titlePatterns: ["工时"],
+            visibleRelativePathPrefixes: ["./work/gwh/", "../outside"],
+            visibleTitlePatterns: ["[unclosed", "ACME-\\d+"],
+          },
+        ],
+      }),
+    );
+    const rule = parsed?.rules[0];
+    expect(rule?.visibleRelativePathPrefixes).toEqual(["work/gwh"]);
+    expect(rule?.visibleTitlePatterns).toEqual(["ACME-\\d+"]);
+    expect(extractTitleTagRules(parsed!).rules).toEqual([{ tag: "ETECH" }]);
+    expect(matchVisibleTitleRule(rule!, "1218_acme-12 修复")).toBe(true);
+    expect(matchVisibleTitleRule(rule!, "1218 工时 整理")).toBe(false);
+
+    const legacy = parseAutoTagsDocument(
+      JSON.stringify({ version: 1, rules: [{ tag: "ETECH", titlePatterns: ["工时"] }] }),
+    );
+    expect(legacy?.rules[0]?.visibleTitlePatterns).toBeUndefined();
+    expect(matchVisibleTitleRule(legacy!.rules[0]!, "1218 工时 整理")).toBe(false);
+  });
+
   it("matches relative command paths under configured prefixes", () => {
     const signals = extractTurnItemSignals(
       {
@@ -213,6 +242,33 @@ describe("autoTagReactor.cn pure extraction and matching", () => {
       UNIVERSE_ROOT,
     );
     expect(pushPop.paths).toContain(`${UNIVERSE_ROOT}/.local/tmp/acme`);
+  });
+
+  it.each([
+    "rg -C 2 'work/gwh/config' README.md",
+    "rg -e foo -e work/gwh/config README.md",
+    "awk -v a=1 -v p=work/gwh/config '{print}' README.md",
+    "awk -F : 'work/gwh/config' README.md",
+    "git log -S 'work/gwh/config'",
+    "git log --grep=work/gwh/config",
+    "git log -G work/gwh/config",
+    "git grep -e work/gwh/config -- README.md",
+  ])("搜索词不当作业务文件 %s", (command) => {
+    expect(
+      extractCommandPathCandidates(command, UNIVERSE_ROOT, undefined, true).paths,
+    ).not.toContain(`${UNIVERSE_ROOT}/work/gwh/config`);
+  });
+
+  it.each([
+    "rg --regexp=foo work/gwh/config",
+    "rg -- -foo work/gwh/config",
+    "rg -f patterns.txt work/gwh/config",
+    "git log -S foo -- work/gwh/config",
+    "awk -v x=1 '{print}' work/gwh/config",
+  ])("保留搜索的实际目标 %s", (command) => {
+    expect(extractCommandPathCandidates(command, UNIVERSE_ROOT, undefined, true).paths).toContain(
+      `${UNIVERSE_ROOT}/work/gwh/config`,
+    );
   });
 
   it("ignores bare words in git commit and echo, comments, heredoc bodies, and non-matching prefixes", () => {
@@ -839,6 +895,7 @@ describe("AutoTagReactor behavior", () => {
       tag: "ETECH",
       projectRoots: [UNIVERSE_ROOT],
       relativePathPrefixes: ["work"],
+      visibleRelativePathPrefixes: ["work/gwh"],
       titlePatterns: ["^\\d{4}_(?:gwh|etech)(?![A-Za-z0-9-])"],
       projectNamePatterns: ["^demo-work$"],
     };
@@ -894,26 +951,32 @@ describe("AutoTagReactor behavior", () => {
       }),
     );
 
-    it.effect("T4 child reads company paths and marks itself and its root with cn:company", () =>
-      Effect.gen(function* () {
-        const root = makeThread(ROOT_THREAD_ID, { tags: ["cn:untag:etech"] });
-        const child = childOf({ tags: ["cn:untag:etech"] });
-        const { threadMap } = yield* runWithHarness({
-          threads: [root, child],
-          rules: RULES,
-          events: [
-            makeThreadEvent("thread.created", child),
-            makeItemEvent(SUB_THREAD_ID, {
-              ...baseTurnItem(SUB_THREAD_ID, "item-gwh"),
-              type: "dynamic_tool",
-              toolName: "Read",
-              input: { file_path: "work/gwh/AGENTS.md" },
-            }),
-          ],
-        });
-        expect(threadMap.get(SUB_THREAD_ID)?.tags).toEqual(["cn:company"]);
-        expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(["cn:untag:etech", "cn:company"]);
-      }),
+    it.effect(
+      "T4 child reads company paths: itself shows ETECH, the root keeps only cn:company",
+      () =>
+        Effect.gen(function* () {
+          const root = makeThread(ROOT_THREAD_ID, { tags: ["cn:untag:etech"] });
+          const child = childOf({ tags: ["cn:untag:etech"] });
+          const { threadMap } = yield* runWithHarness({
+            threads: [root, child],
+            rules: RULES,
+            events: [
+              makeThreadEvent("thread.created", child),
+              makeItemEvent(SUB_THREAD_ID, {
+                ...baseTurnItem(SUB_THREAD_ID, "item-gwh"),
+                type: "dynamic_tool",
+                toolName: "Read",
+                input: { file_path: "work/gwh/AGENTS.md" },
+              }),
+            ],
+          });
+          expect(threadMap.get(SUB_THREAD_ID)?.tags).toEqual([
+            "cn:company",
+            "cn:auto-visible:etech",
+            "ETECH",
+          ]);
+          expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(["cn:untag:etech", "cn:company"]);
+        }),
     );
 
     it.effect("T5 child drops auto tags with their markers but keeps manual tags", () =>
@@ -1270,6 +1333,274 @@ describe("AutoTagReactor behavior", () => {
         }
       }),
     );
+
+    describe("automatic visible ETECH", () => {
+      const VISIBLE_RULE: AutoTagRule = {
+        ...ETECH_RULE,
+        commandPatterns: ["ssh etech-141-win"],
+        visibleTitlePatterns: ["(?<![a-z0-9])ACME-\\d+(?![a-z0-9])"],
+      };
+      const AUTO_VISIBLE = ["cn:company", "cn:auto-visible:etech", "ETECH"];
+      const commandItem = (threadId: ThreadId, id: string, input: string) =>
+        makeItemEvent(threadId, {
+          ...baseTurnItem(threadId, id),
+          type: "command_execution",
+          input,
+        } as OrchestrationV2TurnItem);
+      const readItem = (threadId: ThreadId, id: string, path: string) =>
+        makeItemEvent(threadId, {
+          ...baseTurnItem(threadId, id),
+          type: "dynamic_tool",
+          toolName: "Read",
+          input: { file_path: path },
+        });
+
+      it.effect("a visibleTitlePatterns title shows ETECH with the auto marker", () =>
+        Effect.gen(function* () {
+          const root = makeThread(ROOT_THREAD_ID, { title: "1218_ACME-123 修复" });
+          const { threadMap } = yield* runWithHarness({
+            threads: [root],
+            rules: [VISIBLE_RULE],
+            events: [makeThreadEvent("thread.created", root)],
+          });
+          expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(AUTO_VISIBLE);
+        }),
+      );
+
+      it.effect(
+        "broad titlePatterns or an old config without visibleTitlePatterns stay hidden",
+        () =>
+          Effect.gen(function* () {
+            const root = makeThread(ROOT_THREAD_ID, { title: "1211_gwh 修复" });
+            const ticket = makeThread(FORK_THREAD_ID, { title: "1218_ACME-123 修复" });
+            const { threadMap } = yield* runWithHarness({
+              threads: [root, ticket],
+              rules: [VISIBLE_RULE],
+              events: [makeThreadEvent("thread.created", root)],
+            });
+            expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(["cn:company"]);
+
+            const old = yield* runWithHarness({
+              threads: [ticket],
+              rules: [ETECH_RULE],
+              events: [makeThreadEvent("thread.created", ticket)],
+            });
+            expect(old.threadMap.get(FORK_THREAD_ID)?.tags).toBeUndefined();
+          }),
+      );
+
+      it.effect("existing cn:company protection does not block a later visible tag", () =>
+        Effect.gen(function* () {
+          const root = makeThread(ROOT_THREAD_ID, { title: "1211_gwh 修复", tags: ["cn:company"] });
+          const renamed = { ...root, title: "1211_gwh ACME-9" };
+          const { threadMap } = yield* runWithHarness({
+            threads: [root],
+            rules: [VISIBLE_RULE],
+            events: [
+              makeThreadEvent("thread.created", root),
+              makeThreadEvent("thread.metadata-updated", renamed, "rename"),
+              readItem(ROOT_THREAD_ID, "item-after", "work/gwh/AGENTS.md"),
+            ],
+          });
+          expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(AUTO_VISIBLE);
+        }),
+      );
+
+      it.effect("real company path, command and tool access show ETECH", () =>
+        Effect.gen(function* () {
+          const { threadMap } = yield* runWithHarness({
+            threads: [makeThread(ROOT_THREAD_ID), makeThread(FORK_THREAD_ID)],
+            rules: [VISIBLE_RULE],
+            events: [
+              readItem(ROOT_THREAD_ID, "item-path", "work/gwh/AGENTS.md"),
+              commandItem(FORK_THREAD_ID, "item-ssh", "ssh etech-141-win hostname"),
+            ],
+          });
+          expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(AUTO_VISIBLE);
+          expect(threadMap.get(FORK_THREAD_ID)?.tags).toEqual(AUTO_VISIBLE);
+        }),
+      );
+
+      it.effect("工具说明、搜索词和打印命令只保留保护，访问业务文件后才打标", () =>
+        Effect.gen(function* () {
+          const { threadMap } = yield* runWithHarness({
+            threads: [makeThread(ROOT_THREAD_ID), makeThread(FORK_THREAD_ID)],
+            rules: [VISIBLE_RULE],
+            events: [
+              readItem(ROOT_THREAD_ID, "doc", "work/AGENTS.md"),
+              commandItem(ROOT_THREAD_ID, "literal", "echo ssh etech-141-win"),
+              commandItem(ROOT_THREAD_ID, "search", "rg -n 'work/gwh/config' README.md"),
+              commandItem(ROOT_THREAD_ID, "glob", "rg -g '*.md' 'work/gwh/config' ."),
+              commandItem(ROOT_THREAD_ID, "git", "git grep 'work/gwh/config'"),
+              commandItem(ROOT_THREAD_ID, "commit", "git commit -m 'work/gwh/config'"),
+              commandItem(FORK_THREAD_ID, "query", "rg -n query 'work/gwh/config'"),
+            ],
+          });
+          expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(["cn:company"]);
+          expect(threadMap.get(FORK_THREAD_ID)?.tags).toEqual(AUTO_VISIBLE);
+        }),
+      );
+
+      it.effect("quoted or searched command literals and personal paths never show ETECH", () =>
+        Effect.gen(function* () {
+          const { dispatches } = yield* runWithHarness({
+            threads: [makeThread(ROOT_THREAD_ID)],
+            rules: [VISIBLE_RULE],
+            events: [
+              commandItem(ROOT_THREAD_ID, "item-commit", 'git commit -m "ssh etech-141-win"'),
+              commandItem(ROOT_THREAD_ID, "item-grep", "rg 'ssh etech-141-win' notes.md"),
+              commandItem(ROOT_THREAD_ID, "item-comment", "ls # ssh etech-141-win"),
+              commandItem(ROOT_THREAD_ID, "item-heredoc", "cat <<'EOF'\nssh etech-141-win\nEOF"),
+              readItem(ROOT_THREAD_ID, "item-personal", "wiki/个人/notes.md"),
+            ],
+          });
+          expect(dispatches).toHaveLength(0);
+        }),
+      );
+
+      it.effect("cn:untag:etech wins over title and access hits but keeps cn:company", () =>
+        Effect.gen(function* () {
+          const root = makeThread(ROOT_THREAD_ID, {
+            title: "1218_ACME-123 修复",
+            tags: ["cn:untag:etech"],
+          });
+          const { threadMap } = yield* runWithHarness({
+            threads: [root],
+            rules: [VISIBLE_RULE],
+            events: [
+              makeThreadEvent("thread.created", root),
+              readItem(ROOT_THREAD_ID, "item-path", "work/gwh/AGENTS.md"),
+            ],
+          });
+          expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(["cn:untag:etech", "cn:company"]);
+        }),
+      );
+
+      it.effect("a manual or legacy ETECH is left alone and never gets the auto marker", () =>
+        Effect.gen(function* () {
+          for (const tags of [["ETECH"], ["ETECH", "cn:auto:etech"]]) {
+            const { threadMap, dispatches } = yield* runWithHarness({
+              threads: [makeThread(ROOT_THREAD_ID, { tags: [...tags, "cn:company"] })],
+              rules: [VISIBLE_RULE],
+              events: [readItem(ROOT_THREAD_ID, "item-path", "work/gwh/AGENTS.md")],
+            });
+            expect(dispatches).toHaveLength(0);
+            expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual([...tags, "cn:company"]);
+          }
+        }),
+      );
+
+      it.effect("delegated child evidence or title shows ETECH on the child, not the root", () =>
+        Effect.gen(function* () {
+          const root = makeThread(ROOT_THREAD_ID);
+          const child = childOf({ title: "1218_ACME-123 修复" });
+          const { threadMap } = yield* runWithHarness({
+            threads: [root, child],
+            rules: [VISIBLE_RULE],
+            events: [
+              makeThreadEvent("thread.created", child),
+              readItem(SUB_THREAD_ID, "item-path", "work/gwh/AGENTS.md"),
+            ],
+          });
+          expect(threadMap.get(SUB_THREAD_ID)?.tags).toEqual(AUTO_VISIBLE);
+          expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(["cn:company"]);
+        }),
+      );
+
+      it.effect("a fork and a delegated child drop the auto-visible tag with its marker", () =>
+        Effect.gen(function* () {
+          const inherited = ["ETECH", "cn:auto-visible:etech", "cn:company"];
+          const fork = makeThread(FORK_THREAD_ID, {
+            title: "1218_ACME-123 修复 fork",
+            tags: inherited,
+            lineage: {
+              parentThreadId: ROOT_THREAD_ID,
+              relationshipToParent: "fork",
+              rootThreadId: FORK_THREAD_ID,
+            },
+          });
+          const child = childOf({ tags: inherited });
+          const { threadMap } = yield* runWithHarness({
+            threads: [fork, child],
+            rules: [VISIBLE_RULE],
+            events: [
+              makeThreadEvent("thread.created", fork),
+              makeThreadEvent("thread.created", child),
+            ],
+          });
+          expect(threadMap.get(FORK_THREAD_ID)?.tags).toEqual(["cn:company"]);
+          expect(threadMap.get(SUB_THREAD_ID)?.tags).toEqual(["cn:company"]);
+        }),
+      );
+
+      it.effect("已撤标的父标题不让分叉重新打标，分叉自己改名后可打标", () =>
+        Effect.gen(function* () {
+          const fork = makeThread(FORK_THREAD_ID, {
+            title: "1218_ACME-123 排查 fork",
+            tags: ["cn:company", "cn:untag:etech"],
+            lineage: {
+              parentThreadId: ROOT_THREAD_ID,
+              relationshipToParent: "fork",
+              rootThreadId: FORK_THREAD_ID,
+            },
+          });
+          const events = [
+            makeThreadEvent("thread.created", fork),
+            makeThreadEvent("thread.metadata-updated", fork, "same"),
+          ];
+          const initial = yield* runWithHarness({ threads: [fork], rules: [VISIBLE_RULE], events });
+          expect(initial.threadMap.get(FORK_THREAD_ID)?.tags).toEqual(["cn:company"]);
+          const renamed = yield* runWithHarness({
+            threads: [fork],
+            rules: [VISIBLE_RULE],
+            events: [
+              ...events,
+              makeThreadEvent(
+                "thread.metadata-updated",
+                { ...fork, title: "1218_ACME-456 核对" },
+                "rename",
+              ),
+            ],
+          });
+          expect(renamed.threadMap.get(FORK_THREAD_ID)?.tags).toEqual(AUTO_VISIBLE);
+        }),
+      );
+
+      it.effect("an explicit #etech promotes the auto tag to a manual one", () =>
+        Effect.gen(function* () {
+          const message = userMessage(ROOT_THREAD_ID, "#etech");
+          const { threadMap } = yield* runWithHarness({
+            threads: [makeThread(ROOT_THREAD_ID, { tags: AUTO_VISIBLE })],
+            rules: [VISIBLE_RULE],
+            events: [message.message],
+          });
+          expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(["cn:company", "ETECH"]);
+        }),
+      );
+
+      it.effect("clearing the removal record lets a later hit show ETECH again", () =>
+        Effect.gen(function* () {
+          const root = makeThread(ROOT_THREAD_ID, { tags: ["cn:untag:etech", "cn:company"] });
+          const cleared = { ...root, tags: ["cn:company"] };
+          const { threadMap } = yield* runWithHarness({
+            threads: [root],
+            rules: [VISIBLE_RULE],
+            events: [
+              readItem(ROOT_THREAD_ID, "item-1", "work/gwh/AGENTS.md"),
+              {
+                id: EventId.make("evt-clear-untag"),
+                threadId: ROOT_THREAD_ID,
+                occurredAt: NOW,
+                type: "thread.tags-updated",
+                payload: cleared,
+              },
+              readItem(ROOT_THREAD_ID, "item-2", "work/gwh/AGENTS.md"),
+            ],
+          });
+          expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(AUTO_VISIBLE);
+        }),
+      );
+    });
 
     it.effect("T15 #总仓 tags the thread and an unknown #tag is ignored", () =>
       Effect.gen(function* () {

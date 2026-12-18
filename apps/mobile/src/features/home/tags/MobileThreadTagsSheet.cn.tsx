@@ -156,7 +156,10 @@ export function MobileThreadTagsSheet(props: {
       return;
     }
     if (isSubmitting) return;
-    if (isTagInList(currentNames, parsedDraft.value)) {
+    const promoteEtech =
+      parsedDraft.value.toUpperCase() === "ETECH" &&
+      effectiveTags.some((item) => item.source === "auto" && item.tag.toUpperCase() === "ETECH");
+    if (!promoteEtech && isTagInList(currentNames, parsedDraft.value)) {
       setDraft((prev) => ({ ...prev, error: "该标签已存在" }));
       return;
     }

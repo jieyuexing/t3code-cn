@@ -9,6 +9,7 @@ import {
   findStoredMatchingTag,
   findStoredSuppressionTag,
   getEffectiveMobileThreadTagNames,
+  getEffectiveMobileThreadTags,
   getSuppressedAutoTagLabels,
   majorTagRank,
   normalizeUserTagInput,
@@ -133,9 +134,35 @@ describe("mobile threadTags.cn", () => {
     ).toEqual(["紧急"]);
     expect(change(afterPartial, true)).toEqual([{ tag: "CN:AUTO:ETECH", tagged: false }]);
     expect(change(["CN:COMPANY", "ETECH", "紧急"], false)).toEqual([
+      { tag: "cn:untag:etech", tagged: true },
       { tag: "ETECH", tagged: false },
     ]);
     expect(change(["CN:COMPANY", "紧急"], true)).toEqual([{ tag: "ETECH", tagged: true }]);
+  });
+
+  it("规则自动打上的 ETECH 正常显示，移除时写撤标记录，手动添加则升为手动", () => {
+    const auto = ["ETECH", "cn:auto-visible:etech", "cn:company", "紧急"];
+    expect(
+      getEffectiveMobileThreadTags(makeThread("普通会话", { tags: auto }), null),
+    ).toContainEqual({ tag: "ETECH", source: "auto" });
+    const change = (tags: ReadonlyArray<string>, tagged: boolean) =>
+      planThreadTagEdit(makeThread("普通会话", { tags }), "ETECH", tagged, null);
+    expect(getEffectiveMobileThreadTagNames(makeThread("普通会话", { tags: auto }), null)).toEqual([
+      "ETECH",
+      "紧急",
+    ]);
+    expect(change(auto, false)).toEqual([
+      { tag: "cn:untag:etech", tagged: true },
+      { tag: "ETECH", tagged: false },
+      { tag: "cn:auto-visible:etech", tagged: false },
+    ]);
+    expect(change(auto, true)).toEqual([{ tag: "cn:auto-visible:etech", tagged: false }]);
+    const removed = ["cn:untag:etech", "cn:company", "紧急"];
+    expect(change(removed, false)).toEqual([]);
+    expect(change(removed, true)).toEqual([
+      { tag: "cn:untag:etech", tagged: false },
+      { tag: "ETECH", tagged: true },
+    ]);
   });
 
   it("treats every rule tag as major, sorts them first, and isolates only the first", () => {

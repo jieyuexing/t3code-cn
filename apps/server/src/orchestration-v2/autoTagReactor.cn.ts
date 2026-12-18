@@ -37,6 +37,9 @@ const COMPANY_TAG = "ETECH";
 export const COMPANY_TAG_KEY = COMPANY_TAG.toLowerCase();
 export const COMPANY_AUTO_TAG = `${AUTO_TAG_MARKER_PREFIX}${COMPANY_TAG_KEY}`;
 const COMPANY_UNTAG = `${AUTO_TAG_UNTAG_PREFIX}${COMPANY_TAG_KEY}`;
+// 规则自动打上的可见 ETECH 带此标记，MCP 不把它当成本人手动标签。
+// 刻意不用 `cn:auto:` 前缀：该前缀下的 ETECH 是旧版隐藏标记，客户端保持不显示。
+export const COMPANY_AUTO_VISIBLE_TAG = `cn:auto-visible:${COMPANY_TAG_KEY}`;
 const COMPANY_MARKER_TAG = "cn:company";
 
 const MAX_TAG_LENGTH = 64;
@@ -57,6 +60,9 @@ export interface AutoTagRule {
   readonly commandPatterns?: ReadonlyArray<string> | undefined;
   readonly titlePatterns?: ReadonlyArray<string> | undefined;
   readonly projectNamePatterns?: ReadonlyArray<string> | undefined;
+  /** 侧栏 ETECH 单独匹配业务路径与标题，缺省时不使用后台的宽泛条件。 */
+  readonly visibleRelativePathPrefixes?: ReadonlyArray<string> | undefined;
+  readonly visibleTitlePatterns?: ReadonlyArray<string> | undefined;
 }
 
 export interface AutoTagTitleRule {
@@ -94,6 +100,8 @@ const RawAutoTagRuleSchema = Schema.Struct({
   commandPatterns: Schema.optional(Schema.Array(Schema.String)),
   titlePatterns: Schema.optional(Schema.Array(Schema.String)),
   projectNamePatterns: Schema.optional(Schema.Array(Schema.String)),
+  visibleRelativePathPrefixes: Schema.optional(Schema.Array(Schema.String)),
+  visibleTitlePatterns: Schema.optional(Schema.Array(Schema.String)),
 });
 
 const RawAutoTagsDocumentSchema = Schema.Struct({
@@ -198,6 +206,9 @@ export function parseAutoTagsDocument(rawJson: string): AutoTagsDocument | null 
     const relativePathPrefixes = rawRule.relativePathPrefixes
       ?.map((item) => normalizeRelativePrefix(item))
       .filter((item): item is string => item !== null);
+    const visibleRelativePathPrefixes = rawRule.visibleRelativePathPrefixes
+      ?.map(normalizeRelativePrefix)
+      .filter((item): item is string => item !== null);
     const absolutePathPrefixes = rawRule.absolutePathPrefixes
       ?.map((item) => normalizeAbsolutePrefix(item))
       .filter((item): item is string => item !== null);
@@ -212,6 +223,7 @@ export function parseAutoTagsDocument(rawJson: string): AutoTagsDocument | null 
       .filter((item) => item.length > 0);
     const titlePatterns = normalizeRegexPatterns(rawRule.titlePatterns);
     const projectNamePatterns = normalizeRegexPatterns(rawRule.projectNamePatterns);
+    const visibleTitlePatterns = normalizeRegexPatterns(rawRule.visibleTitlePatterns);
 
     rules.push({
       tag,
@@ -222,6 +234,8 @@ export function parseAutoTagsDocument(rawJson: string): AutoTagsDocument | null 
       ...(commandPatterns && commandPatterns.length > 0 ? { commandPatterns } : {}),
       ...(titlePatterns !== undefined ? { titlePatterns } : {}),
       ...(projectNamePatterns !== undefined ? { projectNamePatterns } : {}),
+      ...(visibleRelativePathPrefixes?.length ? { visibleRelativePathPrefixes } : {}),
+      ...(visibleTitlePatterns !== undefined ? { visibleTitlePatterns } : {}),
     });
   }
 
@@ -577,17 +591,46 @@ function collectTokenPathCandidates(
   }
 }
 
+// 搜索词和筛选参数可以长得像路径，只保留搜索目标。后台保护仍扫描完整命令。
+function searchFileArgs(tokens: ReturnType<typeof tokenizeShellSegment>, start: number) {
+  const awk = NodePath.basename(tokens[start - 1]!.value) === "awk";
+  let needsPattern = true;
+  let i = start;
+  for (; i < tokens.length; i++) {
+    const value = tokens[i]!.value;
+    if (value === "--") return i + (needsPattern ? 2 : 1);
+    if (awk && (value === "-F" || value === "-v")) i++;
+    else if (value === "--files") needsPattern = false;
+    else if (/^(?:-e|-f|--file|--regexp|--expression)$/u.test(value)) {
+      i++;
+      needsPattern = false;
+    } else if (/^(?:-[ef].+|--(?:file|regexp|expression)=)/u.test(value)) needsPattern = false;
+    else if (
+      /^(?:-[gGtTABCm]|--(?:glob|iglob|type|type-not|context|after-context|before-context|max-count))$/u.test(
+        value,
+      )
+    )
+      i++;
+    else if (!value.startsWith("-")) {
+      if (!needsPattern) break;
+      needsPattern = false;
+    }
+  }
+  return i;
+}
+
 export function extractCommandPathCandidates(
   input: string,
   initialCwd: string | null,
   homeDir: string = NodeOS.homedir(),
+  visibleOnly = false,
 ): {
   readonly paths: ReadonlyArray<string>;
   readonly patternText: string;
 } {
   const unwrapped = unwrapShellScript(input);
   const segments = cleanCommandSegments(unwrapped);
-  const patternText = shellCodeForPatternMatch(unwrapped).replace(/\s+/gu, " ").trim();
+  const visibleCommands: string[] = [];
 
   let cwd = initialCwd !== null ? NodePath.resolve(initialCwd) : null;
   let prevCwd = cwd;
@@ -602,7 +645,7 @@ export function extractCommandPathCandidates(
     while (cmdIndex < tokens.length) {
       const tok = tokens[cmdIndex]!;
       if (!tok.quoted && ENV_ASSIGNMENT_RE.test(tok.value)) {
-        collectTokenPathCandidates(tok, cwd, homeDir, candidates);
+        if (!visibleOnly) collectTokenPathCandidates(tok, cwd, homeDir, candidates);
         cmdIndex++;
         continue;
       }
@@ -615,6 +658,13 @@ export function extractCommandPathCandidates(
 
     if (cmdIndex >= tokens.length) continue;
     const cmd = tokens[cmdIndex]!.value;
+    const executable = NodePath.basename(cmd);
+    const search = /^(?:rg|[ef]?grep|ag|sed|awk)$/u.test(executable);
+    if (visibleOnly) {
+      // 只讨论或打印命令不算执行。搜索命令的文件参数仍可指向业务目录。
+      if (/^(?:echo|printf|print|logger|true|false|:)$/u.test(executable)) continue;
+      if (!search && executable !== "git") visibleCommands.push(shellCodeForPatternMatch(segment));
+    }
 
     if (cmd === "cd" || cmd === "pushd") {
       let argIndex = cmdIndex + 1;
@@ -666,10 +716,10 @@ export function extractCommandPathCandidates(
     if (cmd === "git" || cmd.endsWith("/git")) {
       let segmentCwd = cwd;
       let i = cmdIndex + 1;
-      let hitSubcommand = false;
+      let subcommand: string | undefined;
       while (i < tokens.length) {
         const tok = tokens[i]!;
-        if (!hitSubcommand) {
+        if (subcommand === undefined) {
           if (tok.value === "-C") {
             const dirTok = tokens[i + 1];
             if (dirTok !== undefined) {
@@ -697,10 +747,18 @@ export function extractCommandPathCandidates(
             i += 2;
             continue;
           } else if (!tok.value.startsWith("-")) {
-            hitSubcommand = true;
-            i++;
+            subcommand = tok.value;
+            i = visibleOnly && subcommand === "grep" ? searchFileArgs(tokens, i + 1) : i + 1;
             continue;
           }
+        }
+        if (
+          visibleOnly &&
+          ((subcommand === "commit" && /^(?:-m|--message)(?:=|$)/u.test(tok.value)) ||
+            (subcommand === "log" && /^(?:-S|-G|--grep|--grep-reflog)(?:=|$)/u.test(tok.value)))
+        ) {
+          i += tok.value.includes("=") ? 1 : 2;
+          continue;
         }
         collectTokenPathCandidates(tok, segmentCwd, homeDir, candidates);
         i++;
@@ -708,7 +766,8 @@ export function extractCommandPathCandidates(
       continue;
     }
 
-    for (let i = 0; i < tokens.length; i++) {
+    const first = visibleOnly ? (search ? searchFileArgs(tokens, cmdIndex + 1) : cmdIndex) : 0;
+    for (let i = first; i < tokens.length; i++) {
       if (i === cmdIndex && !looksLikePathToken(tokens[i]!.value)) continue;
       collectTokenPathCandidates(tokens[i]!, cwd, homeDir, candidates);
     }
@@ -716,7 +775,9 @@ export function extractCommandPathCandidates(
 
   return {
     paths: [...candidates],
-    patternText,
+    patternText: (visibleOnly ? visibleCommands.join(";") : shellCodeForPatternMatch(unwrapped))
+      .replace(/\s+/gu, " ")
+      .trim(),
   };
 }
 
@@ -1032,6 +1093,7 @@ const compiledMetadataPatternCache = new WeakMap<
   {
     readonly titleRegexes: ReadonlyArray<RegExp>;
     readonly projectNameRegexes: ReadonlyArray<RegExp>;
+    readonly visibleTitleRegexes: ReadonlyArray<RegExp>;
   }
 >();
 
@@ -1043,6 +1105,9 @@ function getCompiledMetadataPatterns(rule: AutoTagRule) {
       .map(compileCaseInsensitivePattern)
       .filter((re): re is RegExp => re !== null),
     projectNameRegexes: (rule.projectNamePatterns ?? [])
+      .map(compileCaseInsensitivePattern)
+      .filter((re): re is RegExp => re !== null),
+    visibleTitleRegexes: (rule.visibleTitlePatterns ?? [])
       .map(compileCaseInsensitivePattern)
       .filter((re): re is RegExp => re !== null),
   };
@@ -1067,6 +1132,18 @@ export function matchAutoTagMetadataRule(
     return true;
   }
   return false;
+}
+
+export function matchVisibleTitleRule(rule: AutoTagRule, title: string): boolean {
+  const trimmed = title.trim();
+  return (
+    trimmed.length > 0 &&
+    getCompiledMetadataPatterns(rule).visibleTitleRegexes.some((re) => re.test(trimmed))
+  );
+}
+
+function isCompanyRule(rule: AutoTagRule): boolean {
+  return rule.tag.trim().toLowerCase() === COMPANY_TAG_KEY;
 }
 
 function evaluateThreadTagEligibility(
@@ -1124,6 +1201,7 @@ function planInheritedTagCleanup(
     return (
       key === COMPANY_TAG_KEY ||
       key === COMPANY_AUTO_TAG ||
+      key === COMPANY_AUTO_VISIBLE_TAG ||
       key === COMPANY_UNTAG ||
       (delegated &&
         (key.startsWith(AUTO_TAG_MARKER_PREFIX) ||
@@ -1133,7 +1211,10 @@ function planInheritedTagCleanup(
   });
   return {
     addCompanyMarker:
-      (keys.has(COMPANY_TAG_KEY) || keys.has(COMPANY_AUTO_TAG)) && !keys.has(COMPANY_MARKER_TAG),
+      (keys.has(COMPANY_TAG_KEY) ||
+        keys.has(COMPANY_AUTO_TAG) ||
+        keys.has(COMPANY_AUTO_VISIBLE_TAG)) &&
+      !keys.has(COMPANY_MARKER_TAG),
     drop,
   };
 }
@@ -1280,6 +1361,12 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
     return rootThreadId === null || isRuleSatisfiedOnThread(rootThreadId, tag);
   };
 
+  // 后台保护（cn:company）与可见 ETECH 各自记账，已有保护不得挡住可见标签。
+  const needsHiddenProtection = (rule: AutoTagRule, threadId: ThreadId) =>
+    !isRuleSatisfiedEverywhere(threadId, automaticTag(rule.tag));
+  const needsVisibleCompanyTag = (rule: AutoTagRule, threadId: ThreadId) =>
+    isCompanyRule(rule) && !isRuleSatisfiedOnThread(threadId, COMPANY_TAG);
+
   const setTag = Effect.fnUntraced(function* (
     threadId: ThreadId,
     sourceId: string,
@@ -1316,13 +1403,21 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
         }
 
         const lowerKey = tag.trim().toLowerCase();
-        const markerTag = `${AUTO_TAG_MARKER_PREFIX}${lowerKey}`;
+        const markerTag =
+          lowerKey === COMPANY_TAG_KEY
+            ? COMPANY_AUTO_VISIBLE_TAG
+            : `${AUTO_TAG_MARKER_PREFIX}${lowerKey}`;
         const existingLowerTags = new Set(
           (thread.tags ?? []).map((existing) => existing.trim().toLowerCase()),
         );
 
+        // 先写来源，避免两次事件之间被当成手动 ETECH 而开启 MCP。
+        const addMarker =
+          !manual && tag !== COMPANY_MARKER_TAG && !existingLowerTags.has(markerTag);
+        if (addMarker && tag === COMPANY_TAG)
+          yield* setTag(targetThreadId, itemId, markerTag, true);
         yield* setTag(targetThreadId, itemId, tag, true);
-        if (!manual && tag !== COMPANY_MARKER_TAG && !existingLowerTags.has(markerTag)) {
+        if (addMarker && tag !== COMPANY_TAG) {
           yield* setTag(targetThreadId, itemId, markerTag, true);
         }
         markSatisfied(targetThreadId, tag);
@@ -1383,13 +1478,13 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
         const tags = thread.tags ?? [];
         const keys = tags.map((tag) => tag.trim().toLowerCase());
 
-        // 先保留公司保护，再清理旧自动标记和可见标签的撤销记录。
+        // 先保留公司保护，再清理自动标记和撤销记录，让本人写的 #etech 升为手动标签。
         if (!keys.includes(COMPANY_MARKER_TAG))
           yield* setTag(threadId, message.id, COMPANY_MARKER_TAG, true);
         if (!keys.includes(COMPANY_TAG_KEY)) yield* setTag(threadId, message.id, COMPANY_TAG, true);
         for (const tag of tags) {
           const key = tag.trim().toLowerCase();
-          if (key === COMPANY_AUTO_TAG || key === COMPANY_UNTAG)
+          if (key === COMPANY_AUTO_TAG || key === COMPANY_AUTO_VISIBLE_TAG || key === COMPANY_UNTAG)
             yield* setTag(threadId, message.id, tag, false);
         }
         if (handledCompanyMessages.size >= MAX_CACHE_ENTRIES) handledCompanyMessages.clear();
@@ -1453,9 +1548,11 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
 
         const activeRules = doc.rules.filter(
           (rule) =>
-            ((rule.titlePatterns?.length ?? 0) > 0 ||
+            (((rule.titlePatterns?.length ?? 0) > 0 ||
               (rule.projectNamePatterns?.length ?? 0) > 0) &&
-            !isRuleSatisfiedEverywhere(event.threadId, automaticTag(rule.tag)),
+              needsHiddenProtection(rule, event.threadId)) ||
+            ((rule.visibleTitlePatterns?.length ?? 0) > 0 &&
+              needsVisibleCompanyTag(rule, event.threadId)),
         );
         if (activeRules.length === 0) return;
 
@@ -1471,13 +1568,24 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
           .pipe(Effect.orElseSucceed(() => Option.none()));
         const projectTitle = Option.getOrUndefined(project)?.title ?? null;
 
+        // ThreadForkService 默认沿用父标题加 " fork"。其他元数据更新也会携带这个标题。
+        const inheritedTitle =
+          thread.lineage.relationshipToParent === "fork" && event.payload.title?.endsWith(" fork");
         for (const rule of activeRules) {
-          if (!matchAutoTagMetadataRule(rule, { title: event.payload.title, projectTitle })) {
-            continue;
+          const visibleHit =
+            !inheritedTitle &&
+            needsVisibleCompanyTag(rule, event.threadId) &&
+            matchVisibleTitleRule(rule, event.payload.title);
+          if (
+            visibleHit ||
+            matchAutoTagMetadataRule(rule, { title: event.payload.title, projectTitle })
+          ) {
+            for (const targetThreadId of targets) {
+              yield* applyRuleToTarget(targetThreadId, automaticTag(rule.tag), event.id);
+            }
           }
-          for (const targetThreadId of targets) {
-            yield* applyRuleToTarget(targetThreadId, automaticTag(rule.tag), event.id);
-          }
+          // 标题只给本会话打可见标签，不经父子关系传给根会话。
+          if (visibleHit) yield* applyRuleToTarget(event.threadId, COMPANY_TAG, event.id);
         }
         return;
       }
@@ -1502,7 +1610,9 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
       if (doc.rules.length === 0) return;
 
       const activeRules = doc.rules.filter(
-        (rule) => !isRuleSatisfiedEverywhere(event.threadId, automaticTag(rule.tag)),
+        (rule) =>
+          needsHiddenProtection(rule, event.threadId) ||
+          needsVisibleCompanyTag(rule, event.threadId),
       );
       if (activeRules.length === 0) return;
 
@@ -1542,6 +1652,27 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
         for (const targetThreadId of targets) {
           yield* applyRuleToTarget(targetThreadId, automaticTag(rule.tag), item.id);
         }
+        // 真实访问公司路径、命令或工具才显示 ETECH，且只落在发生访问的会话。
+        if (!needsVisibleCompanyTag(rule, event.threadId)) continue;
+        const command =
+          item.type === "command_execution"
+            ? extractCommandPathCandidates(item.input, defaultCwd, homeDir, true)
+            : null;
+        if (
+          matchAutoTagRule(
+            { ...rule, relativePathPrefixes: rule.visibleRelativePathPrefixes ?? [] },
+            command
+              ? {
+                  paths: command.paths,
+                  commandPatternText: command.patternText || null,
+                  mcpTool: null,
+                }
+              : signals,
+            { workspaceRoot, worktreePath: thread.worktreePath },
+            realpathCache,
+          )
+        )
+          yield* applyRuleToTarget(event.threadId, COMPANY_TAG, item.id);
       }
     },
     (effect, event) =>

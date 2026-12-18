@@ -24,6 +24,7 @@ export const AUTO_UNTAG_PREFIX = "cn:untag:";
 const COMPANY_MARKER_TAG = "cn:company";
 const ETECH_TAG_KEY = ETECH_TAG.toLowerCase();
 const LEGACY_AUTO_ETECH_TAG = `${AUTO_TAG_MARKER_PREFIX}${ETECH_TAG_KEY}`;
+const AUTO_VISIBLE_ETECH_TAG = `cn:auto-visible:${ETECH_TAG_KEY}`;
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
 const MAX_THREAD_TAG_LENGTH = 64;
 
@@ -200,6 +201,7 @@ function getAutoMarkerKeys(thread: ThreadTagSource): ReadonlySet<string> {
   for (const raw of readRawThreadTags(thread)) {
     const trimmed = raw.trim();
     const lower = trimmed.toLowerCase();
+    if (lower === AUTO_VISIBLE_ETECH_TAG) markers.add(ETECH_TAG_KEY);
     if (!lower.startsWith(AUTO_TAG_MARKER_PREFIX)) continue;
     const key = lower.slice(AUTO_TAG_MARKER_PREFIX.length).trim();
     if (key.length > 0) markers.add(key);
@@ -545,15 +547,22 @@ export function planThreadTagEdit(
     if ((tagged || storedTags.length > 0) && !isTagInList(rawTags, COMPANY_MARKER_TAG)) {
       changes.push({ tag: COMPANY_MARKER_TAG, tagged: true });
     }
-    for (const item of rawTags) {
-      if (isSameThreadTag(item, suppression)) changes.push({ tag: item, tagged: false });
+    const suppressions = rawTags.filter((item) => isSameThreadTag(item, suppression));
+    if (tagged) {
+      for (const item of suppressions) changes.push({ tag: item, tagged: false });
+      if (!storedTags.includes(ETECH_TAG)) changes.push({ tag: ETECH_TAG, tagged: true });
+    } else if (storedTags.length > 0 && suppressions.length === 0) {
+      // 撤标记录让规则不再自动补回；再次手动添加或在消息里写 #etech 时清除。
+      changes.push({ tag: suppression, tagged: true });
     }
-    if (tagged && !storedTags.includes(ETECH_TAG)) {
-      changes.push({ tag: ETECH_TAG, tagged: true });
-    }
+    // 手动添加会把自动打上的标签升为手动，同时清掉两种自动标记。
     const removals = [
       ...storedTags.filter((item) => !tagged || item !== ETECH_TAG),
-      ...rawTags.filter((item) => isSameThreadTag(item, LEGACY_AUTO_ETECH_TAG)),
+      ...rawTags.filter(
+        (item) =>
+          isSameThreadTag(item, LEGACY_AUTO_ETECH_TAG) ||
+          isSameThreadTag(item, AUTO_VISIBLE_ETECH_TAG),
+      ),
     ];
     return [...changes, ...removals.map((item) => ({ tag: item, tagged: false }))];
   }

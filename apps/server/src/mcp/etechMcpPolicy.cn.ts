@@ -19,6 +19,7 @@ import * as ServerConfig from "../config.ts";
 import {
   AUTO_TAGS_FILE,
   COMPANY_AUTO_TAG,
+  COMPANY_AUTO_VISIBLE_TAG,
   COMPANY_TAG_KEY,
   INLINE_CODE_OR_QUOTE_RE,
   commandPatternToRegExp,
@@ -293,12 +294,14 @@ function hasCompanyTargetText(
 }
 
 /**
- * 仅可见的用户 ETECH 标签触发常驻挂载；历史自动标签组合（同时含 cn:auto:etech）和纯后台保护 cn:company 不算。
+ * 仅本人手动的可见 ETECH 触发常驻挂载；规则自动打的（含 cn:auto-visible:etech）、历史自动标签组合（含 cn:auto:etech）和纯后台保护 cn:company 都不算。
  */
 export function hasVisibleUserEtechTag(tags: ReadonlyArray<string> | undefined): boolean {
   if (tags === undefined || tags.length === 0) return false;
   const keys = new Set(tags.map((tag) => tag.trim().toLowerCase()));
-  return keys.has(COMPANY_TAG_KEY) && !keys.has(COMPANY_AUTO_TAG);
+  return (
+    keys.has(COMPANY_TAG_KEY) && !keys.has(COMPANY_AUTO_TAG) && !keys.has(COMPANY_AUTO_VISIBLE_TAG)
+  );
 }
 
 /**
