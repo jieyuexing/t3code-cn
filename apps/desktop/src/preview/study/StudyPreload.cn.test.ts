@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off - Reads the golden haken samples beside this test.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads the golden haken samples beside this test.
+// oxlint-disable t3code/no-mock-soup-in-tests -- fork(cn): written before upstream banned mocks (#53201); not in its legacy allowlist.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { afterEach, expect, it, vi } from "vite-plus/test";

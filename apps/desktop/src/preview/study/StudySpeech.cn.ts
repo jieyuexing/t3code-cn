@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Reads text aloud through macOS `say` from a guest IPC listener, outside any Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads text aloud through macOS `say` from a guest IPC listener, outside any Effect runtime.
 import * as NodeChildProcess from "node:child_process";
 import { clipboard } from "electron";
 

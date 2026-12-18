@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- Tests the loopback HTTP bridge directly via Node fs temp dirs and fetch.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- Tests the loopback HTTP bridge directly via Node fs temp dirs and fetch.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

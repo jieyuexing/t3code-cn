@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Exercise the wrapper subprocess and byte restoration in an isolated fake build tree.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercise the wrapper subprocess and byte restoration in an isolated fake build tree.
 import { describe, expect, it } from "vite-plus/test";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

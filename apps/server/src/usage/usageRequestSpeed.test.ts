@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - writes real transcript files so both parse paths run
+// oxlint-disable effecttsgo/node-builtin-import -- writes real transcript files so both parse paths run
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

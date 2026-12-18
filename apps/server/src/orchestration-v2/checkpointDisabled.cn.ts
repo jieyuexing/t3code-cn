@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - read t3.json without adding an Effect FileSystem layer dependency.
+// oxlint-disable effecttsgo/node-builtin-import -- read t3.json without adding an Effect FileSystem layer dependency.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

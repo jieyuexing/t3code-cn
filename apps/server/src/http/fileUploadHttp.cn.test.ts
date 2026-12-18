@@ -1,5 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off - creates symlinks inside isolated temp workspaces to verify symlink-escape guards.
-// @effect-diagnostics globalFetchInEffect:off - exercises real HTTP streaming uploads against a live Node HTTP server.
+// oxlint-disable effecttsgo/node-builtin-import -- creates symlinks inside isolated temp workspaces to verify symlink-escape guards.
+// oxlint-disable effecttsgo/global-fetch-in-effect -- exercises real HTTP streaming uploads against a live Node HTTP server.
+// oxlint-disable t3code/no-mock-soup-in-tests -- fork(cn): written before upstream banned mocks (#53201); not in its legacy allowlist.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";

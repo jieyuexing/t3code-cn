@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Extension resource probing uses synchronous Node fs/path checks in the Electron main process.
+// oxlint-disable effecttsgo/node-builtin-import -- Extension resource probing uses synchronous Node fs/path checks in the Electron main process.
 import type { DesktopPreviewExtensionsCn } from "@t3tools/contracts";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
 import type { Session } from "electron";

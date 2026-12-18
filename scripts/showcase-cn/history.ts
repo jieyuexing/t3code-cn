@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - 演示仓的提交历史在录制前同步写进本机临时目录。
+// oxlint-disable effecttsgo/node-builtin-import -- 演示仓的提交历史在录制前同步写进本机临时目录。
 // 演示仓的提交历史：多位虚构作者、功能分支与合并。
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";

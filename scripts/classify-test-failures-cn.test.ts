@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Runs the classifier CLI as a subprocess against throwaway reports.
+// oxlint-disable effecttsgo/node-builtin-import -- Runs the classifier CLI as a subprocess against throwaway reports.
 import { describe, expect, it } from "vite-plus/test";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";

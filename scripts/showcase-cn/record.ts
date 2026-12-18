@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalFetch:off globalConsole:off - 宿主侧录制脚本，直接驱动子进程、浏览器与计时。
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-fetch, effecttsgo/global-console -- 宿主侧录制脚本，直接驱动子进程、浏览器与计时。
 // 推特展示素材：在隔离的演示 home 里起 dev 栈，按剧本截 2 倍关键帧并记下每步点击的位置。
 // 用法：vp run showcase <story> <输出目录> [--dark]，产出 showcase.mp4 与 cover.png。
 import * as NodeChildProcess from "node:child_process";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- realpath/lstat/exclusive copy are filesystem security boundaries missing from Effect FileSystem.
+// oxlint-disable effecttsgo/node-builtin-import -- realpath/lstat/exclusive copy are filesystem security boundaries missing from Effect FileSystem.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

@@ -1,4 +1,5 @@
-// @effect-diagnostics globalFetchInEffect:off - exercises real HTTP power endpoint against a live Node HTTP server.
+// oxlint-disable effecttsgo/global-fetch-in-effect -- exercises real HTTP power endpoint against a live Node HTTP server.
+// oxlint-disable t3code/no-mock-soup-in-tests -- fork(cn): written before upstream banned mocks (#53201); not in its legacy allowlist.
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";

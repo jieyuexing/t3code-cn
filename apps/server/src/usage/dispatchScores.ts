@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- Reads the dispatch score file from a plain async helper with no Effect FileSystem layer.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off - 展示剧本驱动浏览器演示步骤与计时。
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- 展示剧本驱动浏览器演示步骤与计时。
 // 展示剧本：演示 home 里放哪些项目与线程、按什么顺序点哪里。
 import type { Page } from "playwright-core";
 

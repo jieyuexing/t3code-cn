@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads bundled Violentmonkey manifest and lockfile directly from disk.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads bundled Violentmonkey manifest and lockfile directly from disk.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

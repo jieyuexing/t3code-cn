@@ -1,5 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// Effect's FileSystem has no statfs.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect's FileSystem has no statfs.
 import * as NodeFSP from "node:fs/promises";
 import type {
   HostGpus,

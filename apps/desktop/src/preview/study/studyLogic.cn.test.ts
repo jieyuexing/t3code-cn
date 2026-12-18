@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Reads the golden haken samples beside this test.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads the golden haken samples beside this test.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";

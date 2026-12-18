@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - test setup only points an env var at a temp path.
+// oxlint-disable effecttsgo/node-builtin-import -- test setup only points an env var at a temp path.
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
