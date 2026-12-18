@@ -11,14 +11,29 @@
     "apps/server/src/server.ts",
     "apps/server/src/ws.ts",
     "packages/provider-acp/src/server/adapter.ts",
-    "packages/contracts/src/settings.ts"
-  ],
-  "collapse": [
-    {
-      "name": "i18n",
-      "glob": "**/i18n/translations/*.json",
-      "note": "append keys at end only; preserve upstream key order"
-    }
+    "packages/contracts/src/settings.ts",
+    "apps/web/src/i18n/translations/de.json",
+    "apps/web/src/i18n/translations/en.json",
+    "apps/web/src/i18n/translations/es.json",
+    "apps/web/src/i18n/translations/fr.json",
+    "apps/web/src/i18n/translations/ja.json",
+    "apps/web/src/i18n/translations/ko.json",
+    "apps/web/src/i18n/translations/pl.json",
+    "apps/web/src/i18n/translations/pt-BR.json",
+    "apps/web/src/i18n/translations/ru.json",
+    "apps/web/src/i18n/translations/sv.json",
+    "apps/web/src/i18n/translations/zh.json",
+    "apps/mobile/src/i18n/translations/de.json",
+    "apps/mobile/src/i18n/translations/en.json",
+    "apps/mobile/src/i18n/translations/es.json",
+    "apps/mobile/src/i18n/translations/fr.json",
+    "apps/mobile/src/i18n/translations/ja.json",
+    "apps/mobile/src/i18n/translations/ko.json",
+    "apps/mobile/src/i18n/translations/pl.json",
+    "apps/mobile/src/i18n/translations/pt-BR.json",
+    "apps/mobile/src/i18n/translations/ru.json",
+    "apps/mobile/src/i18n/translations/sv.json",
+    "apps/mobile/src/i18n/translations/zh.json"
   ],
   "ignore": []
 }

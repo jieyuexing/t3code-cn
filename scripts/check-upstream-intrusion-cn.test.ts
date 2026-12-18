@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Loads the plain .mjs wrapper and runs real temp git repos.
+// oxlint-disable effecttsgo/node-builtin-import -- Loads the plain .mjs wrapper and runs real temp git repos.
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -63,7 +63,7 @@ function git(cwd: string, args: ReadonlyArray<string>) {
 }
 
 describe("check-upstream-intrusion-cn fork-guard wrapper", () => {
-  it("ships a valid .fork-guard.json with upstream nightly tag and collapse rule", () => {
+  it("ships a valid .fork-guard.json with upstream nightly tag and translation catalogs as hot files", () => {
     const raw = JSON.parse(
       NodeFS.readFileSync(NodePath.join(repoRoot, ".fork-guard.json"), "utf8"),
     ) as {
@@ -75,7 +75,9 @@ describe("check-upstream-intrusion-cn fork-guard wrapper", () => {
     expect(raw.upstream?.tagPattern).toBe("v*-nightly.*");
     expect(raw.maxLinesPerUpstreamFile).toBe(15);
     expect(raw.hotFiles).toContain("apps/server/src/ws.ts");
-    expect(raw.collapse?.some((c) => c.name === "i18n")).toBe(true);
+    expect(raw.hotFiles).toContain("apps/web/src/i18n/translations/zh.json");
+    expect(raw.hotFiles).toContain("apps/mobile/src/i18n/translations/zh.json");
+    expect(raw.collapse ?? []).toEqual([]);
   });
 
   it("prefers FORK_GUARD_BIN when explicitly provided and skips cleanly when unavailable", () => {

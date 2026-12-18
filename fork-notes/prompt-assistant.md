@@ -98,7 +98,7 @@
 - `promptRefiner.logic.ts`：请求体、选区切片与替换计划、撤销计划、i18n 词表键与快捷键判断，单测。
 - `promptRefinerClient.ts`：取票、请求、401 换票重试（`readAccess` 也被设置面板的客户端复用）。
 - `usePromptRefiner.ts`：`idle | loading | preview | error` 状态机，触发时抓草稿与选区快照，返回前切模式、取消都会中止上一次请求。
-- `PromptRefinerBar.tsx`：`PromptRefinerButton` 与 `PromptRefinerCard`。按钮与卡片文案以英文为源串接入上游 `gt-react` 词表，在 `apps/web/src/i18n/translations/zh.json` 补对应中文译文，随界面语言切换。
+- `PromptRefinerBar.tsx`：`PromptRefinerButton` 与 `PromptRefinerCard`。按钮与卡片文案以英文为源串接入上游 `gt-react` 词表，在 `apps/web/src/i18n/translations-cn/zh.json` 补对应中文译文，随界面语言切换。
 - 预览卡与撤销入口按草稿归属（`questionAttachmentTarget ?? composerDraftTargetKey`）存放，输入框跨线程保持挂载，切线程时卡片不跟过去。助手运行中（`running` / `connecting`）触发按钮禁用。
 - 应用与撤销都经输入框自己的 `applyPromptReplacement` 并带 `expectedText`：选区模式下选区文字已变就拒绝并提示重新选择；整段模式下草稿在等待期间被改动时，预览卡标“草稿已改动”，仍可确认替换，替换的是应用那一刻的整段草稿，撤销恢复的也是它。
 
@@ -127,7 +127,7 @@
   - `GET /api/cn/prompt-advisor/sprite/ledger`：返回 `{ summary, entries, ledgerPath }`（最新 30 条倒序，兼容解码旧 `shadow` 账本行）。
   - `POST /api/cn/prompt-advisor/sprite/scan`：接收可选 `{ bypassQuietHours?, bypassIdle? }`，手动触发只读扫描并返回 `{ scanned, advanced, wouldAdvance, blocked, errors, snapshotCount, skipReason, summary, entries }`。
   - 前端 `SessionSpriteSettingsBlock.tsx` 提供「只观察 / 自动发送」模式切换，状态栏徽标按已保存配置区分 `Shadow · read-only` 与 `Auto-send` 及后台启停态。
-- **零上游逻辑改动与未覆盖项**：服务端逻辑全在 `.cn.ts` / `.cn.test.ts`（`promptRefinerHttp.cn.ts` 注入现成 `ThreadManagementService`，`server.ts` 与 `packages/contracts` 零改动），前端设置全在 `cn/promptAssistant/settings/` 下（词表仅在 `apps/web/src/i18n/translations/*.json` 末尾追加新键）；快照为纯内存 128 条 LRU，3 小时内服务端重启会丢失此前快照；桌面端退出即后端停止，夜间自动推进仅在 T3 常开且机器不休眠时触发；每次真实自动推进都会触发一轮正常对话并消耗原线程主力模型额度；自动测试未连接真实 Antigravity/Neon 进程或启动真实客户端走查。
+- **零上游逻辑改动与未覆盖项**：服务端逻辑全在 `.cn.ts` / `.cn.test.ts`（`promptRefinerHttp.cn.ts` 注入现成 `ThreadManagementService`，`server.ts` 与 `packages/contracts` 零改动），前端设置全在 `cn/promptAssistant/settings/` 下（词表新键仅在 `apps/web/src/i18n/translations-cn/*.json`）；快照为纯内存 128 条 LRU，3 小时内服务端重启会丢失此前快照；桌面端退出即后端停止，夜间自动推进仅在 T3 常开且机器不休眠时触发；每次真实自动推进都会触发一轮正常对话并消耗原线程主力模型额度；自动测试未连接真实 Antigravity/Neon 进程或启动真实客户端走查。
 
 ## 手机端（快捷条与上下文顾问）
 
@@ -136,7 +136,7 @@
 - 没有键盘 Tab/Esc；末尾一个小 × 收起本轮（按环境加 `runId` 记，跨重挂载保留，换轮重新出现）。长按按钮弹窗看全文（顾问的 `fill`、规则选项的说明）。
 - 文件：`apps/mobile/src/features/threads/composerChoices/ComposerChoicesBar.cn.tsx`（外层判开关、最新一轮是否完成、是否已收起，内层以 `runId` 为 key 订阅回复文字与 `orchestrationEnvironment.v2.promptSuggestion`，只认 `runId` 与本轮一致的建议）、`composerChoicesGate.cn.ts`（取哪一轮、建议是否属于本轮、收起记录、改字后丢弃多选，带单测）。
 - 共用逻辑的出口在上游 `packages/client-runtime/package.json` 多一条 `./composer-choices-cn`（4 行）；网页 `ChatComposer.tsx` 的 `isPromptAdvisorPayload` 改从这里导入（改 1 行 import 路径）。
-- 手机端上游接线只有 `apps/mobile/src/features/threads/ThreadComposer.tsx` 一处：1 行 import，`ComposerSurface` 之前挂 `<ComposerChoicesBar>`（11 行）；在语音输入中、输入框隐藏、无操作权限或模型不可用时不显示。文案「Reply options」「Hide reply options」追加在 `apps/mobile/src/i18n/translations/*.json` 末尾（中文为「回复里的选项」「收起回复选项」，其他语言暂为英文原文）。
+- 手机端上游接线只有 `apps/mobile/src/features/threads/ThreadComposer.tsx` 一处：1 行 import，`ComposerSurface` 之前挂 `<ComposerChoicesBar>`（11 行）；在语音输入中、输入框隐藏、无操作权限或模型不可用时不显示。文案「Reply options」「Hide reply options」放在 `apps/mobile/src/i18n/translations-cn/*.json`（中文为「回复里的选项」「收起回复选项」，其他语言暂为英文原文）。
 - 编码串不会出现在手机端：手机端此前没有任何 `promptSuggestion` 灰字，顾问串只在快捷条里解析。
 - 局限：`LinkedThreadSheet` 的子会话输入框没有接入；手机端单测只覆盖纯逻辑，组件交互（点按、程序化填入后编辑器回显、「按推荐」发送）靠真机验收；没有网页那套 `offeredPromptSuggestion` 的“插话后未见的 run”细判，只按 `runId` 相等匹配。
 

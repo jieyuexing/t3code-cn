@@ -52,19 +52,19 @@
 
 ## 上游挂载点
 
-| 文件                                                            | 改动                                                              | 增删     |
-| --------------------------------------------------------------- | ----------------------------------------------------------------- | -------- |
-| `packages/contracts/src/keybindings.ts`                         | `STATIC_KEYBINDING_COMMANDS` 加 `"browser.toggle"`                | +1       |
-| `packages/shared/src/keybindings.ts`                            | 默认快捷键 `mod+alt+o`                                            | +1       |
-| `apps/web/src/components/settings/KeybindingsSettings.logic.ts` | 设置页标签 `Browser: Toggle Full View`                            | +1       |
-| `apps/web/src/components/ReopenClosedViewShortcut.tsx`          | 网页焦点内转发 `browser.toggle`                                   | +1       |
-| `apps/web/src/appInit.tsx`                                      | 导入并调用 `installBrowserModeCommands(router)`                   | +2       |
-| `apps/web/src/components/CommandPalette.tsx`                    | 导入、取 `useBrowserModePaletteItem()`、推入动作列表              | +3       |
-| `apps/web/src/i18n/translations/*.json`（11 份）                | 加 `c44bd83f196544f5`，删旧 X 入口 4 键（见撤回）                 | 各 +1/-4 |
-| `apps/desktop/src/preview-pick-preload.ts`（划词）              | 导入 `study/StudyPreload.cn.ts`                                   | +1       |
-| `apps/desktop/src/preview/Manager.ts`（划词）                   | 按标签挂、卸发音监听 `attachStudyGuest`                           | +4       |
-| `apps/web/src/browser/HostedBrowserWebview.tsx`（划词）         | 监听 effect 里 `attachBrowserStudy(webview, runtimeTabId)` 与卸载 | +3       |
-| `apps/desktop/vite.config.ts`（划词）                           | `domTests` 加小窗组件测试                                         | +1/-1    |
+| 文件                                                            | 改动                                                              | 增删  |
+| --------------------------------------------------------------- | ----------------------------------------------------------------- | ----- |
+| `packages/contracts/src/keybindings.ts`                         | `STATIC_KEYBINDING_COMMANDS` 加 `"browser.toggle"`                | +1    |
+| `packages/shared/src/keybindings.ts`                            | 默认快捷键 `mod+alt+o`                                            | +1    |
+| `apps/web/src/components/settings/KeybindingsSettings.logic.ts` | 设置页标签 `Browser: Toggle Full View`                            | +1    |
+| `apps/web/src/components/ReopenClosedViewShortcut.tsx`          | 网页焦点内转发 `browser.toggle`                                   | +1    |
+| `apps/web/src/appInit.tsx`                                      | 导入并调用 `installBrowserModeCommands(router)`                   | +2    |
+| `apps/web/src/components/CommandPalette.tsx`                    | 导入、取 `useBrowserModePaletteItem()`、推入动作列表              | +3    |
+| `apps/web/src/i18n/translations-cn/*.json`（fork 自有，11 份）  | 含 `c44bd83f196544f5`；上游 `translations/` 不改                  | 0     |
+| `apps/desktop/src/preview-pick-preload.ts`（划词）              | 导入 `study/StudyPreload.cn.ts`                                   | +1    |
+| `apps/desktop/src/preview/Manager.ts`（划词）                   | 按标签挂、卸发音监听 `attachStudyGuest`                           | +4    |
+| `apps/web/src/browser/HostedBrowserWebview.tsx`（划词）         | 监听 effect 里 `attachBrowserStudy(webview, runtimeTabId)` 与卸载 | +3    |
+| `apps/desktop/vite.config.ts`（划词）                           | `domTests` 加小窗组件测试                                         | +1/-1 |
 
 ## 撤回
 

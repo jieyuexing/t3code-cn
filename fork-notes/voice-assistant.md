@@ -25,11 +25,11 @@ fork 自有，都在 `apps/mobile/src/features/voiceAssistant/`：
 
 ## 上游接线
 
-| 文件                                                  | 改动                                                                                                              |
-| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `apps/mobile/src/features/threads/ThreadHeader.tsx`   | 引入 `useVoiceConversationAction`，把它返回的按钮追加进 `actions`；+4/-0（相对上游）                              |
-| `apps/mobile/src/features/threads/ThreadComposer.tsx` | 引入 `VoiceConversationBar`，挂在 `ComposerChoicesBar` 之后、`ComposerSurface` 之前，传入听写与 `handleSend`；+10 |
-| `apps/mobile/src/i18n/translations/*.json`（11 个）   | 文件末尾追加 11 条文案，`zh.json` 为中文，其余为英文种子                                                          |
+| 文件                                                   | 改动                                                                                                              |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `apps/mobile/src/features/threads/ThreadHeader.tsx`    | 引入 `useVoiceConversationAction`，把它返回的按钮追加进 `actions`；+4/-0（相对上游）                              |
+| `apps/mobile/src/features/threads/ThreadComposer.tsx`  | 引入 `VoiceConversationBar`，挂在 `ComposerChoicesBar` 之后、`ComposerSurface` 之前，传入听写与 `handleSend`；+10 |
+| `apps/mobile/src/i18n/translations-cn/*.json`（11 个） | fork 自有文件，含 11 条文案，`zh.json` 为中文，其余为英文种子；上游 `translations/` 不改                          |
 
 原生侧 0 处改动，也不新增依赖：朗读用上游已带的 `expo-speech`（它自己的清单声明了 `TTS_SERVICE` 查询）与服务端合成，录音与转写用上游听写。
 

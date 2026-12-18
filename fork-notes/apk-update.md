@@ -25,7 +25,7 @@ fork 自有：
 | ---------------------------------------------------------------- | ------------------------------------------------------- |
 | `apps/mobile/app.config.ts`                                      | android `permissions` 加 `REQUEST_INSTALL_PACKAGES`；+2 |
 | `apps/mobile/src/features/settings/SettingsAboutRouteScreen.tsx` | 导入并在「App」分组末尾放 `<ApkUpdateRow />`；+2        |
-| `apps/mobile/src/i18n/translations/*.json`                       | 15 个新键追加在末尾；中文手译，其他语言留英文种子       |
+| `apps/mobile/src/i18n/translations-cn/*.json`（fork 自有）       | 15 个新键；中文手译，其他语言留英文种子；上游不改       |
 
 ## 原生配置
 

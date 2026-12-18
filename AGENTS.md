@@ -63,6 +63,7 @@ The most common defect in this repo is a change that works on the path you teste
 - **Reverse states.** Every way in needs a way out and a way to see it (snooze/unsnooze, close/reopen). A one-way door is a bug.
 - **Connection modes.** Local, remote/relay, and tunnel; multi-device and multi-environment.
 - **Languages.** Translate user-facing copy in `apps/{web,mobile}/src/i18n/translations` (`vp run i18n:generate` / `vp run i18n:check`) and `apps/marketing/src/i18n`. See [14_i18n.md](docs/internals/14_i18n.md).
+- fork: `apps/{web,mobile}/src/i18n/translations/` stays byte-identical to the upstream tag; fork-only keys live in `translations-cn/` (merged at load, upstream wins on the same key). `vp run i18n:generate` writes only `translations-cn/`; then translate the new keys in `zh.json`.
 - **Docs.** Check whether the change makes existing guidance inaccurate. Follow [Documentation](#documentation).
 
 ## Dev servers and test data

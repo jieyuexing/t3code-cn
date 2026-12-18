@@ -3,6 +3,7 @@ import { initializeGT, m as gtM, setLocale, type M } from "gt-i18n";
 import { useSyncExternalStore } from "react";
 
 import gtConfig from "../../../mobile/gt.config.json" with { type: "json" };
+import { withCnTranslations } from "./translationsOverlay.cn";
 
 export type MessageResolver = M;
 
@@ -34,10 +35,10 @@ export function ensureGTInitialized(): Promise<void> {
   gtInitPromise = initializeGT({
     defaultLocale: DEFAULT_LOCALE,
     locales: [...SUPPORTED_LOCALES],
-    loadTranslations: async (locale) => {
+    loadTranslations: withCnTranslations(async (locale) => {
       const load = CATALOGS[locale];
       return load ? (await load()).default : {};
-    },
+    }),
   }).catch((error) => {
     gtInitPromise = undefined;
     throw error;
