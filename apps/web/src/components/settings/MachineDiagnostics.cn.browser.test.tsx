@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- fork(cn): written before upstream banned mocks (#53201); not in its legacy allowlist.
 import { getEnvironmentMachineHistory } from "@t3tools/client-runtime/machine-resources-history-cn";
 import { EnvironmentId, type HostResourcesSnapshot } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -238,7 +239,7 @@ describe("Machine diagnostics", () => {
     await expect.element(screen.getByText("31.0%")).toBeInTheDocument();
 
     await userEvent.keyboard("{Escape}");
-    expect(getEnvironmentMachineHistory(ENV_A)).toEqual([]);
+    await expect.poll(() => getEnvironmentMachineHistory(ENV_A)).toEqual([]);
 
     for (const [environment, canRead, reason] of [
       [
