@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { matchComposerThreadItems, type ComposerThreadCandidate } from "./composerThreadItems.ts";
 import { expandComposerThreadQuery } from "./composerThreadQuery.cn.ts";
+import { makeThreadOpenLedger } from "./state/threadSearch.ts";
 
 const environmentId = EnvironmentId.make("env-composer");
 
@@ -34,6 +35,7 @@ function mentionIds(shells: ReadonlyArray<ComposerThreadCandidate>, query: strin
     excludeThreadId: null,
     query,
     now: Date.parse("2026-10-23T00:00:00.000Z"),
+    threadOpens: makeThreadOpenLedger(),
   }).map((item) => item.thread.threadId);
 }
 

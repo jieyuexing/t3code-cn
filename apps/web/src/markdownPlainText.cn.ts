@@ -1,7 +1,7 @@
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { toHtml } from "hast-util-to-html";
 
-import { serializeCodeBlockToMarkdown } from "./markdown-clipboard";
+import { serializeCodeBlockToMarkdown } from "@t3tools/shared/markdownClipboard";
 import { renderCodexDirectivesForCopy } from "./markdown/markdownText";
 import { wordsHast } from "./markdown/wordsHast";
 

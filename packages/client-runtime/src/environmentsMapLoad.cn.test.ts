@@ -13,13 +13,13 @@ import {
   fleetStacks,
   layoutFleetGraph,
   type FleetEnvironmentInput,
-} from "./environmentsMap.logic";
+} from "./environmentsMap.ts";
 import {
   CARD_LOAD_HEIGHT,
   evaluateEnvironmentLoad,
   formatCompactDiskBadgeValue,
   formatCompactLoadMemory,
-} from "./environmentsMapLoad.logic.cn";
+} from "./environmentsMapLoad.cn.ts";
 
 const GiB = 1024 ** 3;
 const MiB = 1024 ** 2;

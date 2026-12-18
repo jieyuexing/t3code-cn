@@ -12,13 +12,13 @@ import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { Switch } from "../ui/switch";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import type { FleetEnvironmentNode } from "./environmentsMap.logic";
+import type { FleetEnvironmentNode } from "@t3tools/client-runtime/environments-map";
 import {
   evaluateEnvironmentLoad,
   formatCompactDiskBadgeValue,
   formatCompactLoadMemory,
   type EnvironmentLoadUnavailableReason,
-} from "./environmentsMapLoad.logic.cn";
+} from "@t3tools/client-runtime/environments-map-load-cn";
 import { MachineDiagnosticsButton } from "./MachineDiagnosticsDialog.cn";
 
 type GT = ReturnType<typeof useGT>;

@@ -5,7 +5,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
-import type { FleetEnvironmentNode } from "./environmentsMap.logic";
+import type { FleetEnvironmentNode } from "@t3tools/client-runtime/environments-map";
 import {
   EnvironmentNodeDiagnosticsBar,
   EnvironmentNodeLoadRow,
