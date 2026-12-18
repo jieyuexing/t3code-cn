@@ -66,6 +66,10 @@ const externalProtocolPromptUrl = (rawUrl: string | undefined): string | null =>
   }
 };
 
+// A Chrome User-Agent from a browser without Chrome's brands gets Google's full sign-in flow, which
+// rejects this browser as embedded after the email step. The Electron User-Agent gets the lite flow.
+const isGoogleSignInUrl = (url: string): boolean => url.startsWith("https://accounts.google.com/");
+
 const GREASE_CHARS = [" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"];
 const GREASE_VERSIONS = ["8", "99", "24"];
 
@@ -929,18 +933,25 @@ ${{ url: truncateForPrompt(url) }}`),
             },
           );
           const clientHints = lowEntropyClientHints(process.versions.chrome, platform);
+          const electronUserAgent = session.defaultSession.getUserAgent();
           // Electron adds client hints to subresources only; sites that compare them across a session reject navigations without them.
           BrowserPrivacy.registerPreviewSession(browserSession, scope, namespace);
           browserSession.webRequest.onBeforeSendHeaders(
             { urls: ["http://*/*", "https://*/*"] },
             (details, callback) => {
               const { url, resourceType, requestHeaders } = details;
-              const headers =
+              let headers = requestHeaders;
+              if (
                 (resourceType === "mainFrame" || resourceType === "subFrame") &&
                 !Object.keys(requestHeaders).some((name) => name.toLowerCase() === "sec-ch-ua") &&
                 isPotentiallyTrustworthy(url)
-                  ? { ...requestHeaders, ...clientHints }
-                  : requestHeaders;
+              ) {
+                headers = { ...headers, ...clientHints };
+              }
+              if (isGoogleSignInUrl(url)) {
+                const name = Object.keys(headers).find((key) => key.toLowerCase() === "user-agent");
+                if (name !== undefined) headers = { ...headers, [name]: electronUserAgent };
+              }
               callback({
                 requestHeaders: BrowserExtensions.decorateBridgeRequestHeaders(
                   browserSession,
