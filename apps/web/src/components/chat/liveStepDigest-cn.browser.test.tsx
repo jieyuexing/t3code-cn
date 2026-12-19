@@ -27,6 +27,7 @@ function makeTimelineCtx(threadRef: TimelineRowSharedState["threadRef"]): Timeli
     onReplyToResponse: undefined,
     listRef: createRef(),
     timestampFormat: "locale",
+    readAloudEnabled: false,
     routeThreadKey: `${ENVIRONMENT_ID}:thread-test`,
     threadRef,
     markdownCwd: undefined,
