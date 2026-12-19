@@ -1,22 +1,37 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import type {
-  OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2Run,
-  OrchestrationV2StoredEvent,
-  ThreadId,
+import {
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2Run,
+  type OrchestrationV2StoredEvent,
+  TextGenerationError,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { describe, expect } from "vite-plus/test";
 
 import {
+  appendPromptAdvisorRunEntry,
   PROMPT_ADVISOR_PREFIX,
+  type PromptAdvisorOutputReading,
+  type PromptAdvisorRunEntry,
+  type PromptAdvisorRuntime,
   type PromptAdvisorSampleInput,
   type PromptAdvisorSampler,
+  UNPARSEABLE_OUTPUT_MESSAGE,
 } from "../textGeneration/promptAdvisor.cn.ts";
+import {
+  DEFAULT_PROMPT_ADVISOR_CONFIG,
+  setPromptAdvisorConfig,
+  targetSignature,
+} from "../textGeneration/promptAdvisorConfig.cn.ts";
+import type { ResolvedRuntime } from "../textGeneration/promptAdvisorRegistry.cn.ts";
 import {
   listAdvisorSnapshots,
   resetAdvisorSnapshotsForTest,
@@ -506,5 +521,405 @@ describe("上下文顾问服务", () => {
       expect(listAdvisorSnapshots().some((entry) => entry.threadId === "thread-snap")).toBe(false);
       resetAdvisorSnapshotsForTest();
     }).pipe(Effect.scoped),
+  );
+});
+
+const makeResolvedRun = (options: {
+  readonly instanceId?: string;
+  readonly model?: string | null;
+  readonly thinking?: string | null;
+  readonly liveModel?: string;
+  readonly liveThinking?: string;
+  readonly selfReview?: boolean;
+  readonly paused?: boolean;
+  readonly noteUnparseable?: () => void;
+  readonly sampleDetailed: PromptAdvisorRuntime["sampleDetailed"];
+}): ResolvedRuntime => {
+  const target = {
+    instanceId: options.instanceId ?? "antigravity",
+    model: options.model === undefined ? "gemini-4-neon" : options.model,
+    thinking: options.thinking === undefined ? null : options.thinking,
+  };
+  const signature = targetSignature(target);
+  return {
+    instanceId: target.instanceId,
+    target,
+    selfReview: options.selfReview ?? false,
+    paused: options.paused ?? false,
+    runtime: {
+      available: Effect.succeed(true),
+      sample: () => Effect.succeed(null),
+      sampleDetailed: options.sampleDetailed,
+      ...(options.noteUnparseable === undefined
+        ? {}
+        : { noteUnparseable: options.noteUnparseable }),
+      runPrompt: () => Effect.succeed(""),
+      runAdvisorPrompt: () => Effect.succeed(""),
+      runIsolated: () =>
+        Effect.succeed({
+          output: "",
+          live: {
+            activeModel: options.liveModel ?? "gemini-4-neon",
+            activeThinking: options.liveThinking ?? "low",
+            availableModels: ["gemini-4-neon"],
+            availableThinking: ["low"],
+          },
+        }),
+      inspect: Effect.succeed({
+        available: true,
+        slots: [
+          {
+            signature,
+            warm: true,
+            uses: 1,
+            live: {
+              activeModel: options.liveModel ?? "gemini-4-neon",
+              activeThinking: options.liveThinking ?? "low",
+              availableModels: ["gemini-4-neon"],
+              availableThinking: ["low"],
+            },
+          },
+        ],
+        activity: {
+          advisor: { lastSampleAt: null, lastDurationMs: null, lastError: null },
+          refiner: { lastSampleAt: null, lastDurationMs: null, lastError: null },
+        },
+      }),
+      retain: () => Effect.void,
+      release: () => Effect.void,
+    },
+  };
+};
+
+const readRunLog = (filePath: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    if (!(yield* fs.exists(filePath))) return [] as Array<PromptAdvisorRunEntry>;
+    const content = yield* fs.readFileString(filePath);
+    return content
+      .trim()
+      .split("\n")
+      .filter((line) => line.length > 0)
+      .map((line) => JSON.parse(line) as PromptAdvisorRunEntry);
+  });
+
+const makeRunLogHarness = Effect.fn("makeRunLogHarness")(function* (options: {
+  readonly runsLogPath: string;
+  readonly resolved: ResolvedRuntime;
+  readonly rows?: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+}) {
+  const events = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
+  const published = yield* Queue.unbounded<{ threadId: ThreadId; runId: string; text: string }>();
+  let latestRunId = "run-1";
+  const service = yield* makePromptAdvisorService({
+    enabled: Effect.succeed(true),
+    promptSuggestions: Effect.succeed(false),
+    resolveAdvisor: () => Effect.succeedSome(options.resolved.runtime),
+    resolveAdvisorRun: () => Effect.succeedSome(options.resolved),
+    runsLogPath: options.runsLogPath,
+    eventSink: {
+      latestSequence: () => Effect.succeed(0),
+      stream: () => Stream.fromQueue(events),
+    },
+    projectionStore: {
+      findThread: () =>
+        Effect.succeed({ deletedAt: null, lineage: { relationshipToParent: null } } as never),
+      getThreadShell: (threadId) =>
+        Effect.sync(
+          () =>
+            ({
+              latestRunId: threadId === SENTINEL_THREAD ? "sentinel" : latestRunId,
+              activeRunId: null,
+            }) as never,
+        ),
+      getMessagesById: (_threadId, ids) =>
+        Effect.succeed(
+          new Map(
+            (options.rows ?? defaultRows).flatMap(({ item }) =>
+              item.type === "user_message" && ids.includes(item.messageId)
+                ? [[item.messageId, item]]
+                : [],
+            ),
+          ) as never,
+        ),
+      getTimelinePage: (_threadId, pageOptions) =>
+        Effect.succeed({
+          items:
+            pageOptions.beforePosition === undefined
+              ? (options.rows ?? defaultRows).slice(0, pageOptions.limit)
+              : (options.rows ?? defaultRows).slice(-pageOptions.limit),
+          totalItems: 2,
+          hasMore: false,
+          hasEarlier: false,
+        }),
+    },
+    publish: (threadId, suggestion) =>
+      Queue.offer(published, { threadId, ...suggestion }).pipe(Effect.asVoid),
+  });
+  const emit = (runUpdate: OrchestrationV2Run) =>
+    Queue.offer(events, {
+      event: { type: "run.updated", threadId: runUpdate.threadId, payload: runUpdate },
+    } as unknown as OrchestrationV2StoredEvent);
+  return {
+    service,
+    emit,
+    published,
+    moveLatestRun: (id: string) => {
+      latestRunId = id;
+    },
+  };
+});
+
+describe("顾问运行留痕", () => {
+  it.effect("成功、空结果、解析失败、暂停、出错与过期都写入 JSONL 并记录实际模型与思考档", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "advisor-runs-" });
+      const runsLogPath = path.join(dir, "cn-prompt-advisor-runs.jsonl");
+      const written = yield* Queue.unbounded<string>();
+      const observedFs = FileSystem.FileSystem.of({
+        ...fs,
+        writeFileString: (filePath, data, options) =>
+          fs
+            .writeFileString(filePath, data, options)
+            .pipe(Effect.tap(() => Queue.offer(written, data))),
+      });
+      const waitForWrite = () => Queue.take(written);
+      setPromptAdvisorConfig({
+        ...DEFAULT_PROMPT_ADVISOR_CONFIG,
+        advisor: {
+          ...DEFAULT_PROMPT_ADVISOR_CONFIG.advisor,
+          lenses: { grilling: true, debugging: false, blastRadius: true },
+        },
+      });
+      const tableRows = [
+        userItem("run-1", "选哪个"),
+        assistantItem("| 方案 | 做法 |\n|---|---|\n| **A（推荐）** | 搬迁 |\n| B | 保留 |"),
+      ];
+      const okHarness = yield* makeRunLogHarness({
+        runsLogPath,
+        rows: tableRows,
+        resolved: makeResolvedRun({
+          thinking: null,
+          liveModel: "gemini-4-neon",
+          liveThinking: "low",
+          sampleDetailed: () =>
+            Effect.succeed({ _tag: "Parsed", encoded: ENCODED, received: 2, dropped: 1 }),
+        }),
+      }).pipe(Effect.provideService(FileSystem.FileSystem, observedFs));
+      yield* okHarness.emit(
+        run("run-1", "thread-ok", {
+          modelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-5" } as never,
+        }),
+      );
+      yield* Queue.take(okHarness.published);
+      yield* waitForWrite();
+
+      let unparseableNoted = 0;
+      const outcomes: ReadonlyArray<{
+        readonly id: string;
+        readonly resolved: ResolvedRuntime;
+        readonly expected: Partial<PromptAdvisorRunEntry>;
+      }> = [
+        {
+          id: "empty",
+          resolved: makeResolvedRun({
+            sampleDetailed: () =>
+              Effect.succeed({
+                _tag: "Parsed",
+                encoded: null,
+                received: 1,
+                dropped: 1,
+              } satisfies PromptAdvisorOutputReading),
+          }),
+          expected: { status: "empty", items: [], dropped: 1, error: null },
+        },
+        {
+          id: "unparseable",
+          resolved: makeResolvedRun({
+            noteUnparseable: () => {
+              unparseableNoted += 1;
+            },
+            sampleDetailed: () =>
+              Effect.succeed({
+                _tag: "Unparseable",
+                excerpt: "not json",
+              } satisfies PromptAdvisorOutputReading),
+          }),
+          expected: {
+            status: "unparseable",
+            items: [],
+            dropped: 0,
+            error: UNPARSEABLE_OUTPUT_MESSAGE,
+          },
+        },
+        {
+          id: "paused",
+          resolved: makeResolvedRun({
+            paused: true,
+            model: "gemini-4-neon",
+            thinking: "low",
+            liveModel: "stale-live-model",
+            liveThinking: "high",
+            sampleDetailed: () =>
+              Effect.fail(
+                new TextGenerationError({
+                  operation: "samplePromptAdvisor",
+                  detail: "Prompt advisor paused: every trusted advisor model is out of quota.",
+                }),
+              ),
+          }),
+          expected: {
+            status: "paused",
+            advisor: { instanceId: "antigravity", model: "gemini-4-neon", thinking: "low" },
+            items: [],
+            error: "Prompt advisor paused: every trusted advisor model is out of quota.",
+          },
+        },
+        {
+          id: "error",
+          resolved: makeResolvedRun({
+            instanceId: "claudeAgent",
+            model: "claude-opus-5-5",
+            liveModel: "claude-opus-5-5",
+            liveThinking: "low",
+            selfReview: true,
+            sampleDetailed: () =>
+              Effect.fail(
+                new TextGenerationError({
+                  operation: "samplePromptAdvisor",
+                  detail: "Antigravity advisor timed out.",
+                }),
+              ),
+          }),
+          expected: {
+            status: "error",
+            selfReview: true,
+            items: [],
+            error: "Antigravity advisor timed out.",
+          },
+        },
+      ];
+
+      for (const outcome of outcomes) {
+        const settled = yield* Deferred.make<void>();
+        const wrapped = {
+          ...outcome.resolved,
+          runtime: {
+            ...outcome.resolved.runtime,
+            sampleDetailed: (input: PromptAdvisorSampleInput) =>
+              outcome.resolved.runtime
+                .sampleDetailed(input)
+                .pipe(Effect.ensuring(Deferred.succeed(settled, undefined))),
+          },
+        };
+        const harness = yield* makeRunLogHarness({ runsLogPath, resolved: wrapped }).pipe(
+          Effect.provideService(FileSystem.FileSystem, observedFs),
+        );
+        yield* harness.emit(run("run-1", `thread-${outcome.id}`));
+        yield* Deferred.await(settled);
+        yield* waitForWrite();
+      }
+
+      // Stale result is logged without publishing.
+      const gate = yield* Deferred.make<void>();
+      const entered = yield* Deferred.make<void>();
+      const staleHarness = yield* makeRunLogHarness({
+        runsLogPath,
+        resolved: makeResolvedRun({
+          sampleDetailed: () =>
+            Deferred.succeed(entered, undefined).pipe(
+              Effect.andThen(Deferred.await(gate)),
+              Effect.as({ _tag: "Parsed", encoded: ENCODED, received: 1, dropped: 0 } as const),
+            ),
+        }),
+      }).pipe(Effect.provideService(FileSystem.FileSystem, observedFs));
+      yield* staleHarness.emit(run("run-1", "thread-stale"));
+      yield* Deferred.await(entered);
+      staleHarness.moveLatestRun("run-2");
+      yield* Deferred.succeed(gate, undefined);
+      yield* waitForWrite();
+      expect(yield* Queue.size(staleHarness.published)).toBe(0);
+      expect(unparseableNoted).toBe(1);
+
+      const entries = yield* readRunLog(runsLogPath);
+      expect(entries.find((entry) => entry.threadId === "thread-ok")).toMatchObject({
+        threadId: "thread-ok",
+        runId: "run-1",
+        reviewed: { instanceId: "claudeAgent", model: "claude-opus-5-5" },
+        advisor: { instanceId: "antigravity", model: "gemini-4-neon", thinking: "low" },
+        selfReview: false,
+        hasExplicitChoices: true,
+        lenses: { grilling: true, debugging: false, blastRadius: true },
+        status: "ok",
+        items: [{ kind: "challenge", label: "盲点", fill: "回归测试覆盖了吗？" }],
+        dropped: 1,
+        error: null,
+      });
+      for (const outcome of outcomes) {
+        expect(entries.find((entry) => entry.threadId === `thread-${outcome.id}`)).toMatchObject(
+          outcome.expected,
+        );
+      }
+      expect(entries.find((entry) => entry.threadId === "thread-stale")).toMatchObject({
+        status: "stale",
+        items: [{ kind: "challenge", label: "盲点", fill: "回归测试覆盖了吗？" }],
+      });
+      setPromptAdvisorConfig(DEFAULT_PROMPT_ADVISOR_CONFIG);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("文件超过上限时轮转为 .1", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "advisor-rotate-" });
+      const filePath = path.join(dir, "cn-prompt-advisor-runs.jsonl");
+      const entry = (runId: string): PromptAdvisorRunEntry => ({
+        ts: "2026-12-20T00:00:00.000Z",
+        threadId: "t",
+        runId,
+        reviewed: null,
+        advisor: { instanceId: "antigravity", model: "gemini-4-neon", thinking: "low" },
+        selfReview: false,
+        hasExplicitChoices: false,
+        lenses: { grilling: true, debugging: true, blastRadius: true },
+        status: "empty",
+        items: [],
+        dropped: 0,
+        durationMs: 10,
+        error: null,
+      });
+      yield* appendPromptAdvisorRunEntry(filePath, entry("run-old"), 50);
+      yield* appendPromptAdvisorRunEntry(filePath, entry("run-new"), 50);
+      const rotated = yield* readRunLog(`${filePath}.1`);
+      const current = yield* readRunLog(filePath);
+      expect(rotated.map((item) => item.runId)).toEqual(["run-old"]);
+      expect(current.map((item) => item.runId)).toEqual(["run-new"]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("留痕写入失败不影响顾问发布主流程", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "advisor-write-fail-" });
+      const blocker = path.join(dir, "not-a-dir");
+      yield* fs.writeFileString(blocker, "file");
+      const harness = yield* makeRunLogHarness({
+        runsLogPath: path.join(blocker, "cn-prompt-advisor-runs.jsonl"),
+        resolved: makeResolvedRun({
+          sampleDetailed: () =>
+            Effect.succeed({ _tag: "Parsed", encoded: ENCODED, received: 1, dropped: 0 }),
+        }),
+      });
+      yield* harness.emit(run("run-1", "thread-fail-write"));
+      expect(yield* Queue.take(harness.published)).toEqual({
+        threadId: "thread-fail-write",
+        runId: "run-1",
+        text: ENCODED,
+      });
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

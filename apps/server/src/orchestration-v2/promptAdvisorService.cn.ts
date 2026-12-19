@@ -6,13 +6,32 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FiberMap from "effect/FiberMap";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import type { PromptAdvisorSampler } from "../textGeneration/promptAdvisor.cn.ts";
+import * as ServerConfig from "../config.ts";
+import {
+  appendPromptAdvisorRunEntry,
+  decodePromptAdvisorItems,
+  PROMPT_ADVISOR_RUNS_FILE,
+  type PromptAdvisorRunEntry,
+  type PromptAdvisorSampler,
+  UNPARSEABLE_OUTPUT_MESSAGE,
+} from "../textGeneration/promptAdvisor.cn.ts";
+import {
+  getPromptAdvisorConfig,
+  targetSignature,
+} from "../textGeneration/promptAdvisorConfig.cn.ts";
+import type { ResolvedRuntime } from "../textGeneration/promptAdvisorRegistry.cn.ts";
 import {
   clearAdvisorSnapshot,
   recordAdvisorSnapshot,
@@ -90,6 +109,12 @@ export interface PromptAdvisorServiceDeps {
   readonly resolveAdvisor: (
     reviewed?: OrchestrationV2Run["modelSelection"],
   ) => Effect.Effect<Option.Option<PromptAdvisorSampler>>;
+  /** Optional routed resolution keeping instance, model and paused state for run logging. */
+  readonly resolveAdvisorRun?: (
+    reviewed?: OrchestrationV2Run["modelSelection"],
+  ) => Effect.Effect<Option.Option<ResolvedRuntime>>;
+  /** Overrides `<stateDir>/cn-prompt-advisor-runs.jsonl` when provided (tests). */
+  readonly runsLogPath?: string;
   readonly eventSink: Pick<EventSinkV2Shape, "stream" | "latestSequence">;
   readonly projectionStore: Pick<
     ProjectionStoreV2Shape,
@@ -101,6 +126,10 @@ export interface PromptAdvisorServiceDeps {
   ) => Effect.Effect<void>;
 }
 
+const MAX_ERROR_CHARS = 300;
+const clipError = (detail: string) =>
+  detail.length <= MAX_ERROR_CHARS ? detail : detail.slice(0, MAX_ERROR_CHARS);
+
 /**
  * One advisor sample after each completed run, whatever provider ran it. The sample is dropped when
  * a newer run starts, the thread closes or leaves the latest run behind. While an advisor exists
@@ -111,12 +140,44 @@ export const makePromptAdvisorService = Effect.fn("PromptAdvisorService.make")(f
 ) {
   const sampling = yield* FiberMap.make<ThreadId>();
   const handled = new Set<RunId>();
+  const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const pathService = yield* Effect.serviceOption(Path.Path);
+  const fsService = yield* Effect.serviceOption(FileSystem.FileSystem);
+  const runsLogPath =
+    deps.runsLogPath ??
+    (Option.isSome(serverConfig) && Option.isSome(pathService)
+      ? pathService.value.join(serverConfig.value.stateDir, PROMPT_ADVISOR_RUNS_FILE)
+      : undefined);
+  const runLogLock = yield* Semaphore.make(1);
+  const recordRun = (entry: PromptAdvisorRunEntry) =>
+    runsLogPath === undefined || Option.isNone(fsService) || Option.isNone(pathService)
+      ? Effect.void
+      : runLogLock.withPermits(1)(
+          appendPromptAdvisorRunEntry(runsLogPath, entry).pipe(
+            Effect.provideService(FileSystem.FileSystem, fsService.value),
+            Effect.provideService(Path.Path, pathService.value),
+            Effect.catchCause((cause) =>
+              Effect.logDebug("prompt advisor run log skipped", {
+                threadId: entry.threadId,
+                cause,
+              }),
+            ),
+          ),
+        );
 
   const sampleCompletedRun = Effect.fn("PromptAdvisorService.sampleCompletedRun")(function* (
     run: OrchestrationV2Run,
   ) {
     if (!(yield* deps.enabled)) return;
-    const advisor = yield* deps.resolveAdvisor(run.modelSelection);
+    const resolvedRun =
+      deps.resolveAdvisorRun === undefined
+        ? Option.none()
+        : yield* deps.resolveAdvisorRun(run.modelSelection);
+    const advisor = Option.isSome(resolvedRun)
+      ? Option.some(resolvedRun.value.runtime)
+      : deps.resolveAdvisorRun === undefined
+        ? yield* deps.resolveAdvisor(run.modelSelection)
+        : Option.none();
     if (Option.isNone(advisor)) return;
     const { threadId } = run;
     const thread = yield* deps.projectionStore.findThread(threadId);
@@ -164,11 +225,97 @@ export const makePromptAdvisorService = Effect.fn("PromptAdvisorService.make")(f
     const reply = messages.at(-1);
     if (reply?.role !== "assistant") return;
     const hasExplicitChoices = hasExplicitReplyChoices(reply.text);
-    const text = yield* advisor.value.sample({
-      messages,
+    const lenses = { ...getPromptAdvisorConfig().advisor.lenses };
+    const startedAt = yield* Clock.currentTimeMillis;
+    const routed = Option.getOrUndefined(resolvedRun);
+    const isPaused = routed?.paused === true;
+    const sampleInput = { messages, hasExplicitChoices };
+    const exit = yield* Effect.exit(
+      routed === undefined
+        ? Effect.map(advisor.value.sample(sampleInput), (encoded) => ({
+            _tag: "Parsed" as const,
+            encoded,
+            received: encoded === null ? 0 : decodePromptAdvisorItems(encoded).length,
+            dropped: 0,
+          }))
+        : routed.runtime.sampleDetailed(sampleInput),
+    );
+    if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) return;
+    const finishedNow = yield* DateTime.now;
+    const finishedAt = DateTime.toEpochMillis(finishedNow);
+    const slot =
+      routed === undefined || isPaused
+        ? undefined
+        : Option.getOrUndefined(yield* routed.runtime.inspect.pipe(Effect.option))?.slots.find(
+            ({ signature }) => signature === targetSignature(routed.target),
+          );
+    const baseEntry = {
+      ts: DateTime.formatIso(finishedNow),
+      threadId,
+      runId: run.id,
+      reviewed:
+        run.modelSelection === undefined
+          ? null
+          : { instanceId: run.modelSelection.instanceId, model: run.modelSelection.model },
+      advisor: {
+        instanceId: routed?.instanceId ?? null,
+        model: slot?.live.activeModel ?? routed?.target.model ?? null,
+        thinking: slot?.live.activeThinking ?? routed?.target.thinking ?? null,
+      },
+      selfReview: routed?.selfReview ?? null,
       hasExplicitChoices,
-    });
-    if (text === null || !(yield* deps.enabled) || !(yield* isLatest)) return;
+      lenses,
+      durationMs: finishedAt - startedAt,
+    };
+    if (Exit.isFailure(exit)) {
+      const failure = Exit.findErrorOption(exit);
+      const detail = Option.match(failure, {
+        onNone: () => "Prompt advisor failed.",
+        onSome: (error) => error.detail,
+      });
+      yield* recordRun({
+        ...baseEntry,
+        status: isPaused ? "paused" : "error",
+        items: [],
+        dropped: 0,
+        error: clipError(detail),
+      });
+      return;
+    }
+    const reading = exit.value;
+    if (reading._tag === "Unparseable") {
+      routed?.runtime.noteUnparseable?.();
+      yield* recordRun({
+        ...baseEntry,
+        status: "unparseable",
+        items: [],
+        dropped: 0,
+        error: UNPARSEABLE_OUTPUT_MESSAGE,
+      });
+      return;
+    }
+    const text = reading.encoded;
+    const items = decodePromptAdvisorItems(text);
+    if (text === null) {
+      yield* recordRun({
+        ...baseEntry,
+        status: "empty",
+        items: [],
+        dropped: reading.dropped,
+        error: null,
+      });
+      return;
+    }
+    if (!(yield* deps.enabled) || !(yield* isLatest)) {
+      yield* recordRun({
+        ...baseEntry,
+        status: "stale",
+        items,
+        dropped: reading.dropped,
+        error: null,
+      });
+      return;
+    }
     yield* deps.publish(threadId, { runId: run.id, text });
     recordAdvisorSnapshot({
       threadId,
@@ -176,7 +323,14 @@ export const makePromptAdvisorService = Effect.fn("PromptAdvisorService.make")(f
       encoded: text,
       hasExplicitChoices,
       lastReplyExcerpt: reply.text.slice(-1_500),
-      sampledAt: yield* Clock.currentTimeMillis,
+      sampledAt: finishedAt,
+    });
+    yield* recordRun({
+      ...baseEntry,
+      status: "ok",
+      items,
+      dropped: reading.dropped,
+      error: null,
     });
   });
 

@@ -17,6 +17,7 @@ import {
   type PromptAdvisorRuntime,
   readPromptAdvisorOutput,
   sampleFrom,
+  UNPARSEABLE_OUTPUT_MESSAGE,
 } from "./promptAdvisor.cn.ts";
 import {
   getPromptAdvisorConfig,
@@ -182,6 +183,9 @@ export const makeClaudePromptAdvisorRuntime = (
       activity.advisor = { ...activity.advisor, lastError };
     }),
     sampleDetailed,
+    noteUnparseable: () => {
+      activity.advisor = { ...activity.advisor, lastError: UNPARSEABLE_OUTPUT_MESSAGE };
+    },
     runPrompt: (prompt, target) => run("refiner", prompt, true, target),
     runAdvisorPrompt: (prompt, target) => run("advisor", prompt, false, target),
     runIsolated: ask,

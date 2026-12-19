@@ -96,7 +96,10 @@ import {
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
-import { resolvePromptAdvisor } from "../textGeneration/promptAdvisorRegistry.cn.ts";
+import {
+  resolvePromptAdvisor,
+  resolvePromptAdvisorRun,
+} from "../textGeneration/promptAdvisorRegistry.cn.ts";
 import { makePromptAdvisorService } from "./promptAdvisorService.cn.ts";
 import { promptAdvisorEnabled } from "../textGeneration/promptAdvisorConfig.cn.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
@@ -604,6 +607,7 @@ export const layerWithOptions = (
         enabled: promptAdvisorEnabled,
         promptSuggestions: promptSuggestionsEnabled,
         resolveAdvisor: resolvePromptAdvisor,
+        resolveAdvisorRun: resolvePromptAdvisorRun,
         eventSink,
         projectionStore,
         publish: storePromptSuggestion,

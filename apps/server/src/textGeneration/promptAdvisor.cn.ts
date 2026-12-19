@@ -310,6 +310,57 @@ export function decodePromptAdvisorItems(encoded: string | null): ReadonlyArray<
       );
 }
 
+export const PROMPT_ADVISOR_RUNS_FILE = "cn-prompt-advisor-runs.jsonl";
+export const PROMPT_ADVISOR_RUNS_MAX_BYTES = 2 * 1024 * 1024;
+
+export const PromptAdvisorRunEntrySchema = Schema.Struct({
+  ts: Schema.String,
+  threadId: Schema.String,
+  runId: Schema.String,
+  reviewed: Schema.NullOr(Schema.Struct({ instanceId: Schema.String, model: Schema.String })),
+  advisor: Schema.Struct({
+    instanceId: Schema.NullOr(Schema.String),
+    model: Schema.NullOr(Schema.String),
+    thinking: Schema.NullOr(Schema.String),
+  }),
+  selfReview: Schema.NullOr(Schema.Boolean),
+  hasExplicitChoices: Schema.Boolean,
+  lenses: Schema.Struct({
+    grilling: Schema.Boolean,
+    debugging: Schema.Boolean,
+    blastRadius: Schema.Boolean,
+  }),
+  status: Schema.Literals(["ok", "empty", "unparseable", "paused", "error", "stale"]),
+  items: Schema.Array(
+    Schema.Struct({
+      kind: Schema.Literals(KINDS),
+      label: Schema.String,
+      fill: Schema.String,
+    }),
+  ),
+  dropped: Schema.Int,
+  durationMs: Schema.Finite,
+  error: Schema.NullOr(Schema.String),
+});
+export type PromptAdvisorRunEntry = typeof PromptAdvisorRunEntrySchema.Type;
+const encodeAdvisorRunLine = Schema.encodeSync(Schema.fromJsonString(PromptAdvisorRunEntrySchema));
+
+/** Appends one advisor run record, rotating to `.1` once the ledger hits `maxBytes`. */
+export const appendPromptAdvisorRunEntry = Effect.fn("PromptAdvisor.appendRunEntry")(function* (
+  filePath: string,
+  entry: PromptAdvisorRunEntry,
+  maxBytes = PROMPT_ADVISOR_RUNS_MAX_BYTES,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fs.makeDirectory(path.dirname(filePath), { recursive: true });
+  const existing = yield* fs.stat(filePath).pipe(Effect.option);
+  if (Option.isSome(existing) && Number(existing.value.size) >= maxBytes) {
+    yield* fs.rename(filePath, `${filePath}.1`);
+  }
+  yield* fs.writeFileString(filePath, `${encodeAdvisorRunLine(entry)}\n`, { flag: "a" });
+});
+
 export interface PromptAdvisorSampleInput {
   readonly messages: ReadonlyArray<PromptAdvisorMessage>;
   readonly hasExplicitChoices: boolean;
@@ -395,6 +446,8 @@ export interface PromptAdvisorRuntime extends PromptAdvisorSampler {
     input: PromptAdvisorSampleInput,
     target?: RoleModelSelection,
   ) => Effect.Effect<PromptAdvisorOutputReading, TextGenerationError>;
+  /** Records an unparseable advisor reply on the status bar when a caller used `sampleDetailed`. */
+  readonly noteUnparseable?: () => void;
   /**
    * One prompt on a throwaway helper that is closed afterwards: it neither uses nor disturbs the
    * warm slots, their history, or their counters. For trying a config that is not saved yet.
@@ -928,6 +981,9 @@ export const makeAntigravityPromptAdvisorSampler = Effect.fn("makeAntigravityPro
       runAdvisorPrompt: (prompt, target) => run("advisor", prompt, false, target),
       runIsolated,
       sampleDetailed,
+      noteUnparseable: () => {
+        activity.advisor = { ...activity.advisor, lastError: UNPARSEABLE_OUTPUT_MESSAGE };
+      },
       sample: sampleFrom(sampleDetailed, (lastError) => {
         activity.advisor = { ...activity.advisor, lastError };
       }),

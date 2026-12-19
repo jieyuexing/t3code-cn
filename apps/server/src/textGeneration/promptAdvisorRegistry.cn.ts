@@ -137,6 +137,8 @@ export interface ResolvedRuntime {
   /** What the role runs on for this request: the instance and model picked for it. */
   readonly target: RoleModelSelection;
   readonly selfReview: boolean;
+  /** True when every tier-1 candidate is exhausted and the runtime will fail fast. */
+  readonly paused?: boolean;
 }
 
 // The settings page has no thread, so it shows what the last real request was routed by.
@@ -203,6 +205,7 @@ export const resolvePromptRole = Effect.fn("PromptAdvisorRegistry.resolveRole")(
       runtime: pinnedRuntime(runtime, pinned, used, paused),
       target: pinned,
       selfReview: model !== null && modelFamily(model) === family,
+      paused: paused !== undefined,
     });
   };
   const pool =
@@ -263,6 +266,12 @@ const runtimeOf = (role: PromptAdvisorRole, reviewed?: ReviewedModel) =>
 export const resolvePromptAdvisor = (
   reviewed?: ReviewedModel,
 ): Effect.Effect<Option.Option<PromptAdvisorRuntime>> => runtimeOf("advisor", reviewed);
+
+/** Same selection as `resolvePromptAdvisor`, keeping routing metadata for the run log. */
+export const resolvePromptAdvisorRun = (
+  reviewed?: ReviewedModel,
+): Effect.Effect<Option.Option<ResolvedRuntime>> =>
+  Effect.suspend(() => resolvePromptRole("advisor", getPromptAdvisorConfig(), reviewed));
 
 /** The runtime that rewrites a draft, paired against the model of the thread it is written in. */
 export const resolvePromptRefiner = (
