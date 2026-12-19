@@ -175,6 +175,42 @@ describe("hasExplicitReplyChoices", () => {
     expect(hasExplicitReplyChoices("改完了，测试通过。")).toBe(false);
     expect(hasExplicitReplyChoices("正文顺口提到待你定这三个字，其实已完成。")).toBe(false);
   });
+
+  it("Markdown 表格首列出现两个以上不同标号算显式选项", () => {
+    const realStyle = [
+      "## 三个方案（你选一个）",
+      "| 方案 | 做法 |",
+      "|---|---|",
+      "| **A（推荐）** | 搬迁并留指针 |",
+      "| B | 原地拆分 |",
+    ].join("\n");
+    expect(hasExplicitReplyChoices(realStyle)).toBe(true);
+    expect(
+      hasExplicitReplyChoices(
+        "| 选项 | 说明 |\n|---|---|\n| **方案甲（稳）** | 保留 |\n| 选项 乙 (快) | 删除 |",
+      ),
+    ).toBe(true);
+    expect(hasExplicitReplyChoices("| **A**（推荐） | 方案一 |\n| B | 方案二 |")).toBe(true);
+  });
+
+  it("普通数据表、文件名表、数字表或只有一个标号的表格不算", () => {
+    expect(
+      hasExplicitReplyChoices("| 文件 | 说明 |\n|---|---|\n| A.ts | 入口 |\n| B.ts | 实现 |"),
+    ).toBe(false);
+    expect(
+      hasExplicitReplyChoices(
+        "| 序号 | 内容 |\n|---|---|\n| 1 | 第一项 |\n| 2 | 第二项 |\n| 3 | 第三项 |",
+      ),
+    ).toBe(false);
+    expect(hasExplicitReplyChoices("| 指标 | A | B |\n|---|---|---|\n| 速度 | 快 | 慢 |")).toBe(
+      false,
+    );
+    expect(
+      hasExplicitReplyChoices("| 方案 | 做法 |\n|---|---|\n| **A（推荐）** | 只有一行 |"),
+    ).toBe(false);
+    expect(hasExplicitReplyChoices("| A | 方案一 |\n| **A（补充）** | 同一标号 |")).toBe(false);
+    expect(hasExplicitReplyChoices("| A |\n| B |")).toBe(false);
+  });
 });
 
 describe("上下文顾问服务", () => {

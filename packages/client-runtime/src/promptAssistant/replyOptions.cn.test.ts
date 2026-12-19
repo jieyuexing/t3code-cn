@@ -76,4 +76,36 @@ describe("提取带标号的选项", () => {
       replyOptions("- **乙**：改 `main` 与 [说明](http://x.test)\n- **丙**：不改"),
     ).toMatchObject([{ label: "乙", text: "改 main 与 说明" }, { label: "丙" }]);
   });
+
+  it("正样本三：Markdown 表格首列带标号、加粗、前缀与括注", () => {
+    const reply = [
+      "## 三个方案（你选一个）",
+      "| 方案 | 做法 | 风险 |",
+      "|---|---|---|",
+      "| **A（推荐）** | 搬迁并留指针 | 低 |",
+      "| B | 原地拆分 | 中 |",
+    ].join("\n");
+    expect(replyOptions(reply)).toEqual([
+      { label: "A", recommended: true, text: "（推荐）搬迁并留指针" },
+      { label: "B", recommended: false, text: "原地拆分" },
+    ]);
+    expect(
+      labels("| 选项 | 说明 |\n|---|---|\n| **方案甲**（先做） | 保留 |\n| 选项乙(后做) | 删除 |"),
+    ).toEqual(["甲", "乙"]);
+    expect(replyOptions("| **A** | 不推荐 |\n| **B（推荐）** | 更稳 |")).toMatchObject([
+      { label: "B", recommended: true },
+      { label: "A", recommended: false },
+    ]);
+  });
+
+  it("反样本三：普通数据表、文件名表、单个标号表格与多组重复表格", () => {
+    expect(replyOptions("| 文件 | 说明 |\n|---|---|\n| A.ts | 入口 |\n| B.ts | 实现 |")).toEqual(
+      [],
+    );
+    expect(replyOptions("| 编号 | 名称 |\n|---|---|\n| 1 | 第一项 |\n| 2 | 第二项 |")).toEqual([]);
+    expect(replyOptions("| 方案 | 做法 |\n|---|---|\n| **A（推荐）** | 只有一行 |")).toEqual([]);
+    expect(replyOptions("| A | 一 |\n| A（补充） | 二 |")).toEqual([]);
+    expect(replyOptions("| A |\n| B |")).toEqual([]);
+    expect(labels("| A | 一 |\n| B | 二 |\n\n另一组：\n| A | 三 |\n| B | 四 |")).toBe("multi");
+  });
 });

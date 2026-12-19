@@ -24,13 +24,16 @@ import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 // Commentary lines count against the page, so it must outlast a chatty run.
 const TIMELINE_ITEMS = 48;
 const MAX_REMEMBERED_RUNS = 256;
-// Mirrors apps/web/src/cn/promptAssistant/choices/replyOptions.ts.
+// Mirrors packages/client-runtime/src/promptAssistant/replyOptions.cn.ts.
 const CHOICE_LABEL = "(甲|乙|丙|丁|[A-D])";
 const BOLD_OPTION = new RegExp(
   `^\\s*(?:[-*+•]|\\d+[.)、])?\\s*(?:\\*\\*|__)\\s*(?:选项|方案)?\\s*${CHOICE_LABEL}(?![A-Za-z0-9])`,
 );
 const LISTED_OPTION = new RegExp(
   `^\\s*(?:[-*+•]|\\d+[.)、])\\s*(?:选项|方案)?\\s*${CHOICE_LABEL}\\s*(?:[.．、:：]|(?=[（(]))`,
+);
+const TABLE_OPTION = new RegExp(
+  `^\\s*\\|\\s*(?:\\*\\*|__)?\\s*(?:选项|方案)?\\s*${CHOICE_LABEL}(?:\\s*[（(][^）)|\\n]*[）)])?\\s*(?:\\*\\*|__)?(?:\\s*[（(][^）)|\\n]*[）)])?\\s*\\|(?=.*[^|\\s])`,
 );
 const PENDING_HEADING =
   /^\s*(#{1,6})?\s*(?:\*\*|__)?\s*待你定\s*[:：]?\s*(?:\*\*|__)?\s*[:：]?\s*$/;
@@ -51,7 +54,7 @@ export function hasExplicitReplyChoices(reply: string): boolean {
     ) {
       return true;
     }
-    const match = BOLD_OPTION.exec(line) ?? LISTED_OPTION.exec(line);
+    const match = BOLD_OPTION.exec(line) ?? LISTED_OPTION.exec(line) ?? TABLE_OPTION.exec(line);
     if (match !== null) {
       labels.add(match[1]!);
       if (labels.size >= 2) return true;

@@ -19,6 +19,10 @@ const BOLD_OPTION = new RegExp(
 const LISTED_OPTION = new RegExp(
   `^\\s*(?:[-*+•]|\\d+[.)、])\\s*(?:选项|方案)?\\s*${LABEL}\\s*(?:[.．、:：]|(?=[（(]))`,
 );
+// A Markdown table row whose first cell holds a label, optional prefix, bold marks and a note.
+const TABLE_OPTION = new RegExp(
+  `^\\s*\\|\\s*(?:\\*\\*|__)?\\s*(?:选项|方案)?\\s*${LABEL}(?:\\s*([（(][^）)|\\n]*[）)]))?\\s*(?:\\*\\*|__)?(?:\\s*([（(][^）)|\\n]*[）)]))?\\s*\\|(?=.*[^|\\s])`,
+);
 const RECOMMENDED = /(?<![不非])推荐/;
 
 /**
@@ -30,13 +34,27 @@ export function replyOptions(reply: string): ReadonlyArray<ReplyOption> | "multi
   const found: ReplyOption[] = [];
   let repeated = false;
   for (const line of reply.split(/\r?\n/)) {
-    const match = BOLD_OPTION.exec(line) ?? LISTED_OPTION.exec(line);
+    const inlineMatch = BOLD_OPTION.exec(line) ?? LISTED_OPTION.exec(line);
+    const tableMatch = inlineMatch === null ? TABLE_OPTION.exec(line) : null;
+    const match = inlineMatch ?? tableMatch;
     if (match === null) continue;
     const label = match[1]!;
     repeated ||= found.some((option) => option.label === label);
-    const text = stripMarkdown(line.slice(match[0].length))
-      .replace(/^[.．、:：]\s*/, "")
-      .replace(/^([（(]推荐[）)])\s*[:：]\s*/, "$1");
+    const text =
+      tableMatch !== null
+        ? (() => {
+            const note = stripMarkdown(tableMatch[2] ?? tableMatch[3] ?? "");
+            const detail =
+              line
+                .slice(tableMatch[0].length)
+                .split("|")
+                .map(stripMarkdown)
+                .find((cell) => cell !== "") ?? "";
+            return note === "" ? detail : `${note}${detail}`;
+          })()
+        : stripMarkdown(line.slice(match[0].length))
+            .replace(/^[.．、:：]\s*/, "")
+            .replace(/^([（(]推荐[）)])\s*[:：]\s*/, "$1");
     found.push({ label, recommended: RECOMMENDED.test(text), text });
   }
   if (repeated) return new Set(found.map((option) => option.label)).size >= 2 ? "multi" : [];
