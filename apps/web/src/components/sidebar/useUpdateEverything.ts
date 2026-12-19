@@ -1,7 +1,6 @@
 import { getMessages, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { connectionErrorText } from "@t3tools/client-runtime/connection";
-import { type EnvironmentId } from "@t3tools/contracts";
 import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Atom } from "effect/reactivity";
@@ -29,6 +28,7 @@ import {
   collectServerUpdateTargets,
   collectUpdateEverythingResult,
   describeUpdateEverything,
+  finishMachineProviders,
   machineProviderFailure,
   resolveFleetTargetVersion,
   runUpdateEverything,
@@ -36,7 +36,6 @@ import {
 } from "./updateEverything.logic";
 import {
   clearSavedUpdateEverythingResult,
-  finishUpdateRunProviders,
   saveUpdateEverythingResult,
   setUpdateEverythingRun,
   settleUpdateRunMachine,
@@ -111,9 +110,7 @@ export function useUpdateEverything(
   const restarts = collectRestartingMachines(machines, moving, localUpdateVersion !== null);
   const providerUpdates = useProviderUpdates();
   // A track switch moves app and servers only; provider updates stay a separate choice.
-  const providers: typeof providerUpdates = channelSwitch
-    ? { machines: [], updateMachines: () => new Map(), updateAll: async () => [] }
-    : providerUpdates;
+  const providers = channelSwitch ? { machines: [], updateAll: async () => [] } : providerUpdates;
   const updateServer = useServerUpdate();
   const stageServerUpdate = useAtomCommand(serverEnvironment.stageServerUpdate, {
     reportFailure: false,
@@ -154,7 +151,7 @@ export function useUpdateEverything(
         machinesById.set(machine.environmentId, {
           environmentId: machine.environmentId,
           label: machine.label,
-          updatingProviders: true,
+          updatesProviders: true,
           server: null,
           handedOffVersion: null,
           startedAt,
@@ -168,7 +165,7 @@ export function useUpdateEverything(
         machinesById.set(server.environmentId, {
           environmentId: server.environmentId,
           label: server.serverLabel,
-          updatingProviders: existing?.updatingProviders ?? false,
+          updatesProviders: existing?.updatesProviders ?? false,
           server,
           handedOffVersion: null,
           startedAt,
@@ -181,10 +178,18 @@ export function useUpdateEverything(
       setUpdateEverythingRun(() => ({
         ...(channelSwitch ? { trackSwitch: true } : {}),
         localVersion,
-        phase: providers.machines.length > 0 ? "providers" : "servers",
+        phase: "updating",
         restartAt: null,
         machines: Array.from(machinesById.values()),
       }));
+      const providerMachineIds = providers.machines.map(({ environmentId }) => environmentId);
+      const providerMachineIdSet = new Set(providerMachineIds);
+      const stageableServers = servers.filter(
+        (server) =>
+          providerMachineIdSet.has(server.environmentId) &&
+          machines.find((machine) => machine.environmentId === server.environmentId)?.serverConfig
+            ?.environment.capabilities.serverUpdateStaging === true,
+      );
       const providerResults = new Map<
         UpdateRunMachine["environmentId"],
         { outcomes: ProviderUpdateRunOutcome[]; failure: string | null }
@@ -194,74 +199,76 @@ export function useUpdateEverything(
         const outcome = await runUpdateEverything({
           prepareLocal: () =>
             downloadLocal ? downloadLocal(reportLocalError) : Promise.resolve(localVersion),
-          updateProviders: (): ReadonlyMap<
-            EnvironmentId,
-            Promise<Array<ReturnType<typeof getProviderUpdateRunOutcome>>>
-          > =>
-            new Map(
-              Array.from(
-                providers.updateMachines(),
-                ([environmentId, update]) =>
-                  [
-                    environmentId,
-                    update.then((runs) => {
-                      const outcomes = runs.map((run) => getProviderUpdateRunOutcome(run, resolve));
-                      const failure = machineProviderFailure(outcomes, resolve);
-                      providerResults.set(environmentId, { outcomes, failure });
-                      finishUpdateRunProviders(environmentId);
-                      if (machinesById.get(environmentId)?.server === null) {
-                        settleUpdateRunMachine(environmentId, failure);
-                      }
-                      return outcomes;
-                    }),
-                  ] as const,
-              ),
-            ),
-          ...(providers.machines.length > 0
+          providerMachineIds,
+          updateProviders: async (notifyMachineFinished) => {
+            await providers.updateAll({
+              quiet: true,
+              onMachineFinished(environmentId, completed) {
+                const batch = completed.map((run) => getProviderUpdateRunOutcome(run, resolve));
+                const failure = machineProviderFailure(batch, resolve);
+                providerResults.set(environmentId, { outcomes: batch, failure });
+                setUpdateEverythingRun(
+                  (run) =>
+                    run && {
+                      ...run,
+                      machines: run.machines.map((machine) =>
+                        machine.environmentId === environmentId
+                          ? finishMachineProviders(machine, failure)
+                          : machine,
+                      ),
+                    },
+                );
+                notifyMachineFinished(environmentId);
+              },
+            });
+            return providers.machines.flatMap(
+              ({ environmentId }) => providerResults.get(environmentId)?.outcomes ?? [],
+            );
+          },
+          ...(stageableServers.length > 0
             ? {
                 stageServers: () =>
                   new Map(
-                    servers
-                      .filter(
-                        (server) =>
-                          machines.find((machine) => machine.environmentId === server.environmentId)
-                            ?.serverConfig?.environment.capabilities.serverUpdateStaging === true,
-                      )
-                      .map((server) => [
-                        server.environmentId,
-                        stageServerUpdate({
-                          environmentId: server.environmentId,
-                          input: { targetVersion: server.targetVersion, stageOnly: true },
-                        }),
-                      ]),
+                    stageableServers.map((server) => [
+                      server.environmentId,
+                      stageServerUpdate({
+                        environmentId: server.environmentId,
+                        input: { targetVersion: server.targetVersion, stageOnly: true },
+                      }),
+                    ]),
                   ),
               }
             : {}),
-          updateServers: async (staged, providersDone) => {
-            const runs = servers.map(async (server) => {
-              await providersDone.get(server.environmentId);
-              await staged.get(server.environmentId);
-              const serverOutcome = await updateServer(server, { quiet: true });
-              const providerFailure = providerResults.get(server.environmentId)?.failure ?? null;
-              settleUpdateRunMachine(
-                server.environmentId,
-                serverOutcome.status === "failed" ? serverOutcome.message : providerFailure,
-                {
-                  serverUpdated: serverOutcome.status !== "failed",
-                  providerFailure,
+          servers,
+          updateServer: async (server) => {
+            const serverStartedAt = Date.now();
+            setUpdateEverythingRun(
+              (run) =>
+                run && {
+                  ...run,
+                  machines: run.machines.map((machine) =>
+                    machine.environmentId === server.environmentId
+                      ? { ...machine, startedAt: serverStartedAt }
+                      : machine,
+                  ),
                 },
-              );
-              const finished = { label: server.serverLabel, outcome: serverOutcome };
-              finishedServers.push(finished);
-              return finished;
-            });
-            await Promise.all(
-              servers.map((server, index) =>
-                waitForServerUpdateHandoff(server.environmentId, runs[index]!),
-              ),
             );
-            return runs;
+            const serverOutcome = await updateServer(server, { quiet: true });
+            const providerFailure = providerResults.get(server.environmentId)?.failure ?? null;
+            settleUpdateRunMachine(
+              server.environmentId,
+              serverOutcome.status === "failed" ? serverOutcome.message : providerFailure,
+              {
+                serverUpdated: serverOutcome.status !== "failed",
+                providerFailure,
+              },
+            );
+            const finished = { label: server.serverLabel, outcome: serverOutcome };
+            finishedServers.push(finished);
+            return finished;
           },
+          waitForServerHandoff: (server, finished) =>
+            waitForServerUpdateHandoff(server.environmentId, finished),
         });
         const result = (finished: ReadonlyArray<{ label: string; outcome: ServerUpdateOutcome }>) =>
           collectUpdateEverythingResult(
@@ -269,7 +276,7 @@ export function useUpdateEverything(
               localVersion: null,
               localFailures,
               servers: finished,
-              providers: outcome.providers.flat(),
+              providers: outcome.providers,
             },
             resolve,
           );
@@ -293,7 +300,7 @@ export function useUpdateEverything(
             run &&
             closeFinishedUpdateRun({
               ...run,
-              phase: "servers",
+              phase: "updating",
               restartAt: null,
               localVersion: null,
             }),

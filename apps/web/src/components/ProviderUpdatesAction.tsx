@@ -102,26 +102,6 @@ export function useProviderUpdates() {
       : [];
   });
 
-  /** Each machine's entry settles once all of its own providers have. */
-  const updateMachines = () =>
-    new Map(
-      machines.map(({ environmentId, label, candidates }) => [
-        environmentId,
-        Promise.all(
-          candidates.map(async (candidate): Promise<ProviderUpdateRun> => ({
-            environmentId,
-            machineLabel: label,
-            driver: candidate.driver,
-            instanceId: candidate.instanceId,
-            result: await updateProvider({
-              environmentId,
-              input: { provider: candidate.driver, instanceId: candidate.instanceId },
-            }),
-          })),
-        ),
-      ]),
-    );
-
   const updateAll = async ({
     quiet = false,
     onMachineFinished,
@@ -133,8 +113,19 @@ export function useProviderUpdates() {
     ) => void;
   } = {}) => {
     const batches = await Promise.all(
-      Array.from(updateMachines(), async ([environmentId, update]) => {
-        const runs = await update;
+      machines.map(async ({ environmentId, label, candidates }) => {
+        const runs = await Promise.all(
+          candidates.map(async (candidate): Promise<ProviderUpdateRun> => ({
+            environmentId,
+            machineLabel: label,
+            driver: candidate.driver,
+            instanceId: candidate.instanceId,
+            result: await updateProvider({
+              environmentId,
+              input: { provider: candidate.driver, instanceId: candidate.instanceId },
+            }),
+          })),
+        );
         onMachineFinished?.(environmentId, runs);
         return runs;
       }),
@@ -152,7 +143,7 @@ export function useProviderUpdates() {
     return runs;
   };
 
-  return { machines, updateMachines, updateAll };
+  return { machines, updateAll };
 }
 
 export function ProviderUpdatesAction() {

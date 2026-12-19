@@ -465,49 +465,100 @@ function trackSwitchMove(
   return { selfUpdate };
 }
 
-export interface UpdateEverythingSteps<Provider, Servers> {
-  readonly prepareLocal?: () => Promise<string | null>;
-  /** Starts each machine's provider updates; a machine's entry settles when its own are done. */
-  readonly updateProviders: () => ReadonlyMap<EnvironmentId, Promise<Provider>>;
+export interface UpdateEverythingSteps<
+  Providers,
+  Server extends { readonly environmentId: EnvironmentId },
+  ServerResult,
+> {
+  readonly prepareLocal: () => Promise<string | null>;
+  readonly providerMachineIds: ReadonlyArray<EnvironmentId>;
+  readonly updateProviders: (
+    onMachineFinished: (environmentId: EnvironmentId) => void,
+  ) => Promise<Providers>;
   readonly stageServers?: () => ReadonlyMap<EnvironmentId, Promise<unknown>>;
-  /** `providersDone` has an entry only for machines that update providers. */
-  readonly updateServers: (
-    staged: ReadonlyMap<EnvironmentId, Promise<unknown>>,
-    providersDone: ReadonlyMap<EnvironmentId, Promise<void>>,
-  ) => Promise<Servers>;
+  readonly servers: ReadonlyArray<Server>;
+  readonly updateServer: (server: Server) => Promise<ServerResult>;
+  readonly waitForServerHandoff?: (
+    server: Server,
+    finished: Promise<ServerResult>,
+  ) => Promise<void>;
 }
 
-/** Finish a machine's provider installs before its own server restarts, since the restart would
- * interrupt them; machines do not wait on each other. Servers stage meanwhile and each server's
- * update waits only on its own stage. Keep the prepared desktop version through server handoff
- * so a later poll cannot substitute another build during the countdown. */
-export async function runUpdateEverything<Provider, Servers>(
-  steps: UpdateEverythingSteps<Provider, Servers>,
+/** Each server starts as soon as its own machine's providers (and any staged download) finish.
+ * Keep the prepared desktop version through server handoff so a later poll cannot substitute
+ * another build during the countdown. */
+export async function runUpdateEverything<
+  Providers,
+  Server extends { readonly environmentId: EnvironmentId },
+  ServerResult,
+>(
+  steps: UpdateEverythingSteps<Providers, Server, ServerResult>,
 ): Promise<{
   readonly localVersion: string | null;
-  readonly providers: ReadonlyArray<Provider>;
-  readonly servers: Servers;
+  readonly providers: Providers;
+  readonly servers: ReadonlyArray<Promise<ServerResult>>;
 }> {
   const staged = new Map(
     Array.from(steps.stageServers?.() ?? [], ([id, stage]) => [id, stage.catch(() => undefined)]),
   );
-  const prepareLocal = steps.prepareLocal?.() ?? Promise.resolve(null);
-  const providerRuns = steps.updateProviders();
-  const providersDone = new Map(
-    Array.from(providerRuns, ([id, run]) => [
-      id,
-      run.then(
-        () => undefined,
-        () => undefined,
-      ),
-    ]),
+  const providerGates = new Map(
+    steps.providerMachineIds.map((id) => [id, Promise.withResolvers<boolean>()] as const),
   );
-  const [localVersion, providers, servers] = await Promise.all([
-    prepareLocal,
-    Promise.all(providerRuns.values()),
-    steps.updateServers(staged, providersDone),
+  const serverRuns = steps.servers.map((server) => {
+    const gate = providerGates.get(server.environmentId);
+    const started = (async (): Promise<{ readonly finished: Promise<ServerResult> } | null> => {
+      if (gate !== undefined && !(await gate.promise)) return null;
+      await staged.get(server.environmentId);
+      return { finished: Promise.resolve().then(() => steps.updateServer(server)) };
+    })();
+    const handoff = started.then(async (run) => {
+      if (run === null) return;
+      if (steps.waitForServerHandoff) {
+        await steps.waitForServerHandoff(server, run.finished);
+      } else {
+        await run.finished;
+      }
+    });
+    return { started, handoff };
+  });
+  const providersPromise = Promise.resolve()
+    .then(() =>
+      steps.updateProviders((environmentId) => {
+        providerGates.get(environmentId)?.resolve(true);
+      }),
+    )
+    .then(
+      (providers) => {
+        for (const gate of providerGates.values()) gate.resolve(true);
+        return providers;
+      },
+      (error: unknown) => {
+        for (const gate of providerGates.values()) gate.resolve(false);
+        throw error;
+      },
+    );
+  const localPromise = Promise.resolve().then(() => steps.prepareLocal());
+  const [localOutcome, providersOutcome, handoffsOutcome] = await Promise.allSettled([
+    localPromise,
+    providersPromise,
+    Promise.all(serverRuns.map(({ handoff }) => handoff)),
   ]);
-  return { localVersion, providers, servers };
+  if (
+    localOutcome.status === "rejected" ||
+    providersOutcome.status === "rejected" ||
+    handoffsOutcome.status === "rejected"
+  ) {
+    await Promise.allSettled(serverRuns.map(({ started }) => started.then((run) => run?.finished)));
+    if (localOutcome.status === "rejected") throw localOutcome.reason;
+    if (providersOutcome.status === "rejected") throw providersOutcome.reason;
+    if (handoffsOutcome.status === "rejected") throw handoffsOutcome.reason;
+  }
+  const startedServers = await Promise.all(serverRuns.map(({ started }) => started));
+  return {
+    localVersion: localOutcome.value,
+    providers: providersOutcome.value,
+    servers: startedServers.flatMap((run) => (run === null ? [] : [run.finished])),
+  };
 }
 
 export type UpdateRunMachineStatus =
@@ -521,8 +572,7 @@ export type UpdateRunMachineStatus =
 export interface UpdateRunMachine {
   readonly environmentId: EnvironmentId;
   readonly label: string;
-  /** True until this machine's own provider updates finish. */
-  readonly updatingProviders: boolean;
+  readonly updatesProviders: boolean;
   readonly server: ServerUpdateTarget | null;
   readonly handedOffVersion: string | null;
   readonly startedAt: number;
@@ -535,8 +585,7 @@ export interface UpdateEverythingRun {
   /** Track switches retry through their planner, which re-checks each database. */
   readonly trackSwitch?: boolean;
   readonly localVersion: string | null;
-  /** "providers" lasts until every machine has finished its provider updates. */
-  readonly phase: "providers" | "servers" | "countdown" | "installing";
+  readonly phase: "updating" | "countdown" | "installing";
   readonly restartAt: number | null;
   readonly machines: ReadonlyArray<UpdateRunMachine>;
 }
@@ -557,11 +606,11 @@ export function finishMachineProviders(
   failure: string | null,
 ): UpdateRunMachine {
   if (machine.server !== null) {
-    return { ...machine, updatingProviders: false, providerFailure: failure };
+    return { ...machine, updatesProviders: false, providerFailure: failure };
   }
   return {
     ...machine,
-    updatingProviders: false,
+    updatesProviders: false,
     result: failure === null ? "done" : "failed",
     failure,
   };
@@ -569,12 +618,11 @@ export function finishMachineProviders(
 
 export function resolveUpdateRunMachineStatus(
   machine: UpdateRunMachine,
-  phase: UpdateEverythingRun["phase"],
   serverState: ServerUpdateState,
 ): UpdateRunMachineStatus {
   if (machine.result !== null) return machine.result;
   if (machine.handedOffVersion !== null) return "restarting";
-  if (phase === "providers" && machine.updatingProviders) return "providers";
+  if (machine.updatesProviders) return "providers";
   if (machine.server !== null && serverState.status === "running") {
     return serverState.stage === "resuming" ? "restarting" : "downloading";
   }
@@ -611,7 +659,7 @@ export function isServerUpdateHandedOff(state: ServerUpdateState): boolean {
 }
 
 export function closeFinishedUpdateRun(run: UpdateEverythingRun): UpdateEverythingRun | null {
-  return run.phase === "servers" &&
+  return run.phase === "updating" &&
     run.localVersion === null &&
     run.machines.every((machine) => machine.result === "done")
     ? null
