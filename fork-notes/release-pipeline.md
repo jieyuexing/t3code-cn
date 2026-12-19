@@ -10,6 +10,10 @@ fork 的同步上游、本地构建候选、目标验证和 Release 发布的现
 
 更新说明从 `git log --no-merges <旧基线>..<目标 tag>` 整理用户能感知的新功能、行为变化和重要修复，按桌面/网页、移动端（需另装商店版才有）、服务端与 Agent 分组，写进合并提交正文并在交付时告诉用户；纯 CI、依赖、测试类提交不列。合并提交标题现行写法是 `merge: 同步上游 <TAG>`（如 `merge: 同步上游 v0.1.12-nightly.20261120.5009`；重整前的旧写法 `merge: 同步上游 nightly <TAG>` 也照常可用）。正文里以「更新说明」开头的一段到 `Co-Authored-By:` 之前就是 Release 正文。`release-desktop-cn.mjs` 不看标题：它沿 `main` 的第一父链，找最近一个父提交含本次 nightly 的合并，取出这一段；找不到这样的合并，或者合并里没有「更新说明」，就拒绝发布。
 
+### 挑拣的未合上游 PR
+
+- **#58219 手机直连上传跟随 2 GB**（fork `c9682ca379`，12-20，用户要经 Tailscale 发超过 50 MB 的视频）：整笔照搬上游头提交 `f1472e58bc`，fork 只多 `withRouteFileUploadBytes` 的 `export` 与两个 `.cn.test.ts`。上游合入后同步若冲突就取上游；上游没导出该函数时，补回 `export` 或删掉 `routeUploadLimit.cn.test.ts`；撤回 `git revert c9682ca379`。
+
 ## 构建候选
 
 `scripts/build-desktop-cn.mjs` 只构建三种目标：DMG arm64（`npm run dist:desktop:dmg:arm64:cn`，可显式指定 `--output-dir`，已有同名产物拒绝覆盖），以及 Linux x64、Windows x64 CLI archive。不构建 Windows NSIS 安装包。CLI 先 Linux 后 Windows 串行构建（`V` 为当前所基于的 upstream nightly，不带 `v`）：
