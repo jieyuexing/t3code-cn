@@ -51,7 +51,10 @@ vi.mock("./ControlPill", () => ({
     <button onClick={onPress}>{label}</button>
   ),
 }));
-vi.mock("../../lib/openExternalUrl", () => ({ tryOpenExternalUrl: vi.fn() }));
+vi.mock("../../lib/openExternalUrl", () => ({
+  tryOpenExternalUrl: vi.fn(),
+  tryOpenWebLink: vi.fn(),
+}));
 vi.mock("react-native-pdf-jsi", () => ({
   default: () => <p>Project manual</p>,
 }));

@@ -1,6 +1,8 @@
 import * as Schema from "effect/Schema";
 import { Linking } from "react-native";
 
+import { openInXPanel } from "../features/xPanel/xPanelOpenChannel.cn";
+
 const ExternalUrlTarget = Schema.Literals([
   "file-preview",
   "markdown-link",
@@ -69,5 +71,6 @@ export async function tryOpenWebLink(
   url: string,
   target: ExternalUrlTarget = "external-link",
 ): Promise<boolean> {
+  if (openInXPanel(url)) return true;
   return /^(?:https?|mailto|tel):/i.test(url) && (await tryOpenExternalUrl(url, target));
 }

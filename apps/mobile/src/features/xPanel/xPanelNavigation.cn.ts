@@ -57,3 +57,11 @@ export function sharedSlotMenuHidden(
 ): readonly string[] {
   return available ? (saved ?? []) : [...(saved ?? []), "x"];
 }
+
+/** 用户在设置里把浏览器 tab 显式隐藏（或当前平台无此面板）时为 true；不含共用格临时让位给 PR 或问题。 */
+export function isXPanelHidden(
+  saved: readonly unknown[] | undefined,
+  available = X_PANEL_AVAILABLE,
+): boolean {
+  return !available || resolveHiddenNavigationTabs(saved).includes("x");
+}

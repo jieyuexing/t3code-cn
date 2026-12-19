@@ -105,6 +105,16 @@ import {
   revealsWebView,
   xPanelNewWindowAction,
 } from "./xPanelLinks.cn";
+import {
+  clearXPanelReturnHandler,
+  consumePendingXPanelUrl,
+  hasXPanelReturnHandler,
+  peekPendingXPanelUrl,
+  returnFromXPanel,
+  subscribeXPanelOpen,
+  takePendingXPanelUrl,
+  type PendingXPanelOpen,
+} from "./xPanelOpenChannel.cn";
 
 const TABS_FILE = "tabs.json";
 const BOOKMARKS_FILE = "bookmarks.json";
@@ -147,7 +157,14 @@ export function XPanelScreen() {
   // 「新建会话」按钮会盖住网页；藏掉后底部只按安全区留白。
   useSuppressAndroidHomeFab(true);
 
-  const [tabs, setTabsState] = useState(loadTabs);
+  const [initial] = useState(() => {
+    const loaded = loadTabs();
+    const pending = peekPendingXPanelUrl();
+    if (pending === null) return { tabs: loaded, consumed: null as PendingXPanelOpen | null };
+    return { tabs: openTab(loaded, pending.url, uuidv4()), consumed: pending };
+  });
+  const [tabs, setTabsState] = useState(initial.tabs);
+  const tabsRef = useRef(tabs);
   const current = activeTab(tabs);
   // WebView 的 source 只在换标签或地址栏跳转时变；页内导航只改标签记录，否则每次都会重载。
   const [source, setSource] = useState(() => ({ tabId: current.id, url: current.url }));
@@ -227,29 +244,49 @@ export function XPanelScreen() {
   const focused = useIsFocused();
   const foreground = useAppForeground();
   const visible = tabSelected && focused && foreground;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 面板不可见时给 WebView（外部系统）注入暂停脚本
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 面板不可见时暂停 WebView 媒体，切走 tab 时清空一次性返回原页面记录
   useEffect(() => {
     if (!visible) webView.current?.injectJavaScript(PAUSE_MEDIA_SCRIPT);
-  }, [visible]);
+    if (!tabSelected) clearXPanelReturnHandler();
+  }, [visible, tabSelected]);
 
-  const commitTabs = (update: (prev: BrowserTabsState) => BrowserTabsState) =>
-    setTabsState((prev) => {
-      const next = update(prev);
-      if (next !== prev) void writeStoredJson(TABS_FILE, next);
-      return next;
-    });
+  const commitTabs = (update: (prev: BrowserTabsState) => BrowserTabsState) => {
+    const next = update(tabsRef.current);
+    if (next === tabsRef.current) return;
+    tabsRef.current = next;
+    void writeStoredJson(TABS_FILE, next);
+    setTabsState(next);
+  };
   const setTabs = (next: BrowserTabsState) => commitTabs(() => next);
   const showTab = (next: BrowserTabsState) => {
     setTabs(next);
     const tab = activeTab(next);
-    setSource({ tabId: tab.id, url: tab.url });
+    setSource((prev) =>
+      prev.tabId === tab.id && prev.url === tab.url ? prev : { tabId: tab.id, url: tab.url },
+    );
     setNav({ canGoBack: false, canGoForward: false });
     setSelection(null);
   };
+  const openExternalTab = useEffectEvent((url: string) => {
+    showTab(openTab(tabsRef.current, url, uuidv4()));
+    setAddress(null);
+    setSheet(null);
+    setFullscreen(false);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 消费冷启动待开链接并订阅外部打开通道（外部事件源）
+  useEffect(() => {
+    if (initial.consumed !== null) {
+      consumePendingXPanelUrl(initial.consumed.id);
+      void writeStoredJson(TABS_FILE, initial.tabs);
+    }
+    const extra = takePendingXPanelUrl();
+    if (extra !== null) openExternalTab(extra);
+    return subscribeXPanelOpen((url) => openExternalTab(url));
+  }, [initial]);
   const navigate = (url: string) => {
     if (url === source.url && source.tabId === current.id) webView.current?.reload();
     else setSource({ tabId: current.id, url });
-    setTabs(updateTab(tabs, current.id, { url }));
+    commitTabs((prev) => updateTab(prev, current.id, { url }));
   };
 
   const lastExternalPrompt = useRef({ url: "", at: 0 });
@@ -277,14 +314,14 @@ export function XPanelScreen() {
     }
   };
 
-  // 根屏对浏览器让出返回键：先网页后退，退到头再回聊天。
-  useHardwareBack(fullscreen || nav.canGoBack || threadsEnabled, () => {
+  // 根屏对浏览器让出返回键：先退出全屏或网页后退，退到头优先回到跳来前的会话页，否则回聊天。
+  useHardwareBack(fullscreen || nav.canGoBack || hasXPanelReturnHandler() || threadsEnabled, () => {
     if (fullscreen) {
       // 标记先清掉：网页假报全屏时下一次返回照常。
       setFullscreen(false);
       webView.current?.injectJavaScript(EXIT_FULLSCREEN_SCRIPT);
     } else if (nav.canGoBack) webView.current?.goBack();
-    else selectTab("threads");
+    else if (!returnFromXPanel() && threadsEnabled) selectTab("threads");
     return true;
   });
 
@@ -441,7 +478,7 @@ export function XPanelScreen() {
   };
 
   const openInNewTab = (url: string, background = false) => {
-    const next = openTab(tabs, url, uuidv4(), background);
+    const next = openTab(tabsRef.current, url, uuidv4(), background);
     if (background) setTabs(next);
     else showTab(next);
   };
@@ -800,16 +837,21 @@ export function XPanelScreen() {
           state={tabs}
           onSelect={(id) => {
             setSheet(null);
-            if (id !== tabs.activeId) showTab({ ...tabs, activeId: id });
+            if (id !== tabsRef.current.activeId) {
+              clearXPanelReturnHandler();
+              showTab({ ...tabsRef.current, activeId: id });
+            }
           }}
           onCloseTab={(id) => {
-            const next = closeTab(tabs, id, uuidv4());
-            if (next.activeId === tabs.activeId) setTabs(next);
+            const prev = tabsRef.current;
+            const next = closeTab(prev, id, uuidv4());
+            if (next.activeId === prev.activeId) setTabs(next);
             else showTab(next);
           }}
           onNewTab={() => {
             setSheet(null);
-            showTab(openTab(tabs, X_PANEL_HOME_URL, uuidv4()));
+            clearXPanelReturnHandler();
+            showTab(openTab(tabsRef.current, X_PANEL_HOME_URL, uuidv4()));
           }}
           onDismiss={() => setSheet(null)}
         />

@@ -139,6 +139,7 @@ import {
 } from "./workspace/workspace-tabs-state";
 import { workspaceRoutesOf } from "./workspace-overlay-routes";
 import { SettingsWorkspaceLayout } from "../settings/SettingsWorkspaceLayout";
+import { useXPanelLinkNavigator } from "../xPanel/useXPanelLinkNavigator.cn";
 import { WorkspaceThreadSidebar } from "./workspace/WorkspaceThreadSidebar";
 
 export { useAdaptiveWorkspaceLayout, useWorkspacePaneState };
@@ -564,7 +565,7 @@ function AdaptiveWorkspaceLayoutContent(
    */
   const openWorkspaceTab = (
     tab: WorkspaceTab | "settings",
-    options?: { readonly columns?: boolean },
+    options?: { readonly columns?: boolean; readonly dismissOverlays?: boolean },
   ) => {
     const state = rootStackState(navigation);
     if (!state) return;
@@ -576,7 +577,7 @@ function AdaptiveWorkspaceLayoutContent(
       {
         columns: workspaceTabColumns(Platform.OS, tab, options?.columns ?? layout.usesSplitView),
         check: workspaceSelectionCheck,
-        overlays,
+        overlays: options?.dismissOverlays ? [] : overlays,
         seedPullRequest: withKnownPullRequestSummary,
       },
     );
@@ -590,6 +591,7 @@ function AdaptiveWorkspaceLayoutContent(
     }
     dispatchRootStackReset(navigation, state, next);
   };
+  useXPanelLinkNavigator({ navigation, workspace, openWorkspaceTab });
   const handleOpenSettings = () => openWorkspaceTab("settings");
 
   /** The one way to show a page in the detail column; see `selectWorkspaceDetail`. */

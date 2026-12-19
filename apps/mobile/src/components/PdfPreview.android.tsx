@@ -11,7 +11,7 @@ import Pdf from "react-native-pdf-jsi";
 
 import { FilePreviewLoading, FilePreviewNotice } from "../features/files/FilePreviewFeedback";
 import { pdfInitialPage, pdfLinkUrl, preparePdfPreview } from "../lib/pdfPreview";
-import { tryOpenExternalUrl } from "../lib/openExternalUrl";
+import { tryOpenWebLink } from "../lib/openExternalUrl";
 import { ControlPill } from "./ui/ControlPill";
 import type { PdfPreviewProps } from "./PdfPreview";
 
@@ -141,7 +141,7 @@ function PdfPreviewSession(props: {
           enableDoubleTapZoom
           onLinkPress={({ url: href }) => {
             const url = pdfLinkUrl(href, props.uri);
-            if (url !== null) void tryOpenExternalUrl(url, "file-preview");
+            if (url !== null) void tryOpenWebLink(url, "file-preview");
           }}
           onError={() => {
             setUnrenderable(file);
