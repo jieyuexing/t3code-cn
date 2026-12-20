@@ -1,4 +1,4 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import type { ScopedThreadRef } from "@t3tools/contracts";
@@ -7,9 +7,11 @@ import { useState } from "react";
 
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useSidebarListOption } from "~/components/sidebar/sidebarListOptions.cn";
+import { useUiStateStore } from "~/uiStateStore";
 
 import { useServerAutoTagTitleRules } from "./autoTagRulesStore.cn";
 import type { SidebarBucketTabsProps } from "./SidebarBucketTabs";
+import { resolveSidebarTagThreadStatus } from "./sidebarTagStatus.logic";
 import { SIDEBAR_EXCLUDED_TAGS_KEY } from "./sidebarTabs.logic";
 import type { ThreadTagsDialogProps } from "./ThreadTagsDialog";
 import {
@@ -51,6 +53,7 @@ export function useSidebarBucketAndTags(input: UseSidebarBucketAndTagsInput) {
   );
   const [tagDialogThreadRef, setTagDialogThreadRef] = useState<ScopedThreadRef | null>(null);
   const serverAutoTagRules = useServerAutoTagTitleRules();
+  const localVisits = useUiStateStore((state) => state.threadLastVisitedAtById);
 
   const handleSelectSidebarTag = (nextTag: string | null) => {
     if (nextTag !== null && isTagInList(excludedTags, nextTag)) {
@@ -118,13 +121,20 @@ export function useSidebarBucketAndTags(input: UseSidebarBucketAndTagsInput) {
   };
 
   const getBucketTabsProps = (snoozeNow: string): SidebarBucketTabsProps => ({
-    tagCounts: collectSidebarTagCounts(
-      visibleAllThreads,
-      projectTitleOf,
-      snoozeNow,
-      true,
-      serverAutoTagRules,
-    ),
+    tagCounts: filterBarShown
+      ? collectSidebarTagCounts(
+          visibleAllThreads,
+          projectTitleOf,
+          snoozeNow,
+          true,
+          serverAutoTagRules,
+          (thread) =>
+            resolveSidebarTagThreadStatus(
+              thread,
+              localVisits[scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))],
+            ),
+        )
+      : [],
     majorTags: resolveMajorTags(serverAutoTagRules),
     selectedTag,
     onSelectTag: handleSelectSidebarTag,

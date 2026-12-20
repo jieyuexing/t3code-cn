@@ -5,6 +5,12 @@ import {
 } from "@t3tools/client-runtime/state/thread-settled";
 import { isListedThreadLineage, type OrchestrationV2AppThreadLineage } from "@t3tools/contracts";
 
+import {
+  addSidebarTagStatus,
+  type SidebarTagStatus,
+  type SidebarTagThreadStatus,
+} from "./sidebarTagStatus.logic";
+
 const ETECH_TAG = "ETECH";
 
 export const DEFAULT_SUGGESTED_TAGS = [
@@ -115,6 +121,7 @@ export interface SidebarTagCount {
   readonly tag: string;
   readonly activeCount: number;
   readonly totalCount: number;
+  readonly status?: SidebarTagStatus;
 }
 
 export type NormalizeUserTagResult =
@@ -641,8 +648,12 @@ export function collectSidebarTagCounts<T extends SidebarTagThreadLike>(
   now: string = new Date().toISOString(),
   includeIsolatedWork = false,
   serverRules: ReadonlyArray<ServerAutoTagTitleRule> = activeServerAutoTagRules,
+  statusOf?: (thread: T) => SidebarTagThreadStatus | null,
 ): ReadonlyArray<SidebarTagCount> {
-  const byKey = new Map<string, { tag: string; activeCount: number; totalCount: number }>();
+  const byKey = new Map<
+    string,
+    { tag: string; activeCount: number; totalCount: number; status?: SidebarTagStatus }
+  >();
   const isolatedWorkTag = resolveIsolatedWorkTag(serverRules);
   const majorTags = resolveMajorTags(serverRules);
 
@@ -652,20 +663,18 @@ export function collectSidebarTagCounts<T extends SidebarTagThreadLike>(
       thread.settledOverride !== "settled" &&
       !effectiveSnoozed(thread as ThreadSnoozeShell, { now });
 
-    for (const tag of getEffectiveThreadTagNames(thread, projectTitleOf(thread), serverRules)) {
+    const tags = getEffectiveThreadTagNames(thread, projectTitleOf(thread), serverRules);
+    if (tags.length === 0) continue;
+    const status = statusOf?.(thread);
+
+    for (const tag of tags) {
       if (!includeIsolatedWork && isIsolatedWorkTag(tag, isolatedWorkTag)) continue;
       const key = tag.toLowerCase();
-      const existing = byKey.get(key);
-      if (existing) {
-        existing.totalCount += 1;
-        if (isActive) existing.activeCount += 1;
-      } else {
-        byKey.set(key, {
-          tag,
-          activeCount: isActive ? 1 : 0,
-          totalCount: 1,
-        });
-      }
+      const item = byKey.get(key) ?? { tag, activeCount: 0, totalCount: 0 };
+      item.totalCount += 1;
+      if (isActive) item.activeCount += 1;
+      if (status) item.status = addSidebarTagStatus(item.status, status);
+      byKey.set(key, item);
     }
   }
 

@@ -2,12 +2,13 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import Sidebar from "~/components/Sidebar";
 import { SidebarProvider } from "~/components/ui/sidebar";
 import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
 import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
+import "~/index.css";
 import { useProjects, useQuietThreadShells } from "~/state/entities";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "~/state/environments";
 import { makeThreadFixture } from "~/test-fixtures";
@@ -91,7 +92,10 @@ it("uses single-panel tag filters with no bucket tablist and pins the isolated-w
 
   const threads = [
     makeTaggedThread("t-work-active", workProject.id, "1204_ACME-564 停用菜单", []),
-    makeTaggedThread("t-oss-1", ossProject.id, "opencvs CLI 修复", ["开源"]),
+    {
+      ...makeTaggedThread("t-oss-1", ossProject.id, "opencvs CLI 修复", ["开源"]),
+      hasPendingApprovals: true,
+    },
     makeTaggedThread("t-oss-2", ossProject.id, "opencvs 测试补全", ["开源"]),
   ];
   vi.mocked(useQuietThreadShells).mockReturnValue(threads);
@@ -115,15 +119,23 @@ it("uses single-panel tag filters with no bucket tablist and pins the isolated-w
   );
   expect(tagButtons.map((button) => button.textContent)).toEqual(["#WORK1", "#开源2"]);
 
+  const ossTag = screen.getByRole("button", { name: /#开源/ });
+  const ossStatus = ossTag.getByTestId("sidebar-tag-status");
   const workTag = screen.getByRole("button", { name: /#WORK/ });
   await userEvent.click(workTag);
   await expect.element(workTag).toHaveAttribute("aria-pressed", "true");
   await expect.element(screen.getByText("1204_ACME-564 停用菜单")).toBeVisible();
   await expect.element(screen.getByText("opencvs CLI 修复")).not.toBeInTheDocument();
+  await expect.element(ossStatus).toBeVisible();
+  await userEvent.hover(ossTag);
+  await expect.element(page.getByText("有 1 个会话需要处理")).toBeVisible();
+  await userEvent.unhover(ossTag);
 
   await userEvent.click(workTag);
   await expect.element(workTag).toHaveAttribute("aria-pressed", "false");
   await expect.element(screen.getByText("opencvs CLI 修复")).toBeVisible();
+  await userEvent.click(ossTag);
+  await expect.element(ossStatus).not.toBeInTheDocument();
 });
 
 it("renders user tag filters, hides cn:favorite, filters by tag, and opens tag dialog for active thread", async () => {

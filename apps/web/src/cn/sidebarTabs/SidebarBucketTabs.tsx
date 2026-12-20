@@ -15,6 +15,14 @@ import {
 const EXCLUDE_HINT = "Alt+点击或右键排除";
 const EXCLUDED_HINT = "已排除，Alt+点击或右键取消";
 
+const STATUS_TEXT = {
+  approval: "需要处理",
+  input: "需要处理",
+  failed: "失败",
+  done: "已完成未看",
+  working: "正在处理",
+} as const;
+
 export interface SidebarBucketTabsProps {
   readonly tagCounts?: ReadonlyArray<SidebarTagCount>;
   readonly majorTags?: ReadonlyArray<string>;
@@ -66,14 +74,27 @@ export function SidebarBucketTabs(props: SidebarBucketTabsProps) {
                 selectedTag !== null && item.tag.toLowerCase() === selectedTag.toLowerCase();
               const isExcluded = isTagInList(excludedTags, item.tag);
               const tone = majorTagTone(majorTagRank(item.tag, majorTags));
+              const status = isSelected ? undefined : item.status;
+              const statusLabel = status && `有 ${status.count} 个会话${STATUS_TEXT[status.kind]}`;
+              const excludeHint = isExcluded ? EXCLUDED_HINT : EXCLUDE_HINT;
               return (
                 <SharedTooltipTrigger
                   key={item.tag.toLowerCase()}
-                  label={isExcluded ? EXCLUDED_HINT : EXCLUDE_HINT}
+                  label={
+                    statusLabel ? (
+                      <>
+                        <div>{statusLabel}</div>
+                        <div>{excludeHint}</div>
+                      </>
+                    ) : (
+                      excludeHint
+                    )
+                  }
                   render={
                     <button
                       type="button"
                       aria-pressed={isSelected}
+                      aria-description={statusLabel}
                       data-excluded={isExcluded ? "true" : undefined}
                       onClick={(event) =>
                         event.altKey
@@ -101,6 +122,17 @@ export function SidebarBucketTabs(props: SidebarBucketTabsProps) {
                   <span className="truncate">#{item.tag}</span>
                   {item.activeCount > 0 ? (
                     <span className="tabular-nums opacity-75">{item.activeCount}</span>
+                  ) : null}
+                  {status ? (
+                    <span
+                      aria-hidden
+                      data-testid="sidebar-tag-status"
+                      className={cn(
+                        "size-1.5 shrink-0 rounded-full",
+                        status.dotClass,
+                        status.pulse && "motion-safe:animate-status-pulse",
+                      )}
+                    />
                   ) : null}
                 </SharedTooltipTrigger>
               );
