@@ -4,8 +4,10 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
+import { useMessages } from "gt-react";
 import { ChevronDown, ChevronRight, Plus, Search } from "lucide-react";
 import { useId, useState } from "react";
 
@@ -35,7 +37,6 @@ import { useHandleNewThread } from "~/hooks/useHandleNewThread";
 import { cn } from "~/lib/utils";
 import { useProjects, useThreadShell, useVisibleThreadShells } from "~/state/entities";
 import { buildThreadRouteParams } from "~/threadRoutes";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
 
 import {
   buildQuoteTargetGroups,
@@ -49,7 +50,8 @@ function ThreadRowButton(props: {
   readonly onSelect: (item: QuoteTargetThread) => void;
 }) {
   const { item } = props;
-  const relativeTime = formatRelativeTimeLabel(item.sortTimestamp);
+  const messages = useMessages();
+  const relativeTime = formatRelativeTimeLabel(item.sortTimestamp, messages);
   return (
     <button
       type="button"

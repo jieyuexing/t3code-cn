@@ -16,7 +16,11 @@ import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
-import { useProjects, useQuietThreadShells, useServerConfigs } from "../state/entities";
+import {
+  useProjects,
+  useQuietThreadShells,
+  useServerConfigEnvironmentIds,
+} from "../state/entities";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { SidebarProvider } from "./ui/sidebar";
@@ -104,11 +108,7 @@ async function renderSidebar(input: {
     }),
     thread("filler", proj),
   ]);
-  vi.mocked(useServerConfigs).mockReturnValue(
-    new Map([
-      [proj.environmentId, { environment: { environmentId: proj.environmentId } } as never],
-    ]),
-  );
+  vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
   vi.mocked(useThreadRouteTarget).mockReturnValue(null);
   vi.mocked(useHandleNewThread).mockReturnValue({
     activeDraftThread: null,
@@ -301,11 +301,7 @@ describe("Working 区的行（用户 12-11：只压 Working，其他区和外观
       });
     vi.mocked(useProjects).mockReturnValue([proj]);
     vi.mocked(useQuietThreadShells).mockReturnValue([thread("a"), thread("b")]);
-    vi.mocked(useServerConfigs).mockReturnValue(
-      new Map([
-        [proj.environmentId, { environment: { environmentId: proj.environmentId } } as never],
-      ]),
-    );
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
     vi.mocked(useThreadRouteTarget).mockReturnValue(null);
     vi.mocked(useHandleNewThread).mockReturnValue({
       activeDraftThread: null,
@@ -357,11 +353,7 @@ describe("Working 区的行（用户 12-11：只压 Working，其他区和外观
       thread("solo", "2026-06-20T00:02:00.000Z"),
       thread("h", "2026-06-20T00:01:00.000Z", { group: group("h") }),
     ]);
-    vi.mocked(useServerConfigs).mockReturnValue(
-      new Map([
-        [proj.environmentId, { environment: { environmentId: proj.environmentId } } as never],
-      ]),
-    );
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
     vi.mocked(useThreadRouteTarget).mockReturnValue(null);
     vi.mocked(useHandleNewThread).mockReturnValue({
       activeDraftThread: null,
@@ -436,11 +428,7 @@ describe("Working 区的行（用户 12-11：只压 Working，其他区和外观
       });
     vi.mocked(useProjects).mockReturnValue([proj]);
     vi.mocked(useQuietThreadShells).mockReturnValue([thread("a"), thread("b")]);
-    vi.mocked(useServerConfigs).mockReturnValue(
-      new Map([
-        [proj.environmentId, { environment: { environmentId: proj.environmentId } } as never],
-      ]),
-    );
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
     vi.mocked(useThreadRouteTarget).mockReturnValue(null);
     vi.mocked(useHandleNewThread).mockReturnValue({
       activeDraftThread: null,

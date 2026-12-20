@@ -18,7 +18,11 @@ import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
-import { useProjects, useQuietThreadShells, useServerConfigs } from "../state/entities";
+import {
+  useProjects,
+  useQuietThreadShells,
+  useServerConfigEnvironmentIds,
+} from "../state/entities";
 import type { Project } from "../types";
 import { SIDEBAR_EXCLUDED_TAGS_KEY } from "../cn/sidebarTabs/sidebarTabs.logic";
 import Sidebar from "./Sidebar";
@@ -116,11 +120,7 @@ async function renderSidebar(
   stack.defer(() => style.remove());
   vi.mocked(useProjects).mockReturnValue([proj]);
   vi.mocked(useQuietThreadShells).mockReturnValue(input.threads);
-  vi.mocked(useServerConfigs).mockReturnValue(
-    new Map([
-      [proj.environmentId, { environment: { environmentId: proj.environmentId } } as never],
-    ]),
-  );
+  vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
   vi.mocked(useThreadRouteTarget).mockReturnValue(null);
   vi.mocked(useHandleNewThread).mockReturnValue({
     activeDraftThread: null,
