@@ -57,7 +57,7 @@ export const SIDEBAR_LIST_OPTIONS = [
     id: "tagFilterBar",
     label: msg("Tag filter bar"),
     description: msg(
-      "Show the tag chips above the thread list. Off, the list is not filtered by tags.",
+      "Show the tag chips above the thread list; unselected chips show a dot for their most urgent thread status. Off, the list is not filtered by tags.",
     ),
   },
 ] as const;

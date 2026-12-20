@@ -657,7 +657,6 @@
   "e625da3ce15149fe": "Search results newest date first",
   "886cf058f4116ba4": "Titles starting with MMDD_ sort by that date, others by their activity date.",
   "2497e67dd27a7c92": "Tag filter bar",
-  "a456cfe89a8877cb": "Show the tag chips above the thread list. Off, the list is not filtered by tags.",
   "c32af4b72c097f74": "Activity date",
   "a9c744b211a180ea": "Tags",
   "a69e11c1c006f3c1": [
@@ -677,5 +676,6 @@
   ],
   "b760f83df09047c7": "Composer: Refine Prompt",
   "8c4230fd4a59e0a2": "Refine prompt",
-  "4c19220bb0f84058": "Personalizado"
+  "4c19220bb0f84058": "Personalizado",
+  "bf305a28cd497712": "Show the tag chips above the thread list; unselected chips show a dot for their most urgent thread status. Off, the list is not filtered by tags."
 }
