@@ -289,14 +289,15 @@ describe("IdleCompactionService (antigravity)", () => {
       const dependencies = Layer.mergeAll(
         BackgroundCompactionService.layer,
         Layer.mock(Orchestrator.OrchestratorV2)({
-          streamDomainEvents: Stream.make({
-            id: EventId.make("idle-completed"),
-            type: "run.updated",
-            threadId,
-            runId,
-            occurredAt: input.data.thread.updatedAt,
-            payload: input.data.runs[0]!,
-          }),
+          streamReactorEvents: () =>
+            Stream.make({
+              id: EventId.make("idle-completed"),
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt: input.data.thread.updatedAt,
+              payload: input.data.runs[0]!,
+            }),
           dispatch: (command) =>
             Effect.sync(() => {
               if (command.type === "message.dispatch") {

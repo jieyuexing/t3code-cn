@@ -30,6 +30,7 @@ import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../../orchestration-v2/ProviderSessionManager.ts";
+import * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import { ServerActivation } from "../../serverActivation.ts";
@@ -553,7 +554,7 @@ describe("AntigravityThreadCleanup", () => {
             providerSessions as unknown as ProviderSessionManager.ProviderSessionManagerV2["Service"],
           ),
           Effect.provideService(Orchestrator.OrchestratorV2, {
-            streamDomainEvents: events,
+            streamReactorEvents: () => events,
           } as unknown as Orchestrator.OrchestratorV2["Service"]),
           Effect.provideService(GitManager.GitManager, {
             invalidateStatus: () => Effect.void,
@@ -566,7 +567,7 @@ describe("AntigravityThreadCleanup", () => {
             find: () => Effect.succeed(null),
             remove: () => Effect.succeed({ removed: [], kept: [] }),
           } as unknown as TaskFolders.TaskFolders["Service"]),
-          Effect.provide(PendingSettleScripts.layer),
+          Effect.provide(Layer.mergeAll(PendingSettleScripts.layer, ThreadCommandExecutor.layer)),
         );
         const service = Context.get(context, StorageCleanup.StorageCleanup);
         yield* Deferred.succeed(activated, undefined);
