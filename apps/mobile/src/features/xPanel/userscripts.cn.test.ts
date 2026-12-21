@@ -9,9 +9,12 @@ import {
   buildInjectionBundle,
   compilePatterns,
   defaultEnabled,
+  describeSync,
+  diffLibrary,
   gmAllowed,
   parseUserscriptList,
   patternsMatch,
+  versionLabel,
   xhrAllowed,
   type UserscriptMeta,
 } from "./userscripts.cn";
@@ -99,6 +102,30 @@ describe("@match / @exclude", () => {
     expect(matches(m, "https://www.bank.com/login")).toBe(false);
     expect(matches(m, "https://docs.site/a.pdf")).toBe(false);
     expect(matches(m, "https://docs.site/a.html")).toBe(true);
+  });
+});
+
+describe("脚本库同步差异", () => {
+  const old = meta({ id: "kiss", name: "KISS", version: "2.1", sha256: "1111111aaaa" });
+  it("版本显示带号与内容摘要，同号不同内容也能分辨", () => {
+    expect(versionLabel(old)).toBe("v2.1·1111111");
+    expect(versionLabel(meta({ version: null, sha256: "abcdefghij" }))).toBe("v?·abcdefg");
+  });
+
+  it("新增、升级、移除分别列出，没变化就说已是最新", () => {
+    const next = meta({ id: "kiss", name: "KISS", version: "2.2", sha256: "2222222bbbb" });
+    const added = meta({ id: "dub", name: "Dub", version: "1", sha256: "3333333cccc" });
+    const changes = diffLibrary(
+      [old, meta({ id: "gone", name: "Gone", sha256: "4444444dddd" })],
+      [next, added],
+    );
+    expect(changes.map((change) => change.kind)).toEqual(["updated", "added", "removed"]);
+    expect(describeSync(changes, 2, 0)).toBe(
+      "KISS v2.1·1111111 → v2.2·2222222；新增 Dub v1·3333333；移除 Gone",
+    );
+    expect(diffLibrary([old], [old])).toEqual([]);
+    expect(describeSync([], 1, 0)).toBe("已是最新（共 1 个脚本）");
+    expect(describeSync([], 1, 2)).toContain("有 2 个脚本没下载成功");
   });
 });
 
@@ -247,6 +274,40 @@ GM_xmlhttpRequest({ url: "https://api.example.com/v1", method: "POST", data: {a:
     expect(page.window.ran).toBeUndefined();
     page.ready();
     expect(page.window.ran).toBe(1);
+  });
+
+  it("abort() 通知 RN 取消在途请求并触发 onabort，请求结束后再 abort 什么都不发", () => {
+    const gm = buildInjectionBundle(
+      [
+        {
+          meta: meta(),
+          source: `
+window.abortCalls = 0;
+window.r1 = GM_xmlhttpRequest({ url: "https://api.example.com/a", onabort: function(){ window.abortCalls += 1; } });
+window.r2 = GM_xmlhttpRequest({ url: "https://api.example.com/b", onload: function(){ window.done = 1; } });
+`,
+          values: {},
+        },
+      ],
+      "t",
+    );
+    const { window, posted, context } = runBundle(gm, "https://x.com/home");
+    const requests = posted.filter((m) => m.type === "gm-xhr") as Array<{ requestId: string }>;
+    NodeVM.runInContext("window.r1.abort(); window.r1.abort();", context);
+    expect(posted.filter((m) => m.type === "gm-xhr-abort")).toEqual([
+      expect.objectContaining({
+        scriptId: "demo",
+        token: "t",
+        requestId: requests[0]!.requestId,
+      }),
+    ]);
+    expect(window.abortCalls).toBe(1);
+    NodeVM.runInContext(
+      `window.__t3cnGm.xhr(${JSON.stringify(requests[1]!.requestId)},{status:200,responseText:"{}"});window.r2.abort();`,
+      context,
+    );
+    expect(window.done).toBe(1);
+    expect(posted.filter((m) => m.type === "gm-xhr-abort")).toHaveLength(1);
   });
 
   it("开标签、剪贴板、通知、下载经 postMessage 交给 RN，回执触发回调", () => {

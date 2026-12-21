@@ -12,8 +12,10 @@ import {
 } from "./browserStorage.cn";
 import {
   defaultEnabled,
+  diffLibrary,
   parseUserscriptList,
   type InjectableScript,
+  type ScriptChange,
   type UserscriptMeta,
 } from "./userscripts.cn";
 
@@ -100,7 +102,12 @@ export function injectableScripts(
 }
 
 export type SyncResult =
-  | { readonly ok: true; readonly library: UserscriptLibrary; readonly failed: number }
+  | {
+      readonly ok: true;
+      readonly library: UserscriptLibrary;
+      readonly failed: number;
+      readonly changes: ReadonlyArray<ScriptChange>;
+    }
   | { readonly ok: false; readonly message: string };
 
 export async function syncLibrary(
@@ -157,5 +164,10 @@ export async function syncLibrary(
   const overrides = Object.fromEntries(
     Object.entries(current.overrides).filter(([id]) => ids.has(id)),
   );
-  return { ok: true, library: { scripts: kept, overrides }, failed };
+  return {
+    ok: true,
+    library: { scripts: kept, overrides },
+    failed,
+    changes: diffLibrary(current.scripts, kept),
+  };
 }

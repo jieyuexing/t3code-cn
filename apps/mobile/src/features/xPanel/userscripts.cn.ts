@@ -15,6 +15,61 @@ export interface UserscriptMeta {
   readonly bytes: number;
 }
 
+export interface ScriptChange {
+  readonly kind: "added" | "updated" | "removed";
+  readonly name: string;
+  readonly from: string | null;
+  readonly to: string | null;
+}
+
+/** 版本显示：脚本头里的版本号加内容摘要前 7 位；同号不同内容也能分辨。 */
+export const versionLabel = (meta: Pick<UserscriptMeta, "version" | "sha256">) =>
+  `v${meta.version ?? "?"}·${meta.sha256.slice(0, 7)}`;
+
+export function diffLibrary(
+  before: ReadonlyArray<UserscriptMeta>,
+  after: ReadonlyArray<UserscriptMeta>,
+): ReadonlyArray<ScriptChange> {
+  const previous = new Map(before.map((meta) => [meta.id, meta]));
+  const next = new Map(after.map((meta) => [meta.id, meta]));
+  return [
+    ...after.flatMap((meta): ScriptChange[] => {
+      const old = previous.get(meta.id);
+      if (old === undefined) {
+        return [{ kind: "added", name: meta.name, from: null, to: versionLabel(meta) }];
+      }
+      return old.sha256 === meta.sha256
+        ? []
+        : [{ kind: "updated", name: meta.name, from: versionLabel(old), to: versionLabel(meta) }];
+    }),
+    ...before
+      .filter((meta) => !next.has(meta.id))
+      .map((meta): ScriptChange => ({
+        kind: "removed",
+        name: meta.name,
+        from: versionLabel(meta),
+        to: null,
+      })),
+  ];
+}
+
+/** 同步结果的一句话：哪些脚本新增、升级（旧→新）或移除，没变化就说已是最新。 */
+export function describeSync(
+  changes: ReadonlyArray<ScriptChange>,
+  total: number,
+  failed: number,
+): string {
+  const parts = changes.map((change) =>
+    change.kind === "added"
+      ? `新增 ${change.name} ${change.to}`
+      : change.kind === "updated"
+        ? `${change.name} ${change.from} → ${change.to}`
+        : `移除 ${change.name}`,
+  );
+  const head = parts.length > 0 ? parts.join("；") : `已是最新（共 ${total} 个脚本）`;
+  return failed > 0 ? `${head}。有 ${failed} 个脚本没下载成功，先用旧缓存。` : head;
+}
+
 /** 超过这个体积的是桌面重型脚本（如 3 MB 的 kiss），手机默认关，每次进页面都要解析整份。 */
 export const HEAVY_SCRIPT_BYTES = 512 * 1024;
 
@@ -162,7 +217,7 @@ api.GM_addStyle=function(css){var s=document.createElement("style");s.textConten
 api.GM_xmlhttpRequest=function(d){seq+=1;var id=sid+":"+seq;pending[id]=d;
 var data=typeof d.data==="string"?d.data:d.data==null?undefined:stringify(d.data);
 post({type:"gm-xhr",scriptId:sid,requestId:id,details:{method:d.method||"GET",url:String(d.url),headers:d.headers||{},data:data,timeout:d.timeout||0}});
-return {abort:function(){if(pending[id]){delete pending[id];if(typeof d.onabort==="function")d.onabort({});}}};};
+return {abort:function(){if(pending[id]){delete pending[id];post({type:"gm-xhr-abort",scriptId:sid,requestId:id});if(typeof d.onabort==="function")d.onabort({});}}};};
 api.GM_openInTab=function(url,o){var bg=typeof o==="boolean"?o:!!(o&&o.active===false);var u=web(url);
 if(u)post({type:"gm-open",scriptId:sid,url:u,background:bg});return {closed:false,close:function(){},onclose:null};};
 api.GM_setClipboard=function(data){post({type:"gm-clipboard",scriptId:sid,text:String(data)});};

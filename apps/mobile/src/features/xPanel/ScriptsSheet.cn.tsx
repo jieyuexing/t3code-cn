@@ -5,7 +5,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Sheet } from "../../components/ui/Sheet";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { isEnabled, type UserscriptLibrary } from "./userscriptStore.cn";
-import { HEAVY_SCRIPT_BYTES, compilePatterns, patternsMatch } from "./userscripts.cn";
+import { HEAVY_SCRIPT_BYTES, compilePatterns, patternsMatch, versionLabel } from "./userscripts.cn";
 
 export interface PageMenuCommand {
   readonly scriptId: string;
@@ -52,7 +52,9 @@ export function ScriptsSheet(props: {
         {props.notice ? (
           <Text className="text-xs text-foreground-muted">{props.notice}</Text>
         ) : null}
-        {props.dirty ? <ActionRow label="开关已改，刷新本页生效" onPress={props.onReload} /> : null}
+        {props.dirty ? (
+          <ActionRow label="脚本或开关有更新，点此刷新本页生效" onPress={props.onReload} />
+        ) : null}
         {props.commands.length > 0 ? (
           <>
             <Text className="pt-1 text-xs text-foreground-muted">本页脚本命令</Text>
@@ -74,7 +76,7 @@ export function ScriptsSheet(props: {
           const enabled = isEnabled(props.library, meta);
           const hitsPage = patternsMatch(compilePatterns(meta), props.pageUrl);
           const notes = [
-            meta.version ? `v${meta.version}` : null,
+            versionLabel(meta),
             kib(meta.bytes),
             hitsPage ? "命中本页" : null,
             meta.bytes > HEAVY_SCRIPT_BYTES ? "桌面重型脚本，手机按需开启" : null,

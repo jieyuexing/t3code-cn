@@ -5,6 +5,7 @@ import { autoTagReactorLayer } from "../orchestration-v2/autoTagReactor.cn.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { autoTagRulesRouteLayer } from "./autoTagRulesHttp.cn.ts";
 import { browserBookmarksRouteLayer } from "./browserBookmarksHttp.cn.ts";
+import { browserDubRouteLayer } from "./browserDubHttp.cn.ts";
 import { browserStudyRouteLayer } from "./browserStudyHttp.cn.ts";
 import { browserUserscriptsRouteLayer } from "./browserUserscriptsHttp.cn.ts";
 import { cnRailRouteLayer } from "./cnRailHttp.cn.ts";
@@ -17,6 +18,7 @@ export const cnRouteLayer = Layer.mergeAll(
   fileUploadRouteLayer,
   hostPowerRouteLayer,
   browserBookmarksRouteLayer,
+  browserDubRouteLayer,
   browserStudyRouteLayer,
   browserUserscriptsRouteLayer,
   cnRailRouteLayer,

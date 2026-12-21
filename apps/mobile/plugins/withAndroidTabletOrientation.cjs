@@ -7,7 +7,8 @@ const ORIENTATION_METHODS = `
   // withAndroidTabletOrientation.
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
-    applyTabletOrientation()
+    // WebView 全屏期间临时放开方向，退出时由 WebView 恢复。
+    if (requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) applyTabletOrientation()
   }
 
   private fun applyTabletOrientation() {
@@ -58,6 +59,12 @@ module.exports = function withAndroidTabletOrientation(config) {
         "the MainActivity class declaration",
       );
     }
+
+    // 同步已有的生成工程，保留窗口尺寸插件插入的回调。
+    contents = contents.replace(
+      /(override fun onConfigurationChanged\(newConfig: Configuration\) \{[^}]*?\n    )applyTabletOrientation\(\)/,
+      "$1if (requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) applyTabletOrientation()",
+    );
 
     // Relocate the call in existing native projects too, before splash setup and React content.
     contents = contents.replace(

@@ -17,7 +17,7 @@
 - **书签**：读写电脑上的 `/api/cn/browser/bookmarks`（与桌面同一份，见 [browser-bookmarks.md](browser-bookmarks.md)）。PUT 是整份替换，所以每次改前先 GET 最新一份再改；电脑回 `degraded` 时只读；连不上时显示上次缓存并禁止修改。
 - **AI 引文**：问 AI 与四个预置指令（提示词照抄桌面），选区优先，没有选区取视口内最长的 `article/main` 正文，再不行只引链接；写成 `quote:` 网页引文进所选会话或新草稿的输入框，**不自动发送**（格式见 [browser-quote.md](browser-quote.md)）。
 - **划词学英语**：注入的选区监听在选区停稳 350ms 后上报选中文字和所在段落，底部浮出「查词翻译」「中转英 / 改地道」「问 AI」。前两项调电脑的 `/api/cn/browser/study/*`（haken），连不上或 haken 不可用、公司站点与内网被拦时在卡片里说明，不挡浏览。手机「中转英」遇到中文为主的文字时并行再发一条 `/api/cn/browser/study/compose-quick`（服务端只调 `haken study compose --quick --json`，5 秒；同样的鉴权与页面拦截，stdin 只有 `text`、`source_url`，不带语境）：本机 Apple 直译约 0.5 秒回来，作为排第一的「本机直译」可复制可朗读，下面写「正在生成更多说法…」，完整版回来后补在后面并去重，首项不动，说明、改动点与「存表达」照旧。完整版先成功就忽略晚到的直译；完整版失败仍留直译并写失败原因；直译失败、被跳过或旧服务端没有这个接口都静默。结果记着所属的选区与环境，换了就丢。英文改写与查词不走直译。逻辑在 `studyLogic.cn.ts` 的 `composeScreen`，只有手机用，没有桌面副本。卡片逻辑 `studyLogic.cn.ts` 是桌面 `apps/desktop/src/preview/study/studyLogic.cn.ts` 的副本，两边改时要同步；将来可收进 `packages/shared`。
-- **油猴脚本**：脚本库源头是总仓 `host/userscripts/`，由其 `sync.mjs` 部署到电脑的 `~/.local/share/t3code-cn/browser-scripts/`；电脑经 `/api/cn/browser/userscripts`（列表与单文件，见 `apps/server/src/http/browserUserscriptsHttp.cn.ts`）下发，手机在连上电脑后自动同步一次（首次装上脚本时按新注入包重挂当前页），之后在「油猴脚本」里手动同步；按 sha256 增量缓存，离线照常注入。电脑端没有该接口（旧版 T3）时提示先更新电脑端。不超过 512 KiB 的默认开，kiss 这类桌面重型脚本默认关、可手动开。注入包在页内按 `@match/@exclude` 判断、只在顶层窗口跑、同页去重；源码直接拼进函数体，不用 eval（x.com 的 CSP 会拦）。GM 垫片支持取值/存值/监听、菜单命令、`GM_addStyle`、`GM_xmlhttpRequest`、`GM_openInTab`（面板内开标签，可后台）、`GM_setClipboard`、`GM_notification`（面板底部提示条，点按与消失回调）、`GM_download`（下载后拉起系统分享）及 `GM.*` 异步版；后四个与 xhr 一样要脚本声明对应权限且命中当前页才办。匹配认 `@match`、`@include`（通配或正则）与 `@exclude`。存值按脚本存本机文件并预带进下次注入，监听回调的 `remote` 恒为 false。页面发回的 GM 消息都要带注入随机串，`GM_xmlhttpRequest` 另外要求脚本声明了该权限且命中当前页，由 RN 代发，普通请求不带 App 凭据；kiss 读 `__T3_CN_BRIDGE_URL__` 得到哨兵地址，其 `/v1/translate` 由 RN 转发到电脑的 `/api/cn/browser/translate`（haken，桌面桥同一套校验与公司站点拦截），其他桥接口回 `unsupported_on_mobile`。脚本菜单命令列在「油猴脚本」里的「本页脚本命令」。
+- **油猴脚本**：脚本库源头是总仓 `host/userscripts/`，由其 `sync.mjs` 部署到电脑的 `~/.local/share/t3code-cn/browser-scripts/`；电脑经 `/api/cn/browser/userscripts`（列表与单文件，见 `apps/server/src/http/browserUserscriptsHttp.cn.ts`）下发，手机在连上电脑后自动同步一次（首次装上脚本时按新注入包重挂当前页），之后在「油猴脚本」里手动同步（同步完提示每个脚本「旧版本·摘要 → 新版本·摘要」或「已是最新」，列表里每个脚本显示 `v版本·sha256 前 7 位`；有变化时出现「脚本或开关有更新，点此刷新本页生效」，点它重载当前页才用新脚本，没变化不出现；同一页文档只注入一次，由 `window.__t3cnUserscripts` 去重）；按 sha256 增量缓存，离线照常注入。电脑端没有该接口（旧版 T3）时提示先更新电脑端。不超过 512 KiB 的默认开，kiss 这类桌面重型脚本默认关、可手动开。注入包在页内按 `@match/@exclude` 判断、只在顶层窗口跑、同页去重；源码直接拼进函数体，不用 eval（x.com 的 CSP 会拦）。GM 垫片支持取值/存值/监听、菜单命令、`GM_addStyle`、`GM_xmlhttpRequest`、`GM_openInTab`（面板内开标签，可后台）、`GM_setClipboard`、`GM_notification`（面板底部提示条，点按与消失回调）、`GM_download`（下载后拉起系统分享）及 `GM.*` 异步版；后四个与 xhr 一样要脚本声明对应权限且命中当前页才办。匹配认 `@match`、`@include`（通配或正则）与 `@exclude`。存值按脚本存本机文件并预带进下次注入，监听回调的 `remote` 恒为 false。页面发回的 GM 消息都要带注入随机串，`GM_xmlhttpRequest` 另外要求脚本声明了该权限且命中当前页，由 RN 代发，普通请求不带 App 凭据；kiss 读 `__T3_CN_BRIDGE_URL__` 得到哨兵地址，其 `/v1/translate` 由 RN 转发到电脑的 `/api/cn/browser/translate`（haken，桌面桥同一套校验与公司站点拦截），其他桥接口回 `unsupported_on_mobile`。KISS 配音另有三个桥接口，只对脚本 `kiss-translator-haken` 且 WebView 真实页地址（`current.url`，不信请求体里的任何 URL）是 X 公开视频所在页时开放（x.com / twitter.com 的首页、探索、搜索、话题、`/<账号>`、`/<账号>/status/<数字>`，私信、通知、设置、发帖、登录等保留路径一律 403）：`POST /v1/dub {text,voice}` 转发电脑的 `/api/cn/browser/dub`（MiMo），成功回 `{audio:base64Wav}`，电脑未配置或失败回非 2xx 让 KISS 自己回落；`POST /v1/dub/speak {id,text,rate}` 用 `expo-speech` 以 `zh-CN` 本机朗读，**播完才回 200**，被停回 409、超时 504、出错 502；`POST /v1/dub/stop {id}` 只停该 WebView 名下该 id 的朗读。朗读按 WebView 实例（`webViewKey`）加 id 归属，切页（导航回调与 `onLoadStart`）、切走/切后台、WebView 销毁时 `stopDubScope` 清掉它名下的全部。脚本菜单命令列在「油猴脚本」里的「本页脚本命令」。
 - **注入时机**：安卓的 `injectedJavaScriptBeforeContentLoaded` 在 `onPageStarted` 里用 `evaluateJavascript` 补跑，不一定赶在页面脚本前，所以同一份包也给 `injectedJavaScript`（加载完再注一次），靠 window 标记去重。文档开始时 `documentElement` 往往还是 null，`document-start` 脚本要等它出现再跑（真 Chromium 实测，x-native-translator 依赖它）。
 - **链接**：库对 `originWhitelist` 以外的地址会直接 `Linking.openURL`，`twitter://` 一类地址会因此拉起 X 客户端。所以白名单放成 `*`，由 `xPanelAllowsLoad` 自己判断：http(s)、about、data、blob 放行，其余拦下不直接开（邮件、电话与 `intent://` 的处理见「外部地址」）。安卓事件不带 `isTopFrame`，按域名外跳会把 iframe 里的验证码一类跳转也踢出去，所以页内导航不按域名分流。新窗口（X 的外链都是 `target=_blank` 的 `t.co`）走 `onOpenWindow`，http(s) 一律在面板内开新标签，其余忽略；要交给系统浏览器用溢出菜单。不传 `onOpenWindow` 时库会把新窗口链接吞掉。
 - **全屏视频**：库的全屏视图不接返回键，所以注入脚本在 `fullscreenchange` 时上报，返回键先退出全屏（网页假报全屏时只多吞一次返回）。
@@ -27,6 +27,20 @@
 - **平台**：`xPanelAvailable.cn.android.ts` 为 true，`xPanelAvailable.cn.ts`（iOS 与单测）为 false。iOS 的排序、隐藏与下拉都与上游一致，X 只出现在类型里。
 
 - **电脑**：书签、学英语、脚本库与翻译都取「第一个已启用且已连上的环境」（`useBrowserHubEnvironment`），认证与 `autoTagRules.cn.ts` 同一套设备票据加 401 重取。连着多台电脑时不能选。
+
+## 视频讨论与锁屏续播
+
+手机浏览器右上角点「AI」，选英语学习、价值分析或自填方向。每次创建独立草稿，确认后手动发送。同一个视频可以回到已有会话，用「附引用」把新进度补到输入框。打开面板时读取当前进度和最多 12 条已加载的近期字幕，不取未来内容。无字幕时只附链接和进度。不会持续监听、下载视频或自动发消息。关联记录保存在本机，最多 200 条。
+
+X、YouTube 在同一标签用 sessionStorage 暂存最近 24 条进度，保留两小时。进入后台仍暂停。已看至少两秒、未播完且播放器重建后回到开头时，尝试恢复位置，保持暂停。X 查看器优先用 currentTweet 区分视频。手动回到开头、换视频或已播完都不应被拉回。关闭标签、系统回收整个 WebView 或 App 后没有跨会话保证。Android 全屏期间方向交由 WebView 处理，退出后恢复原设置。
+
+### Android WebView 验证（2026-12-22）
+
+Android 16 模拟器、WebView 133，拦截 X 查看器地址并用 26 秒带时间码的本地片源验证。播放到 11.60 秒，熄屏再唤醒，随后重建 video、连续两次设置视频源，再在同一标签刷新。每一步都停在 11.60 秒。切换 currentTweet 和手动拖到开头均停在 0 秒。讨论提取到 0、3、6、9 秒四条字幕，未带入第 12 秒。可在 apps/mobile 运行 `vp test run src/features/xPanel` 复核对应逻辑。
+
+[锁屏前](x-panel/resume-before.png) · [唤醒并重建播放器后](x-panel/resume-after.png)
+
+以上覆盖网页注入脚本。T3 原生界面、真实 X 页面、设备中文语音和 MiMo 实际出声仍待验证。电脑端服务需单独配置 `MIMO_API_KEY`，未配时走手机朗读。暂停或离开页面会取消配音。
 
 ## 本机存储
 
@@ -39,12 +53,12 @@ fork 自有（`apps/mobile/src/features/xPanel/`）：
 - 导航：`xPanelTab.cn.ts`（常量与类型，不 import，供上游导航文件引用而不成环）、`xPanelAvailable.cn{,.android}.ts`、`xPanelNavigation.cn.ts`（排序插入、三选一隐藏、选中时写哪些偏好、下拉隐藏项、`isXPanelHidden`）、`xPanelOpenChannel.cn.ts`（会话外链进内置浏览器的认证分流、pending + 订阅、导航器与一次性返回通道）、`useXPanelLinkNavigator.cn.ts`（在根布局注册跳转并保存原工作区路由供返回键退回）。
 - 浏览器：`XPanelScreen.cn.tsx`、`BrowserSheets.cn.tsx`（标签、书签、AI、长按菜单四个面板）、`xPanelLinks.cn.ts`（放行、新窗口、地址补全）、`mediaCapture.cn.ts`（摄像头与麦克风的判定与排队询问）、`browserTabs.cn.ts`、`browserBookmarks.cn.ts`、`browserQuote.cn.ts`、`browserAi.cn.ts`（写进会话草稿）、`browserHub.cn.ts`（调电脑接口）、`browserStorage.cn.ts`、`pageScripts.cn.ts`（注入网页的字符串脚本与消息解析，含长按、UA 上报、首屏画出上报、暂停与桌面视口；Hermes 拿不到函数源码，所以写成字符串）、`browserDownload.cn.ts`（下载并分享）。
 - 学英语：`StudySheet.cn.tsx`、`studyLogic.cn.ts`。
-- 油猴：`userscripts.cn.ts`（元数据、匹配、注入包与 GM 垫片）、`userscriptStore.cn.ts`（同步与缓存）、`userscriptXhr.cn.ts`（代发请求）、`ScriptsSheet.cn.tsx`。
+- 油猴：`userscripts.cn.ts`（元数据、匹配、注入包与 GM 垫片）、`userscriptStore.cn.ts`（同步与缓存）、`userscriptXhr.cn.ts`（代发请求）、`dubBridge.cn.ts`（KISS 配音桥：页面白名单、参数校验、转发电脑、朗读调度）、`dubSpeech.cn.ts`（本机朗读队列）、`ScriptsSheet.cn.tsx`。
 - 各自的 `.cn.test.ts`；共用顶栏的投栏行为（`trailing`、弹层不抢栏）测在 `apps/mobile/src/components/ui/AppBar.android.test.tsx`。
 
 原生图标 `modules/t3-native-controls/android/src/main/res/drawable/t3_x.xml`：文件名沿用，内容是 Material「language」地球图标（Apache-2.0），所以上游 `T3WorkspaceNavigationModule.kt` 不用改。
 
-电脑端 fork 路由：`apps/server/src/http/browserUserscriptsHttp.cn.ts`（脚本列表、单文件、翻译转发），经 `cnRoutes.cn.ts` 挂上。
+电脑端 fork 路由：`apps/server/src/http/browserUserscriptsHttp.cn.ts`（脚本列表、单文件、翻译转发）与 `browserDubHttp.cn.ts`（`/api/cn/browser/dub`，MiMo 配音转发），经 `cnRoutes.cn.ts` 挂上。配音接口同样要设备鉴权；密钥只读电脑端环境变量 `MIMO_API_KEY`（不读凭据文件、不下发页面），未配置回 503 `dub_not_configured` 且不调上游；固定上游地址与两个 TTS 模型，请求体 ≤ 8 KiB、文本 ≤ 800 字、设计音色描述 ≤ 200 字，每分钟 60 次、并发 2、上游 30 秒超时，错误只回固定错误码，不记日志、不回显上游内容。
 
 ## 上游接线
 
@@ -87,6 +101,7 @@ fork 自有（`apps/mobile/src/features/xPanel/`）：
 - 不做多账号 cookie 分区：安卓系统 WebView 全应用只有一个 cookie 库。
 - 后台标签不保活（见「标签」）；改了脚本开关或存值要刷新页面才进下一次注入。
 - 油猴垫片是子集：不支持 `@require`/`@resource`（`GM_getResourceText`/`GM_getResourceURL` 返回 null，脚本其余部分照跑）。建议的落点是总仓 `host/userscripts/sync.mjs`：同步时拉依赖、按哈希锁定并内联成自包含脚本，手机与电脑端接口都不用改；不在电脑端接口里按请求去拉第三方地址。`GM_openInTab` 返回的对象 `close()` 不起作用；`GM_notification` 在面板外不提醒；`GM_download` 接不了 `blob:` 地址，多次下载排队逐个拉起分享。`unsafeWindow` 就是页面 `window`。
+- KISS 配音已用单测和 Android WebView 模拟上游验证：没连真 MiMo（未产生费用），没在真机听过朗读。`expo-speech` 没有按单条停止的接口，`stop` 在对应朗读正在播时调全局 `Speech.stop()`，所以此刻若有别处（划词学英语、会话朗读）正在出声也会被一并停掉；排队中的只从队列移除。`/v1/dub` 返回的 base64 wav 要经页面消息回注，较长文本时体积偏大，真机未测。
 - kiss 在手机上只验证到「无报错加载、规则请求走代发」，真页面翻译要真机点。
 - 注入随机串不是硬边界：安卓的文档开始注入可能晚于页面自己的脚本，恶意页面理论上能抢先拦到 `postMessage` 拿走它，进而伪造 GM 存值，或以声明了相应权限的命中脚本名义发请求、开标签、写剪贴板、弹提示、下载。现有脚本库里只有 kiss 声明了 xhr，没有脚本声明开标签、剪贴板、通知、下载。
 - 只在真 Chromium（无头、严格 CSP 桩页）与单测里验证过：注入包与 GM 垫片、x-native-translator 的菜单与存值、划词与引文脚本。真 WebView 的注入时机、x-native 在已登录 x.com 上的真实翻译都没在真机走过。

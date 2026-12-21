@@ -37,7 +37,19 @@ import {
 } from "./BrowserSheets.cn";
 import { ScriptsSheet, type PageMenuCommand } from "./ScriptsSheet.cn";
 import { StudySheet, type StudyRequest } from "./StudySheet.cn";
-import { deliverQuoteToDraft } from "./browserAi.cn";
+import {
+  appendVideoQuoteToDiscussion,
+  createVideoDiscussionDraft,
+  deliverQuoteToDraft,
+} from "./browserAi.cn";
+import {
+  isAllowedVideoPageUrl,
+  selectActiveVideoContext,
+  videoContextRequestScript,
+  type ActiveVideoContext,
+  type VideoContextResolution,
+  type VideoDiscussionRecord,
+} from "./videoDiscussion.cn";
 import {
   DEFAULT_BOOKMARKS,
   findBookmark,
@@ -68,6 +80,11 @@ import {
   parsePageMessage,
   quoteRequestScript,
 } from "./pageScripts.cn";
+import {
+  VIDEO_RESUME_SCRIPT,
+  VIDEO_RESUME_CAPTURE_SCRIPT,
+  VIDEO_RESUME_WAKE_SCRIPT,
+} from "./videoResume.cn";
 import { sentenceAround } from "./studyLogic.cn";
 import {
   injectableScripts,
@@ -86,6 +103,9 @@ import {
   gmNotifyScript,
   gmXhrReplyScript,
   runGmXhr,
+  setDubScopeVisible,
+  abortGmXhr,
+  stopDubScope,
 } from "./userscriptXhr.cn";
 import {
   CLIPBOARD_GRANTS,
@@ -93,6 +113,7 @@ import {
   NOTIFICATION_GRANTS,
   OPEN_TAB_GRANTS,
   buildInjectionBundle,
+  describeSync,
   gmAllowed,
 } from "./userscripts.cn";
 import {
@@ -177,6 +198,12 @@ export function XPanelScreen() {
   const [aiBusy, setAiBusy] = useState(false);
   const [selection, setSelection] = useState<{ text: string; block: string } | null>(null);
   const [studyRequest, setStudyRequest] = useState<StudyRequest | null>(null);
+  const [videoContext, setVideoContext] = useState<VideoContextResolution | null>(null);
+  const [videoLoading, setVideoLoading] = useState(false);
+  const videoRequest = useRef<{
+    id: string;
+    finish: (candidates?: ReadonlyArray<unknown>) => void;
+  } | null>(null);
   const quoteWaiters = useRef(new Map<string, (raw: unknown) => void>());
   const [scripts, setScripts] = useState(loadScripts);
   const [gmValues, setGmValues] = useState(loadGmValues);
@@ -229,6 +256,7 @@ export function XPanelScreen() {
     () =>
       [
         PAGE_HELPER_SCRIPT,
+        VIDEO_RESUME_SCRIPT,
         desktop ? DESKTOP_VIEWPORT_SCRIPT : "",
         SELECTION_WATCH_SCRIPT,
         buildInjectionBundle(
@@ -246,9 +274,17 @@ export function XPanelScreen() {
   const visible = tabSelected && focused && foreground;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 面板不可见时暂停 WebView 媒体，切走 tab 时清空一次性返回原页面记录
   useEffect(() => {
-    if (!visible) webView.current?.injectJavaScript(PAUSE_MEDIA_SCRIPT);
+    webView.current?.injectJavaScript(
+      visible ? VIDEO_RESUME_WAKE_SCRIPT : VIDEO_RESUME_CAPTURE_SCRIPT + PAUSE_MEDIA_SCRIPT,
+    );
     if (!tabSelected) clearXPanelReturnHandler();
   }, [visible, tabSelected]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 本机朗读是 WebView 之外的资源：切后台、换 WebView、销毁时只停这个 WebView 的配音朗读（换页在导航回调里停）
+  useEffect(() => {
+    setDubScopeVisible(webViewKey, visible);
+    return () => setDubScopeVisible(webViewKey, false);
+  }, [visible, webViewKey]);
 
   const commitTabs = (update: (prev: BrowserTabsState) => BrowserTabsState) => {
     const next = update(tabsRef.current);
@@ -387,6 +423,70 @@ export function XPanelScreen() {
       webView.current?.injectJavaScript(quoteRequestScript(requestId));
     });
 
+  // 只在打开面板时取一次快照。网页只能回传候选，所属标签和地址由浏览器决定。
+  const openAiSheet = () => {
+    videoRequest.current?.finish();
+    setVideoContext(null);
+    setSheet("ai");
+    if (!isAllowedVideoPageUrl(current.url)) return;
+    const id = uuidv4();
+    setVideoLoading(true);
+    const timer = setTimeout(() => finish(), QUOTE_TIMEOUT_MS);
+    const finish = (candidates?: ReadonlyArray<unknown>) => {
+      clearTimeout(timer);
+      if (videoRequest.current?.id !== id) return;
+      videoRequest.current = null;
+      setVideoLoading(false);
+      const tab = activeTab(tabsRef.current);
+      if (candidates?.length && tab.id === current.id && tab.url === current.url) {
+        setVideoContext(selectActiveVideoContext(tab.url, tab.title, candidates));
+      }
+    };
+    videoRequest.current = { id, finish };
+    webView.current?.injectJavaScript(videoContextRequestScript(id));
+  };
+
+  const clearVideoContext = () => {
+    videoRequest.current?.finish();
+    setVideoContext(null);
+  };
+
+  const startVideoDiscussion = async (input: Parameters<typeof createVideoDiscussionDraft>[0]) => {
+    setAiBusy(true);
+    const record = await createVideoDiscussionDraft(input).catch((cause: unknown) => {
+      Dialog.alert("没能新建陪读草稿", cause instanceof Error ? cause.message : "稍后再试。");
+      return null;
+    });
+    setAiBusy(false);
+    if (record) openVideoDiscussion(record);
+  };
+
+  const openVideoDiscussion = (discussion: VideoDiscussionRecord) => {
+    setSheet(null);
+    if (discussion.environmentId !== undefined && discussion.threadId !== undefined) {
+      openThread({ environmentId: discussion.environmentId, threadId: discussion.threadId });
+    } else if (discussion.draftKey) {
+      navigation.dispatch(
+        StackActions.push("Thread", {
+          draft: { draftId: discussion.draftKey, title: discussion.directionLabel },
+        }),
+      );
+    }
+  };
+
+  const appendVideoQuote = async (discussion: VideoDiscussionRecord, video: ActiveVideoContext) => {
+    setAiBusy(true);
+    const ok = await appendVideoQuoteToDiscussion(discussion, video)
+      .then(() => true)
+      .catch((cause: unknown) => {
+        Dialog.alert("没能附加视频引用", cause instanceof Error ? cause.message : "稍后再试。");
+        return false;
+      });
+    setAiBusy(false);
+    if (!ok) return;
+    openVideoDiscussion(discussion);
+  };
+
   const runAi = async (
     preset: Parameters<typeof deliverQuoteToDraft>[1],
     target: Parameters<typeof deliverQuoteToDraft>[2],
@@ -433,14 +533,10 @@ export function XPanelScreen() {
     if (remountIfFirst && firstInstall && result.library.scripts.length > 0) {
       setSource({ tabId: current.id, url: current.url });
       setMountNonce((nonce) => nonce + 1);
-    } else {
+    } else if (result.changes.length > 0) {
       setScriptsDirty(true);
     }
-    setScriptsNotice(
-      result.failed > 0
-        ? `有 ${result.failed} 个脚本没下载成功，先用旧缓存。`
-        : `已同步 ${result.library.scripts.length} 个脚本。`,
-    );
+    setScriptsNotice(describeSync(result.changes, result.library.scripts.length, result.failed));
   };
 
   const autoSync = useEffectEvent((environmentId: typeof hubEnvironment) => {
@@ -512,6 +608,10 @@ export function XPanelScreen() {
     const message = parsePageMessage(event.nativeEvent.data);
     if (message === null) return;
     switch (message.type) {
+      case "video-context":
+        if (videoRequest.current?.id === message.requestId)
+          videoRequest.current.finish(message.candidates);
+        return;
       case "quote":
         quoteWaiters.current.get(message.requestId)?.(message);
         return;
@@ -576,6 +676,14 @@ export function XPanelScreen() {
           ...message.commands.map((command) => ({ ...command, scriptId: message.scriptId })),
         ]);
         return;
+      case "gm-xhr-abort":
+        if (
+          trustedScript(message.scriptId, message.token) &&
+          message.scriptId === "kiss-translator-haken"
+        ) {
+          abortGmXhr(webViewKey, message.requestId);
+        }
+        return;
       case "gm-xhr": {
         void runGmXhr({
           message,
@@ -583,6 +691,7 @@ export function XPanelScreen() {
           pageUrl: current.url,
           expectedToken: gmToken,
           environmentId: hubEnvironment,
+          scope: webViewKey,
         }).then((reply) =>
           webView.current?.injectJavaScript(gmXhrReplyScript(message.requestId, reply)),
         );
@@ -638,7 +747,7 @@ export function XPanelScreen() {
               accessibilityLabel="AI"
               icon="robot"
               disabled={!isWebUrl(current.url)}
-              onPress={() => setSheet("ai")}
+              onPress={openAiSheet}
             />
             <AndroidAnchoredMenu
               actions={[
@@ -737,6 +846,10 @@ export function XPanelScreen() {
           }}
           onNavigationStateChange={(state) => {
             setNav({ canGoBack: state.canGoBack, canGoForward: state.canGoForward });
+            if (state.url !== current.url) {
+              clearVideoContext();
+              stopDubScope(webViewKey);
+            }
             commitTabs((prev) =>
               updateTab(prev, source.tabId, {
                 url: state.url,
@@ -749,6 +862,8 @@ export function XPanelScreen() {
           onMediaCaptureRequest={({ nativeEvent }) => mediaGate(nativeEvent)}
           onLoadEnd={({ nativeEvent }) => reveal(nativeEvent.url)}
           onLoadStart={() => {
+            clearVideoContext();
+            stopDubScope(webViewKey);
             setSelection(null);
             setFullscreen(false);
             setMenuCommands([]);
@@ -798,17 +913,14 @@ export function XPanelScreen() {
       ) : null}
       {selection !== null && sheet === null ? (
         <View className="flex-row items-center gap-2 border-t border-border bg-card px-3 py-2">
-          {(
-            [
-              ["查词翻译", () => openStudy("lookup")],
-              ["中转英 / 改地道", () => openStudy("compose")],
-              ["问 AI", () => setSheet("ai")],
-            ] as const
-          ).map(([label, onPress]) => (
+          {(["查词翻译", "中转英 / 改地道", "问 AI"] as const).map((label) => (
             <Pressable
               key={label}
               accessibilityRole="button"
-              onPress={onPress}
+              onPress={() => {
+                if (label === "问 AI") openAiSheet();
+                else openStudy(label === "查词翻译" ? "lookup" : "compose");
+              }}
               className="h-9 items-center justify-center rounded-full bg-secondary px-3 active:opacity-75"
             >
               <Text className="text-sm text-foreground">{label}</Text>
@@ -907,8 +1019,16 @@ export function XPanelScreen() {
       {sheet === "ai" ? (
         <BrowserAiSheet
           busy={aiBusy}
+          video={videoContext}
+          videoLoading={videoLoading}
+          onStartVideoDiscussion={(input) => void startVideoDiscussion(input)}
+          onOpenVideoDiscussion={openVideoDiscussion}
+          onAppendVideoQuote={(discussion, video) => void appendVideoQuote(discussion, video)}
           onRun={(preset, target, title) => void runAi(preset, target, title)}
-          onDismiss={() => setSheet(null)}
+          onDismiss={() => {
+            clearVideoContext();
+            setSheet(null);
+          }}
         />
       ) : null}
     </View>

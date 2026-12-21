@@ -76,7 +76,9 @@ import {
   isModelSelectionUnavailable,
   resolveSelectableModelSelection,
 } from "../../lib/modelOptions";
+import { restoredNewTaskDraftKey } from "../../state/new-task-draft-key";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
+import { promoteVideoDiscussionDraft } from "../xPanel/videoDiscussionStore.cn";
 import {
   useRemoteConnections,
   useRemoteEnvironmentRuntime,
@@ -718,6 +720,11 @@ export function NewTaskDraftScreen(props: {
       );
       return null;
     }
+    promoteVideoDiscussionDraft(draftKey, {
+      recoveryDraftKey: restoredNewTaskDraftKey(message.messageId),
+      environmentId: message.environmentId,
+      threadId: message.threadId,
+    });
     promptInputRef.current?.blur();
     navigation.dispatch(
       CommonActions.setParams(

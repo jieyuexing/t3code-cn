@@ -4,6 +4,11 @@
 
 export type PageMessage =
   | {
+      readonly type: "video-context";
+      readonly requestId: string;
+      readonly candidates: ReadonlyArray<unknown>;
+    }
+  | {
       readonly type: "quote";
       readonly requestId: string;
       readonly kind: string;
@@ -67,6 +72,12 @@ export type PageMessage =
       readonly name: string;
     }
   | {
+      readonly type: "gm-xhr-abort";
+      readonly scriptId: string;
+      readonly requestId: string;
+      readonly token: string;
+    }
+  | {
       readonly type: "gm-xhr";
       readonly scriptId: string;
       readonly requestId: string;
@@ -86,6 +97,10 @@ export function parsePageMessage(data: string): PageMessage | null {
   if (message.__t3cn !== 1 || typeof message.type !== "string") return null;
   const str = (key: string) => (typeof message[key] === "string" ? (message[key] as string) : "");
   switch (message.type) {
+    case "video-context":
+      if (!str("requestId") || !Array.isArray(message.candidates) || message.candidates.length > 20)
+        return null;
+      return { type: "video-context", requestId: str("requestId"), candidates: message.candidates };
     case "quote":
       return {
         type: "quote",
@@ -161,6 +176,15 @@ export function parsePageMessage(data: string): PageMessage | null {
         url: str("url"),
         name: str("name"),
       };
+    case "gm-xhr-abort":
+      return str("requestId")
+        ? {
+            type: "gm-xhr-abort",
+            scriptId: str("scriptId"),
+            requestId: str("requestId"),
+            token: str("token"),
+          }
+        : null;
     case "gm-xhr":
       return typeof message.details === "object" && message.details !== null
         ? {

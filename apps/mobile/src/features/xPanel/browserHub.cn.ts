@@ -57,16 +57,25 @@ export interface HubResponse {
 export async function hubRequest(
   environmentId: EnvironmentId | null,
   path: string,
-  init: { readonly method?: string; readonly body?: unknown; readonly timeoutMs?: number } = {},
+  init: {
+    readonly method?: string;
+    readonly body?: unknown;
+    readonly timeoutMs?: number;
+    /** 调用方取消：已取消不再发请求，在途请求立刻断开，不重试。 */
+    readonly signal?: AbortSignal;
+  } = {},
 ): Promise<HubResponse | null> {
   if (environmentId === null) return null;
   for (const renew of [false, true]) {
+    if (init.signal?.aborted) return null;
     const access = await readAccess(environmentId, renew);
-    if (access === null) return null;
+    if (access === null || init.signal?.aborted) return null;
     const search = new URLSearchParams(Object.entries(access.query)).toString();
     const url = `${access.httpBase}${path}${search ? `?${search}` : ""}`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), init.timeoutMs ?? 15_000);
+    const cancel = () => controller.abort();
+    init.signal?.addEventListener("abort", cancel, { once: true });
     const response = await fetch(url, {
       method: init.method ?? "GET",
       credentials: access.credentials ? "include" : "same-origin",
@@ -77,7 +86,10 @@ export async function hubRequest(
     })
       .then(async (result) => ({ status: result.status, text: await result.text() }))
       .catch(() => null)
-      .finally(() => clearTimeout(timer));
+      .finally(() => {
+        clearTimeout(timer);
+        init.signal?.removeEventListener("abort", cancel);
+      });
     if (response === null) return null;
     if (response.status === 401 && !renew) continue;
     return response;

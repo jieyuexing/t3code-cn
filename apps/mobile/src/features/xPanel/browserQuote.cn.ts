@@ -40,10 +40,11 @@ export const BROWSER_AI_PRESETS = [
 export type BrowserAiPreset = (typeof BROWSER_AI_PRESETS)[number];
 
 export interface PageQuote {
-  readonly kind: "selection" | "page" | "link";
+  readonly kind: "selection" | "page" | "link" | "video";
   readonly title: string;
   readonly url: string;
   readonly text: string;
+  readonly sourceLabel?: string;
 }
 
 export const PAGE_QUOTE_MAX_TEXT_CHARS = 8000;
@@ -52,6 +53,7 @@ const SOURCE_LABELS: Record<PageQuote["kind"], string> = {
   selection: "网页选区",
   page: "网页正文",
   link: "仅网页链接（未能读取正文）",
+  video: "视频当前进度",
 };
 
 export function parsePageQuote(raw: unknown, fallback: { url: string; title: string }): PageQuote {
@@ -85,7 +87,10 @@ export function buildQuoteContext(quote: PageQuote, id: string): ReviewCommentCo
     filePath: (quote.url || title).slice(0, 2048),
     startIndex: 0,
     endIndex: 0,
-    rangeLabel: SOURCE_LABELS[quote.kind],
+    rangeLabel: (quote.sourceLabel?.trim() || SOURCE_LABELS[quote.kind]).slice(
+      0,
+      COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
+    ),
     text: "",
     diff: text.slice(0, COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS),
     fenceLanguage: "text",
