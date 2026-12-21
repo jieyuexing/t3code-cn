@@ -44,7 +44,11 @@ import type { usageCommand } from "./cli/usage.ts";
 import type { workflowCommand } from "./cli/workflow.ts";
 import { isServerRunning } from "./cli/serverStop.ts";
 import { hasCloudPublicConfig } from "./cloud/hasCloudPublicConfig.ts";
-import { configureOutboundFetch, extendConnectionAttemptTimeout } from "./outboundHttp.ts";
+import {
+  configureOutboundFetch,
+  extendConnectionAttemptTimeout,
+  trustSystemCertificates,
+} from "./outboundHttp.ts";
 
 const layerCliRuntime = Layer.mergeAll(
   NodeServices.layer,
@@ -412,6 +416,7 @@ export const runCliWith = (
 export function runCli() {
   extendConnectionAttemptTimeout();
   configureOutboundFetch();
+  trustSystemCertificates();
   const args = process.argv.slice(2);
   // A child started over IPC (a service launcher) has no one to answer.
   const interactive =

@@ -174,6 +174,7 @@ export function useModelSummary(ref: ThreadRef) {
   const effort = descriptors.find(supportsHighReasoning) ?? descriptors.find(isReasoningSelect);
   return {
     driver: current?.driver ?? null,
+    iconUrl: current?.providerIconUrl ?? null,
     label: current?.shortName ?? selection?.model ?? m(msg("Model")),
     effortLabel: getProviderOptionCurrentLabel(effort, selection),
   };
@@ -183,6 +184,7 @@ type RailRowMap = {
   rail: {
     readonly id: Rail;
     readonly driver: string | null;
+    readonly iconUrl: string | null;
     readonly selected: boolean;
   };
 };
@@ -191,6 +193,7 @@ type MainRowMap = {
   header: {
     readonly title: string;
     readonly driver: string | null;
+    readonly iconUrl: string | null;
     readonly icon: string | null;
   };
   model: {
@@ -259,7 +262,12 @@ function RailItemView(props: RailRowMap["rail"]) {
             color={props.selected ? theme.foreground : theme.secondary}
           />
         ) : (
-          <ProviderIcon driver={props.driver} size={24} opacity={props.selected ? 1 : 0.72} />
+          <ProviderIcon
+            driver={props.driver}
+            iconUrl={props.iconUrl}
+            size={24}
+            opacity={props.selected ? 1 : 0.72}
+          />
         )}
       </Pressable>
     </View>
@@ -285,7 +293,9 @@ function SectionHeaderView(props: MainRowMap["header"]) {
       }}
     >
       {props.icon !== null ? <Icon name={props.icon} size={13} color={theme.secondary} /> : null}
-      {props.driver !== null ? <ProviderIcon driver={props.driver} size={15} /> : null}
+      {props.driver !== null ? (
+        <ProviderIcon driver={props.driver} iconUrl={props.iconUrl} size={15} />
+      ) : null}
       <Text
         fontSize={13}
         fontWeight="semibold"
@@ -325,7 +335,13 @@ function ModelRowView(props: MainRowMap["model"]) {
             minHeight: 48,
           }}
         >
-          {props.showProvider ? <ProviderIcon driver={props.option.driver} size={20} /> : null}
+          {props.showProvider ? (
+            <ProviderIcon
+              driver={props.option.driver}
+              iconUrl={props.option.providerIconUrl}
+              size={20}
+            />
+          ) : null}
           <Text
             fontSize={16}
             fontWeight={props.selected ? "semibold" : "medium"}
@@ -785,6 +801,7 @@ function ModelPickerContent() {
           rail: (left, right) =>
             left.data.id === right.data.id &&
             left.data.driver === right.data.driver &&
+            left.data.iconUrl === right.data.iconUrl &&
             left.data.selected === right.data.selected,
         },
       }),
@@ -797,10 +814,12 @@ function ModelPickerContent() {
           header: (left, right) =>
             left.data.title === right.data.title &&
             left.data.driver === right.data.driver &&
+            left.data.iconUrl === right.data.iconUrl &&
             left.data.icon === right.data.icon,
           model: (left, right) =>
             left.data.option.key === right.data.option.key &&
             left.data.option.label === right.data.option.label &&
+            left.data.option.providerIconUrl === right.data.option.providerIconUrl &&
             left.data.option.isDefault === right.data.option.isDefault &&
             left.data.option.isLegacy === right.data.option.isLegacy &&
             left.data.selected === right.data.selected &&
@@ -845,7 +864,12 @@ function ModelPickerContent() {
     {
       type: "rail" as const,
       key: "favorites",
-      data: { id: "favorites" as Rail, driver: null, selected: rail === "favorites" },
+      data: {
+        id: "favorites" as Rail,
+        driver: null,
+        iconUrl: null,
+        selected: rail === "favorites",
+      },
     },
     ...groups.map((group) => ({
       type: "rail" as const,
@@ -853,6 +877,7 @@ function ModelPickerContent() {
       data: {
         id: group.providerKey as Rail,
         driver: group.driver as string | null,
+        iconUrl: group.providerIconUrl,
         selected: rail === group.providerKey,
       },
     })),
@@ -882,6 +907,7 @@ function ModelPickerContent() {
         data: {
           title: m(msg({ context: "section heading for favorite models" })`Favorites`),
           driver: null,
+          iconUrl: null,
           icon: "star.fill",
         },
       });
@@ -892,6 +918,7 @@ function ModelPickerContent() {
         data: {
           title: activeGroup.providerLabel,
           driver: activeGroup.driver,
+          iconUrl: activeGroup.providerIconUrl,
           icon: null,
         },
       });
