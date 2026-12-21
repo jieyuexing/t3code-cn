@@ -273,6 +273,9 @@ import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
+import { SshSidebarPanel } from "../cn/ssh/SshSidebarPanel";
+import { SshSidebarToggle } from "../cn/ssh/SshSidebarToggle";
+import { useSshStore } from "../cn/ssh/sshStore.cn";
 import {
   composerDraftHasUserContent,
   DraftId,
@@ -1244,6 +1247,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeDraftRedirect,
   );
   const routeThreadKey = routeThreadRef ? scopedThreadKey(routeThreadRef) : null;
+  const sshOpen = useSshStore((store) => store.open);
 
   // A selection made under one scope can hold threads the next scope hides.
   // The viewport outlives the scope and does not anchor, so a new list starts at the top.
@@ -3810,7 +3814,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         )}
         fixedHeader={
           <SidebarGroup
-            className="z-[1]"
+            className={cn("z-[1]", sshOpen && "hidden")}
             onBlur={(event) => {
               const next = event.relatedTarget;
               if (
@@ -3826,22 +3830,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             <SidebarThreadHeader
               hasProjects={projects.length > 0 || excludedIds.length > 0}
               projectScope={
-                <SidebarProjectScopeMenu
-                  environments={environments}
-                  excludedEnvironmentIds={excludedEnvironmentIds}
-                  onChangeEnvironmentFilter={changeEnvironmentFilter}
-                  scopeGroups={scopeGroups}
-                  scopedProjectGroups={scopedProjectGroups}
-                  projectScopeKeys={projectScopeKeys}
-                  showProjectEnvironments={showProjectEnvironments}
-                  primaryEnvironmentId={primaryEnvironmentId}
-                  environmentMachineById={environmentMachineById}
-                  keybindings={keybindings}
-                  onSetProjectScopeKeys={setProjectScopeKeys}
-                  onToggleProjectScopeKey={toggleProjectScopeKey}
-                  onOpenProjectSettings={openProjectSettings}
-                  onOpenAddProject={openAddProjectCommandPalette}
-                />
+                <>
+                  <SshSidebarToggle />
+                  <SidebarProjectScopeMenu
+                    environments={environments}
+                    excludedEnvironmentIds={excludedEnvironmentIds}
+                    onChangeEnvironmentFilter={changeEnvironmentFilter}
+                    scopeGroups={scopeGroups}
+                    scopedProjectGroups={scopedProjectGroups}
+                    projectScopeKeys={projectScopeKeys}
+                    showProjectEnvironments={showProjectEnvironments}
+                    primaryEnvironmentId={primaryEnvironmentId}
+                    environmentMachineById={environmentMachineById}
+                    keybindings={keybindings}
+                    onSetProjectScopeKeys={setProjectScopeKeys}
+                    onToggleProjectScopeKey={toggleProjectScopeKey}
+                    onOpenProjectSettings={openProjectSettings}
+                    onOpenAddProject={openAddProjectCommandPalette}
+                  />
+                </>
               }
               onNewThread={handleNewThreadClick}
               newThreadDisabled={projects.length === 0}
@@ -3862,7 +3869,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           </SidebarGroup>
         }
       >
-        <SidebarGroup className="flex-1" role="presentation">
+        {sshOpen ? <SshSidebarPanel threadRef={routeThreadRef} /> : null}
+        <SidebarGroup className={cn("flex-1", sshOpen && "hidden")} role="presentation">
           {showRecentSearches ? (
             <>
               <ul

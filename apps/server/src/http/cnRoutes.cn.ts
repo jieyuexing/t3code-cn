@@ -9,6 +9,7 @@ import { browserDubRouteLayer } from "./browserDubHttp.cn.ts";
 import { browserStudyRouteLayer } from "./browserStudyHttp.cn.ts";
 import { browserUserscriptsRouteLayer } from "./browserUserscriptsHttp.cn.ts";
 import { cnRailRouteLayer } from "./cnRailHttp.cn.ts";
+import { cnSshRouteLayer } from "./cnSshHttp.cn.ts";
 import { cnStatusRouteLayer } from "./cnStatusHttp.cn.ts";
 import { dockerStatusRouteLayer } from "./dockerStatusHttp.cn.ts";
 import { fileUploadRouteLayer } from "./fileUploadHttp.cn.ts";
@@ -22,6 +23,7 @@ export const cnRouteLayer = Layer.mergeAll(
   browserStudyRouteLayer,
   browserUserscriptsRouteLayer,
   cnRailRouteLayer,
+  cnSshRouteLayer,
   cnStatusRouteLayer,
   dockerStatusRouteLayer.pipe(Layer.provide(ProcessRunner.layer)),
   autoTagRulesRouteLayer,
