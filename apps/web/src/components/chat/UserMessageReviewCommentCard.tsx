@@ -1,6 +1,7 @@
 import { use } from "react";
 import { useMessages } from "gt-react";
 import { FileDiff } from "@pierre/diffs/react";
+import { isQuoteComment } from "@t3tools/shared/composerQuote";
 import {
   isUserAuthoredReviewComment,
   resolveReviewCommentSectionTitle,
@@ -24,6 +25,7 @@ import {
   type ReviewCommentContext,
 } from "../../reviewCommentContext";
 import { TimelineRowCtx } from "./timelineRowContext";
+import { WebQuoteCard } from "../WebQuoteCard.cn";
 
 const USER_MESSAGE_MARKDOWN: MarkdownExtensions = { userMessage: true, leadingWhitespace: true };
 
@@ -36,6 +38,30 @@ export default function UserMessageReviewCommentCard({
   const renderedAppearance = useRenderedAppearance();
   const diffThemeName = useDiffThemeName(renderedAppearance);
   const ctx = use(TimelineRowCtx);
+  if (isQuoteComment(comment)) {
+    return (
+      <WebQuoteCard
+        comment={comment}
+        note={
+          comment.text.length > 0 ? (
+            <div className="wrap-break-word text-sm">
+              <ChatMarkdown
+                text={comment.text}
+                cwd={ctx.markdownCwd}
+                threadRef={ctx.threadRef ?? undefined}
+                skills={ctx.skills}
+                parseRawHtml={false}
+                lineBreaks
+                extensions={
+                  isUserAuthoredReviewComment(comment) ? USER_MESSAGE_MARKDOWN : undefined
+                }
+              />
+            </div>
+          ) : null
+        }
+      />
+    );
+  }
   const patch = buildReviewCommentRenderablePatch(comment);
   const renderablePatch = getRenderablePatch(patch, `review-comment:${comment.id}`, undefined, m);
   const sectionTitle = resolveReviewCommentSectionTitle(comment);

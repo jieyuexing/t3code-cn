@@ -2,12 +2,14 @@ import { useMessages, useLocale } from "gt-react-native";
 import { memo, useMemo, useState } from "react";
 import { getFiletypeFromFileName } from "@pierre/diffs/utils/getFiletypeFromFileName";
 import { ScrollView, StyleSheet, Text as NativeText, View, type ColorValue } from "react-native";
+import { isQuoteComment } from "@t3tools/shared/composerQuote";
 import {
   isFileQuoteReviewComment,
   isFileReviewSectionId,
   isUserAuthoredReviewComment,
   resolveReviewCommentSectionTitle,
 } from "@t3tools/shared/reviewCommentFormat";
+import { WebQuoteCard } from "./WebQuoteCard.cn";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -143,6 +145,9 @@ export const ReviewCommentCard = memo(function ReviewCommentCard(props: {
     [compactNativeRows.length, nativeReviewDiffStyle],
   );
   const shouldRenderNativeDiff = NativeReviewDiffView != null && compactNativeRows.length > 0;
+  if (isQuoteComment(props.comment)) {
+    return <WebQuoteCard comment={props.comment} colors={props.colors} />;
+  }
 
   return (
     <View

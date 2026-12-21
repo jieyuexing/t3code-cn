@@ -8,6 +8,7 @@ import {
   resolveReviewCommentSectionTitle,
 } from "@t3tools/shared/reviewCommentFormat";
 import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
+import { WebQuoteCard } from "./WebQuoteCard.cn";
 import type {
   ChatAttachment,
   ComposerContextId,
@@ -476,6 +477,24 @@ const USER_MESSAGE_MARKDOWN: MarkdownExtensions = { userMessage: true, leadingWh
 
 function ComposerReviewCommentDetails({ comment }: { comment: ReviewCommentContext }) {
   const messages = useMessages();
+  if (isQuoteComment(comment)) {
+    return (
+      <WebQuoteCard
+        comment={comment}
+        note={
+          comment.text.trim() ? (
+            <ChatMarkdown
+              text={comment.text.trim()}
+              cwd={undefined}
+              parseRawHtml={false}
+              lineBreaks
+              extensions={isUserAuthoredReviewComment(comment) ? USER_MESSAGE_MARKDOWN : undefined}
+            />
+          ) : null
+        }
+      />
+    );
+  }
   const sectionTitle = resolveReviewCommentSectionTitle(comment);
   const previewName =
     isFileReviewSectionId(comment.sectionId) || (comment.fenceLanguage ?? "diff") !== "diff"

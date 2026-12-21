@@ -1,6 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { isQuoteComment } from "@t3tools/shared/composerQuote";
+import { isQuoteComment, webQuoteDisplay } from "@t3tools/shared/composerQuote";
 import { describe, expect, it } from "vite-plus/test";
 
 import { reviewCommentContextLabel } from "~/lib/composerContextRecords";
@@ -29,12 +29,18 @@ describe("composer quote", () => {
       fenceLanguage: "text",
     });
     expect(reviewCommentContextLabel(quote)).toBe("Post");
+    expect(webQuoteDisplay(quote)).toEqual({
+      title: "Post",
+      url: "https://example.com/p",
+      source: "订阅 · X",
+    });
   });
 
   it("falls back to the title where there is no link, and is not mistaken for a diff comment", () => {
     const quote = buildQuoteComment({ title: "Post", text: "x" }, "q2");
     expect(quote.filePath).toBe("Post");
     expect(quote.rangeLabel).toBe("");
+    expect(webQuoteDisplay(quote)).toEqual({ title: "Post", url: null, source: "" });
     expect(isQuoteComment({ sectionId: "file:src/a.ts" })).toBe(false);
   });
 

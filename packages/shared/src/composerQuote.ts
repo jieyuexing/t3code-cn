@@ -17,6 +17,36 @@ export const quoteSectionId = (id: string) => `${QUOTE_SECTION_PREFIX}${id}`;
 export const isQuoteComment = (comment: { readonly sectionId: string }) =>
   comment.sectionId.startsWith(QUOTE_SECTION_PREFIX);
 
+export interface WebQuoteDisplay {
+  readonly title: string;
+  readonly url: string | null;
+  readonly source: string;
+}
+
+function quoteHttpUrl(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Display fields for a `quote:` item so cards never treat its link as a workspace file path. */
+export function webQuoteDisplay(
+  record: Pick<ReviewCommentContextRecord, "sectionTitle" | "filePath" | "rangeLabel">,
+): WebQuoteDisplay {
+  const url = quoteHttpUrl(record.filePath);
+  const title = record.sectionTitle.trim() || url || record.filePath.trim();
+  return {
+    title,
+    url,
+    source: record.rangeLabel.trim(),
+  };
+}
+
 /** The kind the agent sees, so a quote is not presented to it as a code review comment. */
 export const providerContextKind = (
   kind: string,
