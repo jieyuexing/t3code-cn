@@ -15,6 +15,9 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { PanelBottomIcon, PanelRightIcon, PlusIcon, SquareMenuIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import { JiraIcon } from "~/components/Icons";
+import { usePinnedBrowserStore } from "~/browser/pin/pinnedBrowserStore.cn";
+import { useJiraRail } from "~/cn/jira/useJiraRail";
 import type { PanelLayoutControlsProps } from "~/components/chat/PanelLayoutControls";
 import { PopoverTrigger } from "~/components/ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
@@ -180,6 +183,13 @@ export function AppRail(props: AppRailProps) {
     selectThreadRightPanelState(state.byThreadKey, threadRef),
   );
   const panel = props.panelOverride ?? storePanel;
+  const pinnedSource = usePinnedBrowserStore((state) => state.sourceThreadRef);
+  const jira = useJiraRail({
+    owner: props.panelOverride !== undefined && pinnedSource !== null ? pinnedSource : threadRef,
+    panel,
+    onActivate: props.onActivate,
+    browser: builtins.browser,
+  });
 
   const [nav, setNav] = useState<HTMLElement | null>(null);
   const topRef = useRef<HTMLDivElement>(null);
@@ -302,6 +312,16 @@ export function AppRail(props: AppRailProps) {
       <div ref={bottomRef} className="flex shrink-0 flex-col items-center pb-2">
         <Separator />
         <div className="flex flex-col items-center gap-1">
+          <RailButton
+            label="Jira"
+            note={jira.available ? undefined : "Unavailable in this thread"}
+            pressed={jira.showing}
+            showing={jira.showing}
+            dimmed={!jira.available}
+            onClick={jira.click}
+          >
+            <JiraIcon className="size-4" />
+          </RailButton>
           <RailButton
             label="Right panel"
             shortcut={controls.rightPanelShortcutLabel}

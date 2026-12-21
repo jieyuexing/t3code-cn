@@ -1,7 +1,9 @@
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only browser companion UI */
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
+import { useEnvironmentHasIssues } from "~/cn/jira/useEnvironmentHasIssues";
 import { Button } from "~/components/ui/button";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
@@ -50,7 +52,10 @@ export function BrowserCompanionShell(props: {
   const removeRule = useCompanionStore((state) => state.removeRule);
   const setWidth = useCompanionStore((state) => state.setWidth);
   const setNarrowMode = useCompanionStore((state) => state.setNarrowMode);
-  const available = getAvailableCompanionTargets(threadRef.environmentId);
+  const requested = useCompanionStore((state) => state.pendingByThread[scopedThreadKey(threadRef)]);
+  const clearRequest = useCompanionStore((state) => state.clearRequest);
+  const hasIssues = useEnvironmentHasIssues(threadRef.environmentId);
+  const available = getAvailableCompanionTargets(threadRef.environmentId, hasIssues);
   const [containerWidth, setContainerWidth] = useState<number | null>(null);
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const [choosingTabKey, setChoosingTabKey] = useState<string | null>(null);
@@ -65,6 +70,13 @@ export function BrowserCompanionShell(props: {
   const swapped = open && narrow && narrowMode === "swap";
   const layout = !open ? "closed" : !narrow ? "wide" : narrowMode;
   const displayWidth = dragWidth ?? width;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a sidebar asked for from outside the panel opens once, when the tab it was asked for exists
+  useEffect(() => {
+    if (!visible || requested === undefined || tabKey === null) return;
+    openTabWithTarget(tabKey, requested, undefined);
+    clearRequest(scopedThreadKey(threadRef));
+  }, [requested, tabKey, visible, openTabWithTarget, clearRequest, threadRef]);
 
   const observeContainer = useStableCallback((element: HTMLDivElement | null) => {
     if (element === null) return;
@@ -151,6 +163,7 @@ export function BrowserCompanionShell(props: {
         page={{ url: page.url, title: page.title, tabId: page.tabId }}
         visible={visible}
         onChangeTarget={() => setChoosingTabKey(tabKey)}
+        onShowPage={swapped ? close : undefined}
       />
     );
   })();

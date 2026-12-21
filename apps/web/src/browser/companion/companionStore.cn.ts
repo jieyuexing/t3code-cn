@@ -28,6 +28,10 @@ interface CompanionStoreState {
   readonly width: number;
   readonly narrowMode: CompanionNarrowMode;
   readonly tabs: Readonly<Record<string, CompanionTabState>>;
+  /** A sidebar asked for before its browser tab exists, per thread; the shell opens it once the tab is there. */
+  readonly pendingByThread: Readonly<Record<string, CompanionTarget>>;
+  readonly requestOpen: (threadKey: string, target: CompanionTarget) => void;
+  readonly clearRequest: (threadKey: string) => void;
   readonly toggleTab: (tabKey: string, view: CompanionView) => void;
   readonly openTabWithTarget: (
     tabKey: string,
@@ -91,12 +95,20 @@ const initialState = {
   width: COMPANION_DEFAULT_WIDTH,
   narrowMode: "swap" as CompanionNarrowMode,
   tabs: {} as Readonly<Record<string, CompanionTabState>>,
+  pendingByThread: {} as Readonly<Record<string, CompanionTarget>>,
 };
 
 export const useCompanionStore = create<CompanionStoreState>()(
   persist(
     (set) => ({
       ...initialState,
+      requestOpen: (threadKey, target) =>
+        set((state) => ({ pendingByThread: { ...state.pendingByThread, [threadKey]: target } })),
+      clearRequest: (threadKey) =>
+        set((state) => {
+          const { [threadKey]: _cleared, ...rest } = state.pendingByThread;
+          return { pendingByThread: rest };
+        }),
       toggleTab: (tabKey, view) =>
         set((state) =>
           updateTab(state, tabKey, { open: !view.open, userToggledUrl: view.ruleKey }),

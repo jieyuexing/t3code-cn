@@ -34,6 +34,8 @@ export interface AvailableCompanionTarget {
   readonly label: string;
 }
 
+export type DirectFeedTarget = Extract<CompanionTarget, { readonly kind: "direct-feed" }>;
+
 export interface CompanionAdapterProps<T extends CompanionTarget> {
   readonly target: T;
   readonly threadRef: ScopedThreadRef;
@@ -42,6 +44,8 @@ export interface CompanionAdapterProps<T extends CompanionTarget> {
   /** Whether the browser panel is on screen; a hidden panel keeps no live view. */
   readonly visible: boolean;
   readonly onChangeTarget: () => void;
+  /** Present when the sidebar covers the page, so a feed that loads a page can hand the panel back to it. */
+  readonly onShowPage?: (() => void) | undefined;
 }
 
 /** Draws one kind of target inside the companion sidebar. */

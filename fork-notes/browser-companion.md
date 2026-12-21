@@ -1,6 +1,6 @@
 # 浏览器伴随层
 
-在 T3 内置浏览器面板里，按网址规则（或手动一键）在网页旁展开一个结构化侧栏。外壳与侧栏内容解耦：外壳只认 `CompanionTarget`，由各类适配器去画；一期只有 `plugin-view`，零重写复用现有插件视图。`direct-feed`、`site-lens` 只在类型里预留。用户方向与取舍记在总仓 `host/docs/PRODUCT-DIRECTION.md`，本文只写现行结构。
+T3 内置浏览器可以按网址规则或手动打开侧栏。外壳根据 `CompanionTarget` 选择适配器。`plugin-view` 复用插件视图，`direct-feed` 用于[内置 Jira 列表](jira-panel.md)，`site-lens` 仅预留类型。
 
 ## 现行形态
 
