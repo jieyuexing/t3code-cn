@@ -79,6 +79,10 @@ describe("配音页面判断", () => {
       "https://x.com/someone/media",
       "https://mobile.x.com/someone/status/123",
       "https://mobile.x.com/home",
+      "https://x.com/demo/status/123456789/mediaViewer?currentTweet=987654321&currentTweetUser=demo",
+      "https://x.com/demo/status/123456789/mediaViewer",
+      "https://x.com/i/status/123/mediaViewer?currentTweet=9",
+      "https://x.com/i/web/status/123/mediaViewer",
     ]) {
       expect(isDubPage(url), url).toBe(true);
     }
@@ -101,6 +105,16 @@ describe("配音页面判断", () => {
       "https://x.com/i/immersive_timeline/abc",
       "https://x.com/i/bookmarks",
       "https://m.x.com/home",
+      "https://x.com/demo/mediaViewer?currentTweet=9&currentTweetUser=demo",
+      "https://x.com/messages/mediaViewer?currentTweet=9",
+      "https://x.com/i/chat/1/mediaViewer",
+      "https://x.com/demo/status/abc/mediaViewer",
+      "https://x.com/demo/status/123/mediaViewer/extra",
+      "https://x.com/demo/status/123/video/1/mediaViewer",
+      "https://x.com/demo/status/123/analytics/mediaViewer",
+      "https://x.com/settings?currentTweet=9&currentTweetUser=demo",
+      "https://x.com.evil.example/demo/status/123/mediaViewer?currentTweet=9",
+      "https://evil.example/demo/status/123/mediaViewer",
       "http://x.com/home",
       "https://evil.example/home",
       "https://x.com.evil.example/home",
@@ -340,5 +354,43 @@ describe("取消、可见性与 timeout", () => {
     } finally {
       timers.useRealTimers();
     }
+  });
+});
+
+describe("mediaViewer 放行到 /v1/dub 与 /v1/dub/speak", () => {
+  const viewer =
+    "https://x.com/demo/status/123456789/mediaViewer?currentTweet=987654321&currentTweetUser=demo";
+
+  it("帖子 mediaViewer 页两个接口都放行", async () => {
+    const { call, hubReplies, spoken } = setup();
+    hubReplies.push({ status: 200, text: JSON.stringify({ audio: "UklGRg==" }) });
+    expect(
+      (await call("/v1/dub", { text: "你好", voice: "冰糖" }, { pageUrl: viewer })).status,
+    ).toBe(200);
+    const pending = call("/v1/dub/speak", { id: "m", text: "你好", rate: 1 }, { pageUrl: viewer });
+    await Promise.resolve();
+    expect(spoken).toHaveLength(1);
+    spoken[0]?.[1].onDone();
+    expect(await pending).toEqual({ status: 200, body: { status: "ok" } });
+  });
+
+  it("只带 currentTweet 查询参数不能放开其他页面，非 KISS 脚本仍 403", async () => {
+    const { call, hubCalls, spoken } = setup();
+    const body = { text: "你好", voice: "冰糖" };
+    const query = "?currentTweet=987654321&currentTweetUser=demo";
+    for (const pageUrl of [
+      `https://x.com/messages${query}`,
+      `https://x.com/messages/status/1/mediaViewer${query}`,
+      `https://x.com/settings${query}`,
+      `https://x.com.evil.example/demo/status/1/mediaViewer${query}`,
+      `https://x.com/demo/status/1/mediaViewer/extra${query}`,
+    ]) {
+      expect((await call("/v1/dub", body, { pageUrl })).status, pageUrl).toBe(403);
+      const speech = await call("/v1/dub/speak", { id: "m", text: "你好", rate: 1 }, { pageUrl });
+      expect(speech.status, pageUrl).toBe(403);
+    }
+    expect((await call("/v1/dub", body, { pageUrl: viewer, scriptId: "other" })).status).toBe(403);
+    expect(hubCalls).toHaveLength(0);
+    expect(spoken).toHaveLength(0);
   });
 });

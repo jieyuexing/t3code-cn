@@ -18,14 +18,14 @@ const DUB_FIXED_PATHS = new Set(["/", "/home", "/explore", "/search", "/i/immers
 const DUB_PATH_PATTERNS = [
   /^\/hashtag\/[^/]+$/,
   /^\/explore\/tabs\/[a-z0-9_-]+$/,
-  /^\/i\/(?:web\/)?status\/\d+$/,
+  /^\/i\/(?:web\/)?status\/\d+(?:\/mediaViewer)?$/,
   /^\/i\/videos\/\d+$/,
   /^\/i\/immersive_timeline\/\d+$/,
 ];
 const X_HANDLE = /^[A-Za-z0-9_]{1,15}$/;
-// 账号下只放行公开的帖子与时间线分栏；/likes、/followers、/status/<id>/analytics 之类不放。
+// 账号下只放行公开的帖子（含 mediaViewer 大图/视频页）与时间线分栏；/likes、/followers、/status/<id>/analytics 之类不放。
 const X_PROFILE_SECTION =
-  /^(?:with_replies|highlights|media|status\/\d+(?:\/(?:video|photo)\/\d+)?)$/;
+  /^(?:with_replies|highlights|media|status\/\d+(?:\/(?:video|photo)\/\d+|\/mediaViewer)?)$/;
 const X_RESERVED_HANDLES = new Set([
   "i",
   "home",
