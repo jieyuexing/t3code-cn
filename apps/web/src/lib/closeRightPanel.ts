@@ -4,6 +4,7 @@ import {
   floatPanelSurfaceOnClose,
   panelSurfaceMiniPlayerSource,
 } from "../components/preview/agentOpenedPreviews";
+import { getFloatBrowserOnClose } from "../browser/floatBrowserOnClose.cn";
 import { getClientSettings } from "../hooks/useSettings";
 import { readThreadPreviewState } from "../previewStateStore";
 import { type RightPanelSurface, useRightPanelStore } from "../rightPanelStore";
@@ -15,7 +16,8 @@ export function closeRightPanel(
   activeSurface: RightPanelSurface | null,
 ): void {
   const source = panelSurfaceMiniPlayerSource(activeSurface);
-  if (source) {
+  // fork(cn): a browser tab floats on close only when the fork's setting turns it on; devices are not affected.
+  if (source && (source.kind !== "browser" || getFloatBrowserOnClose())) {
     floatPanelSurfaceOnClose(threadRef, source, {
       autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
       previewState: readThreadPreviewState(threadRef),
