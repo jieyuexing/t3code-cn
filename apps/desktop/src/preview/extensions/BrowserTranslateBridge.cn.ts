@@ -15,6 +15,7 @@ import {
 } from "@t3tools/shared/browserTranslateSupport.cn";
 
 const HAKEN_BIN_ENV = "T3CODE_CN_HAKEN_BIN";
+const BRIDGE_SERVER_STATE_FILE = "cn-browser-bridge.json";
 const HAKEN_TRANSCRIBE_BINARY_ENV = "HAKEN_TRANSCRIBE_BINARY";
 const HAKEN_APP_TRANSCRIBE_HELPER = "Applications/haken.app/Contents/Helpers/haken-transcribe";
 export const KISS_SCRIPT_PATH_ENV = "T3CODE_CN_KISS_SCRIPT_PATH";
@@ -903,6 +904,37 @@ function resolveManagedScriptFilePath(input: {
   return null;
 }
 
+interface BridgeServerState {
+  readonly port: number;
+}
+
+function readRememberedPort(filePath: string): number | null {
+  try {
+    const parsed: unknown = JSON.parse(NodeFS.readFileSync(filePath, "utf8"));
+    const port = (parsed as { port?: unknown } | null)?.port;
+    return typeof port === "number" && Number.isInteger(port) && port >= 1024 && port <= 65535
+      ? port
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function listenOnLoopback(server: NodeHttp.Server, port: number): Promise<number> {
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", () => {
+      server.off("error", reject);
+      const address = server.address();
+      if (address === null || typeof address === "string") {
+        reject(new Error("Bridge failed to bind to 127.0.0.1"));
+        return;
+      }
+      resolve(address.port);
+    });
+  });
+}
+
 export async function startBrowserTranslateBridge(
   options: BrowserTranslateBridgeOptions = {},
 ): Promise<BrowserTranslateBridgeHandle> {
@@ -1619,18 +1651,19 @@ export async function startBrowserTranslateBridge(
     });
   });
 
-  const port = await new Promise<number>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      server.off("error", reject);
-      const address = server.address();
-      if (address === null || typeof address === "string") {
-        reject(new Error("Bridge failed to bind to 127.0.0.1"));
-        return;
-      }
-      resolve(address.port);
-    });
-  });
+  // 已装油猴脚本写死了安装时的桥地址，所以优先复用上次端口。
+  const serverStatePath = NodePath.join(stateDir, BRIDGE_SERVER_STATE_FILE);
+  const rememberedPort = readRememberedPort(serverStatePath);
+  const port =
+    rememberedPort === null
+      ? await listenOnLoopback(server, 0)
+      : await listenOnLoopback(server, rememberedPort).catch(() => listenOnLoopback(server, 0));
+  if (port !== rememberedPort) {
+    const state: BridgeServerState = { port };
+    await NodeFS.promises
+      .writeFile(serverStatePath, `${JSON.stringify(state)}\n`, { mode: 0o600 })
+      .catch(() => {});
+  }
 
   baseUrl = `http://127.0.0.1:${port}`;
 

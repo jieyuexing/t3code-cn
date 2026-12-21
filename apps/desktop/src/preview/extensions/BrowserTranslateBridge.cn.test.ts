@@ -618,6 +618,25 @@ describe("BrowserTranslateBridge", () => {
     assert.strictEqual(traversalRes.status, 404);
   });
 
+  it("reuses the last port across restarts and moves on when it is taken", async () => {
+    const stateDir = makeTempDir();
+    const statePath = NodePath.join(stateDir, "cn-browser-bridge.json");
+    const first = await startBrowserTranslateBridge({ env: isolatedEnv(), stateDir });
+    assert.deepStrictEqual(JSON.parse(NodeFS.readFileSync(statePath, "utf8")), {
+      port: first.port,
+    });
+    await first.close();
+
+    const restarted = await startTrackedBridge({ env: isolatedEnv(), stateDir });
+    assert.strictEqual(restarted.port, first.port);
+
+    const displaced = await startTrackedBridge({ env: isolatedEnv(), stateDir });
+    assert.notStrictEqual(displaced.port, first.port);
+    assert.deepStrictEqual(JSON.parse(NodeFS.readFileSync(statePath, "utf8")), {
+      port: displaced.port,
+    });
+  });
+
   it("reports transcribe capability only when haken and its transcribe helper both exist", async () => {
     const runner: HakenCommandRunner = async () => ({
       timedOut: false,
