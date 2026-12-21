@@ -17,7 +17,8 @@
   - 仅监听 `127.0.0.1:0`，内存生成 32 字节随机 hex `bridgeToken`，所有接口通过 `timingSafeEqual` 校验 `x-t3-bridge-token`；失败一律返回 `403 {"schema_version":1,"status":"error","code":"forbidden","message":"仅允许内置油猴扩展调用"}`（且不返回宽松 CORS 头）。
   - 合并进 `BrowserSession.ts` 的单一 `onBeforeSendHeaders` 监听（保留既有 `sec-ch-ua` 与 `BrowserPrivacy.requestHeaders`）：针对本机桥 URL 先剥离来路伪造的 `x-t3-bridge-token`，仅在 Electron 44 `details.initiatorOrigin`（兼容 `details.initiator`）等于当前会话已加载的 `chrome-extension://<vmId>`，或浏览器主动 `mainFrame` 导航到 `/scripts/kiss-translator-haken.user.js` 时注入令牌；普通网页请求一律不注入并返回 403。
   - `DesktopWindow.ts` 的 `will-attach-webview` 仅向持久化分区追加 `--t3code-cn-bridge-url=http://127.0.0.1:<port>`，由 `apps/desktop/src/preview/extensions/BridgeUrlPreload.cn.ts` 经 `contextBridge.exposeInMainWorld` 只读暴露 `globalThis.__T3_CN_BRIDGE_URL__`（绝不含令牌）。
-  - 实现 `GET /v1/health`（15s 配置缓存）、`POST /v1/translate`（KISS→haken 语言码规范化；主 provider 25s 超时，整体失败或部分段失败按 `fallback_provider` 15s 兜底）、`GET /v1/vocab`（30s 缓存）、`GET /scripts/kiss-translator-haken.user.js` 与 `GET /scripts/x-native-translator.user.js`（均依次查对应 `T3CODE_CN_*_SCRIPT_PATH` → 内置资源 → `~/.local/share/t3code-cn/browser-scripts/` → `<stateDir>/cn-browser-extensions/scripts/`；KISS 脚本自动替换 `__T3_CN_DEFAULT_BRIDGE_URL__` 占位符，两份托管脚本均不入 MIT 公开仓）。
+  - 实现 `GET /v1/health`（15s 配置缓存；`capabilities.transcribe` 只在 haken 与转写助手 `haken-transcribe` 都找得到时为 `true`，查找顺序同 haken `docs/CLI.md`「Standalone transcription」）、`POST /v1/translate`（KISS→haken 语言码规范化；主 provider 25s 超时，整体失败或部分段失败按 `fallback_provider` 15s 兜底）、`GET /v1/vocab`（30s 缓存）、`GET /scripts/kiss-translator-haken.user.js` 与 `GET /scripts/x-native-translator.user.js`（均依次查对应 `T3CODE_CN_*_SCRIPT_PATH` → 内置资源 → `~/.local/share/t3code-cn/browser-scripts/` → `<stateDir>/cn-browser-extensions/scripts/`；KISS 脚本自动替换 `__T3_CN_DEFAULT_BRIDGE_URL__` 占位符，两份托管脚本均不入 MIT 公开仓）。
+  - `POST /v1/transcribe`（KISS 无字幕视频本机转写）：请求体 `{format:"wav",language,pageUrl,pageTitle?,audio(base64)}` 上限 2 MiB（超限 413），先过同一套内网／公司站屏蔽（命中返回 200 `skipped` 且 `segments:[]`），再写入系统临时目录下 `0600` 的 wav，调用 `haken --caller kiss-translator transcribe --file <wav> --language <auto|zh|en|ja|ko|yue，缺省 en> --json`，返回 `{segments:[{start,end,text}]}`（秒）；临时目录成败都删。同一时间只跑一个，忙时 429 `transcribe_busy`；超时 120s 先 SIGTERM（让 haken 转发给助手、释放 ASR 租约）再 5s 后 SIGKILL，504 `transcribe_timeout`；haken 未装 503 `haken_missing`，haken 非零退出 503 并透传其 `error_code`（如语音开关关闭的 `read_denied`，否则 `transcribe_failed`），输出不是含 `segments` 的 JSON 时 502 `haken_bad_output`。音频只在本机临时文件和本机 haken 之间流转。
   - 复用 `browserStudyHttp.cn.ts` 同款 `haken` 可执行文件查找顺序（`T3CODE_CN_HAKEN_BIN` → `~/.local/bin/haken` → `PATH`）与内网／`ETECH` 公司站点屏蔽逻辑（只读 `<stateDir>/cn-auto-tags.json`，不写 `~/.t3/userdata`）。
 - **工具栏入口与仪表盘集成**：
   - `apps/web/src/browser/extensions/BrowserExtensionsMenu.cn.tsx` 挂在 `apps/web/src/browser/companion/MoreMenu.cn.tsx`（未改上游 `PreviewView.tsx`），为单击拼图图标按钮：持久化账号单击直开（或切回已开的）Violentmonkey 仪表盘，无痕标签置灰并提示「无痕模式不支持扩展」。
@@ -60,6 +61,8 @@
 - **远端环境（`tunnelLoopback === true`）**：当会话属于远端环境且开启 loopback 隧道时，浏览器分区的 `127.0.0.1` 流量会经 `LoopbackTunnel` 转发到远端，可能无法直达本机 `127.0.0.1:<bridgePort>`；当前方案面向本机桌面浏览（与划词学英语同边界）。
 - **服务端无头标签与移动端**：工具栏入口仅在桌面原生 `<webview>` 标签显示；服务端推流标签与移动端不支持扩展。
 - **扩展存储隔离**：Violentmonkey 的脚本与设置随 Electron 分区存储在各自账号的 `Partitions/<partition>/` 中，不同账号的已装油猴脚本互相独立；无痕模式不加载扩展。
+- **转写首个分片可能超时**：冷加载 SenseVoice 实测约 100 秒，而 KISS 端单请求超时 60 秒，首个分片可能在 KISS 侧失败；桥会继续跑完并清理，期间 KISS 后续分片收到 429，模型热起来后单片一秒内返回。
+- **转写能力探测只看文件**：health 的 `capabilities.transcribe` 不检查模型文件是否齐全，也不读 haken 的语音开关；开关关闭时 health 仍为 `true`，转写返回 503 `read_denied`。隐私屏蔽命中时 KISS 只拿到空 `segments`，看不到跳过原因。
 - **MV2 生命周期**：Electron 44.10.1 加载 MV2 扩展会输出上游 Chromium 的 deprecation warning，但不影响加载与运行；未来 Electron 主版本若移除 MV2 需升级到 MV3 版本或评估兼容方案。
 
 ## 本地固化与持续维护

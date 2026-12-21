@@ -29,6 +29,23 @@ function makeTempDir(): string {
   return dir;
 }
 
+function isolatedEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  return { HOME: makeTempDir(), PATH: "", ...extra };
+}
+
+function makeExecutable(filePath: string): string {
+  NodeFS.mkdirSync(NodePath.dirname(filePath), { recursive: true });
+  NodeFS.writeFileSync(filePath, "#!/bin/sh\n", { mode: 0o755 });
+  return filePath;
+}
+
+const FAKE_WAV = Buffer.concat([
+  Buffer.from("RIFF"),
+  Buffer.alloc(4),
+  Buffer.from("WAVEfmt "),
+  Buffer.alloc(32),
+]);
+
 async function startTrackedBridge(
   options: Parameters<typeof startBrowserTranslateBridge>[0],
 ): Promise<BrowserTranslateBridgeHandle> {
@@ -158,6 +175,7 @@ describe("BrowserTranslateBridge", () => {
       stderr: "",
     }));
     const bridge = await startTrackedBridge({
+      env: isolatedEnv(),
       stateDir: makeTempDir(),
       runHaken: runner,
       now: () => clockMs,
@@ -178,6 +196,7 @@ describe("BrowserTranslateBridge", () => {
         target_language: "zh-Hans",
         display: "bilingual",
       },
+      capabilities: { transcribe: false },
     });
     assert.strictEqual(runner.mock.calls.length, 1);
 
@@ -196,6 +215,7 @@ describe("BrowserTranslateBridge", () => {
     assert.strictEqual(runner.mock.calls.length, 2);
 
     const missingBridge = await startTrackedBridge({
+      env: isolatedEnv(),
       stateDir: makeTempDir(),
       runHaken: async () => ({
         spawnError: true,
@@ -215,9 +235,11 @@ describe("BrowserTranslateBridge", () => {
       status: "ok",
       haken: "haken_missing",
       config: null,
+      capabilities: { transcribe: false },
     });
 
     const outdatedBridge = await startTrackedBridge({
+      env: isolatedEnv(),
       stateDir: makeTempDir(),
       runHaken: async () => ({
         timedOut: false,
@@ -236,6 +258,7 @@ describe("BrowserTranslateBridge", () => {
       status: "ok",
       haken: "haken_outdated",
       config: null,
+      capabilities: { transcribe: false },
     });
   });
 
@@ -593,5 +616,289 @@ describe("BrowserTranslateBridge", () => {
       headers: { [BRIDGE_TOKEN_HEADER]: scanBridge.token },
     });
     assert.strictEqual(traversalRes.status, 404);
+  });
+
+  it("reports transcribe capability only when haken and its transcribe helper both exist", async () => {
+    const runner: HakenCommandRunner = async () => ({
+      timedOut: false,
+      code: 0,
+      stdout: JSON.stringify({ schema_version: 1, enabled: true, provider: "volcengine" }),
+      stderr: "",
+    });
+    const healthOf = async (env: NodeJS.ProcessEnv) => {
+      const bridge = await startTrackedBridge({ env, stateDir: makeTempDir(), runHaken: runner });
+      const body = (await (
+        await fetch(`${bridge.baseUrl}/v1/health`, {
+          headers: { [BRIDGE_TOKEN_HEADER]: bridge.token },
+        })
+      ).json()) as { capabilities?: { transcribe?: boolean } };
+      return body.capabilities?.transcribe;
+    };
+
+    const binDir = makeTempDir();
+    const hakenBin = makeExecutable(NodePath.join(binDir, "haken"));
+    assert.strictEqual(await healthOf(isolatedEnv({ T3CODE_CN_HAKEN_BIN: hakenBin })), false);
+
+    makeExecutable(NodePath.join(binDir, "haken-transcribe"));
+    assert.strictEqual(await healthOf(isolatedEnv({ T3CODE_CN_HAKEN_BIN: hakenBin })), true);
+
+    const appHome = makeTempDir();
+    makeExecutable(
+      NodePath.join(appHome, "Applications/haken.app/Contents/Helpers/haken-transcribe"),
+    );
+    const loneHaken = makeExecutable(NodePath.join(makeTempDir(), "haken"));
+    assert.strictEqual(
+      await healthOf({ HOME: appHome, PATH: "", T3CODE_CN_HAKEN_BIN: loneHaken }),
+      true,
+    );
+    assert.strictEqual(
+      await healthOf({
+        HOME: appHome,
+        PATH: "",
+        T3CODE_CN_HAKEN_BIN: loneHaken,
+        HAKEN_TRANSCRIBE_BINARY: "relative/haken-transcribe",
+      }),
+      false,
+    );
+  });
+
+  it("transcribes a wav through haken and always removes the temporary file", async () => {
+    const seen: Array<{ args: ReadonlyArray<string>; audio: Buffer; timeoutMs: number }> = [];
+    let reply: Awaited<ReturnType<HakenCommandRunner>> = {
+      timedOut: false,
+      code: 0,
+      stdout: JSON.stringify({
+        file: "audio.wav",
+        duration_seconds: 6,
+        segments: [
+          { start: 0, end: 2.5, text: "Hello there." },
+          { start: 2.5, end: 6, text: "General Kenobi." },
+          { start: "bad", end: 7, text: "dropped" },
+        ],
+      }),
+      stderr: "",
+    };
+    const runner: HakenCommandRunner = async (input) => {
+      const fileArg = input.args[input.args.indexOf("--file") + 1]!;
+      seen.push({
+        args: input.args,
+        audio: NodeFS.readFileSync(fileArg),
+        timeoutMs: input.timeoutMs,
+      });
+      return reply;
+    };
+    const bridge = await startTrackedBridge({
+      env: isolatedEnv(),
+      stateDir: makeTempDir(),
+      runHaken: runner,
+    });
+    const transcribe = (body: Record<string, unknown>) =>
+      fetch(`${bridge.baseUrl}/v1/transcribe`, {
+        method: "POST",
+        headers: { "content-type": "application/json", [BRIDGE_TOKEN_HEADER]: bridge.token },
+        body: JSON.stringify(body),
+      });
+    const payload = {
+      format: "wav",
+      language: "en",
+      pageUrl: "https://x.com/someone/status/1",
+      audio: FAKE_WAV.toString("base64"),
+    };
+
+    const ok = await transcribe(payload);
+    assert.strictEqual(ok.status, 200);
+    assert.deepStrictEqual(await ok.json(), {
+      schema_version: 1,
+      status: "ok",
+      segments: [
+        { start: 0, end: 2.5, text: "Hello there." },
+        { start: 2.5, end: 6, text: "General Kenobi." },
+      ],
+    });
+    const fileArg = seen[0]!.args[4]!;
+    assert.deepStrictEqual(seen[0]!.args, [
+      "--caller",
+      "kiss-translator",
+      "transcribe",
+      "--file",
+      fileArg,
+      "--language",
+      "en",
+      "--json",
+    ]);
+    assert.isTrue(seen[0]!.audio.equals(FAKE_WAV));
+    assert.isFalse(NodeFS.existsSync(fileArg));
+    assert.isFalse(NodeFS.existsSync(NodePath.dirname(fileArg)));
+
+    const { language: _language, ...withoutLanguage } = payload;
+    await transcribe(withoutLanguage);
+    assert.strictEqual(seen[1]!.args[6], "en");
+
+    const failures: Array<{
+      reply: Awaited<ReturnType<HakenCommandRunner>>;
+      status: number;
+      code: string;
+      message?: string;
+    }> = [
+      {
+        reply: { spawnError: true, timedOut: false, code: null, stdout: "", stderr: "" },
+        status: 503,
+        code: "haken_missing",
+      },
+      {
+        reply: {
+          timedOut: false,
+          code: 9,
+          stdout: JSON.stringify({
+            schema_version: 1,
+            error_code: "read_denied",
+            error: "语音读取已关闭",
+          }),
+          stderr: "",
+        },
+        status: 503,
+        code: "read_denied",
+        message: "语音读取已关闭",
+      },
+      {
+        reply: {
+          timedOut: false,
+          code: 1,
+          stdout: "",
+          stderr: "warning\nhaken-transcribe helper missing: looked beside haken\n",
+        },
+        status: 503,
+        code: "transcribe_failed",
+        message: "haken-transcribe helper missing: looked beside haken",
+      },
+      {
+        reply: { timedOut: true, code: null, stdout: "", stderr: "" },
+        status: 504,
+        code: "transcribe_timeout",
+      },
+      {
+        reply: { timedOut: false, code: 0, stdout: "not json", stderr: "" },
+        status: 502,
+        code: "haken_bad_output",
+      },
+    ];
+    for (const failure of failures) {
+      reply = failure.reply;
+      const res = await transcribe(payload);
+      assert.strictEqual(res.status, failure.status);
+      const body = (await res.json()) as { status: string; code: string; message: string };
+      assert.strictEqual(body.status, "error");
+      assert.strictEqual(body.code, failure.code);
+      if (failure.message !== undefined) assert.strictEqual(body.message, failure.message);
+      assert.isFalse(NodeFS.existsSync(seen.at(-1)!.args[4]!));
+    }
+  });
+
+  it("rejects oversized, malformed, and private-page transcribe requests before running haken", async () => {
+    const stateDir = makeTempDir();
+    NodeFS.writeFileSync(
+      NodePath.join(stateDir, "cn-auto-tags.json"),
+      JSON.stringify({ version: 1, rules: [{ tag: "ETECH", titlePatterns: ["etech-internal"] }] }),
+      "utf8",
+    );
+    const runner = vi.fn<HakenCommandRunner>();
+    const bridge = await startTrackedBridge({ env: isolatedEnv(), stateDir, runHaken: runner });
+    const post = (body: string) =>
+      fetch(`${bridge.baseUrl}/v1/transcribe`, {
+        method: "POST",
+        headers: { "content-type": "application/json", [BRIDGE_TOKEN_HEADER]: bridge.token },
+        body,
+      });
+    const audio = FAKE_WAV.toString("base64");
+
+    const tooLarge = await post(
+      JSON.stringify({
+        format: "wav",
+        pageUrl: "https://x.com/a",
+        audio: "A".repeat(2 * 1024 * 1024 + 16),
+      }),
+    );
+    assert.strictEqual(tooLarge.status, 413);
+    assert.strictEqual(((await tooLarge.json()) as { code: string }).code, "transcribe_too_large");
+
+    for (const body of [
+      { format: "mp3", pageUrl: "https://x.com/a", audio },
+      { format: "wav", audio },
+      { format: "wav", pageUrl: "https://x.com/a", audio: "not base64!" },
+      {
+        format: "wav",
+        pageUrl: "https://x.com/a",
+        audio: Buffer.from("plain text").toString("base64"),
+      },
+      { format: "wav", pageUrl: "https://x.com/a", audio, language: "klingon" },
+    ]) {
+      const res = await post(JSON.stringify(body));
+      assert.strictEqual(res.status, 400);
+      assert.strictEqual(((await res.json()) as { code: string }).code, "transcribe_invalid_input");
+    }
+
+    const intranet = await post(
+      JSON.stringify({ format: "wav", pageUrl: "http://10.0.0.8/v", audio }),
+    );
+    assert.strictEqual(intranet.status, 200);
+    assert.deepStrictEqual(await intranet.json(), {
+      schema_version: 1,
+      status: "skipped",
+      reason: "intranet",
+      segments: [],
+    });
+    const company = await post(
+      JSON.stringify({ format: "wav", pageUrl: "https://etech-internal.example.com/v", audio }),
+    );
+    assert.strictEqual(((await company.json()) as { reason: string }).reason, "company");
+    assert.strictEqual(runner.mock.calls.length, 0);
+  });
+
+  it("runs one transcription at a time and answers 429 while busy", async () => {
+    let release: (() => void) | undefined;
+    let started = Promise.withResolvers<void>();
+    const runner = vi.fn<HakenCommandRunner>(
+      () =>
+        new Promise((resolve) => {
+          started.resolve();
+          release = () =>
+            resolve({
+              timedOut: false,
+              code: 0,
+              stdout: JSON.stringify({ segments: [{ start: 0, end: 1, text: "Hi" }] }),
+              stderr: "",
+            });
+        }),
+    );
+    const bridge = await startTrackedBridge({
+      env: isolatedEnv(),
+      stateDir: makeTempDir(),
+      runHaken: runner,
+    });
+    const transcribe = () =>
+      fetch(`${bridge.baseUrl}/v1/transcribe`, {
+        method: "POST",
+        headers: { "content-type": "application/json", [BRIDGE_TOKEN_HEADER]: bridge.token },
+        body: JSON.stringify({
+          format: "wav",
+          pageUrl: "https://x.com/a",
+          audio: FAKE_WAV.toString("base64"),
+        }),
+      });
+
+    const first = transcribe();
+    await started.promise;
+    const busy = await transcribe();
+    assert.strictEqual(busy.status, 429);
+    assert.strictEqual(((await busy.json()) as { code: string }).code, "transcribe_busy");
+    assert.strictEqual(runner.mock.calls.length, 1);
+
+    started = Promise.withResolvers<void>();
+    release!();
+    assert.strictEqual((await first).status, 200);
+    const next = transcribe();
+    await started.promise;
+    release!();
+    assert.strictEqual((await next).status, 200);
   });
 });

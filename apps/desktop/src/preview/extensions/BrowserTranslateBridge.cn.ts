@@ -15,6 +15,8 @@ import {
 } from "@t3tools/shared/browserTranslateSupport.cn";
 
 const HAKEN_BIN_ENV = "T3CODE_CN_HAKEN_BIN";
+const HAKEN_TRANSCRIBE_BINARY_ENV = "HAKEN_TRANSCRIBE_BINARY";
+const HAKEN_APP_TRANSCRIBE_HELPER = "Applications/haken.app/Contents/Helpers/haken-transcribe";
 export const KISS_SCRIPT_PATH_ENV = "T3CODE_CN_KISS_SCRIPT_PATH";
 export const X_TRANSLATOR_SCRIPT_PATH_ENV = "T3CODE_CN_X_TRANSLATOR_SCRIPT_PATH";
 export const BRIDGE_TOKEN_HEADER = "x-t3-bridge-token";
@@ -35,6 +37,12 @@ const VOCAB_TIMEOUT_MS = 5_000;
 const PRIMARY_TRANSLATE_TIMEOUT_MS = 25_000;
 const FALLBACK_TRANSLATE_TIMEOUT_MS = 15_000;
 const MAX_TRANSLATE_BODY_BYTES = 128 * 1024;
+const MAX_TRANSCRIBE_BODY_BYTES = 2 * 1024 * 1024;
+// 本机冷加载 SenseVoice 模型实测约 100 秒，热态一秒内完成。
+const TRANSCRIBE_TIMEOUT_MS = 120_000;
+const TRANSCRIBE_KILL_GRACE_MS = 5_000;
+const TRANSCRIBE_LANGUAGES: ReadonlySet<string> = new Set(["auto", "zh", "en", "ja", "ko", "yue"]);
+const MAX_ERROR_MESSAGE_CHARS = 300;
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 const MAX_SEGMENTS = 200;
 const MAX_KEY_CHARS = 256;
@@ -86,6 +94,8 @@ export interface HakenRunInput {
   readonly stdin?: string;
   readonly timeoutMs: number;
   readonly env: NodeJS.ProcessEnv;
+  /** 超时先发的信号；非 SIGKILL 时宽限期后再补 SIGKILL。 */
+  readonly killSignal?: NodeJS.Signals;
 }
 
 export interface HakenRunResult {
@@ -247,6 +257,30 @@ function resolveHakenBinary(env: NodeJS.ProcessEnv): string | null {
   return null;
 }
 
+/** 与 `haken transcribe` 查找转写助手的顺序一致（haken docs/CLI.md「Standalone transcription」）。 */
+function isTranscribeAvailable(env: NodeJS.ProcessEnv): boolean {
+  const haken = resolveHakenBinary(env);
+  if (haken === null) return false;
+  const isFile = (candidate: string) => {
+    try {
+      return NodeFS.statSync(candidate).isFile();
+    } catch {
+      return false;
+    }
+  };
+  try {
+    if (isFile(NodePath.join(NodePath.dirname(NodeFS.realpathSync(haken)), "haken-transcribe"))) {
+      return true;
+    }
+  } catch {}
+  const explicit = env[HAKEN_TRANSCRIBE_BINARY_ENV];
+  if (explicit !== undefined) return NodePath.isAbsolute(explicit) && isFile(explicit);
+  const home = env.HOME?.trim();
+  return home !== undefined && home.length > 0
+    ? isFile(NodePath.join(home, HAKEN_APP_TRANSCRIBE_HELPER))
+    : false;
+}
+
 function defaultRunHakenCommand(input: HakenRunInput): Promise<HakenRunResult> {
   const binary = resolveHakenBinary(input.env);
   if (binary === null) {
@@ -266,10 +300,12 @@ function defaultRunHakenCommand(input: HakenRunInput): Promise<HakenRunResult> {
     const stdoutChunks: Array<Buffer> = [];
     const stderrChunks: Array<Buffer> = [];
 
+    let escalation: ReturnType<typeof setTimeout> | undefined;
     const finish = (result: HakenRunResult) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(escalation);
       resolve(result);
     };
 
@@ -286,7 +322,11 @@ function defaultRunHakenCommand(input: HakenRunInput): Promise<HakenRunResult> {
 
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill("SIGKILL");
+      const signal = input.killSignal ?? "SIGKILL";
+      child.kill(signal);
+      if (signal !== "SIGKILL") {
+        escalation = setTimeout(() => child.kill("SIGKILL"), TRANSCRIBE_KILL_GRACE_MS);
+      }
     }, input.timeoutMs);
 
     child.stdout.on("data", (chunk: Buffer) => {
@@ -562,6 +602,124 @@ function validateTranslateBody(
   };
 }
 
+export interface TranscriptSegment {
+  readonly start: number;
+  readonly end: number;
+  readonly text: string;
+}
+
+interface ValidatedTranscribeBody {
+  readonly language: string;
+  readonly pageUrl: string;
+  readonly pageTitle: string | undefined;
+  readonly audio: Buffer;
+}
+
+function validateTranscribeBody(
+  raw: unknown,
+):
+  | { readonly ok: true; readonly body: ValidatedTranscribeBody }
+  | { readonly ok: false; readonly message: string } {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return { ok: false, message: "请求体必须是 JSON 对象" };
+  }
+  const obj = raw as Record<string, unknown>;
+  if (obj.format !== "wav") {
+    return { ok: false, message: "format 只支持 wav" };
+  }
+  if (typeof obj.pageUrl !== "string" || obj.pageUrl.trim().length === 0) {
+    return { ok: false, message: "缺少必填字段 pageUrl" };
+  }
+  if (obj.pageTitle !== undefined && typeof obj.pageTitle !== "string") {
+    return { ok: false, message: "pageTitle 必须是字符串" };
+  }
+  if (obj.language !== undefined && typeof obj.language !== "string") {
+    return { ok: false, message: "language 必须是字符串" };
+  }
+  const language = (obj.language?.trim().split(/[-_]/u)[0] ?? "").toLowerCase() || "en";
+  if (!TRANSCRIBE_LANGUAGES.has(language)) {
+    return { ok: false, message: `language 只支持 ${[...TRANSCRIBE_LANGUAGES].join("/")}` };
+  }
+  if (typeof obj.audio !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/u.test(obj.audio)) {
+    return { ok: false, message: "audio 必须是 base64 编码的 wav" };
+  }
+  const audio = Buffer.from(obj.audio, "base64");
+  if (
+    audio.byteLength < 12 ||
+    audio.toString("latin1", 0, 4) !== "RIFF" ||
+    audio.toString("latin1", 8, 12) !== "WAVE"
+  ) {
+    return { ok: false, message: "audio 不是 wav 文件" };
+  }
+  return {
+    ok: true,
+    body: { language, pageUrl: obj.pageUrl.trim(), pageTitle: obj.pageTitle, audio },
+  };
+}
+
+function lastLine(text: string): string {
+  const lines = text.split("\n").map((line) => line.trim());
+  return (lines.findLast((line) => line.length > 0) ?? "").slice(0, MAX_ERROR_MESSAGE_CHARS);
+}
+
+function interpretTranscribeRun(result: HakenRunResult):
+  | { readonly ok: true; readonly segments: ReadonlyArray<TranscriptSegment> }
+  | {
+      readonly ok: false;
+      readonly status: number;
+      readonly code: string;
+      readonly message: string;
+    } {
+  if (result.spawnError) {
+    return { ok: false, status: 503, code: "haken_missing", message: "本机未装 haken" };
+  }
+  if (result.timedOut) {
+    return { ok: false, status: 504, code: "transcribe_timeout", message: "haken 转写超时" };
+  }
+  let record: Record<string, unknown> | null = null;
+  try {
+    const parsed: unknown = JSON.parse(result.stdout.trim());
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      record = parsed as Record<string, unknown>;
+    }
+  } catch {}
+  if (result.code !== 0) {
+    const reported = typeof record?.error === "string" ? record.error.trim() : "";
+    return {
+      ok: false,
+      status: 503,
+      code: typeof record?.error_code === "string" ? record.error_code : "transcribe_failed",
+      message:
+        reported.slice(0, MAX_ERROR_MESSAGE_CHARS) ||
+        lastLine(result.stderr) ||
+        `haken 转写失败（退出码 ${result.code}）`,
+    };
+  }
+  if (record === null || !Array.isArray(record.segments)) {
+    return {
+      ok: false,
+      status: 502,
+      code: "haken_bad_output",
+      message: "haken transcribe 输出缺少 segments 数组",
+    };
+  }
+  const segments: Array<TranscriptSegment> = [];
+  for (const item of record.segments) {
+    if (typeof item !== "object" || item === null) continue;
+    const { start, end, text } = item as Record<string, unknown>;
+    if (
+      typeof start === "number" &&
+      typeof end === "number" &&
+      Number.isFinite(start) &&
+      Number.isFinite(end) &&
+      typeof text === "string"
+    ) {
+      segments.push({ start, end, text });
+    }
+  }
+  return { ok: true, segments };
+}
+
 function timingSafeTokenMatches(candidate: string | undefined, expected: string): boolean {
   if (typeof candidate !== "string") return false;
   const candidateBuf = Buffer.from(candidate, "utf8");
@@ -574,7 +732,8 @@ function readJsonBody(
   req: NodeHttp.IncomingMessage,
   maxBytes: number,
 ): Promise<
-  { readonly ok: true; readonly data: unknown } | { readonly ok: false; readonly message: string }
+  | { readonly ok: true; readonly data: unknown }
+  | { readonly ok: false; readonly tooLarge: boolean; readonly message: string }
 > {
   return new Promise((resolve) => {
     const chunks: Array<Buffer> = [];
@@ -586,8 +745,12 @@ function readJsonBody(
       total += chunk.byteLength;
       if (total > maxBytes) {
         failed = true;
-        resolve({ ok: false, message: "请求体超过 128 KiB 上限" });
-        req.destroy();
+        resolve({
+          ok: false,
+          tooLarge: true,
+          message: `请求体超过 ${Math.round(maxBytes / 1024)} KiB 上限`,
+        });
+        // 这里销毁请求会在客户端读到 413 前重置连接；剩余请求体由 Node 丢弃。
         return;
       }
       chunks.push(chunk);
@@ -597,13 +760,13 @@ function readJsonBody(
       try {
         resolve({ ok: true, data: JSON.parse(Buffer.concat(chunks).toString("utf8")) });
       } catch {
-        resolve({ ok: false, message: "请求体不是合法 JSON" });
+        resolve({ ok: false, tooLarge: false, message: "请求体不是合法 JSON" });
       }
     });
     req.on("error", () => {
       if (failed) return;
       failed = true;
-      resolve({ ok: false, message: "读取请求体失败" });
+      resolve({ ok: false, tooLarge: false, message: "读取请求体失败" });
     });
   });
 }
@@ -757,6 +920,7 @@ export async function startBrowserTranslateBridge(
 
   let cachedConfig: { readonly value: HakenBrowserConfig; readonly expiresAt: number } | null =
     null;
+  let transcribeBusy = false;
   let cachedVocab: {
     readonly value: ReadonlyArray<VocabEntry>;
     readonly expiresAt: number;
@@ -963,6 +1127,7 @@ export async function startBrowserTranslateBridge(
           status: "ok",
           haken,
           config: null,
+          capabilities: { transcribe: isTranscribeAvailable(env) },
         });
         return;
       }
@@ -971,7 +1136,90 @@ export async function startBrowserTranslateBridge(
         status: "ok",
         haken: "ok",
         config: configOutcome.config,
+        capabilities: { transcribe: isTranscribeAvailable(env) },
       });
+      return;
+    }
+
+    if (req.method === "POST" && pathname === "/v1/transcribe") {
+      const bodyResult = await readJsonBody(req, MAX_TRANSCRIBE_BODY_BYTES);
+      if (!bodyResult.ok) {
+        sendJson(res, bodyResult.tooLarge ? 413 : 400, {
+          schema_version: 1,
+          status: "error",
+          code: bodyResult.tooLarge ? "transcribe_too_large" : "transcribe_invalid_input",
+          message: bodyResult.message,
+        });
+        return;
+      }
+      const validated = validateTranscribeBody(bodyResult.data);
+      if (!validated.ok) {
+        sendJson(res, 400, {
+          schema_version: 1,
+          status: "error",
+          code: "transcribe_invalid_input",
+          message: validated.message,
+        });
+        return;
+      }
+      const { body } = validated;
+      const blocked = studySiteBlock(body.pageUrl, body.pageTitle, loadCompanyPatterns());
+      if (blocked !== null) {
+        sendJson(res, 200, { schema_version: 1, status: "skipped", reason: blocked, segments: [] });
+        return;
+      }
+      // haken 自身也用文件租约串行 ASR；这里直接拒绝，避免排队音频落盘。
+      if (transcribeBusy) {
+        sendJson(res, 429, {
+          schema_version: 1,
+          status: "error",
+          code: "transcribe_busy",
+          message: "本机转写正忙，请稍后重试",
+        });
+        return;
+      }
+      transcribeBusy = true;
+      let tempDir: string | null = null;
+      let outcome: ReturnType<typeof interpretTranscribeRun>;
+      try {
+        tempDir = await NodeFS.promises.mkdtemp(
+          NodePath.join(NodeOS.tmpdir(), "t3code-cn-transcribe-"),
+        );
+        const audioPath = NodePath.join(tempDir, "audio.wav");
+        await NodeFS.promises.writeFile(audioPath, body.audio, { mode: 0o600 });
+        outcome = interpretTranscribeRun(
+          await runHaken({
+            args: [
+              "--caller",
+              "kiss-translator",
+              "transcribe",
+              "--file",
+              audioPath,
+              "--language",
+              body.language,
+              "--json",
+            ],
+            timeoutMs: TRANSCRIBE_TIMEOUT_MS,
+            killSignal: "SIGTERM",
+            env,
+          }),
+        );
+      } finally {
+        transcribeBusy = false;
+        if (tempDir !== null) {
+          await NodeFS.promises.rm(tempDir, { recursive: true, force: true });
+        }
+      }
+      if (!outcome.ok) {
+        sendJson(res, outcome.status, {
+          schema_version: 1,
+          status: "error",
+          code: outcome.code,
+          message: outcome.message,
+        });
+        return;
+      }
+      sendJson(res, 200, { schema_version: 1, status: "ok", segments: outcome.segments });
       return;
     }
 
