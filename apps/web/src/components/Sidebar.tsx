@@ -279,6 +279,9 @@ import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 import { SshSidebarPanel } from "../cn/ssh/SshSidebarPanel";
 import { SshSidebarToggle } from "../cn/ssh/SshSidebarToggle";
 import { useSshStore } from "../cn/ssh/sshStore.cn";
+import { ScheduledTasksSidebarPanel } from "../cn/scheduledTasks/ScheduledTasksSidebarPanel";
+import { ScheduledTasksSidebarToggle } from "../cn/scheduledTasks/ScheduledTasksSidebarToggle";
+import { useScheduledTasksStore } from "../cn/scheduledTasks/scheduledTasksStore.cn";
 import {
   composerDraftHasUserContent,
   DraftId,
@@ -1251,6 +1254,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const routeThreadKey = routeThreadRef ? scopedThreadKey(routeThreadRef) : null;
   const sshOpen = useSshStore((store) => store.open);
+  const scheduledOpen = useScheduledTasksStore((store) => store.open);
 
   // A selection made under one scope can hold threads the next scope hides.
   // The viewport outlives the scope and does not anchor, so a new list starts at the top.
@@ -3815,7 +3819,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         )}
         fixedHeader={
           <SidebarGroup
-            className={cn("z-[1]", sshOpen && "hidden")}
+            className={cn("z-[1]", (sshOpen || scheduledOpen) && "hidden")}
             onBlur={(event) => {
               const next = event.relatedTarget;
               if (
@@ -3833,6 +3837,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               projectScope={
                 <>
                   <SshSidebarToggle />
+                  <ScheduledTasksSidebarToggle />
                   <SidebarProjectScopeMenu
                     environments={environments}
                     excludedEnvironmentIds={excludedEnvironmentIds}
@@ -3870,8 +3875,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           </SidebarGroup>
         }
       >
-        {sshOpen ? <SshSidebarPanel threadRef={routeThreadRef} /> : null}
-        <SidebarGroup className={cn("flex-1", sshOpen && "hidden")} role="presentation">
+        {sshOpen ? (
+          <SshSidebarPanel threadRef={routeThreadRef} />
+        ) : scheduledOpen ? (
+          <ScheduledTasksSidebarPanel />
+        ) : null}
+        <SidebarGroup
+          className={cn("flex-1", (sshOpen || scheduledOpen) && "hidden")}
+          role="presentation"
+        >
           {showRecentSearches ? (
             <>
               <ul

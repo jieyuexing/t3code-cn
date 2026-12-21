@@ -38,7 +38,7 @@ import {
 } from "./threadDetailsPanelStyles";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-const STATUS_DOT_CLASS: Record<ReturnType<typeof reportedScheduledRunStatus>, string> = {
+export const STATUS_DOT_CLASS: Record<ReturnType<typeof reportedScheduledRunStatus>, string> = {
   never: "bg-muted-foreground/40",
   running: "bg-sky-500",
   queued: "bg-amber-500",

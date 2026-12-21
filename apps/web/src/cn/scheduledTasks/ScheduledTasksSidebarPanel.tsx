@@ -1,0 +1,376 @@
+/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { useAtomValue } from "@effect/atom-react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type ScheduledTask,
+  reportedScheduledRunStatus,
+} from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
+import { useGT, useMessages } from "gt-react";
+import { CalendarClockIcon, ChevronDownIcon, PlayIcon, Settings2Icon } from "lucide-react";
+import { useState } from "react";
+
+import { STATUS_DOT_CLASS } from "~/components/chat/ThreadAutomationsPanel";
+import { ScheduledRelativeLabel } from "~/components/settings/ScheduledRelativeLabel";
+import { scheduleLabel } from "~/components/settings/scheduledTasksSettings.logic";
+import { Button } from "~/components/ui/button";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { SidebarGroup, SidebarMenuButton } from "~/components/ui/sidebar";
+import { Switch } from "~/components/ui/switch";
+import { stackedThreadToast, toastManager } from "~/components/ui/toast";
+import { useClientSettings } from "~/hooks/useSettings";
+import { cn } from "~/lib/utils";
+import { useQuietThreadShellSelector } from "~/state/entities";
+import { useEnvironmentQuery } from "~/state/query";
+import { readEnvironmentScope } from "~/state/session";
+import { serverEnvironment } from "~/state/server";
+import { useAtomCommand } from "~/state/use-atom-command";
+import { buildThreadRouteParams } from "~/threadRoutes";
+
+import { arrangeScheduledTasks, isTaskAbnormal, taskRowTarget } from "./scheduledTasksPanel.logic";
+import { useScheduledTasksStore } from "./scheduledTasksStore.cn";
+import { useScheduledTasksAtom } from "./useScheduledTasksAtom.cn";
+
+const selectShellReadable = (shell: object | null) => shell !== null;
+
+function dotClass(task: ScheduledTask): string {
+  if (!task.enabled) return "border border-muted-foreground/50";
+  if (isTaskAbnormal(task)) return STATUS_DOT_CLASS.failed;
+  const status = reportedScheduledRunStatus(task);
+  return cn(STATUS_DOT_CLASS[status], status === "running" && "motion-safe:animate-pulse");
+}
+
+function useTaskActions(environmentId: EnvironmentId) {
+  const gt = useGT();
+  const m = useMessages();
+  const canOperate = useAtomValue(
+    serverEnvironment.runScheduledTaskNow.permissionAtom(environmentId),
+  );
+  const setTaskEnabled = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
+    label: "sidebar scheduled task toggle",
+  });
+  const runTaskNow = useAtomCommand(serverEnvironment.runScheduledTaskNow, {
+    label: "sidebar scheduled task run now",
+  });
+  const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
+
+  const perform = async (
+    task: ScheduledTask,
+    title: string,
+    command: () => Promise<AtomCommandResult<unknown, unknown>>,
+  ) => {
+    if (busyTaskId !== null || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
+      return;
+    setBusyTaskId(task.id);
+    const result = await command();
+    setBusyTaskId(null);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title,
+          description: thrownErrorMessage(error, m) ?? String(error),
+        }),
+      );
+    }
+  };
+
+  return {
+    canOperate,
+    busyTaskId,
+    toggleEnabled: (task: ScheduledTask, enabled: boolean) =>
+      perform(task, gt`Could not update automation`, () =>
+        setTaskEnabled({ environmentId, input: { id: task.id, enabled } }),
+      ),
+    runNow: (task: ScheduledTask) =>
+      perform(task, gt`Could not run automation`, () =>
+        runTaskNow({ environmentId, input: { id: task.id } }),
+      ),
+  };
+}
+
+function TaskSubline(props: {
+  readonly task: ScheduledTask;
+  readonly timeZone: string | undefined;
+}) {
+  const { task } = props;
+  const m = useMessages();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const status = reportedScheduledRunStatus(task);
+  const prefix =
+    status === "failed" ? (
+      <span className="text-destructive">上次失败</span>
+    ) : task.blockedByPolicy !== undefined && task.blockedByPolicy !== "" ? (
+      <span className="text-destructive">{task.blockedByPolicy}</span>
+    ) : status === "running" ? (
+      "运行中"
+    ) : status === "queued" ? (
+      "排队中"
+    ) : null;
+  return (
+    <>
+      {prefix}
+      {prefix === null ? null : " · "}
+      {scheduleLabel(task.schedule, timestampFormat, props.timeZone, task.nextRunAt, m)}
+      {task.enabled && task.nextRunAt !== null ? (
+        <>
+          {" · 下次 "}
+          <ScheduledRelativeLabel value={task.nextRunAt} />
+        </>
+      ) : null}
+      {task.enabled ? null : " · 已停用"}
+      {task.threadId === null ? " · 未绑线程" : null}
+    </>
+  );
+}
+
+function TaskRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly task: ScheduledTask;
+  readonly timeZone: string | undefined;
+  readonly actions: ReturnType<typeof useTaskActions>;
+}) {
+  const { environmentId, task, actions } = props;
+  const navigate = useNavigate();
+  const ref = task.threadId === null ? null : scopeThreadRef(environmentId, task.threadId);
+  const threadReadable = useQuietThreadShellSelector(ref, selectShellReadable);
+  const busy = actions.busyTaskId !== null;
+  const status = reportedScheduledRunStatus(task);
+
+  const open = () => {
+    if (ref !== null && taskRowTarget({ threadId: task.threadId, threadReadable }) === "thread") {
+      void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
+      return;
+    }
+    void navigate({
+      to: "/settings/scheduled-tasks",
+      search: { environmentId, taskId: task.id },
+    });
+  };
+
+  return (
+    <li className="group/task flex min-h-[42px] items-center rounded-lg hover:bg-sidebar-row-hover focus-within:bg-sidebar-row-hover">
+      <button
+        type="button"
+        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg py-1.25 pr-2 pl-2.5 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        onClick={open}
+      >
+        <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", dotClass(task))} />
+        <span className="min-w-0 flex-1">
+          <span
+            className={cn(
+              "block truncate text-sm font-medium",
+              task.enabled ? "text-sidebar-foreground" : "text-sidebar-muted-foreground",
+            )}
+          >
+            {task.title}
+          </span>
+          <span className="block truncate text-2xs text-sidebar-muted-foreground">
+            <TaskSubline task={task} timeZone={props.timeZone} />
+          </span>
+        </span>
+      </button>
+      <span className="hidden shrink-0 items-center gap-0.5 pr-2 group-focus-within/task:flex group-hover/task:flex">
+        {task.schedule.type === "webhook" ? null : (
+          <SharedTooltipTrigger
+            render={
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={`立即运行 ${task.title}`}
+                disabled={
+                  !actions.canOperate || busy || status === "running" || status === "queued"
+                }
+                onClick={() => void actions.runNow(task)}
+              />
+            }
+            label="立即运行"
+          >
+            <PlayIcon />
+          </SharedTooltipTrigger>
+        )}
+        <Switch
+          size="sm"
+          checked={task.enabled}
+          disabled={!actions.canOperate || busy}
+          aria-label={`${task.enabled ? "停用" : "启用"} ${task.title}`}
+          onCheckedChange={(enabled) => void actions.toggleEnabled(task, enabled)}
+        />
+      </span>
+    </li>
+  );
+}
+
+function TaskGroup(props: {
+  readonly label: string;
+  readonly count: number;
+  readonly expanded?: boolean;
+  readonly onToggle?: () => void;
+  readonly children: React.ReactNode;
+}) {
+  const { expanded = true, onToggle } = props;
+  const heading = (
+    <>
+      {onToggle === undefined ? null : (
+        <ChevronDownIcon
+          aria-hidden
+          className={cn("size-3 transition-transform", !expanded && "-rotate-90")}
+        />
+      )}
+      <span>{props.label}</span>
+      <span className="tabular-nums">{props.count}</span>
+    </>
+  );
+  return (
+    <section className="flex flex-col gap-px">
+      {onToggle === undefined ? (
+        <h3 className="mt-1.5 flex h-7 items-center gap-1.5 px-2 text-2xs text-sidebar-muted-foreground">
+          {heading}
+        </h3>
+      ) : (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          className="mt-1.5 flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-2xs text-sidebar-muted-foreground hover:bg-sidebar-row-hover"
+          onClick={onToggle}
+        >
+          {heading}
+        </button>
+      )}
+      {expanded ? (
+        <ul className="m-0 flex list-none flex-col gap-px p-0">{props.children}</ul>
+      ) : null}
+    </section>
+  );
+}
+
+export function ScheduledTasksSidebarPanel() {
+  const setOpen = useScheduledTasksStore((store) => store.setOpen);
+  const disabledExpanded = useScheduledTasksStore((store) => store.disabledExpanded);
+  const toggleDisabledExpanded = useScheduledTasksStore((store) => store.toggleDisabledExpanded);
+  const { environmentId, atom } = useScheduledTasksAtom();
+  const query = useEnvironmentQuery(atom, useMessages());
+  const navigate = useNavigate();
+  const tasks = query.data?.tasks;
+  const arranged = tasks === undefined ? null : arrangeScheduledTasks(tasks);
+
+  return (
+    <SidebarGroup>
+      <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex h-8 items-center gap-1">
+          <SharedTooltipTrigger
+            render={
+              <SidebarMenuButton
+                size="icon"
+                type="button"
+                isActive
+                aria-label="返回会话列表"
+                className="size-7 shrink-0"
+                onClick={() => setOpen(false)}
+              />
+            }
+            label="返回会话列表"
+          >
+            <CalendarClockIcon />
+          </SharedTooltipTrigger>
+          <span className="min-w-0 flex-1 truncate px-1 text-sm font-medium text-sidebar-foreground">
+            定时任务
+          </span>
+          <SharedTooltipTrigger
+            render={
+              <SidebarMenuButton
+                size="icon"
+                type="button"
+                aria-label="管理定时任务"
+                className="size-7 shrink-0"
+                onClick={() =>
+                  void navigate({
+                    to: "/settings/scheduled-tasks",
+                    search: environmentId === null ? {} : { environmentId },
+                  })
+                }
+              />
+            }
+            label="管理定时任务"
+          >
+            <Settings2Icon />
+          </SharedTooltipTrigger>
+        </div>
+        {environmentId === null || arranged === null ? (
+          <p className="px-2 py-1.5 text-xs text-sidebar-muted-foreground" role="status">
+            {query.error ?? "正在读取…"}
+          </p>
+        ) : tasks?.length === 0 ? (
+          <p className="px-2 py-1.5 text-xs text-sidebar-muted-foreground" role="status">
+            还没有定时任务，
+            <button
+              type="button"
+              className="cursor-pointer underline underline-offset-2 hover:text-sidebar-foreground"
+              onClick={() =>
+                void navigate({ to: "/settings/scheduled-tasks", search: { environmentId } })
+              }
+            >
+              去设置页新建
+            </button>
+          </p>
+        ) : (
+          <PanelLists
+            environmentId={environmentId}
+            arranged={arranged}
+            timeZone={query.data?.timeZone}
+            disabledExpanded={disabledExpanded}
+            onToggleDisabled={toggleDisabledExpanded}
+          />
+        )}
+      </div>
+    </SidebarGroup>
+  );
+}
+
+function PanelLists(props: {
+  readonly environmentId: EnvironmentId;
+  readonly arranged: ReturnType<typeof arrangeScheduledTasks>;
+  readonly timeZone: string | undefined;
+  readonly disabledExpanded: boolean;
+  readonly onToggleDisabled: () => void;
+}) {
+  const actions = useTaskActions(props.environmentId);
+  const row = (task: ScheduledTask) => (
+    <TaskRow
+      key={task.id}
+      environmentId={props.environmentId}
+      task={task}
+      timeZone={props.timeZone}
+      actions={actions}
+    />
+  );
+  const { enabled, disabled } = props.arranged;
+  return (
+    <>
+      {enabled.length === 0 ? null : (
+        <TaskGroup label="已启用" count={enabled.length}>
+          {enabled.map(row)}
+        </TaskGroup>
+      )}
+      {disabled.length === 0 ? null : (
+        <TaskGroup
+          label="已停用"
+          count={disabled.length}
+          expanded={props.disabledExpanded}
+          onToggle={props.onToggleDisabled}
+        >
+          {disabled.map(row)}
+        </TaskGroup>
+      )}
+    </>
+  );
+}
