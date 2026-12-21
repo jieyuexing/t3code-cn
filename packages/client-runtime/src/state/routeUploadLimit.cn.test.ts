@@ -49,12 +49,14 @@ const limit = (value: ServerConfig, prepared: PreparedConnection | null) =>
     ?.maxUploadBytes;
 
 describe("mobile route upload limit (cn)", () => {
-  it("keeps the 2 GB offer for a 60 MB video on loopback and Tailscale routes", () => {
+  it("keeps the 2 GB offer for a 60 MB video on loopback, LAN and Tailscale routes", () => {
     const offer = config(PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES);
     for (const url of [
       "https://m3max.tail1234.ts.net/",
       "http://100.101.102.103:3773/",
       "http://127.0.0.1:3773/",
+      "http://192.168.1.10:3773/",
+      "http://m3:3773/",
     ]) {
       expect(limit(offer, bearer(url))).toBe(PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES);
       expect(limit(offer, bearer(url))).toBeGreaterThan(VIDEO_BYTES);
@@ -69,9 +71,12 @@ describe("mobile route upload limit (cn)", () => {
       "https://m3max.tail1234.ts.net/",
     );
     expect(limit(offer, primary)).toBe(PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES);
-    // A short MagicDNS name counts only when the server saw a Tailscale peer.
+    // A custom domain counts only when the server saw a Tailscale peer.
     expect(
-      limit(config(PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES, true), bearer("http://m3:3773/")),
+      limit(
+        config(PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES, true),
+        bearer("https://m3.example.com/"),
+      ),
     ).toBe(PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES);
   });
 
@@ -81,13 +86,7 @@ describe("mobile route upload limit (cn)", () => {
       new RelayConnectionTarget({ environmentId: ENVIRONMENT_ID, label: "M3" }),
       "http://127.0.0.1:3773/",
     );
-    for (const prepared of [
-      relay,
-      bearer("http://192.168.1.10:3773/"),
-      bearer("https://m3.example.com/"),
-      bearer("http://m3:3773/"),
-      null,
-    ]) {
+    for (const prepared of [relay, bearer("https://m3.example.com/"), null]) {
       expect(limit(offer, prepared)).toBe(PROVIDER_SEND_TURN_MAX_FILE_BYTES);
       expect(limit(offer, prepared)).toBeLessThan(VIDEO_BYTES);
     }
