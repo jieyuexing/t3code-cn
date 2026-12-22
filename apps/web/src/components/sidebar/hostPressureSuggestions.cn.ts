@@ -131,7 +131,9 @@ export function hostTaskSuggestions(
     ) {
       return [];
     }
-    const [, project, task] = /^\d{4}_([\w-]+)\s+(.+)$/.exec(thread.title) ?? [];
+    // 现行标题是 `项目｜标题`，日期由侧栏「活动日期」显示；旧会话仍是 `MMDD_项目 标题`。
+    const [, project, task] =
+      /^([\w-]+)｜(.+)$/.exec(thread.title) ?? /^\d{4}_([\w-]+)\s+(.+)$/.exec(thread.title) ?? [];
     if (task === undefined || SKIP_TASK.test(task)) return [];
     const commands = thread.pendingBackgroundTasks.filter((pending) => pending.kind === "command");
     if (

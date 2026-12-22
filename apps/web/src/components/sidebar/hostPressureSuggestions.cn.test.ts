@@ -78,6 +78,29 @@ describe("host pressure task suggestions", () => {
     ]);
   });
 
+  it("reads the project from undated titles and skips titles without a project", () => {
+    const titles = [
+      "game-planet｜JY2 改为按需加载并构建",
+      "game-planet｜鹈鹕海岸浏览器走查",
+      "bianliang｜角色批量渲染",
+      "game-planet｜iOS 构建",
+      "t3code-cn｜浏览器走查",
+      "游戏浏览器走查",
+    ];
+    expect(
+      hostTaskSuggestions(
+        titles.map((title) => shell(title)),
+        source,
+        targets,
+        now,
+      ).map(({ title, machine }) => [title, machine]),
+    ).toEqual([
+      [titles[0], "etec2037"],
+      [titles[1], "mbp2015"],
+      [titles[2], "etec2037"],
+    ]);
+  });
+
   it("puts CPU attribution and actual commands ahead of title hints and caps the list", () => {
     const render = shell("1212_bianliang 角色作业", {
       pendingBackgroundTasks: [
