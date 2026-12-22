@@ -4,17 +4,19 @@
 
 ## 现行形态
 
-- **入口与返回**：头部图标打开面板，面板标题左侧的高亮图标回到会话列表。打开状态只在内存，刷新页面后回到会话列表。打开前先关掉 SSH 面板；任一面板打开时头部整体隐藏，会话列表只加 `hidden`、不卸载，滚动位置保留。
+- **入口与返回**：头部图标打开面板。面板标题行（返回、标题、「管理定时任务」跳设置页）放在侧栏固定头部里，列表滚动时不动；定时面板打开时固定头部只留这一行，其余子项隐藏。打开状态只在内存，刷新页面后回到会话列表。打开前先关掉 SSH 面板；SSH 面板打开时固定头部整体隐藏。
+- **滚动位置**：面板和会话列表共用侧栏同一个滚动容器。打开时记下列表的 `scrollTop`，面板从顶部开始；关闭后下一帧还原。会话列表只加 `hidden`、不卸载。
 - **红点**：头部图标右上角的 6px 红点表示已启用任务里有异常。异常 = 上次运行 `failed`，或带 `blockedByPolicy`。门控脚本没通过、错过时间点这类跳过，服务端只写日志不改状态，所以认不出来，也不算；运行本身没有超时状态。
 - **分块**：只有「已启用」「已停用」。已启用里异常置顶，其余按 `nextRunAt` 升序，没有下次时间的排最后。已停用默认折叠，折叠状态只在内存；某块为 0 条时不显示。
-- **状态点**：失败或被策略禁止红；运行中蓝（`motion-safe` 呼吸）；排队中琥珀；成功绿；从未运行灰；已停用空心灰圈。颜色复用 `ThreadAutomationsPanel` 的 `STATUS_DOT_CLASS`（该文件只多了一个 `export`）。
+- **状态点**：失败或被策略禁止红（已停用的任务也一样）；运行中蓝（`motion-safe` 呼吸）；排队中琥珀；成功绿；从未运行灰；已停用空心灰圈。颜色复用 `ThreadAutomationsPanel` 的 `STATUS_DOT_CLASS`（该文件只多了一个 `export`）。
+- **第二行**：依次是「上次失败」（红）、策略原因（红）、「运行中 / 排队中」，再接周期；已启用、没被策略禁止且有下次时间时补「下次 …」；没绑线程补「未绑线程」。
 - **点任务行**：已绑线程且本机读得到线程 → 跳该线程，面板保持打开；未绑线程或读不到 → 打开设置页该任务的编辑态。
 - **行内操作**：悬停或键盘聚焦时才出现「立即运行」和启停开关，命令、权限、忙碌保护、失败 toast 与线程详情卡里的 Automations 一致（toast 标题沿用其上游词条）。Webhook 任务没有「立即运行」；运行中或排队中时「立即运行」禁用。
 - **空、加载、失败**：没有数据时「正在读取…」；0 条任务时「还没有定时任务，去设置页新建」；订阅报错且没有数据时显示错误原文；有数据时照常显示列表。
 
 ## 挂载点
 
-`apps/web/src/cn/scheduledTasks/` 放全部实现。`apps/web/src/components/Sidebar.tsx` 只有挂载点：三条 `cn/scheduledTasks` 导入、`scheduledOpen` 读取、头部 `SshSidebarToggle` 右边的 `ScheduledTasksSidebarToggle`、头部与会话列表 `hidden` 条件里的 `|| scheduledOpen`、面板渲染 `sshOpen ? SSH 面板 : scheduledOpen ? 定时面板 : null`。
+`apps/web/src/cn/scheduledTasks/` 放全部实现。`apps/web/src/components/Sidebar.tsx` 只有挂载点：三条 `cn/scheduledTasks` 导入、`scheduledOpen` 读取、头部 `SshSidebarToggle` 右边的 `ScheduledTasksSidebarToggle`、固定头部里的 `ScheduledTasksSidebarHeader` 与该 `SidebarGroup` 的隐藏类、会话列表 `hidden` 条件里的 `|| scheduledOpen`、面板渲染 `sshOpen ? SSH 面板 : scheduledOpen ? 定时面板 : null`。
 
 ## 验收
 

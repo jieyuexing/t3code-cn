@@ -279,7 +279,10 @@ import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 import { SshSidebarPanel } from "../cn/ssh/SshSidebarPanel";
 import { SshSidebarToggle } from "../cn/ssh/SshSidebarToggle";
 import { useSshStore } from "../cn/ssh/sshStore.cn";
-import { ScheduledTasksSidebarPanel } from "../cn/scheduledTasks/ScheduledTasksSidebarPanel";
+import {
+  ScheduledTasksSidebarHeader,
+  ScheduledTasksSidebarPanel,
+} from "../cn/scheduledTasks/ScheduledTasksSidebarPanel";
 import { ScheduledTasksSidebarToggle } from "../cn/scheduledTasks/ScheduledTasksSidebarToggle";
 import { useScheduledTasksStore } from "../cn/scheduledTasks/scheduledTasksStore.cn";
 import {
@@ -3819,7 +3822,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         )}
         fixedHeader={
           <SidebarGroup
-            className={cn("z-[1]", (sshOpen || scheduledOpen) && "hidden")}
+            className={cn(
+              "z-[1]",
+              sshOpen && "hidden",
+              scheduledOpen && "[&>:not([data-scheduled-tasks-header])]:hidden",
+            )}
             onBlur={(event) => {
               const next = event.relatedTarget;
               if (
@@ -3832,6 +3839,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               if (showRecentSearches) setSearchHighlightKey(null);
             }}
           >
+            {scheduledOpen ? <ScheduledTasksSidebarHeader /> : null}
             <SidebarThreadHeader
               hasProjects={projects.length > 0 || excludedIds.length > 0}
               projectScope={

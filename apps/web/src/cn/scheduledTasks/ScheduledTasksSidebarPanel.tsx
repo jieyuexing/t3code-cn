@@ -16,7 +16,7 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import { CalendarClockIcon, ChevronDownIcon, PlayIcon, Settings2Icon } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { STATUS_DOT_CLASS } from "~/components/chat/ThreadAutomationsPanel";
 import { ScheduledRelativeLabel } from "~/components/settings/ScheduledRelativeLabel";
@@ -42,8 +42,8 @@ import { useScheduledTasksAtom } from "./useScheduledTasksAtom.cn";
 const selectShellReadable = (shell: object | null) => shell !== null;
 
 function dotClass(task: ScheduledTask): string {
-  if (!task.enabled) return "border border-muted-foreground/50";
   if (isTaskAbnormal(task)) return STATUS_DOT_CLASS.failed;
+  if (!task.enabled) return "border border-muted-foreground/50";
   const status = reportedScheduledRunStatus(task);
   return cn(STATUS_DOT_CLASS[status], status === "running" && "motion-safe:animate-pulse");
 }
@@ -61,16 +61,20 @@ function useTaskActions(environmentId: EnvironmentId) {
     label: "sidebar scheduled task run now",
   });
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
+  const busyRef = useRef(false);
 
   const perform = async (
     task: ScheduledTask,
     title: string,
     command: () => Promise<AtomCommandResult<unknown, unknown>>,
   ) => {
-    if (busyTaskId !== null || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
+    if (busyRef.current || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
       return;
+    busyRef.current = true;
     setBusyTaskId(task.id);
+    // Atom commands settle to a result and never reject, so the reset always runs.
     const result = await command();
+    busyRef.current = false;
     setBusyTaskId(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
@@ -106,28 +110,19 @@ function TaskSubline(props: {
   const m = useMessages();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const status = reportedScheduledRunStatus(task);
-  const prefix =
-    status === "failed" ? (
-      <span className="text-destructive">上次失败</span>
-    ) : task.blockedByPolicy !== undefined && task.blockedByPolicy !== "" ? (
-      <span className="text-destructive">{task.blockedByPolicy}</span>
-    ) : status === "running" ? (
-      "运行中"
-    ) : status === "queued" ? (
-      "排队中"
-    ) : null;
+  const blocked = task.blockedByPolicy !== undefined && task.blockedByPolicy !== "";
   return (
     <>
-      {prefix}
-      {prefix === null ? null : " · "}
+      {status === "failed" ? <span className="text-destructive">上次失败 · </span> : null}
+      {blocked ? <span className="text-destructive">{task.blockedByPolicy} · </span> : null}
+      {status === "running" ? "运行中 · " : status === "queued" ? "排队中 · " : null}
       {scheduleLabel(task.schedule, timestampFormat, props.timeZone, task.nextRunAt, m)}
-      {task.enabled && task.nextRunAt !== null ? (
+      {task.enabled && !blocked && task.nextRunAt !== null ? (
         <>
           {" · 下次 "}
           <ScheduledRelativeLabel value={task.nextRunAt} />
         </>
       ) : null}
-      {task.enabled ? null : " · 已停用"}
       {task.threadId === null ? " · 未绑线程" : null}
     </>
   );
@@ -253,8 +248,55 @@ function TaskGroup(props: {
   );
 }
 
+/** Sits in the sidebar's fixed header, which hides its other children while the panel is open. */
+export function ScheduledTasksSidebarHeader() {
+  const closePanel = useScheduledTasksStore((store) => store.closePanel);
+  const { environmentId } = useScheduledTasksAtom();
+  const navigate = useNavigate();
+  return (
+    <div data-scheduled-tasks-header className="flex h-8 items-center gap-1">
+      <SharedTooltipTrigger
+        render={
+          <SidebarMenuButton
+            size="icon"
+            type="button"
+            isActive
+            aria-label="返回会话列表"
+            className="size-7 shrink-0"
+            onClick={closePanel}
+          />
+        }
+        label="返回会话列表"
+      >
+        <CalendarClockIcon />
+      </SharedTooltipTrigger>
+      <span className="min-w-0 flex-1 truncate px-1 text-sm font-medium text-sidebar-foreground">
+        定时任务
+      </span>
+      <SharedTooltipTrigger
+        render={
+          <SidebarMenuButton
+            size="icon"
+            type="button"
+            aria-label="管理定时任务"
+            className="size-7 shrink-0"
+            onClick={() =>
+              void navigate({
+                to: "/settings/scheduled-tasks",
+                search: environmentId === null ? {} : { environmentId },
+              })
+            }
+          />
+        }
+        label="管理定时任务"
+      >
+        <Settings2Icon />
+      </SharedTooltipTrigger>
+    </div>
+  );
+}
+
 export function ScheduledTasksSidebarPanel() {
-  const setOpen = useScheduledTasksStore((store) => store.setOpen);
   const disabledExpanded = useScheduledTasksStore((store) => store.disabledExpanded);
   const toggleDisabledExpanded = useScheduledTasksStore((store) => store.toggleDisabledExpanded);
   const { environmentId, atom } = useScheduledTasksAtom();
@@ -262,53 +304,34 @@ export function ScheduledTasksSidebarPanel() {
   const navigate = useNavigate();
   const tasks = query.data?.tasks;
   const arranged = tasks === undefined ? null : arrangeScheduledTasks(tasks);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the panel borrows the hidden thread list's scroll viewport; start at the top and give the list its offset back once it is visible again.
+  useLayoutEffect(() => {
+    const viewport = rootRef.current?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
+    if (!viewport) return;
+    viewport.scrollTop = 0;
+    return () => {
+      const top = useScheduledTasksStore.getState().listScrollTop;
+      requestAnimationFrame(() => {
+        viewport.scrollTop = top;
+      });
+    };
+  }, []);
 
   return (
     <SidebarGroup>
-      <div className="flex min-w-0 flex-col gap-1">
-        <div className="flex h-8 items-center gap-1">
-          <SharedTooltipTrigger
-            render={
-              <SidebarMenuButton
-                size="icon"
-                type="button"
-                isActive
-                aria-label="返回会话列表"
-                className="size-7 shrink-0"
-                onClick={() => setOpen(false)}
-              />
-            }
-            label="返回会话列表"
-          >
-            <CalendarClockIcon />
-          </SharedTooltipTrigger>
-          <span className="min-w-0 flex-1 truncate px-1 text-sm font-medium text-sidebar-foreground">
-            定时任务
-          </span>
-          <SharedTooltipTrigger
-            render={
-              <SidebarMenuButton
-                size="icon"
-                type="button"
-                aria-label="管理定时任务"
-                className="size-7 shrink-0"
-                onClick={() =>
-                  void navigate({
-                    to: "/settings/scheduled-tasks",
-                    search: environmentId === null ? {} : { environmentId },
-                  })
-                }
-              />
-            }
-            label="管理定时任务"
-          >
-            <Settings2Icon />
-          </SharedTooltipTrigger>
-        </div>
+      <div ref={rootRef} className="flex min-w-0 flex-col gap-1">
         {environmentId === null || arranged === null ? (
-          <p className="px-2 py-1.5 text-xs text-sidebar-muted-foreground" role="status">
-            {query.error ?? "正在读取…"}
-          </p>
+          query.error ? (
+            <p className="px-2 py-1.5 text-xs text-destructive" role="alert">
+              {query.error}
+            </p>
+          ) : (
+            <p className="px-2 py-1.5 text-xs text-sidebar-muted-foreground" role="status">
+              正在读取…
+            </p>
+          )
         ) : tasks?.length === 0 ? (
           <p className="px-2 py-1.5 text-xs text-sidebar-muted-foreground" role="status">
             还没有定时任务，

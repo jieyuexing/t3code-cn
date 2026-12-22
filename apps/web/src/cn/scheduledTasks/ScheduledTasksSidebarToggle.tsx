@@ -11,13 +11,17 @@ import { useScheduledTasksAtom } from "./useScheduledTasksAtom.cn";
 
 export function ScheduledTasksSidebarToggle() {
   const tasks = useEnvironmentQueryData(useScheduledTasksAtom().atom)?.tasks;
-  const setOpen = useScheduledTasksStore((store) => store.setOpen);
+  const openPanel = useScheduledTasksStore((store) => store.openPanel);
   return (
     <SidebarHeaderIconButton
       label="定时任务"
-      onClick={() => {
+      onClick={(event) => {
+        // The panel replaces the thread list in the same scroll viewport, which clamps the list's offset.
+        const viewport = event.currentTarget
+          .closest('[data-slot="sidebar-inner"]')
+          ?.querySelector('[data-slot="scroll-area-viewport"]');
         useSshStore.getState().setOpen(false);
-        setOpen(true);
+        openPanel(viewport?.scrollTop ?? 0);
       }}
     >
       <CalendarClockIcon />
