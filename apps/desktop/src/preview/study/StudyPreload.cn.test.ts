@@ -194,6 +194,55 @@ it("rewrites only the selected part of a field, and saves an expression with its
   expect(buttonNamed(root, "已存")).toHaveLength(1);
 });
 
+const post = (text: string, quoted = "") =>
+  `<article data-testid="tweet"><div data-testid="tweetText">${text}</div>${
+    quoted && `<div role="link"><div data-testid="tweetText">${quoted}</div></div>`
+  }</article>`;
+
+it.each([
+  {
+    name: "the post right above the reply box, without the post it quotes",
+    page: `${post("Earlier in the thread")}${post("Anyone else seeing 502s?", "Quoted")}<textarea></textarea>${post("Another reply")}`,
+    context: "Anyone else seeing 502s?",
+  },
+  {
+    name: "the post in the reply dialog, not the timeline behind it",
+    page: `${post("Timeline")}<div role="dialog">${post("Shipped v2.0")}<textarea></textarea></div>`,
+    context: "Shipped v2.0",
+  },
+  {
+    name: "the post quoted below the box in a dialog",
+    page: `${post("Timeline")}<div role="dialog"><textarea></textarea><div data-testid="tweetText">Hot take</div></div>`,
+    context: "Hot take",
+  },
+  {
+    name: "nothing for a new post in a dialog",
+    page: `${post("Timeline")}<div role="dialog"><textarea></textarea></div>`,
+    context: undefined,
+  },
+  {
+    name: "nothing for a new post above the timeline",
+    page: `<textarea></textarea>${post("Timeline")}`,
+    context: undefined,
+  },
+])("sends as context $name", async ({ page, context }) => {
+  ipc.listeners.get(STUDY_CONFIG_CHANNEL)?.({}, { enabled: true });
+  document.body.innerHTML = page;
+  const field = document.querySelector("textarea");
+  if (field === null) throw new Error("no reply box");
+  field.value = "同感，我这边也是";
+  field.focus();
+  const root = compose();
+  expect(ipc.toHost.at(-1)?.request).toEqual({
+    id: expect.any(Number),
+    op: "compose",
+    text: "同感，我这边也是",
+    context,
+  });
+  await answerLast(composed("compose-to-en").outcome);
+  expect(root?.textContent?.includes("已参考所回帖子")).toBe(context !== undefined);
+});
+
 it("asks for text before calling haken, and stays off where study is off", () => {
   ipc.listeners.get(STUDY_CONFIG_CHANNEL)?.({}, { enabled: true });
   const root = compose();

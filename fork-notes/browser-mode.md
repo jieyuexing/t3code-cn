@@ -41,7 +41,8 @@
 用户 12-09「再看看怎么和英语学习深度结合一下」「需要结合中转英和英转中」。接口照 CONTRACT.md 第 7 节（haken `study compose`）。
 
 - **入口**：网页里按 `⌥E`，或 AI 菜单「中转英／改地道（⌥E）」。有选区用选区；没有选区读焦点输入框的整段文字（`input`/`textarea` 里的选区也算选区；`input` 只认 text、search、url、tel，email 等没有选区接口）。中文选区不会自动弹。`⌥E` 在 macOS 是重音死键，只在这一页划词学英语开着时才拦下。
-- **链路**：复用划词的四段。菜单经 `webview.send("cn-study:compose")` 让页面自己读选区或输入框，宿主不碰页面文字。请求为 `op: "compose"`，到服务端 `/api/cn/browser/study/compose`，再调 `haken study compose --json`（95 秒）。stdin 只给 `text`、`source_url`，`mode` 不传（haken 默认 `auto`）。
+- **链路**：复用划词的四段。菜单经 `webview.send("cn-study:compose")` 让页面自己读选区或输入框，宿主不碰页面文字。请求为 `op: "compose"`，到服务端 `/api/cn/browser/study/compose`，再调 `haken study compose --json`（95 秒）。stdin 给 `text`、`source_url` 和可选的 `context`，`mode` 不传（haken 默认 `auto`）。
+- **上文**：在 X 上回复或引用时，`context` 取那条帖子的正文（最多 1000 字符），浮窗底部注明「已参考所回帖子」；发新帖不带。靠 X 的 `data-testid`（`tweet`、`tweetText`）识别，X 改版后取不到就照旧只发 `text`。口吻由 haken 的提示词定，按 X 发帖写（用户 12-22：风格随和点，专门在 X 上发布用）。
 - **浮窗**：列出各条说法（语气标签、中文说明）、改动点（删／增）、值得记的表达和生成方。
   - 「复制」是第一条的主按钮，走主进程 `clipboard`（`cn-study:copy`），不靠页面权限。
   - 「填入」先恢复原来的选区，或全选那个输入框，再 `document.execCommand("insertText")`，让页面编辑器当作一次普通输入。失败时复制并提示按 ⌘V，成功就关窗。从不改写 `contenteditable` 的 DOM，也从不发送。

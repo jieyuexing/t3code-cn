@@ -106,6 +106,8 @@ type ComposeTarget =
 
 interface ComposeEntry {
   readonly text: string;
+  /** The X post being answered or quoted. */
+  readonly context: string | undefined;
   readonly target: ComposeTarget | null;
   view: ComposeView | null;
 }
@@ -425,6 +427,20 @@ const editableRoot = (node: Element | null): HTMLElement | null =>
     ? (node.closest<HTMLElement>("[contenteditable]:not([contenteditable='false'])") ?? node)
     : null;
 
+const MAX_POST_CHARS = 1000;
+
+/** On X, the text of the post that `editor` replies to or quotes; undefined for a new post. */
+function answeredPost(editor: HTMLElement): string | undefined {
+  const postText = '[data-testid="tweetText"]';
+  const dialog = editor.closest('[role="dialog"]');
+  // The post being answered sits right above the reply box, in the dialog or on the post's page.
+  const above = [...(dialog ?? document).querySelectorAll('article[data-testid="tweet"]')].findLast(
+    (post) => post.compareDocumentPosition(editor) & Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  const node = above ? above.querySelector(postText) : dialog?.querySelector(postText);
+  return node?.textContent?.trim().slice(0, MAX_POST_CHARS) || undefined;
+}
+
 /** The selection first; without one, the focused field's whole text. */
 function composeSource(): {
   readonly text: string;
@@ -565,7 +581,11 @@ function renderComposeResult(
     }
     nodes.push(section);
   }
-  if (result.provider) nodes.push(el("div", "row muted", `由 ${result.provider} 生成`));
+  const origin = [
+    result.provider && `由 ${result.provider} 生成`,
+    compose.context !== undefined && "已参考所回帖子",
+  ].filter(Boolean);
+  if (origin.length > 0) nodes.push(el("div", "row muted", origin.join("，")));
   return nodes;
 }
 
@@ -597,7 +617,7 @@ async function composeInto(compose: ComposeEntry) {
   const token = generation;
   compose.view = null;
   render();
-  const view = composeView(await request("compose", compose.text));
+  const view = composeView(await request("compose", compose.text, { context: compose.context }));
   if (token !== generation) return;
   compose.view = view;
   render();
@@ -610,6 +630,7 @@ function openCompose() {
   const text = source?.text.trim() ?? "";
   const compose: ComposeEntry = {
     text,
+    context: source?.target ? answeredPost(source.target.element) : undefined,
     target: source?.target ?? null,
     view:
       text.length === 0
