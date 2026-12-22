@@ -13,6 +13,7 @@ fork 的同步上游、本地构建候选、目标验证和 Release 发布的现
 ### 挑拣的未合上游 PR
 
 - **#58219 手机直连上传跟随 2 GB**（fork `c9682ca379`，12-20，用户要经 Tailscale 发超过 50 MB 的视频）：整笔照搬上游头提交 `f1472e58bc`，fork 只多 `withRouteFileUploadBytes` 的 `export` 与两个 `.cn.test.ts`。上游合入后同步若冲突就取上游；上游没导出该函数时，补回 `export` 或删掉 `routeUploadLimit.cn.test.ts`；撤回 `git revert c9682ca379`。
+- **#34099 Mac 上显示 Claude 重置卡**（fork `6bd24e9edf`，12-22，用户「搬 #34099」）：整笔照搬上游头提交 `2e55cf26a8`，没有 fork 额外改动；服务端在 macOS 用 `/usr/bin/security` 只读 Claude Code 的钥匙串条目，读不到再退回 `.credentials.json`。上游合入后同步若冲突就取上游；撤回 `git revert 6bd24e9edf`。未验：兑换、自定义 `CLAUDE_CONFIG_DIR` 的真实条目。
 
 ## 构建候选
 
