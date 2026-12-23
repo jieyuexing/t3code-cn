@@ -108,9 +108,10 @@ interface ModelpaceModule {
     readonly tier?: string | null;
     readonly activeCounts?: Record<string, number> | null;
     readonly now?: number;
-    readonly trigger?: "usage_limit" | "turn_boundary";
+    readonly trigger?: "usage_limit" | "turn_boundary" | "provider_failure";
     readonly resetAt?: string | null;
     readonly minResetWaitMinutes?: number;
+    readonly excludedInstanceIds?: ReadonlyArray<string>;
     readonly pinned?: boolean;
   }) => {
     readonly changed: boolean;
@@ -871,6 +872,7 @@ function isFailoverTargetAvailable(
   providers: ReadonlyArray<ServerProvider>,
   instanceId: string,
   model: string,
+  strictModelCatalog = false,
 ): boolean {
   const provider = providers.find(
     (candidate) =>
@@ -880,20 +882,76 @@ function isFailoverTargetAvailable(
       candidate.status !== "error",
   );
   if (!provider) return false;
-  if (provider.models.length === 0) return true;
+  if (
+    strictModelCatalog &&
+    (provider.availability === "unavailable" ||
+      provider.installed === false ||
+      provider.auth?.status === "unauthenticated")
+  ) {
+    return false;
+  }
+  if (provider.models.length === 0) {
+    return !(strictModelCatalog && provider.driver === "antigravity");
+  }
   const lowered = model.toLowerCase();
   return provider.models.some(
     (candidate) =>
-      candidate.slug === model ||
-      candidate.aliases?.some((alias) => alias.toLowerCase() === lowered) === true,
+      (!strictModelCatalog || !candidate.isLegacy) &&
+      (candidate.slug === model ||
+        candidate.aliases?.some((alias) => alias.toLowerCase() === lowered) === true),
   );
 }
 
+function scheduledMaxTier(policy: Record<string, unknown>): string | null {
+  const tiers = Array.isArray(policy.tiers)
+    ? policy.tiers.filter((tier): tier is string => typeof tier === "string")
+    : [];
+  const ceilingIdx = tiers.indexOf(COMPANY_DATA_MAX_TIER);
+  const defaultTier = typeof policy.defaultTier === "string" ? policy.defaultTier : null;
+  if (ceilingIdx < 0) return defaultTier ?? COMPANY_DATA_MAX_TIER;
+  const defaultIdx = defaultTier === null ? -1 : tiers.indexOf(defaultTier);
+  return defaultIdx >= 0 && defaultIdx < ceilingIdx ? defaultTier : COMPANY_DATA_MAX_TIER;
+}
+
+function filterScheduledPolicyCandidates(
+  policy: Record<string, unknown>,
+  providers: ReadonlyArray<ServerProvider>,
+  currentInstanceId: string,
+  currentModel: string,
+  excludedIds: ReadonlySet<string>,
+): Record<string, unknown> {
+  const slots = asRecord(policy.slots);
+  if (!slots) return policy;
+  const nextSlots: Record<string, unknown> = {};
+  for (const [slotName, rawSlot] of Object.entries(slots)) {
+    const slot = asRecord(rawSlot);
+    const candidates = Array.isArray(slot?.candidates) ? slot.candidates : null;
+    if (!slot || !candidates) {
+      nextSlots[slotName] = rawSlot;
+      continue;
+    }
+    const filtered = candidates.filter((rawCandidate) => {
+      const candidate = asRecord(rawCandidate);
+      const instanceId =
+        typeof candidate?.instanceId === "string" ? candidate.instanceId.trim() : "";
+      const model = typeof candidate?.model === "string" ? candidate.model.trim() : "";
+      if (!instanceId || !model) return false;
+      // 保留当前失败候选供 modelpace 锁定原槽位，其余按排除实例和可用型号预过滤（不改 policy 缓存）。
+      if (instanceId === currentInstanceId && model === currentModel) return true;
+      if (excludedIds.has(instanceId)) return false;
+      return isFailoverTargetAvailable(providers, instanceId, model, true);
+    });
+    nextSlots[slotName] = { ...slot, candidates: filtered };
+  }
+  return { ...policy, slots: nextSlots };
+}
+
 const planFailoverCore = Effect.fn("cn.dispatchBalancer.planFailover")(function* (input: {
-  readonly trigger: "usage_limit" | "turn_boundary";
+  readonly trigger: "usage_limit" | "turn_boundary" | "provider_failure";
   readonly thread: FailoverThread;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly resetAt?: string | null | undefined;
+  readonly excludedInstanceIds?: ReadonlyArray<string> | undefined;
   readonly messageText?: string | undefined;
   readonly threadMessageTexts?: ReadonlyArray<string> | undefined;
   readonly threadManagement?: ActiveThreadReader | undefined;
@@ -925,45 +983,72 @@ const planFailoverCore = Effect.fn("cn.dispatchBalancer.planFailover")(function*
   const snapshot = mod.normalizeT3ConfigToSnapshot({ providers: input.providers }, nowMs);
   const scoresSummary = readScoresSummary(mod, bridge.scoresPath, policy.scoring);
 
-  const fallbackCompanyContext: CompanyDataContext = {
-    threadTags: input.thread.tags,
-    threadTitle: input.thread.title,
-    projectTitle: null,
-    workspaceRoot: null,
-    worktreePath: input.thread.worktreePath,
-    cwd: undefined,
-    text: input.messageText,
-  };
-  let projectResolved = false;
-  const companyContext =
-    input.projects && typeof input.projects.getById === "function"
-      ? yield* threadCompanyDataContext({
-          thread: input.thread,
-          projects: input.projects,
-          cwd: undefined,
-          text: input.messageText,
-        }).pipe(
-          Effect.tap((ctx) =>
-            Effect.sync(() => {
-              projectResolved = ctx.workspaceRoot !== null || ctx.projectTitle !== null;
-            }),
-          ),
-          Effect.catchCause(() => Effect.succeed(fallbackCompanyContext)),
-        )
-      : fallbackCompanyContext;
-  const companyReason = yield* findCompanyData(companyContext, stateDir);
-  // 纵深防御：命中公司资料或无法核实所属项目元数据时，强制收紧到 T3 上限（绝不切入 T4）。
-  const tier = companyReason !== null || !projectResolved ? COMPANY_DATA_MAX_TIER : null;
+  const isProviderFailure = input.trigger === "provider_failure";
+  let tier: string | null;
+  if (isProviderFailure) {
+    // 定时接管始终封顶 T3（策略默认 T0–T2 时保留更严档位），避免历史消息或成长资料漏入 T4。
+    tier = scheduledMaxTier(policy);
+  } else {
+    const fallbackCompanyContext: CompanyDataContext = {
+      threadTags: input.thread.tags,
+      threadTitle: input.thread.title,
+      projectTitle: null,
+      workspaceRoot: null,
+      worktreePath: input.thread.worktreePath,
+      cwd: undefined,
+      text: input.messageText,
+    };
+    let projectResolved = false;
+    const companyContext =
+      input.projects && typeof input.projects.getById === "function"
+        ? yield* threadCompanyDataContext({
+            thread: input.thread,
+            projects: input.projects,
+            cwd: undefined,
+            text: input.messageText,
+          }).pipe(
+            Effect.tap((ctx) =>
+              Effect.sync(() => {
+                projectResolved = ctx.workspaceRoot !== null || ctx.projectTitle !== null;
+              }),
+            ),
+            Effect.catchCause(() => Effect.succeed(fallbackCompanyContext)),
+          )
+        : fallbackCompanyContext;
+    const companyReason = yield* findCompanyData(companyContext, stateDir);
+    // 纵深防御：命中公司资料或无法核实所属项目元数据时，强制收紧到 T3 上限（绝不切入 T4）。
+    tier = companyReason !== null || !projectResolved ? COMPANY_DATA_MAX_TIER : null;
+  }
 
+  const currentInstanceId = input.thread.modelSelection.instanceId;
+  const currentModel = input.thread.modelSelection.model;
+  const excludedIds = new Set(
+    isProviderFailure
+      ? [
+          currentInstanceId,
+          ...(input.excludedInstanceIds ?? []).map((id) => id.trim()).filter(Boolean),
+        ]
+      : [currentInstanceId],
+  );
+  const failoverPolicy = isProviderFailure
+    ? filterScheduledPolicyCandidates(
+        policy,
+        input.providers,
+        currentInstanceId,
+        currentModel,
+        excludedIds,
+      )
+    : policy;
   const activeCounts = yield* collectActiveInstanceCounts(input.threadManagement, nowMs);
   const currentOptions = optionListToRecord(input.thread.modelSelection.options);
+
   const result = mod.failoverTarget({
     snapshot,
-    policy,
+    policy: failoverPolicy,
     scoresSummary,
     currentTarget: {
-      providerInstanceId: input.thread.modelSelection.instanceId,
-      model: input.thread.modelSelection.model,
+      providerInstanceId: currentInstanceId,
+      model: currentModel,
       ...(currentOptions !== undefined ? { options: currentOptions } : {}),
     },
     tier,
@@ -971,6 +1056,7 @@ const planFailoverCore = Effect.fn("cn.dispatchBalancer.planFailover")(function*
     now: nowMs,
     trigger: input.trigger,
     ...(input.trigger === "usage_limit" ? { resetAt: input.resetAt ?? null } : {}),
+    ...(isProviderFailure ? { excludedInstanceIds: Array.from(excludedIds) } : {}),
     pinned: pinnedByText,
   });
 
@@ -986,11 +1072,15 @@ const planFailoverCore = Effect.fn("cn.dispatchBalancer.planFailover")(function*
 
   const targetInstanceId = result.target.providerInstanceId.trim();
   const targetModel = result.target.model.trim();
-  if (!isFailoverTargetAvailable(input.providers, targetInstanceId, targetModel)) {
+  // 防御性兜底：无论 modelpace 返回什么，都禁止切回当前或已失败实例，且必须通过可用性校验。
+  if (
+    excludedIds.has(targetInstanceId) ||
+    !isFailoverTargetAvailable(input.providers, targetInstanceId, targetModel, isProviderFailure)
+  ) {
     return null;
   }
 
-  const mappedOptions = recordToOptionList(result.target.options);
+  const mappedOptions = recordToOptionList(result.target?.options);
   const modelSelection: ModelSelection = {
     instanceId: ProviderInstanceId.make(targetInstanceId),
     model: targetModel,
@@ -998,15 +1088,17 @@ const planFailoverCore = Effect.fn("cn.dispatchBalancer.planFailover")(function*
   };
   recordInFlightLease(targetInstanceId, nowMs);
 
+  const resetWaitMinutes = isProviderFailure ? null : result.resetWaitMinutes;
   yield* Effect.logInfo("cn.dispatchBalancer planned failover", {
     trigger: input.trigger,
     reason: result.reason,
-    resetWaitMinutes: result.resetWaitMinutes,
+    resetWaitMinutes,
     fromInstance: input.thread.modelSelection.instanceId,
     fromModel: input.thread.modelSelection.model,
     toInstance: modelSelection.instanceId,
     toModel: modelSelection.model,
     tier,
+    ...(isProviderFailure ? { excludedInstanceIds: Array.from(excludedIds) } : {}),
     activeCounts,
   });
 
@@ -1014,7 +1106,7 @@ const planFailoverCore = Effect.fn("cn.dispatchBalancer.planFailover")(function*
     modelSelection,
     fromSelection: input.thread.modelSelection,
     reason: result.reason,
-    resetWaitMinutes: result.resetWaitMinutes,
+    resetWaitMinutes,
   } satisfies FailoverPlanResult;
 });
 
@@ -1026,7 +1118,10 @@ export function isDispatchBalancerEnabledCn(explicitStateDir?: string): boolean 
 
 /** 撞限长等待自动跨号故障转移规划；任何异常或未配置一律 fail-open 返回 null。 */
 export const planUsageLimitFailoverCn = (
-  input: Omit<Parameters<typeof planFailoverCore>[0], "trigger" | "messageText">,
+  input: Omit<
+    Parameters<typeof planFailoverCore>[0],
+    "trigger" | "messageText" | "excludedInstanceIds"
+  >,
 ): Effect.Effect<FailoverPlanResult | null> =>
   planFailoverCore({ ...input, trigger: "usage_limit" }).pipe(
     Effect.catchCause((cause) =>
@@ -1038,13 +1133,30 @@ export const planUsageLimitFailoverCn = (
 
 /** 空闲轮次边界跨号故障转移规划；任何异常或未配置一律 fail-open 返回 null。 */
 export const planTurnBoundaryFailoverCn = (
-  input: Omit<Parameters<typeof planFailoverCore>[0], "trigger" | "resetAt"> & {
+  input: Omit<
+    Parameters<typeof planFailoverCore>[0],
+    "trigger" | "resetAt" | "excludedInstanceIds"
+  > & {
     readonly messageText: string;
   },
 ): Effect.Effect<FailoverPlanResult | null> =>
   planFailoverCore({ ...input, trigger: "turn_boundary" }).pipe(
     Effect.catchCause((cause) =>
       Effect.logWarning("cn.dispatchBalancer failed open on turn_boundary failover", {
+        error: Cause.pretty(cause),
+      }).pipe(Effect.as(null)),
+    ),
+  );
+
+/** 定时任务同线程 provider 故障续跑规划；复用 modelpace 的 provider_failure 与 excludedInstanceIds，任何异常或未配置一律 fail-open 返回 null。 */
+export const planScheduledFailoverCn = (
+  input: Omit<Parameters<typeof planFailoverCore>[0], "trigger" | "resetAt"> & {
+    readonly excludedInstanceIds: ReadonlyArray<string>;
+  },
+): Effect.Effect<FailoverPlanResult | null> =>
+  planFailoverCore({ ...input, trigger: "provider_failure" }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("cn.dispatchBalancer failed open on scheduled failover", {
         error: Cause.pretty(cause),
       }).pipe(Effect.as(null)),
     ),

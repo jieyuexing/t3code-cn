@@ -58,6 +58,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { makeScheduledRecoveryCn, followScheduledOutcomeCn } from "./scheduledRecovery.cn.ts";
 import { balanceScheduledModelSelection } from "../mcp/dispatchBalancer.cn.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
@@ -917,7 +918,13 @@ export const layer = Layer.effect(
           ),
         );
 
-    const markRunning = (id: ScheduledTaskId, startedAtIso: string, webhookDeliveryId?: string) =>
+    const recovery = yield* makeScheduledRecoveryCn(findTask, notifyChanged);
+    const markRunning = (
+      id: ScheduledTaskId,
+      startedAtIso: string,
+      webhookDeliveryId?: string,
+      timed = false,
+    ) =>
       sql<{ task_id: string }>`
         UPDATE scheduled_tasks
         SET updated_at = ${startedAtIso},
@@ -928,7 +935,7 @@ export const layer = Layer.effect(
             last_run_queued = 0,
             pending_outcome_thread_id = NULL,
             pending_outcome_message_id = NULL
-        WHERE task_id = ${id}
+        WHERE task_id = ${id} ${webhookDeliveryId === undefined ? recovery.startGuard(timed) : sql``}
         RETURNING task_id
       `.pipe(
         Effect.mapError((cause) =>
@@ -1294,8 +1301,13 @@ export const layer = Layer.effect(
           ["turnItems"],
           { turnItemRunId: run.id, turnItemTypes: ["error"], turnItemStatuses: ["failed"] },
         );
+        const failure = latestRootProviderFailure(run, turnItems);
+        if (failure) {
+          const next = yield* recovery.recover(taskId, startedAtIso, run, messageId, failure);
+          if (next !== null) return next.nextId;
+        }
         const error =
-          latestRootProviderFailure(run, turnItems)?.message ??
+          failure?.message ??
           (run.status === "completed"
             ? "The turn ended without reading this prompt."
             : UNSUCCESSFUL_RUN_ERRORS[run.status]);
@@ -1320,7 +1332,7 @@ export const layer = Layer.effect(
       threadId: ThreadId,
       messageId: MessageId,
     ) =>
-      recordRunOutcome(taskId, startedAtIso, threadId, messageId).pipe(
+      followScheduledOutcomeCn(recordRunOutcome, taskId, startedAtIso, threadId, messageId).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("Could not record scheduled run outcome", { taskId, cause }),
         ),
@@ -1440,6 +1452,12 @@ export const layer = Layer.effect(
         ) {
           return { task: active, threadId: null, dispatchFailed: false };
         }
+        if (trigger !== "webhook" && recovery.holds(pendingMessageId)) {
+          if (trigger === "manual")
+            return yield* taskError("Schedule task is already running.", { taskId: task.id });
+          yield* rescheduleMissedRun(active, startedAt, "scheduled failover in progress");
+          return { task: active, threadId: null, dispatchFailed: false };
+        }
         // A thread that stays busy would otherwise collect one copy of the
         // prompt per interval. A failed read falls through to the normal send.
         const checksQueuedRun =
@@ -1547,7 +1565,8 @@ export const layer = Layer.effect(
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
-        if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
+        if (webhook === undefined)
+          yield* markRunning(active.id, startedAtIso, undefined, trigger === "scheduled");
         else
           yield* sql
             .withTransaction(

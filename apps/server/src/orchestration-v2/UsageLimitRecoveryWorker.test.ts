@@ -16,6 +16,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2ServerCommand,
@@ -602,6 +603,14 @@ describe("UsageLimitRecoveryWorker CN failover", () => {
       checkBoundary: false,
     },
     {
+      name: "leaves scheduled failures to the scheduled outcome watcher without arming or resuming",
+      enabled: true,
+      resetOffsetMs: 5 * 24 * HOUR_MS,
+      failover: false,
+      checkBoundary: false,
+      scheduled: true,
+    },
+    {
       name: "falls back to native autoArmLimitRecovery on short reset",
       enabled: true,
       resetOffsetMs: 20 * 60_000,
@@ -902,7 +911,12 @@ describe("UsageLimitRecoveryWorker CN failover", () => {
           type: "message.dispatch",
           commandId: CommandId.make("cmd:msg:1"),
           threadId: threadId1,
-          messageId: MessageId.make("msg:1"),
+          ...("scheduled" in scenario
+            ? {
+                messageId: MessageId.make("scheduled-task-message:task:1:scheduled"),
+                scheduledTaskId: ScheduledTaskId.make("task"),
+              }
+            : { messageId: MessageId.make("msg:1") }),
           text: "Start task on codex",
           attachments: [],
           dispatchMode: { type: "start_immediately" },
@@ -923,6 +937,12 @@ describe("UsageLimitRecoveryWorker CN failover", () => {
         yield* worker.drain();
 
         const afterFailover = yield* orchestrator.getThreadProjection(threadId1);
+        if ("scheduled" in scenario) {
+          assert.isEmpty(armed);
+          assert.isEmpty(dispatched);
+          assert.lengthOf(afterFailover.runs, 1);
+          return;
+        }
         if (!scenario.failover) {
           assert.equal(armed.length, 1);
           assert.equal(dispatched.length, 0);

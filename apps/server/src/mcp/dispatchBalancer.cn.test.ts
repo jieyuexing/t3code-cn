@@ -22,6 +22,7 @@ import {
   balanceScheduledModelSelection,
   guardCompanyDataTarget,
   keepsCompanyDataLocal,
+  planScheduledFailoverCn,
   planTurnBoundaryFailoverCn,
   planUsageLimitFailoverCn,
   refuseCompanyDataOnRequestedTarget,
@@ -1199,5 +1200,222 @@ describe("cross-account failover (usage_limit & turn_boundary)", () => {
           }),
         ).toBeNull();
       }),
+  );
+
+  const personalProjects = {
+    getById: () =>
+      Effect.succeedSome({
+        id: "project:failover-test",
+        title: "personal-tool",
+        workspaceRoot: "/tmp/personal-tool",
+      } as never),
+  };
+
+  const withModels = (
+    providers: ReadonlyArray<ServerProvider>,
+    overrides: Readonly<Record<string, ReadonlyArray<string>>>,
+  ): Array<ServerProvider> =>
+    providers.map((provider) => {
+      const slugs = overrides[provider.instanceId];
+      return slugs
+        ? ({
+            ...provider,
+            models: slugs.map((slug) => ({
+              slug,
+              name: slug,
+              isCustom: false,
+              capabilities: null,
+            })),
+          } as unknown as ServerProvider)
+        : provider;
+    });
+
+  const makeScheduledPlanner = (
+    stateDir: string,
+    baseProviders: ReadonlyArray<ServerProvider> = withModels(makeFailoverProviders(10), {
+      antigravity: ["gemini-4-neon"],
+    }),
+  ) => {
+    const base = {
+      stateDir,
+      nowMs: NOW,
+      thread: makeThread("codex", "gpt-6.3-astra"),
+      providers: baseProviders,
+      projects: personalProjects,
+      excludedInstanceIds: ["codex"] as ReadonlyArray<string>,
+    };
+    return (overrides?: Partial<Parameters<typeof planScheduledFailoverCn>[0]>) =>
+      planScheduledFailoverCn({ ...base, ...overrides });
+  };
+
+  it.effect("planScheduledFailoverCn 连续换号不回跳，且全部排除后返回 null", () =>
+    Effect.gen(function* () {
+      const plan = makeScheduledPlanner(setupBridgeDir({ policy: makeFailoverPolicy() }));
+
+      const first = yield* plan();
+      expect(first).toMatchObject({
+        fromSelection: { instanceId: "codex" },
+        modelSelection: {
+          instanceId: "antigravity",
+          model: "gemini-4-neon",
+          options: [{ id: "thought_level", value: "high" }],
+        },
+        resetWaitMinutes: null,
+      });
+
+      const second = yield* plan({
+        thread: makeThread("antigravity", "gemini-4-neon"),
+        excludedInstanceIds: ["codex", "antigravity"],
+      });
+      expect(second).toMatchObject({
+        modelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-5" },
+        resetWaitMinutes: null,
+      });
+
+      expect(
+        yield* plan({
+          thread: makeThread("claudeAgent", "claude-opus-5-5"),
+          excludedInstanceIds: ["codex", "antigravity", "claudeAgent"],
+        }),
+      ).toBeNull();
+    }),
+  );
+
+  it.effect("planScheduledFailoverCn 封顶 T3 且不放宽更严默认档位，保留锁模型与关闭均衡限制", () =>
+    Effect.gen(function* () {
+      const stateDir = setupBridgeDir({ policy: makeFailoverPolicy() });
+      const plan = makeScheduledPlanner(stateDir);
+      const blockedCases: ReadonlyArray<Partial<Parameters<typeof planScheduledFailoverCn>[0]>> = [
+        { messageText: "强制模型：codex/gpt-6.3-astra\n继续执行" },
+        { threadMessageTexts: ["强制模型：codex/gpt-6.3-astra\n继续执行"] },
+        {
+          thread: makeThread("codex", "gpt-6.3-astra", {
+            lineage: {
+              parentThreadId: ThreadId.make("thread:parent"),
+              rootThreadId: ThreadId.make("thread:parent"),
+              relationshipToParent: "subagent",
+            },
+          }),
+        },
+        // 即使项目元数据非公司且策略默认 T4，定时接管也封顶 T3，不得切入 T4 opencode。
+        { thread: makeThread("codex", "gpt-6.2-sol") },
+        { thread: makeThread("codex", "gpt-6.2-sol"), projects: undefined },
+        { stateDir: setupBridgeDir({ enabled: false, policy: makeFailoverPolicy() }) },
+      ];
+      for (const overrides of blockedCases) {
+        expect(yield* plan(overrides)).toBeNull();
+      }
+
+      // 策略默认档位严于 T3（T0）时，不得放宽至 T1 候选。
+      const strictPolicy = { ...makeFailoverPolicy(), defaultTier: "T0" };
+      const strictPlan = makeScheduledPlanner(setupBridgeDir({ policy: strictPolicy }));
+      expect(yield* strictPlan()).toBeNull();
+    }),
+  );
+
+  it.effect("planScheduledFailoverCn 按型号过滤候选，跳过不可用/退役与空目录 Antigravity", () =>
+    Effect.gen(function* () {
+      const providers = withModels(makeFailoverProviders(10), {
+        antigravity: ["gemini-4-neon"],
+      });
+      // 同一实例缺失 carbon 但提供 neon 时，只排除 carbon 并选中同实例的 neon。
+      const sameInstPolicy = makeFailoverPolicy();
+      sameInstPolicy.slots.lead.candidates.unshift({
+        id: "antigravity-carbon-lead",
+        instanceId: "antigravity",
+        model: "gemini-4-carbon",
+        pool: "gemini",
+        effort: "high",
+        priority: 1,
+      });
+      (sameInstPolicy.instances.antigravity.modelTiers as Record<string, string>)[
+        "gemini-4-carbon"
+      ] = "T0";
+      const sameInstPlan = makeScheduledPlanner(
+        setupBridgeDir({ policy: sameInstPolicy }),
+        providers,
+      );
+      expect((yield* sameInstPlan())?.modelSelection).toMatchObject({
+        instanceId: "antigravity",
+        model: "gemini-4-neon",
+      });
+
+      const plan = makeScheduledPlanner(
+        setupBridgeDir({ policy: makeFailoverPolicy() }),
+        providers,
+      );
+      const unavailableCases: ReadonlyArray<ReadonlyArray<ServerProvider>> = [
+        withModels(providers, { antigravity: [] }),
+        providers.map((p) =>
+          p.instanceId === "antigravity"
+            ? ({ ...p, availability: "unavailable" } as unknown as ServerProvider)
+            : p,
+        ),
+        providers.map((p) =>
+          p.instanceId === "antigravity"
+            ? ({
+                ...p,
+                models: [
+                  {
+                    slug: "gemini-4-neon",
+                    name: "Neon",
+                    isCustom: false,
+                    isLegacy: true,
+                    capabilities: null,
+                  },
+                ],
+              } as unknown as ServerProvider)
+            : p,
+        ),
+      ];
+      for (const nextProviders of unavailableCases) {
+        expect((yield* plan({ providers: nextProviders }))?.modelSelection).toMatchObject({
+          instanceId: "claudeAgent",
+          model: "claude-opus-5-5",
+        });
+      }
+
+      expect(
+        yield* plan({
+          providers: withModels(providers, {
+            antigravity: ["gemini-4-hydrogen"],
+            claudeAgent: ["claude-sonnet-5-5"],
+          }),
+        }),
+      ).toBeNull();
+    }),
+  );
+
+  it.effect("planScheduledFailoverCn 防御性拒绝 modelpace 违规返回的已排除实例", () =>
+    Effect.gen(function* () {
+      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-scheduled-guard-"));
+      tempDirs.push(dir);
+      const stubEntry = NodePath.join(dir, "stub-modelpace.mjs");
+      const policyPath = NodePath.join(dir, "dispatch.json");
+      NodeFS.writeFileSync(
+        stubEntry,
+        [
+          "export const normalizeT3ConfigToSnapshot = (c) => c;",
+          "export const readDispatchRecords = () => [];",
+          "export const summarizeDispatchScores = () => null;",
+          'export const failoverTarget = () => ({ changed: true, target: { providerInstanceId: "claudeAgent", model: "claude-opus-5-5" }, reason: "stub", resetWaitMinutes: null });',
+        ].join("\n"),
+        "utf8",
+      );
+      NodeFS.writeFileSync(policyPath, JSON.stringify(makeFailoverPolicy()), "utf8");
+      NodeFS.writeFileSync(
+        NodePath.join(dir, CN_DISPATCH_BALANCER_FILE),
+        JSON.stringify({
+          version: 1,
+          enabled: true,
+          modelpaceEntry: stubEntry,
+          configPath: policyPath,
+        }),
+        "utf8",
+      );
+      expect(
+        yield* makeScheduledPlanner(dir)({ excludedInstanceIds: ["codex", "claudeAgent"] }),
+      ).toBeNull();
+    }),
   );
 });

@@ -11,6 +11,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { makeScheduledOwnerCheckCn } from "../scheduledTasks/scheduledRecovery.cn.ts";
 import { planUsageLimitFailoverCn } from "../mcp/dispatchBalancer.cn.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -35,6 +36,7 @@ const makeSweep = Effect.gen(function* () {
   const providerRegistryOpt = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
   const projectServiceOpt = yield* Effect.serviceOption(ProjectService.ProjectService);
   const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const scheduledOwns = yield* makeScheduledOwnerCheckCn;
   const due = DueHint.make();
   const tryUsageLimitFailover = (
     threadId: ProjectionStore.ProjectionLimitRecoveryCandidate["id"],
@@ -120,8 +122,9 @@ const makeSweep = Effect.gen(function* () {
         preferences.snoozeLimitedThreads,
       );
       if (command === null) continue;
-      acted = true;
       yield* Effect.gen(function* () {
+        if (yield* scheduledOwns(thread)) return;
+        acted = true;
         if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
           const failedOver = preferences.autoResumeLimitedThreads
             ? yield* tryUsageLimitFailover(
