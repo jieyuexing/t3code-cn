@@ -1,6 +1,7 @@
 import {
   CommandId,
   MessageId,
+  scheduledTaskThreadMode,
   type ScheduledTask,
   type ScheduledTaskError,
   type ScheduledTaskId,
@@ -10,6 +11,8 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 
+import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -21,11 +24,17 @@ import {
   isDispatchBalancerEnabledCn,
   planScheduledFailoverCn,
 } from "../mcp/dispatchBalancer.cn.ts";
+import { OrchestratorDispatchError } from "../orchestration-v2/Orchestrator.ts";
+import { ThreadLaunchError } from "../orchestration-v2/ThreadLaunchService.ts";
 import type { ProjectionLimitRecoveryCandidate } from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import { isScheduledProviderFailureCn } from "./scheduledFailover.cn.ts";
+import { isScheduledFailureEchoCn, isScheduledProviderFailureCn } from "./scheduledFailover.cn.ts";
+
+const isDisabled = Schema.is(ThreadManagement.ThreadManagementProviderInstanceDisabledError);
+const isLaunchError = Schema.is(ThreadLaunchError);
+const isDispatchError = Schema.is(OrchestratorDispatchError);
 
 export function scheduledFailureCn(
   failure: OrchestrationV2ProviderFailure,
@@ -63,7 +72,6 @@ export function safeToReplayCn(
     run.usageLimitContinuationOfRunId
   )
     return false;
-  const normalize = (text: string) => text.trim().replace(/\s+/g, " ");
   return (
     items.some(
       (item) => item.type === "error" && item.nodeId === run.rootNodeId && item.status === "failed",
@@ -85,7 +93,7 @@ export function safeToReplayCn(
             !item.streaming &&
             !item.textOmitted &&
             !item.attachments?.length &&
-            normalize(item.text) === normalize(failure.message)
+            isScheduledFailureEchoCn(item.text, failure, driver)
           );
         case "checkpoint":
           return !item.filesOmitted && !item.files.length && !item.filesTotal?.count;
@@ -152,14 +160,20 @@ export const makeScheduledRecoveryCn = Effect.fnUntraced(function* (
     const attempt = scheduledAttemptCn(messageId);
     const root = attempt?.[1];
     if (!root || Option.isNone(providerRegistryOpt)) return null;
+    if (failure.code !== "NOT_FOUND" && !scheduledFailureCn(failure)) return null;
+    const providers = yield* providerRegistryOpt.value.getProviders;
+    const providerThread = run.providerThreadId
+      ? (yield* threadManagement.getThreadRecords(threadId, ["providerThreads"], {
+          providerThreadIds: [run.providerThreadId],
+        })).providerThreads.find(
+          (provider) =>
+            provider.id === run.providerThreadId &&
+            provider.providerInstanceId === run.providerInstanceId,
+        )
+      : undefined;
     const driver =
-      failure.code === "NOT_FOUND" && run.providerThreadId
-        ? (yield* threadManagement.getThreadRecords(threadId, ["providerThreads"], {
-            providerThreadIds: [run.providerThreadId],
-          })).providerThreads.find(
-            (provider) => provider.providerInstanceId === run.providerInstanceId,
-          )?.driver
-        : undefined;
+      providerThread?.driver ??
+      providers.find((provider) => provider.instanceId === run.providerInstanceId)?.driver;
     if (!scheduledFailureCn(failure, driver)) return null;
     const index = Number(attempt[2] ?? 0);
     const nextId = MessageId.make(`${root}:retry:${index + 1}`);
@@ -204,8 +218,11 @@ export const makeScheduledRecoveryCn = Effect.fnUntraced(function* (
       thread: { ...thread, modelSelection: first.modelSelection },
       excludedInstanceIds: runs.map((candidate) => candidate.modelSelection.instanceId),
       messageText: original.text,
-      threadMessageTexts: messages.map((message) => message.text),
-      providers: yield* providerRegistryOpt.value.getProviders,
+      threadMessageTexts:
+        first.freshContext || scheduledTaskThreadMode(task) === "fresh_session"
+          ? [original.text]
+          : messages.map((message) => message.text),
+      providers,
       projects: Option.getOrUndefined(projects),
       threadManagement,
       stateDir,
@@ -308,7 +325,33 @@ export const makeScheduledRecoveryCn = Effect.fnUntraced(function* (
       )))`
       : sql``;
   const holds = (id: MessageId | null) => id !== null && scheduledAttemptCn(id)?.[2] !== undefined;
-  return { recover, startGuard, holds };
+  // 派发前明确拒绝且写库无接收回执时才暂停。未知错误沿用原处理，不重放。
+  const providerRefused = (commandId: CommandId, cause: Cause.Cause<unknown>) => {
+    if (!enabled()) return false;
+    const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
+    if (!isDisabled(failure)) {
+      const direct =
+        (isLaunchError(failure) &&
+          (failure.operation === "create-thread" || failure.operation === "dispatch-message")) ||
+        (isDispatchError(failure) &&
+          (failure.commandType === "message.dispatch" || failure.commandType === "thread.create"));
+      if (
+        !direct ||
+        failure.commandId !== commandId ||
+        typeof failure.cause !== "string" ||
+        !isScheduledProviderFailureCn(failure.cause)
+      )
+        return false;
+    }
+    return true;
+  };
+  const unaccepted = (commandId: CommandId) =>
+    sql`SELECT 1 FROM orchestration_command_receipts
+      WHERE command_id = ${commandId} AND status = 'accepted'`.pipe(
+      Effect.map((rows) => rows.length === 0),
+      Effect.orElseSucceed(() => false),
+    );
+  return { recover, startGuard, holds, providerRefused, unaccepted };
 });
 
 export const followScheduledOutcomeCn = Effect.fn("ScheduledTaskService.followOutcome")(function* <

@@ -942,7 +942,7 @@ export const layer = Layer.effect(
           taskError("Could not mark schedule task as running.", { taskId: id, cause }),
         ),
         Effect.flatMap((rows) =>
-          rows.length > 0 ? Effect.void : taskError("Schedule task not found.", { taskId: id }),
+          rows.length > 0 ? Effect.succeed(true) : loadTask(id).pipe(Effect.as(false)),
         ),
       );
 
@@ -1452,12 +1452,13 @@ export const layer = Layer.effect(
         ) {
           return { task: active, threadId: null, dispatchFailed: false };
         }
-        if (trigger !== "webhook" && recovery.holds(pendingMessageId)) {
+        const skipPending = Effect.gen(function* () {
           if (trigger === "manual")
             return yield* taskError("Schedule task is already running.", { taskId: task.id });
           yield* rescheduleMissedRun(active, startedAt, "scheduled failover in progress");
           return { task: active, threadId: null, dispatchFailed: false };
-        }
+        });
+        if (trigger !== "webhook" && recovery.holds(pendingMessageId)) return yield* skipPending;
         // A thread that stays busy would otherwise collect one copy of the
         // prompt per interval. A failed read falls through to the normal send.
         const checksQueuedRun =
@@ -1565,9 +1566,11 @@ export const layer = Layer.effect(
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
-        if (webhook === undefined)
-          yield* markRunning(active.id, startedAtIso, undefined, trigger === "scheduled");
-        else
+        if (webhook === undefined) {
+          const timed = trigger === "scheduled";
+          const started = yield* markRunning(active.id, startedAtIso, undefined, timed);
+          if (!started) return yield* skipPending;
+        } else
           yield* sql
             .withTransaction(
               Effect.gen(function* () {
@@ -1712,10 +1715,13 @@ export const layer = Layer.effect(
         if (webhook !== undefined && runSucceeded) yield* Ref.set(webhook.dispatched, true);
         const completedAt = yield* localNow;
         const lastRunStatus = runSucceeded ? ("succeeded" as const) : ("failed" as const);
-        const lastRunError = runSucceeded ? null : dispatchErrorMessage(result.cause);
         const threadId = runSucceeded ? result.value.threadId : null;
         const lastRunQueued = runSucceeded && result.value.queued;
         const moved = result._tag === "Failure" && threadMovedAway(result.cause);
+        const refused =
+          webhook === undefined &&
+          !runSucceeded &&
+          recovery.providerRefused(commandId, result.cause);
         // One transaction, so an edit cannot land between reading the schedule and
         // writing the next run computed from it. The origin is read first: it reads
         // files, and the transaction holds SQLite's writer lock.
@@ -1739,13 +1745,22 @@ export const layer = Layer.effect(
           const keepIntervalSlot =
             trigger === "scheduled" || !isSameSchedule(active.schedule, scheduleSource.schedule);
           // A save that pointed the task at another thread mid-run is not refused by this move.
-          const movedOff = moved && scheduleSource.threadId === active.threadId;
+          const pause =
+            refused &&
+            scheduleSource.updatedAt === startedAtIso &&
+            scheduleSource.threadId === active.threadId &&
+            (yield* recovery.unaccepted(commandId));
+          const disable = pause || (moved && scheduleSource.threadId === active.threadId);
+          const lastRunError = runSucceeded
+            ? null
+            : (pause ? "已暂停。请确认模型可用后重新启用定时任务。 " : "") +
+              dispatchErrorMessage(result.cause);
           const completed: ScheduledTask = {
             ...scheduleSource,
-            enabled: scheduleSource.enabled && !movedOff,
+            enabled: scheduleSource.enabled && !disable,
             updatedAt: iso(completedAt),
             lastRunAt: startedAtIso,
-            nextRunAt: movedOff
+            nextRunAt: disable
               ? null
               : nextRunAfterRun(
                   { ...scheduleSource, lastRunAt: startedAtIso },
@@ -1770,7 +1785,7 @@ export const layer = Layer.effect(
             error: lastRunError,
             queued: lastRunQueued,
             startedAtIso,
-            disable: movedOff,
+            disable,
             pendingOutcome: threadId === null ? null : { threadId, messageId },
           });
           let written = false;

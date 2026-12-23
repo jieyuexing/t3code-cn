@@ -1,6 +1,50 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { isScheduledProviderFailureCn } from "./scheduledFailover.cn.ts";
+import { isScheduledFailureEchoCn, isScheduledProviderFailureCn } from "./scheduledFailover.cn.ts";
+
+describe("isScheduledFailureEchoCn", () => {
+  const claude = {
+    class: "usage_limit",
+    message: "Claude API rate limit reached. Try again later.",
+    code: "api_error_429",
+    retryable: true,
+  } as const;
+  const quota = {
+    class: "usage_limit",
+    message: "You have reached your Antigravity quota for this period.",
+    code: "RESOURCE_EXHAUSTED",
+    retryable: true,
+  } as const;
+  const missing = {
+    class: "provider_error",
+    message: "Requested entity was not found.",
+    code: "NOT_FOUND",
+    retryable: false,
+  } as const;
+
+  it.each([
+    ["claudeAgent", claude, "You've hit your session limit · resets 10:40am (Asia/Taipei)"],
+    ["claudeAgent", claude, "You've hit your weekly limit · resets 7pm (Asia/Shanghai)"],
+    ["claudeAgent", claude, "You've hit your 5-hour limit · resets 10:30pm (Asia/Shanghai)"],
+    [
+      "antigravity",
+      quota,
+      "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 47h59m59s.\n",
+    ],
+    ["antigravity", missing, "\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n"],
+    [
+      "antigravity",
+      { ...missing, code: "402", message: "insufficient credit balance, add credits to continue" },
+      "⚠ 402 (code 402): insufficient credit balance, add credits to continue",
+    ],
+  ] as const)("recognizes only a complete %s warning (%#)", (driver, failure, echo) => {
+    expect(isScheduledFailureEchoCn(echo, failure, driver)).toBe(true);
+    expect(isScheduledFailureEchoCn(echo, failure, "codex")).toBe(false);
+    expect(isScheduledFailureEchoCn(echo, { ...failure, code: null }, driver)).toBe(false);
+    expect(isScheduledFailureEchoCn("Sent.\n" + echo, failure, driver)).toBe(false);
+    expect(isScheduledFailureEchoCn(echo + "\nSent.", failure, driver)).toBe(false);
+  });
+});
 
 describe("isScheduledProviderFailureCn", () => {
   it.each([

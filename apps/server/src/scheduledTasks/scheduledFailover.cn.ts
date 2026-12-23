@@ -1,3 +1,5 @@
+import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts";
+
 // 工具输出自带的错误前缀直接排除，避免工具里的配额/过期字样触发换号。
 const TOOL_ERROR_PREFIX_RE =
   /^(?:tool\s+(?:error|call\s+failed)|bash\s+command|command\s+(?:failed|exited)|mcp\s+tool)\b/i;
@@ -55,4 +57,38 @@ export function isScheduledProviderFailureCn(message: string): boolean {
     return true;
   }
   return MODEL_UNAVAILABLE_RE.some((pattern) => pattern.test(trimmed));
+}
+
+// 适配器会把供应商的限额提示改写为固定错误。只接受整条提示，不能吞掉已经给出的业务答复。
+const CLAUDE_LIMIT_ECHO =
+  /^You've hit your (?:session|weekly|5-hour) limit · resets (?:[A-Za-z]{3} \d{1,2},? )?\d{1,2}(?::\d{2})?(?:am|pm) \([A-Za-z0-9_+/-]+\)\.?$/i;
+const ANTIGRAVITY_LIMIT_ECHO =
+  /^⚠ (?:RESOURCE_EXHAUSTED \(code 429\): )?Individual quota reached\. Please upgrade your subscription to increase your limits\. Resets in (?:\d+(?:\.\d+)?[hms])+\.?$/;
+
+export function isScheduledFailureEchoCn(
+  text: string,
+  failure: OrchestrationV2ProviderFailure,
+  driver?: string,
+): boolean {
+  const normalize = (value: string) => value.trim().replace(/\s+/g, " ");
+  const echo = normalize(text);
+  if (echo === normalize(failure.message)) return true;
+  if (failure.class === "usage_limit") {
+    if (driver === "claudeAgent" && failure.code === "api_error_429")
+      return CLAUDE_LIMIT_ECHO.test(echo);
+    return (
+      driver === "antigravity" &&
+      (failure.code === "RESOURCE_EXHAUSTED" || failure.code === "QUOTA_EXHAUSTED") &&
+      ANTIGRAVITY_LIMIT_ECHO.test(echo)
+    );
+  }
+  if (driver !== "antigravity" || failure.class !== "provider_error" || failure.retryable !== false)
+    return false;
+  if (failure.code === "NOT_FOUND" && failure.message === "Requested entity was not found.")
+    return echo === "⚠ NOT_FOUND (code 404): Requested entity was not found.";
+  return (
+    failure.code === "402" &&
+    failure.message === "insufficient credit balance, add credits to continue" &&
+    echo === "⚠ 402 (code 402): insufficient credit balance, add credits to continue"
+  );
 }
