@@ -67,12 +67,12 @@
 
 ## 本地固化与持续维护
 
-托管脚本库统一由总仓 `host/userscripts/` 维护（`manifest.json`、`local/*.user.js`、`sync.mjs`），同步后落在 `~/.local/share/t3code-cn/browser-scripts/`（自动留最近 5 份 `.backups/` 备份），Violentmonkey 仪表盘内的「本地脚本库」面板会自动扫描该目录，新增或更新脚本无需重新打包 T3：
+托管脚本库统一由总仓 `host/t3/userscripts/` 维护（`manifest.json`、`local/*.user.js`、`sync.mjs`），同步后落在 `~/.local/share/t3code-cn/browser-scripts/`（自动留最近 5 份 `.backups/` 备份），Violentmonkey 仪表盘内的「本地脚本库」面板会自动扫描该目录，新增或更新脚本无需重新打包 T3：
 
-- 查状态：`node host/userscripts/sync.mjs --status`
-- 同步全部或单个脚本：`node host/userscripts/sync.mjs --apply [id]`
-- 查第三方锁定脚本上游更新：`node host/userscripts/sync.mjs --check-upstream`
-- 秒退某个脚本：`node host/userscripts/sync.mjs --rollback <id>`
+- 查状态：`node host/t3/userscripts/sync.mjs --status`
+- 同步全部或单个脚本：`node host/t3/userscripts/sync.mjs --apply [id]`
+- 查第三方锁定脚本上游更新：`node host/t3/userscripts/sync.mjs --check-upstream`
+- 秒退某个脚本：`node host/t3/userscripts/sync.mjs --rollback <id>`
 
 ## 手机端
 

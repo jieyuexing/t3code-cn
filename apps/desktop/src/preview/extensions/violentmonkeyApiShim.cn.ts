@@ -355,7 +355,7 @@ export function installViolentmonkeyApiShim(
             const empty = document.createElement("div");
             empty.className = "t3cn-ms-empty";
             empty.textContent =
-              "本地目录暂无托管脚本（运行 node host/userscripts/sync.mjs --apply 同步）。";
+              "本地目录暂无托管脚本（运行 node host/t3/userscripts/sync.mjs --apply 同步）。";
             listEl.appendChild(empty);
             return;
           }
