@@ -199,6 +199,8 @@ describe("闸门 2：线程资格硬门", () => {
       { worktreePath: "/Users/me/jieyuexing-universe/work/acme" },
       { worktreePath: "C:\\repo\\work\\app" },
       { worktreePath: "/Users/me/work" },
+      { worktreePath: "/Users/me/universe/etech/acme" },
+      { worktreePath: "/Users/me/universe/etech" },
       { worktreePath: null, workspaceRoot: "/Users/me/jieyuexing-universe/work/demo-ops" },
       { threadTitle: "排查 work 项目异常" },
       { threadTitle: "台式机 WSL 维护" },

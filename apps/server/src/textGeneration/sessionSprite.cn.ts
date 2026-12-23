@@ -276,7 +276,7 @@ export type SessionSpriteThreadBlockReason =
 function isWorkScopePath(value: string | null | undefined): boolean {
   if (!value) return false;
   const normalized = value.replace(/\\/g, "/");
-  return normalized.includes("/work/") || normalized.endsWith("/work");
+  return /\/(?:work|etech)(?:\/|$)/u.test(normalized);
 }
 
 export interface SessionSpriteBlockedRule {
