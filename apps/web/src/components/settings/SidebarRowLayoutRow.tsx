@@ -234,6 +234,7 @@ function SidebarRowLayoutEditor({
   const sensors = useSensors(
     useSensor(SidebarPointerSensor, {
       distance: 4,
+      touchNone: true,
       onAttach: (sensor) => {
         sensorRef.current = sensor;
       },

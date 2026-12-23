@@ -21,19 +21,25 @@ export function sortByTitleDateDesc<T extends DatedThread>(
     .map(({ thread }) => thread);
 }
 
-/** 侧栏搜索：沿用上游匹配与截断，`byDate` 时结果再按标题日期倒序（面板「列表与分组」可关）。 */
+/**
+ * 侧栏搜索：沿用上游匹配与截断，`byDate` 时结果再按标题日期倒序（面板「列表与分组」可关）。
+ * 按日期排时不用上游的 `leads` 提前，标题匹配仍整体排在只匹配消息的会话前面。
+ */
 export function searchThreadListByTitleDate<
   T extends Parameters<typeof searchThreadList>[0][number],
 >(
   byDate: boolean,
   ...args: Parameters<typeof searchThreadList<T>>
-): { readonly titleMatches: T[]; readonly contentMatches: T[] } {
-  const { titleMatches, contentMatches } = searchThreadList(...args);
-  if (!byDate) return { titleMatches, contentMatches };
-  const now = args[3] ?? Date.now();
+): ReturnType<typeof searchThreadList<T>> {
+  if (!byDate) return searchThreadList(...args);
+  const [threads, query, messageMatches, now = Date.now(), options] = args;
+  const unranked = new Map([...(messageMatches?.keys() ?? [])].map((key) => [key, {}]));
+  const { results, contentMatches } = searchThreadList(threads, query, unranked, now, options);
+  const titleCount = results.length - contentMatches.length;
+  const datedContentMatches = sortByTitleDateDesc(contentMatches, now);
   return {
-    titleMatches: sortByTitleDateDesc(titleMatches, now),
-    contentMatches: sortByTitleDateDesc(contentMatches, now),
+    results: [...sortByTitleDateDesc(results.slice(0, titleCount), now), ...datedContentMatches],
+    contentMatches: datedContentMatches,
   };
 }
 

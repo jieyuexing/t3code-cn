@@ -1,3 +1,4 @@
+import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -76,18 +77,52 @@ describe("searchThreadListByTitleDate", () => {
       thread("b", "1203_t3code-cn 搜索", "2026-12-01T00:00:00.000Z"),
       thread("c", "1128_t3code-cn 插件", "2026-11-28T00:00:00.000Z"),
     ];
-    const { titleMatches } = searchThreadListByTitleDate(true, threads, "t3code", undefined, now);
-    expect(titleMatches.map((match) => match.title)).toEqual([
+    const { results } = searchThreadListByTitleDate(true, threads, "t3code", undefined, now);
+    expect(results.map((match) => match.title)).toEqual([
       "1203_t3code-cn 搜索",
       "1128_t3code-cn 插件",
       "1120_t3code-cn 同步",
     ]);
     // 面板里关掉后保持上游的排序（最近使用在前）。
     const upstream = searchThreadListByTitleDate(false, threads, "t3code", undefined, now);
-    expect(upstream.titleMatches.map((match) => match.title)).toEqual([
+    expect(upstream.results.map((match) => match.title)).toEqual([
       "1120_t3code-cn 同步",
       "1203_t3code-cn 搜索",
       "1128_t3code-cn 插件",
     ]);
+  });
+
+  it("按日期排时标题匹配在前，不用上游把消息匹配提前的排法", () => {
+    const environmentId = EnvironmentId.make("environment-local");
+    const thread = (id: string, title: string) => ({
+      environmentId,
+      id: ThreadId.make(id),
+      title,
+      branch: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      latestUserMessageAt: "2026-01-01T00:00:00.000Z",
+      opens: null,
+    });
+    const threads = [
+      thread("a", "1120_甲"),
+      thread("b", "1203_乙"),
+      thread("c", "1128_丙"),
+      thread("d", "1130_丁"),
+    ];
+    const search = (byDate: boolean) =>
+      searchThreadListByTitleDate(
+        byDate,
+        threads,
+        "redis",
+        new Map([
+          [threadSearchMatchKey({ environmentId, threadId: ThreadId.make("a") }), { leads: true }],
+          [threadSearchMatchKey({ environmentId, threadId: ThreadId.make("b") }), {}],
+        ]),
+        now,
+        { projectTitleOf: ({ id }) => (id === "c" || id === "d" ? "redis" : "ops") },
+      ).results.map(({ title }) => title);
+    expect(search(true)).toEqual(["1130_丁", "1128_丙", "1203_乙", "1120_甲"]);
+    expect(search(false)[0]).toBe("1120_甲");
   });
 });
