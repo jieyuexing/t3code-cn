@@ -24,7 +24,6 @@
   "986a9ae43b775a6f": ["Espacio de disco usado en ", ["label"]],
   "5eb0bcecbd9fcd48": [["bytes"], " en uso"],
   "150c72ebcaed4f9a": [["bytes"], " en total"],
-  "15166c1be00d83be": "No disponible",
   "cf66d1766f41ca6d": "Uso de CPU",
   "77fce3295a43a823": ["Uso por núcleo: ", ["cores"]],
   "9a7160012020a576": "Memoria",

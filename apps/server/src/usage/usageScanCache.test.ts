@@ -437,7 +437,8 @@ describe("scan cache round trip", () => {
     });
     const v19 = { ...parse(makeScanCacheWriter()(original, {})), version: 19 };
     const restored = decodeScanCache(v19, TEST_FORMAT_MAP);
-    expect(SCAN_CACHE_FILE_NAME).toBe("usage-scan-cache-v23.json");
+    expect(SCAN_CACHE_FILE_NAME).toBe("usage-scan-cache-v24.json");
+    expect(LEGACY_SCAN_CACHE_FILE_NAMES).toContain("usage-scan-cache-v23.json");
     expect(LEGACY_SCAN_CACHE_FILE_NAMES).toContain("usage-scan-cache-v22.json");
     expect(LEGACY_SCAN_CACHE_FILE_NAMES).toContain("usage-scan-cache-v21.json");
     expect(LEGACY_SCAN_CACHE_FILE_NAMES).toContain("usage-scan-cache-v20.json");

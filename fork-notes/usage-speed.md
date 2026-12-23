@@ -27,7 +27,7 @@
 
 ## 长期积累
 
-扫描缓存当前为 v20（`usage-scan-cache-v20.json`，v19 及更早版本入旧文件清单）：v18 起 Claude 与 Codex 旧条目标 legacy 触发一次性重读，v20 将 `pi` 旧条目（`version < 20`）标 legacy 触发一次性重读以补上 `request` 耗时跨度，已删日志的缓存记录仍保留。缓存按文件 mtime 只留 92 天（`CACHE_RETENTION_DAYS`），源日志被清理后已解析记录仍在，但最多留到那份日志最后写入后 92 天；升级前就只剩缓存的已删日志没有耗时。想真正长期积累，要么单独把 `requestSpeed` 按日落盘（新持久化），要么抬高留存天数（同时影响 Cost），本次没做。OpenCode、Antigravity 读的是各自数据库，保留期由它们决定。
+扫描缓存当前为 v24（`usage-scan-cache-v24.json`，v23 及更早版本入旧文件清单；同步时上游若用了同号，取更大的号并补旧文件名）：v18 起 Claude 与 Codex 旧条目标 legacy 触发一次性重读，v20 将 `pi` 旧条目（`version < 20`）标 legacy 触发一次性重读以补上 `request` 耗时跨度，已删日志的缓存记录仍保留。缓存按文件 mtime 只留 92 天（`CACHE_RETENTION_DAYS`），源日志被清理后已解析记录仍在，但最多留到那份日志最后写入后 92 天；升级前就只剩缓存的已删日志没有耗时。想真正长期积累，要么单独把 `requestSpeed` 按日落盘（新持久化），要么抬高留存天数（同时影响 Cost），本次没做。OpenCode、Antigravity 读的是各自数据库，保留期由它们决定。
 
 ## 上游文件改动
 

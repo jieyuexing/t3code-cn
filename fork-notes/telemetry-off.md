@@ -1,17 +1,19 @@
 # 默认关闭产品使用数据上报
 
-fork 构建默认不向官方 `ingest.t3.codes` 发产品使用事件（用户 11-19 选“默认关”）；设 `T3CODE_TELEMETRY_ENABLED=true` 才开启。README 的 “cn build” 段对外写明。
+fork 构建默认不向官方 `ingest.t3.codes` 发产品使用事件（用户 11-19 选“默认关”，12-23 上游改成三档后再次确认“继续默认关”）。想开时在「设置 → 通用 → 隐私与遥测」选精简或完整。README 的 “cn build” 段对外写明。
 
 ## 做法
 
-- 默认值放在 fork 自有文件 `apps/server/src/telemetry/telemetryDefault.cn.ts`（`TELEMETRY_ENABLED_DEFAULT = false`），不在入口设环境变量：桌面端登录 shell 探测完成后会把 shell 里没有的 `T3CODE_TELEMETRY_ENABLED` 从进程环境删掉，入口写进去的 `false` 会被删回上游默认 `true`。
-- 上游文件只改 `apps/server/src/telemetry/AnalyticsService.ts` 三处：加一行 import；`TelemetryEnvConfig.enabled` 的 `Config.withDefault(true)` 换成该常量；桌面端 shell 同意分支里重读偏好用的 `Config.withDefault(true)` 换成 `telemetryConfig.enabled`（探测删掉变量后沿用启动时已解析的开关，否则启动时显式开启会被回落成关）。
-- 同步冲突时：取上游，再套这三处；上游若自己改了默认或加了开关，删这几处。
-- 测试在自有文件 `apps/server/src/telemetry/AnalyticsService.cn.test.ts`：默认不发、显式 `true` 仍发、桌面探测删掉变量后显式开启仍发、探测后无变量仍不发。
+- 上游自 #56412 起有三档：关闭、精简（上游默认）、完整。fork 只改一处：`packages/contracts/src/settings.ts` 的 `DEFAULT_TELEMETRY_TIER` 由 `"minimal"` 改为 `"off"`。服务端、桌面、网页都从这个常量取默认值。
+- 没存过选择的设置文件按关闭处理；已在设置里选过的档位照用。
+- 环境变量优先级沿用上游：`T3CODE_TELEMETRY_TIER` 与 `T3CODE_TELEMETRY_ENABLED=true` 仍可开启，后者把关闭变成精简；`DO_NOT_TRACK` 与 `T3CODE_TELEMETRY_ENABLED=false` 会锁成关闭。
+- 欢迎页说明在自有文件 `apps/web/src/state/telemetryNotice.cn.ts`。
+- 同步冲突时：取上游，再保住这个常量；上游测试里断言默认为精简的几处（`AnalyticsService.test.ts` 的测试台、`serverSettings.test.ts` 的首次运行）跟着改。
+- 测试在 `apps/server/src/telemetry/AnalyticsService.cn.test.ts`：默认不发、设置选精简后发、环境变量显式开启仍发、桌面登录 shell 答复里没有变量时保持关闭。
 
-## 盘点（默认会向官方发使用数据的路径）
+## 盘点（会向官方发使用数据的路径）
 
-- 服务端 `AnalyticsService`（PostHog 经 `ingest.t3.codes`）：本改动覆盖。
-- 中继连接追踪（服务端 `apps/server/src/cloud/publicConfig.ts`、桌面 `apps/desktop/src/ipc/methods/window.ts`、网页 `apps/web/src/cloud/publicConfig.ts`）：只在构建时烘进 Axiom 令牌（`T3CODE_RELAY_CLIENT_OTLP_TRACES_*`、`VITE_RELAY_OTLP_TRACES_*`）才会发；fork 的构建仓 `build.yml` 不设这些，所以实际不发，没改。
-- 手机端崩溃与用量上报（`apps/mobile`）：fork 不构建手机端，没改。
+- 服务端 `AnalyticsService`（经 `ingest.t3.codes`）与桌面、网页的错误和性能上报：都看档位，默认关闭。
+- 中继连接追踪（服务端 `apps/server/src/cloud/publicConfig.ts`、桌面 `apps/desktop/src/ipc/methods/window.ts`、网页 `apps/web/src/cloud/publicConfig.ts`）：档位为关闭时不发；另外要构建时烘进 Axiom 令牌才会发，fork 的构建仓 `build.yml` 不设。
+- 手机端没有档位，用量事件由所连电脑按那台的档位发。手机自己的崩溃与连接追踪另有开关（设置 → 关于 → 诊断），fork 没改。
 - 桌面端 `DesktopTelemetryPublisher` 等是本机主机采样，不出本机。

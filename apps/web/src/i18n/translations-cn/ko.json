@@ -633,7 +633,6 @@
       }
     ]
   ],
-  "657d6399d3ec483d": "이 빌드는 서버 실행 환경에 T3CODE_TELEMETRY_ENABLED=true를 설정하지 않는 한 제품 사용 데이터를 보내지 않습니다.",
   "57a6248d42e32b31": "Hover buttons float over the end of a row, so its height never changes.",
   "ac19784b44c0e94b": "Group rows draw no connector line. In Working, a group is a small grey caption above its rows.",
   "39d413fcb8e03dcf": "Group rows follow the hidden items and title wrapping above, and put Tags at the right when the layout does.",
@@ -675,5 +674,6 @@
   "b760f83df09047c7": "Composer: Refine Prompt",
   "8c4230fd4a59e0a2": "Refine prompt",
   "4c19220bb0f84058": "맞춤",
-  "bf305a28cd497712": "Show the tag chips above the thread list; unselected chips show a dot for their most urgent thread status. Off, the list is not filtered by tags."
+  "bf305a28cd497712": "Show the tag chips above the thread list; unselected chips show a dot for their most urgent thread status. Off, the list is not filtered by tags.",
+  "4279f812379c50e0": "이 빌드는 설정에서 켜지 않는 한 제품 사용 데이터를 보내지 않습니다."
 }

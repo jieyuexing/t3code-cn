@@ -237,25 +237,20 @@ describe("isRelayTracingEnabled", () => {
         T3CODE_TELEMETRY_ENABLED: "1",
       }),
     );
-    assert.isTrue(OtelEnvironment.isRelayTracingEnabled({ DO_NOT_TRACK: "0" }));
-    assert.isTrue(OtelEnvironment.isRelayTracingEnabled({ DO_NOT_TRACK: "" }));
+    const minimal = { configuredTier: "minimal" } as const;
+    assert.isTrue(OtelEnvironment.isRelayTracingEnabled({ DO_NOT_TRACK: "0" }, minimal));
+    assert.isTrue(OtelEnvironment.isRelayTracingEnabled({ DO_NOT_TRACK: "" }, minimal));
   });
 
-  it("defaults on and respects the T3CODE SDK override of the standard kill switch", () => {
-    assert.isTrue(OtelEnvironment.isRelayTracingEnabled({}));
-    assert.isFalse(OtelEnvironment.isRelayTracingEnabled({ OTEL_SDK_DISABLED: "true" }));
-    assert.isTrue(
-      OtelEnvironment.isRelayTracingEnabled({
-        OTEL_SDK_DISABLED: "true",
-        T3CODE_OTEL_SDK_DISABLED: "false",
-      }),
-    );
-    assert.isFalse(
-      OtelEnvironment.isRelayTracingEnabled({
-        OTEL_SDK_DISABLED: "false",
-        T3CODE_OTEL_SDK_DISABLED: "true",
-      }),
-    );
+  // fork(cn): this build's default tier is Off, so relay tracing starts off too.
+  it("defaults off and respects the T3CODE SDK override of the standard kill switch", () => {
+    const atMinimal = (env: Record<string, string>) =>
+      OtelEnvironment.isRelayTracingEnabled(env, { configuredTier: "minimal" });
+    assert.isFalse(OtelEnvironment.isRelayTracingEnabled({}));
+    assert.isTrue(atMinimal({}));
+    assert.isFalse(atMinimal({ OTEL_SDK_DISABLED: "true" }));
+    assert.isTrue(atMinimal({ OTEL_SDK_DISABLED: "true", T3CODE_OTEL_SDK_DISABLED: "false" }));
+    assert.isFalse(atMinimal({ OTEL_SDK_DISABLED: "false", T3CODE_OTEL_SDK_DISABLED: "true" }));
   });
 
   it.effect("product opt-out beats SDK enable without disabling user-configured tracing", () =>
@@ -293,8 +288,10 @@ describe("resolveTelemetryStatus", () => {
     return [status.effectiveTier, status.lockDetail ?? null] as const;
   };
 
-  it("uses the saved choice, with Minimal as the default", () => {
-    assert.deepStrictEqual(tierOf({}), ["minimal", null]);
+  // fork(cn): upstream defaults to Minimal.
+  it("uses the saved choice, with Off as the default", () => {
+    assert.deepStrictEqual(tierOf({}), ["off", null]);
+    assert.deepStrictEqual(tierOf({}, "minimal"), ["minimal", null]);
     assert.deepStrictEqual(tierOf({}, "full"), ["full", null]);
     assert.deepStrictEqual(tierOf({}, "off"), ["off", null]);
   });

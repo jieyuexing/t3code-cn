@@ -35,10 +35,10 @@ const NOW = Date.parse("2026-12-09T02:00:00.000Z");
 const hoursLater = (h: number) => new Date(NOW + h * 3600_000).toISOString();
 const freshAt = new Date(NOW - 60_000).toISOString();
 
-// 测试文件在 code/<fork 检出>/apps/server/src/mcp，往上 5 级是 code/，modelpace 是它的兄弟仓。
+// 测试文件在 code/public/fork/<检出>/apps/server/src/mcp，往上 6 级是 code/public/，modelpace 在那里。
 const MODELPACE_ENTRY = NodePath.resolve(
   NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
-  "../../../../..",
+  "../../../../../..",
   "modelpace/src/index.mjs",
 );
 

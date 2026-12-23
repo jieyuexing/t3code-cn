@@ -470,7 +470,7 @@ describe("limitRecoveryCommand arming", () => {
 
 const MODELPACE_ENTRY = NodePath.resolve(
   NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
-  "../../../../..",
+  "../../../../../..",
   "modelpace/src/index.mjs",
 );
 
@@ -547,7 +547,7 @@ function makeHealthyProviders(nowIso: string, resetIso: string): Array<ServerPro
       displayName: "codex",
       enabled: true,
       status: "ready",
-      authStatus: "authenticated",
+      auth: { status: "authenticated" },
       models: [],
       capabilities: { sessionModelSwitch: "in-session" },
       checkedAt: nowIso,
@@ -571,7 +571,7 @@ function makeHealthyProviders(nowIso: string, resetIso: string): Array<ServerPro
       displayName: "antigravity",
       enabled: true,
       status: "ready",
-      authStatus: "authenticated",
+      auth: { status: "authenticated" },
       models: [],
       capabilities: { sessionModelSwitch: "in-session" },
       checkedAt: nowIso,

@@ -24,7 +24,6 @@
   "986a9ae43b775a6f": ["Belegter Speicher auf ", ["label"]],
   "5eb0bcecbd9fcd48": [["bytes"], " belegt"],
   "150c72ebcaed4f9a": [["bytes"], " gesamt"],
-  "15166c1be00d83be": "Nicht verfügbar",
   "cf66d1766f41ca6d": "CPU-Auslastung",
   "77fce3295a43a823": ["Auslastung pro Kern: ", ["cores"]],
   "9a7160012020a576": "Arbeitsspeicher",

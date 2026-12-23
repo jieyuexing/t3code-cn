@@ -24,7 +24,6 @@
   "986a9ae43b775a6f": [["label"], " disk used"],
   "5eb0bcecbd9fcd48": [["bytes"], " used"],
   "150c72ebcaed4f9a": [["bytes"], " total"],
-  "15166c1be00d83be": "Unavailable",
   "cf66d1766f41ca6d": "CPU used",
   "77fce3295a43a823": ["Per-core use: ", ["cores"]],
   "9a7160012020a576": "Memory",
