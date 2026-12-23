@@ -311,7 +311,7 @@ export function decodePromptAdvisorItems(encoded: string | null): ReadonlyArray<
 }
 
 export const PROMPT_ADVISOR_RUNS_FILE = "cn-prompt-advisor-runs.jsonl";
-export const PROMPT_ADVISOR_RUNS_MAX_BYTES = 2 * 1024 * 1024;
+const PROMPT_ADVISOR_RUNS_MAX_BYTES = 2 * 1024 * 1024;
 
 export const PromptAdvisorRunEntrySchema = Schema.Struct({
   ts: Schema.String,
