@@ -6,13 +6,18 @@ import {
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
 import {
   isListedThreadLineage,
+  ScopedThreadRef,
+  type EnvironmentId,
   type OrchestrationV2AppThreadLineage,
   type ProjectId,
+  type ThreadId,
 } from "@t3tools/contracts";
+import { Option, Schema } from "effect";
 
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
 import {
   getServerAutoTagTitleRules,
+  normalizeUserTagInput,
   resolveIsolatedWorkTag,
   threadHasEffectiveTag,
   type ServerAutoTagTitleRule,
@@ -20,22 +25,110 @@ import {
   type ThreadTagSource,
 } from "./threadTags.logic";
 
-export type SidebarTab = "all" | "isolatedWork";
+export type SidebarViewKey = "all" | `tag:${string}`;
 
 export interface SidebarTabItem {
-  readonly id: SidebarTab;
+  readonly id: SidebarViewKey;
   readonly label: string;
 }
 
-export const SIDEBAR_EXCLUDED_TAGS_KEY = "t3code:sidebar:excluded-tags";
+export interface SidebarViewState {
+  readonly activeView: SidebarViewKey;
+  readonly lastByView: Readonly<Partial<Record<SidebarViewKey, ScopedThreadRef>>>;
+}
 
-export function getSidebarTabs(isolatedWorkTag: string | null): ReadonlyArray<SidebarTabItem> {
-  return isolatedWorkTag === null
-    ? [{ id: "all", label: "全部" }]
-    : [
-        { id: "all", label: "全部" },
-        { id: "isolatedWork", label: isolatedWorkTag },
-      ];
+export const SIDEBAR_EXCLUDED_TAGS_KEY = "t3code:sidebar:excluded-tags";
+export const SIDEBAR_TAG_TABS_KEY = "t3code:sidebar:tag-tabs:v1";
+export const SIDEBAR_VIEW_STATE_KEY = "t3code:sidebar:view-state:v1";
+const decodeThreadRef = Schema.decodeUnknownOption(ScopedThreadRef);
+
+export function sidebarTagViewKey(tag: string): `tag:${string}` {
+  return `tag:${tag.trim().toLowerCase()}`;
+}
+
+export function normalizePinnedTags(tags: ReadonlyArray<unknown>): ReadonlyArray<string> {
+  const pinned = new Map<SidebarViewKey, string>();
+  for (const value of tags) {
+    if (typeof value !== "string") continue;
+    const tag = normalizeUserTagInput(value);
+    if (!tag.ok) continue;
+    const key = sidebarTagViewKey(tag.value);
+    if (!pinned.has(key)) pinned.set(key, tag.value);
+  }
+  return [...pinned.values()];
+}
+
+export function getSidebarTabs(pinnedTags: ReadonlyArray<string>): ReadonlyArray<SidebarTabItem> {
+  return [
+    { id: "all", label: "全部" },
+    ...pinnedTags.map((tag) => ({ id: sidebarTagViewKey(tag), label: tag })),
+  ];
+}
+
+export function movePinnedTag(
+  pinnedTags: ReadonlyArray<string>,
+  tag: string,
+  direction: -1 | 1,
+): ReadonlyArray<string> {
+  const from = pinnedTags.findIndex(
+    (candidate) => sidebarTagViewKey(candidate) === sidebarTagViewKey(tag),
+  );
+  const to = from + direction;
+  if (from < 0 || to < 0 || to >= pinnedTags.length) return pinnedTags;
+  const next = [...pinnedTags];
+  [next[from], next[to]] = [pinnedTags[to]!, pinnedTags[from]!];
+  return next;
+}
+
+function readViewKey(value: unknown): SidebarViewKey | null {
+  if (value === "all") return "all";
+  if (typeof value !== "string" || !value.startsWith("tag:")) return null;
+  const tag = normalizeUserTagInput(value.slice(4));
+  return tag.ok ? sidebarTagViewKey(tag.value) : null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function decodeSidebarViewState(serialized: string | null): SidebarViewState {
+  const lastByView: Partial<Record<SidebarViewKey, ScopedThreadRef>> = {};
+  if (serialized === null) return { activeView: "all", lastByView };
+  let value: unknown;
+  try {
+    value = JSON.parse(serialized);
+  } catch {
+    return { activeView: "all", lastByView };
+  }
+  if (!isRecord(value)) return { activeView: "all", lastByView };
+  if (isRecord(value.lastByView)) {
+    for (const [rawKey, rawRef] of Object.entries(value.lastByView)) {
+      const key = readViewKey(rawKey);
+      const ref = Option.getOrNull(decodeThreadRef(rawRef));
+      if (key !== null && ref !== null) lastByView[key] = ref;
+    }
+  }
+  return { activeView: readViewKey(value.activeView) ?? "all", lastByView };
+}
+
+export function findSidebarViewThread<
+  T extends {
+    readonly environmentId: EnvironmentId;
+    readonly id: ThreadId;
+    readonly archivedAt: string | null;
+    readonly deletedAt: string | null;
+  },
+>(threads: ReadonlyArray<T>, ref: ScopedThreadRef | null | undefined): T | null {
+  if (!ref) return null;
+  return (
+    threads.find(
+      (thread) =>
+        thread.environmentId === ref.environmentId &&
+        thread.id === ref.threadId &&
+        thread.archivedAt === null &&
+        thread.deletedAt === null,
+    ) ?? null
+  );
 }
 
 export interface SidebarThreadMatchable extends ThreadTagSource {

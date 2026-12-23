@@ -11,11 +11,17 @@ import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
 import "~/index.css";
 import { useProjects, useQuietThreadShells } from "~/state/entities";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "~/state/environments";
+import * as shelfHooks from "~/state/olderSettledShelf";
 import { makeThreadFixture } from "~/test-fixtures";
 import type { Project } from "~/types";
-import { render } from "../../../test/render";
+import { useUiStateStore } from "~/uiStateStore";
+import { act, render } from "../../../test/render";
 import { useAutoTagRulesStore } from "./autoTagRulesStore.cn";
-import { SIDEBAR_EXCLUDED_TAGS_KEY } from "./sidebarTabs.logic";
+import {
+  SIDEBAR_EXCLUDED_TAGS_KEY,
+  SIDEBAR_TAG_TABS_KEY,
+  SIDEBAR_VIEW_STATE_KEY,
+} from "./sidebarTabs.logic";
 
 const mocks = vi.hoisted(() => ({
   hostCall: vi.fn(),
@@ -23,6 +29,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("~/state/entities", { spy: true });
 vi.mock("~/state/environments", { spy: true });
+vi.mock("~/state/olderSettledShelf", { spy: true });
 vi.mock("~/hooks/useThreadRouteTarget", { spy: true });
 vi.mock("~/components/sidebar/SidebarChrome", () => ({
   SidebarChromeHeader: () => null,
@@ -136,6 +143,206 @@ it("uses single-panel tag filters with no bucket tablist and pins the isolated-w
   await expect.element(screen.getByText("opencvs CLI 修复")).toBeVisible();
   await userEvent.click(ossTag);
   await expect.element(ossStatus).not.toBeInTheDocument();
+});
+
+it("switches pinned views directly, keeps global exclusions, and manages pins from one control", async () => {
+  using stack = new DisposableStack();
+  installNeutralAutoTagRules(stack);
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
+  stack.defer(() => {
+    localStorage.removeItem(SIDEBAR_TAG_TABS_KEY);
+    localStorage.removeItem(SIDEBAR_EXCLUDED_TAGS_KEY);
+    sessionStorage.removeItem(SIDEBAR_VIEW_STATE_KEY);
+  });
+  const project = makeProject("proj-tabs", "demo", "/Users/me/demo");
+  const otherProject = makeProject("proj-external", "external", "/Users/me/external");
+  const multi = makeTaggedThread("both", project.id, "双标签计划", ["团队", "写作"]);
+  const writing = makeTaggedThread("writing", project.id, "独立写作", ["写作"]);
+  const external = makeTaggedThread("external", otherProject.id, "外部会话", []);
+  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(ENV_A);
+  vi.mocked(useConnectedEnvironmentIds).mockReturnValue([ENV_A]);
+  vi.mocked(useProjects).mockReturnValue([project, otherProject]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([multi, writing, external]);
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+  const sidebar = () => (
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>
+  );
+  await using screen = await render(sidebar(), { router: "/" });
+
+  const manager = screen.getByRole("button", { name: "管理标签页" });
+  await manager.click();
+  await page.getByRole("button", { name: "固定 #团队", exact: true }).click();
+  await page.getByRole("button", { name: "固定 #写作", exact: true }).click();
+  await page.getByRole("button", { name: "上移 #写作", exact: true }).click();
+  await userEvent.keyboard("{Escape}");
+  const views = screen.locator.getByRole("group", { name: "标签页", exact: true });
+  const team = views.getByRole("button", { name: /#团队/ });
+  const all = views.getByRole("button", { name: "全部", exact: true });
+  await expect.element(team).toBeVisible();
+  expect(screen.container.querySelector("[data-sidebar-tag-filters] button")).toBeNull();
+  expect(JSON.parse(localStorage.getItem(SIDEBAR_TAG_TABS_KEY)!)).toEqual({
+    pinnedTags: ["写作", "团队"],
+  });
+
+  await userEvent.click(team, { button: "right" });
+  await expect.element(screen.getByText("双标签计划")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("独立写作")).toBeVisible();
+
+  const search = screen.getByRole("combobox", { name: "Search threads" });
+  await userEvent.fill(search, "独立");
+  await userEvent.click(team);
+  await expect.element(team).toHaveAttribute("aria-current", "page");
+  await expect.element(search).toHaveValue("");
+  await expect.element(screen.getByText("双标签计划")).toBeVisible();
+  await expect.element(screen.getByText("独立写作")).not.toBeInTheDocument();
+
+  const previousScopeKeys = useUiStateStore.getState().sidebarProjectScopeKeys;
+  stack.defer(() => useUiStateStore.getState().setSidebarProjectScopeKeys(previousScopeKeys));
+  const scopeKeys = [ENV_A + ":" + project.workspaceRoot];
+  await act(() => useUiStateStore.getState().setSidebarProjectScopeKeys(scopeKeys));
+  await expect.element(screen.getByRole("combobox", { name: "Projects: demo" })).toBeVisible();
+  vi.mocked(useThreadRouteTarget).mockReturnValue({
+    kind: "server",
+    threadRef: scopeThreadRef(ENV_A, external.id),
+  });
+  await screen.rerender(sidebar());
+  expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual(scopeKeys);
+  await expect.element(screen.getByText("不属于当前标签页")).toBeVisible();
+  await expect.element(screen.getByText("外部会话")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "添加标签", exact: true })).toBeVisible();
+
+  await userEvent.click(all);
+  await expect.element(screen.getByText("不属于当前标签页")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("双标签计划")).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "清除", exact: true }).click();
+  await expect.element(screen.getByText("双标签计划")).toBeVisible();
+  await manager.click();
+  await page.getByRole("button", { name: "取消固定 #团队", exact: true }).click();
+  await expect.element(team).not.toBeInTheDocument();
+  expect(JSON.parse(localStorage.getItem(SIDEBAR_TAG_TABS_KEY)!)).toEqual({ pinnedTags: ["写作"] });
+});
+
+it("loads one older batch per click in a tag view, including from an empty shelf", async () => {
+  using stack = new DisposableStack();
+  installNeutralAutoTagRules(stack);
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
+  const settledExpandedKey = "t3code:sidebar:settled-expanded";
+  stack.defer(() => {
+    localStorage.removeItem(settledExpandedKey);
+    localStorage.removeItem(SIDEBAR_TAG_TABS_KEY);
+    sessionStorage.removeItem(SIDEBAR_VIEW_STATE_KEY);
+  });
+  localStorage.setItem(settledExpandedKey, "false");
+  localStorage.setItem(SIDEBAR_TAG_TABS_KEY, JSON.stringify({ pinnedTags: ["团队"] }));
+  sessionStorage.setItem(
+    SIDEBAR_VIEW_STATE_KEY,
+    JSON.stringify({ activeView: "tag:团队", lastByView: {} }),
+  );
+
+  const project = makeProject("proj-history", "history", "/Users/me/history");
+  const before = "2026-01-02T00:00:00.000Z";
+  const grow = vi.fn<(pages: ReadonlyMap<EnvironmentId, number>) => void>();
+  const retry = vi.fn();
+  let pages = new Map<EnvironmentId, number>();
+  let status: "ready" | "pending" | "failed" = "ready";
+  let frontier: { settledAt: string } | null = { settledAt: before };
+  const unload = vi.fn(() => 500);
+  using shelf = vi.spyOn(shelfHooks, "useOlderSettledShelf").mockImplementation((input) => ({
+    visibleCount: input.expanded ? input.visibleCount : 0,
+    pages: input.expanded ? pages : new Map(),
+    environments: new Map([
+      [
+        ENV_A,
+        {
+          older: { before, beforeMs: Date.parse(before), counts: new Map([[project.id, 500]]) },
+          pages: { reads: [], frontier, status },
+        },
+      ],
+    ]),
+    grow,
+    retry,
+    isListed: () => false,
+    unloadedCount: unload,
+    loading: status === "pending",
+    failed: status === "failed",
+  }));
+  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(ENV_A);
+  vi.mocked(useConnectedEnvironmentIds).mockReturnValue([ENV_A]);
+  vi.mocked(useProjects).mockReturnValue([project]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([]);
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+  const sidebar = () => (
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>
+  );
+  await using screen = await render(sidebar(), { router: "/" });
+  const empty = screen.getByText("当前标签页暂无匹配的会话");
+  const toggle = screen.getByTestId("sidebar-settled-shelf-toggle");
+  const more = screen.getByRole("button", { name: "显示更早的会话" });
+  await expect.element(empty).toBeVisible();
+  await expect.element(toggle.getByText("0", { exact: true })).toBeVisible();
+  await expect.element(more).not.toBeInTheDocument();
+  await toggle.click();
+  await expect.element(more).toBeVisible();
+  expect(shelf).toHaveBeenLastCalledWith(
+    expect.objectContaining({ expanded: true, visibleCount: 0 }),
+  );
+  expect(unload).not.toHaveBeenCalled();
+  expect(grow).not.toHaveBeenCalled();
+
+  await more.click();
+  expect(grow).toHaveBeenNthCalledWith(1, new Map([[ENV_A, 1]]));
+  pages = new Map([[ENV_A, 1]]);
+  status = "pending";
+  await screen.rerender(sidebar());
+  await expect
+    .element(screen.getByRole("button", { name: "Loading", exact: true }))
+    .toHaveAttribute("aria-disabled", "true");
+  status = "ready";
+  frontier = { settledAt: "2026-01-01T00:00:00.000Z" };
+  await screen.rerender(sidebar());
+  await expect.element(more).toBeVisible();
+  expect(grow).toHaveBeenCalledTimes(1);
+
+  await more.click();
+  expect(grow).toHaveBeenNthCalledWith(2, new Map([[ENV_A, 2]]));
+  pages = new Map([[ENV_A, 2]]);
+  status = "failed";
+  await screen.rerender(sidebar());
+  await screen.getByRole("button", { name: "Could not load older threads. Retry" }).click();
+  expect(retry).toHaveBeenCalledTimes(1);
+  expect(grow).toHaveBeenCalledTimes(2);
+
+  status = "ready";
+  frontier = null;
+  await screen.rerender(sidebar());
+  await expect.element(empty).toBeVisible();
+  await expect.element(more).not.toBeInTheDocument();
+  await expect.element(toggle).not.toBeInTheDocument();
+
+  const match = makeThreadFixture({
+    environmentId: ENV_A,
+    projectId: project.id,
+    id: ThreadId.make("older-matching"),
+    title: "匹配的历史会话",
+    settledOverride: "settled",
+    settledAt: before,
+  });
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    { ...match, source: { ...match.source, tags: ["团队"] } },
+  ]);
+  await screen.rerender(sidebar());
+  await expect.element(toggle.getByText("1", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("匹配的历史会话")).toBeVisible();
+  await expect.element(empty).not.toBeInTheDocument();
+  await expect.element(more).not.toBeInTheDocument();
 });
 
 it("renders user tag filters, hides cn:favorite, filters by tag, and opens tag dialog for active thread", async () => {

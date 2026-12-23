@@ -3,8 +3,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import {
   countActiveIsolatedWorkThreads,
+  decodeSidebarViewState,
   getSidebarTabs,
   isIsolatedWorkSidebarThread,
+  movePinnedTag,
+  normalizePinnedTags,
   type IsolatedWorkCountThreadLike,
 } from "./sidebarTabs.logic";
 import { setServerAutoTagTitleRules, type ServerAutoTagTitleRule } from "./threadTags.logic";
@@ -56,12 +59,43 @@ afterEach(() => {
 });
 
 describe("getSidebarTabs", () => {
-  it("hides the isolated-work tab when no server rule tag exists", () => {
-    expect(getSidebarTabs(null)).toEqual([{ id: "all", label: "全部" }]);
-    expect(getSidebarTabs("WORK")).toEqual([
+  it("keeps the first valid casing, ignores reserved tags, and preserves pin order", () => {
+    const pinned = normalizePinnedTags([" WORK ", "work", "开源", "cn:favorite", 4, "\n", "a\nb"]);
+    expect(getSidebarTabs([])).toEqual([{ id: "all", label: "全部" }]);
+    expect(getSidebarTabs(pinned)).toEqual([
       { id: "all", label: "全部" },
-      { id: "isolatedWork", label: "WORK" },
+      { id: "tag:work", label: "WORK" },
+      { id: "tag:开源", label: "开源" },
     ]);
+    expect(movePinnedTag(pinned, "work", -1)).toBe(pinned);
+    expect(movePinnedTag(pinned, "work", 1)).toEqual(["开源", "WORK"]);
+    expect(movePinnedTag(pinned, "not pinned", 1)).toBe(pinned);
+  });
+});
+
+describe("decodeSidebarViewState", () => {
+  it("recovers valid page memory alongside invalid stored entries", () => {
+    const all = { environmentId: "e0", threadId: "t0" };
+    const work = { environmentId: "e1", threadId: "t0" };
+    expect(
+      decodeSidebarViewState(
+        JSON.stringify({
+          activeView: "tag:WORK",
+          lastByView: {
+            all,
+            "tag:Work": work,
+            "tag:cn:favorite": work,
+            "tag:broken": { ...work, threadId: "" },
+            "tag:bad": null,
+          },
+        }),
+      ),
+    ).toEqual({ activeView: "tag:work", lastByView: { all, "tag:work": work } });
+    expect(decodeSidebarViewState("{")).toEqual({ activeView: "all", lastByView: {} });
+    expect(decodeSidebarViewState('{"activeView":"unknown","lastByView":[]}')).toEqual({
+      activeView: "all",
+      lastByView: {},
+    });
   });
 });
 
