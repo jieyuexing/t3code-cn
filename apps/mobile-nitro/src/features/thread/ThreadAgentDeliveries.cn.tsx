@@ -3,7 +3,7 @@ import type {
   SubagentThreadTarget,
   ThreadSubagentOverviewRow,
 } from "@t3tools/client-runtime/state/thread-subagents";
-import { canonicalJsonDigest, type ScopedThreadRef, type ThreadId } from "@t3tools/contracts";
+import { canonicalJsonDigest, type ScopedThreadRef } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -24,23 +24,15 @@ export function useThreadAgentDeliveries(
   const deliveries = useMemo(() => deriveSubagentDeliveries(rows), [rows]);
   const entries = deliveries.map((delivery) => ({
     delivery,
-    storageKey:
-      delivery.version === ""
-        ? null
-        : `t3code.cn.delivery-seen.${canonicalJsonDigest([
-            environmentId,
-            threadId,
-            delivery.childThreadId,
-            delivery.version,
-          ])}`,
+    key: `t3code.cn.delivery-seen.${canonicalJsonDigest([environmentId, threadId, delivery.childThreadId])}`,
   }));
-  const storageKeys = entries.flatMap(({ storageKey }) => storageKey ?? []).join("\n");
+  const storageKeys = entries
+    .filter(({ delivery }) => delivery.version !== "")
+    .map(({ key }) => key)
+    .join("\n");
   const [expanded, setExpanded] = useState(false);
-  const [persisted, setPersisted] = useState<ReadonlyMap<string, boolean>>(() => new Map());
-  const [temporary, setTemporary] = useState<{
-    readonly deliveries: typeof deliveries;
-    readonly seen: ReadonlySet<ThreadId>;
-  } | null>(null);
+  const [persisted, setPersisted] = useState<ReadonlyMap<string, string | null>>(() => new Map());
+  const [temporarySeen, setTemporarySeen] = useState<ReadonlyMap<string, string>>(() => new Map());
 
   useEffect(() => {
     if (storageKeys === "") return;
@@ -49,9 +41,9 @@ export function useThreadAgentDeliveries(
       if (!current) return;
       const loaded = storageKeys.split("\n").map((key) => {
         try {
-          return [key, t3Platform().getSecureItem(key) === "1"] as const;
+          return [key, t3Platform().getSecureItem(key) ?? null] as const;
         } catch {
-          return [key, false] as const;
+          return [key, null] as const;
         }
       });
       setPersisted((previous) => new Map([...loaded, ...previous]));
@@ -61,35 +53,39 @@ export function useThreadAgentDeliveries(
     };
   }, [storageKeys]);
 
-  const temporarySeen = temporary?.deliveries === deliveries ? temporary.seen : undefined;
   return {
     environmentId,
     expanded,
     toggleExpanded: () => setExpanded(!expanded),
-    entries: entries.map(({ delivery, storageKey }) => {
+    entries: entries.map(({ delivery, key }) => {
+      const savedVersion = persisted.get(key);
       const seen =
-        storageKey === null
-          ? temporarySeen?.has(delivery.childThreadId) === true
-          : persisted.get(storageKey) === true;
+        delivery.version === ""
+          ? temporarySeen.get(key) === delivery.temporaryKey
+          : savedVersion === undefined
+            ? undefined
+            : savedVersion === delivery.version;
       return {
         delivery,
         seen,
-        ready: storageKey === null || persisted.has(storageKey),
         toggleSeen: () => {
-          if (storageKey === null) {
-            const next = new Set(temporarySeen);
-            if (seen) next.delete(delivery.childThreadId);
-            else next.add(delivery.childThreadId);
-            setTemporary({ deliveries, seen: next });
+          if (delivery.version === "") {
+            setTemporarySeen((previous) => {
+              const next = new Map(previous);
+              if (next.get(key) === delivery.temporaryKey) next.delete(key);
+              else next.set(key, delivery.temporaryKey);
+              return next;
+            });
             return;
           }
-          const storedValue = seen ? "0" : "1";
+          const version = seen ? null : delivery.version;
           try {
-            t3Platform().setSecureItem(storageKey, storedValue);
+            if (version === null) t3Platform().removeSecureItem(key);
+            else t3Platform().setSecureItem(key, version);
           } catch {
             // 设备存储不可用时，标记仅在当前页面有效。
           }
-          setPersisted((previous) => new Map(previous).set(storageKey, !seen));
+          setPersisted((previous) => new Map(previous).set(key, version));
         },
       };
     }),
@@ -103,7 +99,9 @@ export function ThreadAgentDeliveries(props: {
   const m = useMessages();
   const theme = useTheme();
   const { environmentId, expanded, toggleExpanded, entries } = props.state;
-  const pending = entries.filter((entry) => !entry.seen).length;
+  const pending = entries.some(({ seen }) => seen === undefined)
+    ? null
+    : entries.filter(({ seen }) => !seen).length;
 
   return (
     <View layout={{ paddingBottom: 16 }}>
@@ -112,12 +110,16 @@ export function ThreadAgentDeliveries(props: {
           level={0}
           leading={<Icon name="archivebox" size={16} color={theme.icon} />}
           title={m(msg("Deliveries"))}
-          meta={<MetaText>{m(msg`${{ count: pending }} to review`)}</MetaText>}
+          meta={
+            pending === null ? undefined : (
+              <MetaText>{m(msg`${{ count: pending }} to review`)}</MetaText>
+            )
+          }
           disclosure={expanded ? "chevron.up" : "chevron.down"}
           onPress={toggleExpanded}
         />
         {expanded
-          ? entries.map(({ delivery, seen, ready, toggleSeen }) => {
+          ? entries.map(({ delivery, seen, toggleSeen }) => {
               const title = delivery.title || m(msg("Source thread"));
               return (
                 <View key={delivery.childThreadId}>
@@ -126,7 +128,11 @@ export function ThreadAgentDeliveries(props: {
                     level={0}
                     leading={<Icon name="doc.text" size={14} color={theme.icon} />}
                     title={title}
-                    meta={<MetaText>{seen ? m(msg("Seen")) : m(msg("Pending review"))}</MetaText>}
+                    meta={
+                      seen === undefined ? undefined : (
+                        <MetaText>{seen ? m(msg("Seen")) : m(msg("Pending review"))}</MetaText>
+                      )
+                    }
                     onPress={() =>
                       props.onOpen({ environmentId, threadId: delivery.childThreadId }, title)
                     }
@@ -147,15 +153,20 @@ export function ThreadAgentDeliveries(props: {
                         {reference}
                       </Text>
                     ))}
-                    <Pressable
-                      disabled={!ready}
-                      onPress={toggleSeen}
-                      layout={{ minHeight: 44, alignSelf: "flex-start", justifyContent: "center" }}
-                    >
-                      <Text fontSize={13} color={theme.foreground} fontWeight="medium">
-                        {seen ? m(msg("Mark as pending review")) : m(msg("Mark as seen"))}
-                      </Text>
-                    </Pressable>
+                    {seen === undefined ? null : (
+                      <Pressable
+                        onPress={toggleSeen}
+                        layout={{
+                          minHeight: 44,
+                          alignSelf: "flex-start",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <Text fontSize={13} color={theme.foreground} fontWeight="medium">
+                          {seen ? m(msg("Mark as pending review")) : m(msg("Mark as seen"))}
+                        </Text>
+                      </Pressable>
+                    )}
                   </View>
                 </View>
               );

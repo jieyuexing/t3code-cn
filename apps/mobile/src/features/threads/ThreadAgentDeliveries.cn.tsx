@@ -3,7 +3,7 @@ import type {
   SubagentThreadTarget,
   ThreadSubagentOverviewRow,
 } from "@t3tools/client-runtime/state/thread-subagents";
-import { canonicalJsonDigest, type ScopedThreadRef, type ThreadId } from "@t3tools/contracts";
+import { canonicalJsonDigest, type ScopedThreadRef } from "@t3tools/contracts";
 import * as SecureStore from "expo-secure-store";
 import { msg, useMessages } from "gt-react-native";
 import { useEffect, useMemo, useState } from "react";
@@ -16,6 +16,18 @@ import { RowPressable } from "../../components/ui/RowPressable";
 import { TREE_TEXT_INSET, TreeRow } from "../../components/ui/TreeRow";
 
 const deviceOnly = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
+const pendingRemovals = new Map<string, Promise<void>>();
+
+function removeSeenVersion(key: string): Promise<void> {
+  // 关闭列表再打开时，也要等删除结束才能读取或写入同一个键。
+  const removal = SecureStore.deleteItemAsync(key, deviceOnly)
+    .catch(() => undefined)
+    .finally(() => {
+      pendingRemovals.delete(key);
+    });
+  pendingRemovals.set(key, removal);
+  return removal;
+}
 
 export function ThreadAgentDeliveries(props: {
   readonly target: ScopedThreadRef;
@@ -28,23 +40,17 @@ export function ThreadAgentDeliveries(props: {
   const deliveries = useMemo(() => deriveSubagentDeliveries(rows), [rows]);
   const entries = deliveries.map((delivery) => ({
     delivery,
-    storageKey:
-      delivery.version === ""
-        ? null
-        : `t3code.cn.delivery-seen.${canonicalJsonDigest([
-            environmentId,
-            threadId,
-            delivery.childThreadId,
-            delivery.version,
-          ])}`,
+    key: `t3code.cn.delivery-seen.${canonicalJsonDigest([environmentId, threadId, delivery.childThreadId])}`,
   }));
-  const storageKeys = entries.flatMap(({ storageKey }) => storageKey ?? []).join("\n");
+  const storageKeys = entries
+    .filter(({ delivery }) => delivery.version !== "")
+    .map(({ key }) => key)
+    .join("\n");
   const [expanded, setExpanded] = useState(false);
-  const [persisted, setPersisted] = useState<ReadonlyMap<string, boolean>>(() => new Map());
-  const [temporary, setTemporary] = useState<{
-    readonly deliveries: typeof deliveries;
-    readonly seen: ReadonlySet<ThreadId>;
-  } | null>(null);
+  const [persisted, setPersisted] = useState<ReadonlyMap<string, string | null | undefined>>(
+    () => new Map(),
+  );
+  const [temporarySeen, setTemporarySeen] = useState<ReadonlyMap<string, string>>(() => new Map());
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 读取当前交付版本的设备偏好。
   useEffect(() => {
@@ -52,8 +58,9 @@ export function ThreadAgentDeliveries(props: {
     let current = true;
     void Promise.all(
       storageKeys.split("\n").map(async (key) => {
-        const stored = await SecureStore.getItemAsync(key, deviceOnly).catch(() => null);
-        return [key, stored === "1"] as const;
+        await pendingRemovals.get(key);
+        const version = await SecureStore.getItemAsync(key, deviceOnly).catch(() => null);
+        return [key, version] as const;
       }),
     ).then((loaded) => {
       if (current) setPersisted((previous) => new Map([...loaded, ...previous]));
@@ -65,14 +72,20 @@ export function ThreadAgentDeliveries(props: {
 
   if (entries.length === 0) return null;
 
-  const temporarySeen = temporary?.deliveries === deliveries ? temporary.seen : undefined;
-  const isSeen = (entry: (typeof entries)[number]) =>
-    entry.storageKey === null
-      ? temporarySeen?.has(entry.delivery.childThreadId) === true
-      : persisted.get(entry.storageKey) === true;
-  const pending = entries.filter((entry) => !isSeen(entry)).length;
+  const reviewEntries = entries.map(({ delivery, key }) => {
+    const savedVersion = persisted.get(key);
+    const seen =
+      delivery.version === ""
+        ? temporarySeen.get(key) === delivery.temporaryKey
+        : savedVersion === undefined
+          ? undefined
+          : savedVersion === delivery.version;
+    return { delivery, key, seen };
+  });
+  const pending = reviewEntries.some(({ seen }) => seen === undefined)
+    ? null
+    : reviewEntries.filter(({ seen }) => !seen).length;
   const title = m(msg("Deliveries"));
-  const countLabel = m(msg`${{ count: pending }} to review`);
 
   return (
     <View className="mb-4">
@@ -82,21 +95,22 @@ export function ThreadAgentDeliveries(props: {
           leading={<SymbolView name="archivebox" size={16} tintColorClassName="accent-icon" />}
           title={title}
           meta={
-            <Text textRole="label" className="text-foreground-muted">
-              {countLabel}
-            </Text>
+            pending === null ? undefined : (
+              <Text textRole="label" className="text-foreground-muted">
+                {m(msg`${{ count: pending }} to review`)}
+              </Text>
+            )
           }
           disclosure={expanded ? "chevron.up" : "chevron.down"}
           accessibilityRole="button"
           accessibilityState={{ expanded }}
-          accessibilityLabel={m(msg`Deliveries, ${{ count: pending }} to review`)}
+          accessibilityLabel={
+            pending === null ? title : m(msg`Deliveries, ${{ count: pending }} to review`)
+          }
           onPress={() => setExpanded(!expanded)}
         />
         {expanded
-          ? entries.map((entry) => {
-              const { delivery, storageKey } = entry;
-              const seen = isSeen(entry);
-              const ready = storageKey === null || persisted.has(storageKey);
+          ? reviewEntries.map(({ delivery, key, seen }) => {
               const sourceTitle = delivery.title || m(msg("Source thread"));
               const action = seen ? m(msg("Mark as pending review")) : m(msg("Mark as seen"));
               return (
@@ -112,9 +126,11 @@ export function ThreadAgentDeliveries(props: {
                     }
                     title={sourceTitle}
                     meta={
-                      <Text textRole="label" className="text-foreground-muted">
-                        {seen ? m(msg("Seen")) : m(msg("Pending review"))}
-                      </Text>
+                      seen === undefined ? undefined : (
+                        <Text textRole="label" className="text-foreground-muted">
+                          {seen ? m(msg("Seen")) : m(msg("Pending review"))}
+                        </Text>
+                      )
                     }
                     accessibilityHint={m(msg("Opens this agent's thread"))}
                     onPress={() =>
@@ -130,32 +146,42 @@ export function ThreadAgentDeliveries(props: {
                         {reference}
                       </Text>
                     ))}
-                    <RowPressable
-                      accessibilityRole="button"
-                      accessibilityState={{ disabled: !ready }}
-                      disabled={!ready}
-                      className="min-h-11 justify-center self-start"
-                      onPress={() => {
-                        if (storageKey === null) {
-                          const next = new Set(temporarySeen);
-                          if (seen) next.delete(delivery.childThreadId);
-                          else next.add(delivery.childThreadId);
-                          setTemporary({ deliveries, seen: next });
-                          return;
-                        }
-                        const storedValue = seen ? "0" : "1";
-                        try {
-                          SecureStore.setItem(storageKey, storedValue, deviceOnly);
-                        } catch {
-                          // 设备存储不可用时，标记仅在当前页面有效。
-                        }
-                        setPersisted((previous) => new Map(previous).set(storageKey, !seen));
-                      }}
-                    >
-                      <Text textRole="label" className="font-t3-medium text-foreground">
-                        {action}
-                      </Text>
-                    </RowPressable>
+                    {seen === undefined ? null : (
+                      <RowPressable
+                        accessibilityRole="button"
+                        className="min-h-11 justify-center self-start"
+                        onPress={() => {
+                          if (delivery.version === "") {
+                            setTemporarySeen((previous) => {
+                              const next = new Map(previous);
+                              if (next.get(key) === delivery.temporaryKey) next.delete(key);
+                              else next.set(key, delivery.temporaryKey);
+                              return next;
+                            });
+                            return;
+                          }
+                          if (pendingRemovals.has(key)) return;
+                          if (seen) {
+                            const removal = removeSeenVersion(key);
+                            setPersisted((previous) => new Map(previous).set(key, undefined));
+                            void removal.then(() => {
+                              setPersisted((previous) => new Map(previous).set(key, null));
+                            });
+                            return;
+                          }
+                          try {
+                            SecureStore.setItem(key, delivery.version, deviceOnly);
+                          } catch {
+                            // 设备存储不可用时，标记仅在当前页面有效。
+                          }
+                          setPersisted((previous) => new Map(previous).set(key, delivery.version));
+                        }}
+                      >
+                        <Text textRole="label" className="font-t3-medium text-foreground">
+                          {action}
+                        </Text>
+                      </RowPressable>
+                    )}
                   </View>
                 </View>
               );
