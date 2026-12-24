@@ -20,7 +20,7 @@ export function ThreadDetailsSpeed({ threadRef }: { readonly threadRef: ScopedTh
   return (
     <div
       data-thread-details-block
-      className="border-border/65 [[data-thread-details-block]:not(:empty)~&]:border-t [[data-thread-details-unit]:has([data-thread-details-block]:not(:empty))~&]:border-t"
+      className="border-border/65 [[data-thread-details-block]:not(:empty)~&]:border-t [[data-thread-details-unit]:has([data-thread-details-block]>*)~&]:border-t"
     >
       <ThreadDetailsSection
         headingId="thread-details-speed-heading"
