@@ -63,6 +63,7 @@ function SheetPopup({
   children,
   showCloseButton = true,
   keepMounted = false,
+  portalClassName,
   transitionDurationMs,
   side = "right",
   variant = "default",
@@ -71,6 +72,7 @@ function SheetPopup({
 }: SheetPrimitive.Popup.Props & {
   showCloseButton?: boolean;
   keepMounted?: boolean;
+  portalClassName?: string;
   transitionDurationMs?: number;
   side?: "right" | "left" | "top" | "bottom";
   variant?: "default" | "inset";
@@ -83,7 +85,7 @@ function SheetPopup({
   const instant = transitionDurationMs === 0;
 
   return (
-    <SheetPortal keepMounted={keepMounted}>
+    <SheetPortal keepMounted={keepMounted} className={portalClassName}>
       <SheetBackdrop
         className={
           instant

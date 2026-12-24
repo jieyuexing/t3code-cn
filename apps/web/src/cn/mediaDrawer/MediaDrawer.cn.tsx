@@ -1,4 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
+import { mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { useGT } from "gt-react";
 import {
   ArrowUpRightIcon,
@@ -85,6 +86,9 @@ function MediaPreview({
   imageRef,
   imageSurfaceRef,
   previewRef,
+  imageRevision,
+  failedImageSrc,
+  onImageError,
 }: {
   readonly item: MediaItem;
   readonly expanded: boolean;
@@ -97,15 +101,28 @@ function MediaPreview({
   readonly imageRef: RefObject<ZoomableImageHandle | null>;
   readonly imageSurfaceRef: RefObject<HTMLDivElement | null>;
   readonly previewRef: RefObject<HTMLElement | null>;
+  readonly imageRevision: string | undefined;
+  readonly failedImageSrc: string | null;
+  readonly onImageError: (src: string) => void;
 }) {
   const gt = useGT();
   const resource = mediaAssetResource(item);
-  const asset = useAssetUrlState(item.threadRef.environmentId, resource);
+  const asset = useAssetUrlState(item.threadRef.environmentId, resource, imageRevision);
   const src = asset._tag === "Success" ? asset.url : null;
-  const [failedImageSrc, setFailedImageSrc] = useState<string | null>(null);
   const image = item.kind === "image";
+  const mimeType =
+    item.attachment?.mimeType ??
+    mediaMimeTypeFromExtension(item.name.slice(item.name.lastIndexOf("."))) ??
+    undefined;
   const canStep = image && imageCount > 1;
   const maximizeLabel = expanded ? gt`Restore preview size` : gt`Maximize preview`;
+
+  const restoreImageFocus = (control: HTMLElement | null | undefined) => {
+    const surface = imageSurfaceRef.current;
+    if (surface && surface.ownerDocument.activeElement === surface) {
+      control?.focus({ preventScroll: true });
+    }
+  };
 
   return (
     <section
@@ -185,7 +202,11 @@ function MediaPreview({
           <XIcon aria-hidden />
         </SharedTooltipTrigger>
       </div>
-      <div ref={imageSurfaceRef} className="flex min-h-0 flex-1 flex-col">
+      <div
+        ref={image ? imageSurfaceRef : undefined}
+        tabIndex={image ? -1 : undefined}
+        className="flex min-h-0 flex-1 flex-col outline-none"
+      >
         {resource === null ||
         asset._tag === "Failure" ||
         (src !== null && failedImageSrc === src) ? (
@@ -207,31 +228,40 @@ function MediaPreview({
             onUnhandledEscape={expanded ? () => setExpanded(false) : dismissPreview}
           />
         ) : expanded ? (
-          <div className="grid min-h-0 min-w-0 flex-1 place-items-center overflow-hidden p-4 [--media-width:calc(100vw-2rem)]">
+          <div
+            ref={(node) =>
+              restoreImageFocus(node?.querySelector<HTMLElement>('[role="region"][tabindex="0"]'))
+            }
+            className="grid min-h-0 min-w-0 flex-1 place-items-center overflow-hidden p-4 [--media-width:calc(100vw-2rem)]"
+          >
             <ZoomableImage
               key={item.id}
               ref={imageRef}
               src={src}
               name={item.name}
-              mimeType={item.attachment?.mimeType}
-              onError={() => setFailedImageSrc(src)}
+              mimeType={mimeType}
+              onError={() => onImageError(src)}
             />
           </div>
         ) : (
           <button
+            ref={restoreImageFocus}
             type="button"
             aria-label={gt`Enlarge ${{ name: item.name }}`}
             className="grid min-h-0 flex-1 cursor-zoom-in place-items-center overflow-hidden p-3 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-            onClick={() => setExpanded(true)}
+            onClick={(event) => {
+              event.currentTarget.focus({ preventScroll: true });
+              setExpanded(true);
+            }}
           >
             <AttachmentImage
               key={item.id}
               alt={item.name}
               className="min-h-0 max-h-full max-w-full rounded-md object-contain"
               name={item.name}
-              mimeType={item.attachment?.mimeType}
+              mimeType={mimeType}
               src={src}
-              onError={() => setFailedImageSrc(src)}
+              onError={() => onImageError(src)}
             />
           </button>
         )}
@@ -244,18 +274,21 @@ export default function MediaDrawer({
   expanded,
   setExpanded,
   onClose,
+  imageSurfaceRef,
 }: {
   readonly expanded: boolean;
   readonly setExpanded: (expanded: boolean) => void;
   readonly onClose: () => void;
+  readonly imageSurfaceRef: RefObject<HTMLDivElement | null>;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const { items, loading, error, refresh } = useMediaSource();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [failedImageSrc, setFailedImageSrc] = useState<string | null>(null);
+  const [imageRetry, setImageRetry] = useState<{ id: string; revision: string }>();
   const imageRef = useRef<ZoomableImageHandle>(null);
-  const imageSurfaceRef = useRef<HTMLDivElement>(null);
   const previewRef = useRef<HTMLElement>(null);
   const ordered = items.toSorted(
     (a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0),
@@ -264,18 +297,31 @@ export default function MediaDrawer({
   const images = ordered.filter((item) => item.kind === "image");
   const imageIndex = images.findIndex((item) => item.id === selectedId);
   const maximize = expanded && selected !== undefined;
-  const dismissPreview = () => {
-    setSelectedId(null);
-    setExpanded(false);
-  };
-  const stepImage = (direction: -1 | 1) => {
-    const next = images[(imageIndex + direction + images.length) % images.length];
-    if (!next) return;
+  const keepPreviewFocus = () => {
     const surface = imageSurfaceRef.current;
     if (surface?.contains(surface.ownerDocument.activeElement)) {
       previewRef.current?.focus({ preventScroll: true });
     }
-    setSelectedId(next.id);
+  };
+  const selectItem = (id: string | null) => {
+    keepPreviewFocus();
+    setFailedImageSrc(null);
+    setSelectedId(id);
+  };
+  const dismissPreview = () => {
+    selectItem(null);
+    setExpanded(false);
+  };
+  const stepImage = (direction: -1 | 1) => {
+    const next = images[(imageIndex + direction + images.length) % images.length];
+    if (next) selectItem(next.id);
+  };
+  const refreshMedia = () => {
+    if (selected?.kind === "image") {
+      setFailedImageSrc(null);
+      setImageRetry({ id: selected.id, revision: String(Date.now()) });
+    }
+    refresh();
   };
   const openSource = (item: MediaItem) => {
     const ref = resolveThreadOpenRoute(item.threadRef, readThreadShell(item.threadRef), false);
@@ -319,7 +365,7 @@ export default function MediaDrawer({
                 variant="ghost-muted"
                 aria-label={refreshLabel}
                 disabled={loading}
-                onClick={refresh}
+                onClick={refreshMedia}
               />
             }
             label={refreshLabel}
@@ -354,6 +400,12 @@ export default function MediaDrawer({
           imageRef={imageRef}
           imageSurfaceRef={imageSurfaceRef}
           previewRef={previewRef}
+          imageRevision={imageRetry?.id === selected.id ? imageRetry.revision : undefined}
+          failedImageSrc={failedImageSrc}
+          onImageError={(src) => {
+            keepPreviewFocus();
+            setFailedImageSrc(src);
+          }}
         />
       )}
       <div hidden={maximize} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
@@ -376,7 +428,7 @@ export default function MediaDrawer({
                 type="button"
                 aria-pressed={item.id === selectedId}
                 className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-start outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                onClick={() => setSelectedId(item.id)}
+                onClick={() => selectItem(item.id)}
               >
                 <MediaThumbnail item={item} />
                 <span className="grid min-w-0 flex-1 gap-0.5">

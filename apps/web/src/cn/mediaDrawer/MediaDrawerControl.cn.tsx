@@ -14,6 +14,14 @@ export function MediaDrawerControl() {
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const imageSurfaceRef = useRef<HTMLDivElement>(null);
+  const resizePreview = (next: boolean) => {
+    const surface = imageSurfaceRef.current;
+    if (surface?.contains(surface.ownerDocument.activeElement)) {
+      surface.focus({ preventScroll: true });
+    }
+    setExpanded(next);
+  };
   const close = () => {
     setOpen(false);
     setExpanded(false);
@@ -24,9 +32,9 @@ export function MediaDrawerControl() {
       open={open}
       onOpenChange={(next, details) => {
         if (next) return;
-        if (expanded && details.reason === "escape-key") {
+        if (details.reason === "escape-key" && (details.event.repeat || expanded)) {
           details.cancel();
-          setExpanded(false);
+          if (!details.event.repeat) resizePreview(false);
         } else {
           close();
         }
@@ -55,14 +63,20 @@ export function MediaDrawerControl() {
         finalFocus={triggerRef}
         transitionDurationMs={0}
         showCloseButton={false}
-        className={expanded ? "w-full max-w-none" : "w-full max-w-xl"}
+        portalClassName="[--z-sheet:51]"
+        className={`w-full wco:mt-(--workspace-topbar-height) wco:h-[calc(100%-var(--workspace-topbar-height))] wco:max-h-[calc(100%-var(--workspace-topbar-height))] ${expanded ? "max-w-none" : "max-w-xl"}`}
       >
         <SheetTitle className="sr-only">{title}</SheetTitle>
         {open ? (
           <Suspense
             fallback={<p className="px-4 py-3 text-sm text-muted-foreground">{gt`Loading…`}</p>}
           >
-            <MediaDrawer expanded={expanded} setExpanded={setExpanded} onClose={close} />
+            <MediaDrawer
+              expanded={expanded}
+              setExpanded={resizePreview}
+              onClose={close}
+              imageSurfaceRef={imageSurfaceRef}
+            />
           </Suspense>
         ) : null}
       </SheetPopup>
