@@ -367,6 +367,7 @@ export function HtmlRenderDocument(props: {
   /** The page has reported in and finished loading, so it is not an error or cut page. */
   readonly onComplete?: () => void;
   readonly onUnhandledEscape?: () => void;
+  readonly allowHostActions?: boolean;
   /** Keeps the page's scrollIntoView calls from scrolling the host, for frames inline in the chat. */
   readonly containScroll?: boolean | undefined;
   /** Reports fullscreen changes so virtualized rows can stay mounted. */
@@ -501,6 +502,7 @@ export function HtmlRenderDocument(props: {
       if (expandedImage === null) props.onUnhandledEscape?.();
       return;
     }
+    if (props.allowHostActions === false) return;
     const view = frame.ownerDocument.defaultView ?? window;
     if (view.navigator.userActivation?.isActive === false) return;
     const linkRequest = readHtmlRenderLinkRequest(event.data);

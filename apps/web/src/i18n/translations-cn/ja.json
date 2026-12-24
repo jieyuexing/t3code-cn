@@ -676,5 +676,20 @@
   "8c4230fd4a59e0a2": "Refine prompt",
   "4c19220bb0f84058": "カスタム",
   "bf305a28cd497712": "Show the tag chips above the thread list; unselected chips show a dot for their most urgent thread status. Off, the list is not filtered by tags.",
-  "4279f812379c50e0": "このビルドは、設定でオンにしない限り、製品の利用データを送信しません。"
+  "4279f812379c50e0": "このビルドは、設定でオンにしない限り、製品の利用データを送信しません。",
+  "a0916c3d50550cf5": "Restore preview size",
+  "954825c231936883": "Maximize preview",
+  "80e4ba3e4797d574": "Selected media preview",
+  "efb7c898895f6719": "Open source thread",
+  "6604f117073fcc46": "Close preview",
+  "6bc3afe0404bc2df": "Media preview unavailable.",
+  "de2277472d62cab8": "Loading media preview…",
+  "7c157388be687103": ["Enlarge ", ["name"]],
+  "9b397f121f796395": "Close media drawer",
+  "47b8caea9d362a55": "Refresh media",
+  "d54a2cb0fa873665": "Media drawer",
+  "e42e79b51148edda": "Loading recent media…",
+  "41f3dd9a7f2dcde8": "Some media could not be loaded. Try refreshing.",
+  "03f60ced41652b60": "No images or HTML previews yet.",
+  "d9a2738176de8ef4": ["Open source thread for ", ["name"]]
 }
