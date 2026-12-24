@@ -1,5 +1,6 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { Schema } from "effect";
@@ -53,7 +54,6 @@ export interface UseSidebarBucketAndTagsInput {
   readonly projectDisplayNameByKey: ReadonlyMap<string, string>;
   readonly routeThreadRef: ScopedThreadRef | null;
   readonly routeDraftId?: string | null;
-  readonly routeRowThreadRef: ScopedThreadRef | null;
   readonly delegatedUnderParent: ReadonlySet<string>;
 }
 
@@ -64,7 +64,6 @@ export function useSidebarBucketAndTags(input: UseSidebarBucketAndTagsInput) {
     projectDisplayNameByKey,
     routeThreadRef,
     routeDraftId,
-    routeRowThreadRef,
     delegatedUnderParent,
   } = input;
 
@@ -149,6 +148,10 @@ export function useSidebarBucketAndTags(input: UseSidebarBucketAndTagsInput) {
             !threadHasAnyEffectiveTag(t, excludedTags, projectTitleOf(t), serverAutoTagRules),
         );
 
+  const routeRowThreadRef = routeThreadRef
+    ? resolveListedAncestorThreadRef(routeThreadRef, threads)
+    : null;
+  const routeRowThreadKey = routeRowThreadRef ? scopedThreadKey(routeRowThreadRef) : null;
   const activeRouteTagThread = findSidebarViewThread(threads, routeThreadRef);
   const outsideViewTitle =
     viewTag === null || routeKey === dismissedRouteKey
@@ -307,7 +310,12 @@ export function useSidebarBucketAndTags(input: UseSidebarBucketAndTagsInput) {
     // oxlint-disable-next-line t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs
     emptyViewLabel: viewTag === null ? null : "当前标签页暂无匹配的会话",
     filteredThreads,
-    pageThreads,
+    pinnedGroupThreads: viewTag === null ? threads : pageThreads,
+    routeRowThreadKey,
+    findRouteRevealThread: (key: string) =>
+      key === routeRowThreadKey
+        ? (findSidebarViewThread(pageThreads, routeRowThreadRef) ?? undefined)
+        : undefined,
     rememberOpenedThread,
     openTagDialog: setTagDialogThreadRef,
     getBucketTabsProps,

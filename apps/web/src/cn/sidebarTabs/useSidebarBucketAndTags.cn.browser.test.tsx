@@ -1,5 +1,5 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { createRef, useImperativeHandle, type Ref } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -14,6 +14,7 @@ import {
   useSidebarBucketAndTags,
   type UseSidebarBucketAndTagsInput,
 } from "./useSidebarBucketAndTags.cn";
+import { useSidebarViewNavigation } from "./useSidebarViewNavigation.cn";
 
 const NOW = "2026-12-23T04:00:00.000Z";
 const OPTIONS_KEY = "t3code.cn.sidebarListOptionsOff";
@@ -23,7 +24,7 @@ function thread(id: string, tags: readonly string[], environmentId = Environment
   return { ...shell, source: { ...shell.source, tags } };
 }
 
-function refOf(shell: ReturnType<typeof thread>) {
+function refOf(shell: Pick<ReturnType<typeof thread>, "environmentId" | "id">) {
   return scopeThreadRef(shell.environmentId, shell.id);
 }
 
@@ -55,7 +56,6 @@ async function mountHook(
       input={{
         threads,
         listedThreads: threads,
-        routeRowThreadRef: next.routeThreadRef ?? null,
         delegatedUnderParent: new Set(),
         projectDisplayNameByKey: new Map(),
         routeThreadRef: null,
@@ -174,6 +174,7 @@ it("keeps an unmatched route as a hint until switching and skips invalid saved t
   await using mounts = new AsyncDisposableStack();
   const hook = await mountHook(mounts, threads, { routeThreadRef: refOf(external) });
   expect(hook.props().outsideViewTitle).toBe("external");
+  expect(hook.state().findRouteRevealThread(scopedThreadKey(refOf(external)))).toBeUndefined();
   expect(hook.visible()).not.toContain("external");
   await act(() => hook.props().onOpenActiveThreadTags?.());
   expect(hook.state().tagDialogProps.thread).toEqual(external);
@@ -206,17 +207,28 @@ it("checks the represented ancestor and tracks a promoted draft by its real thre
   testStorage(storage);
   storePinUpdate("Team", "Writing");
   const parent = thread("parent", ["Team"]);
-  const child = thread("child", []);
+  const child = makeThreadFixture({
+    id: ThreadId.make("child"),
+    environmentId: parent.environmentId,
+    title: "child",
+    lineage: {
+      rootThreadId: parent.id,
+      parentThreadId: parent.id,
+      relationshipToParent: "subagent",
+    },
+  });
   const promoted = thread("promoted", []);
   await using mounts = new AsyncDisposableStack();
   const hook = await mountHook(mounts, [parent, child, promoted], {
     routeThreadRef: refOf(child),
-    routeRowThreadRef: refOf(parent),
   });
   await act(() => hook.props().onSwitchView("tag:team"));
   await hook.rerender({ routeDraftId: "draft-1" });
   expect(hook.props().outsideViewTitle).toBe("新会话");
-  await hook.rerender({ routeThreadRef: refOf(child), routeRowThreadRef: refOf(parent) });
+  await hook.rerender({ routeThreadRef: refOf(child) });
+  const parentKey = scopedThreadKey(refOf(parent));
+  expect(hook.state().routeRowThreadKey).toBe(parentKey);
+  expect(hook.state().findRouteRevealThread(parentKey)).toBe(parent);
   expect(hook.props().outsideViewTitle).toBeNull();
   expect(hook.props().canTagActiveThread).toBe(true);
 
@@ -228,4 +240,53 @@ it("checks the represented ancestor and tracks a promoted draft by its real thre
   await act(() => hook.props().onSwitchView("tag:team"));
   await hook.rerender({ routeThreadRef: refOf(promoted) });
   expect(hook.props().outsideViewTitle).toBeNull();
+});
+
+it("remembers only deliberate sidebar opens that land on the requested thread", async () => {
+  const first = refOf(thread("first", []));
+  const second = refOf(thread("second", []));
+  let routeKey = scopedThreadKey(first);
+  const navigate = vi.fn<(ref: ScopedThreadRef) => Promise<void>>();
+  const remember = vi.fn();
+  const resetSidebar = vi.fn();
+  const output = createRef<ReturnType<typeof useSidebarViewNavigation>>();
+  function NavigationProbe() {
+    const actions = useSidebarViewNavigation({
+      navigate,
+      routeThreadKey: scopedThreadKey(first),
+      readRouteThreadKey: () => routeKey,
+      remember,
+      resetSidebar,
+    });
+    useImperativeHandle(output, () => actions);
+    return null;
+  }
+  await using _screen = await render(<NavigationProbe />, { router: false, locale: false });
+  const actions = output.current!;
+
+  const pending = Promise.withResolvers<void>();
+  navigate.mockReturnValueOnce(pending.promise);
+  await act(() => actions.navigateToThread(second));
+  expect(remember).not.toHaveBeenCalled();
+  await act(() => pending.resolve());
+  expect(remember).not.toHaveBeenCalled();
+
+  navigate.mockRejectedValueOnce(new Error("navigation failed"));
+  await act(() => actions.navigateToThread(second));
+  expect(remember).not.toHaveBeenCalled();
+
+  const landOnSecond = async () => {
+    routeKey = scopedThreadKey(second);
+  };
+  navigate.mockImplementation(landOnSecond);
+  await act(() => actions.switchSidebarView(null));
+  await act(() => actions.switchSidebarView(first));
+  expect(navigate).toHaveBeenCalledTimes(2);
+  await act(() => actions.switchSidebarView(second));
+  expect(resetSidebar).toHaveBeenCalledTimes(3);
+  expect(navigate).toHaveBeenLastCalledWith(second);
+  expect(remember).not.toHaveBeenCalled();
+
+  await act(() => actions.navigateToThread(second));
+  expect(remember).toHaveBeenCalledExactlyOnceWith(second);
 });

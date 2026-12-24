@@ -239,7 +239,7 @@ it("loads one older batch per click in a tag view, including from an empty shelf
     sessionStorage.removeItem(SIDEBAR_VIEW_STATE_KEY);
   });
   localStorage.setItem(settledExpandedKey, "false");
-  localStorage.setItem(SIDEBAR_TAG_TABS_KEY, JSON.stringify({ pinnedTags: ["团队"] }));
+  localStorage.setItem(SIDEBAR_TAG_TABS_KEY, JSON.stringify({ pinnedTags: ["团队", "写作"] }));
   sessionStorage.setItem(
     SIDEBAR_VIEW_STATE_KEY,
     JSON.stringify({ activeView: "tag:团队", lastByView: {} }),
@@ -343,6 +343,43 @@ it("loads one older batch per click in a tag view, including from an empty shelf
   await expect.element(screen.getByText("匹配的历史会话")).toBeVisible();
   await expect.element(empty).not.toBeInTheDocument();
   await expect.element(more).not.toBeInTheDocument();
+
+  const matches = Array.from({ length: 26 }, (_, index) => {
+    const row = makeThreadFixture({
+      environmentId: ENV_A,
+      projectId: project.id,
+      id: ThreadId.make("loaded-" + index),
+      title: "历史会话 " + index,
+      settledOverride: "settled",
+      settledAt: before,
+    });
+    return { ...row, source: { ...row.source, tags: ["团队", "写作"] } };
+  });
+  vi.mocked(useQuietThreadShells).mockReturnValue(matches);
+  status = "failed";
+  await screen.rerender(sidebar());
+  const visibleRows = screen.getByText(/^历史会话 \d+$/);
+  await expect.element(toggle.getByText("26", { exact: true })).toBeVisible();
+  await expect.element(visibleRows).toHaveLength(25);
+  await more.click();
+  await expect.element(visibleRows).toHaveLength(26);
+  expect(retry).toHaveBeenCalledTimes(1);
+  await screen.getByRole("button", { name: "Could not load older threads. Retry" }).click();
+  expect(retry).toHaveBeenCalledTimes(2);
+
+  status = "ready";
+  await screen.getByRole("button", { name: /#写作/ }).click();
+  await expect.element(visibleRows).toHaveLength(10);
+  await expect.element(more).toBeVisible();
+  await more.click();
+  await expect.element(more).not.toBeInTheDocument();
+  expect(grow).toHaveBeenCalledTimes(2);
+
+  await screen.getByRole("button", { name: /#团队/ }).click();
+  await expect.element(more).toBeVisible();
+  await screen.getByRole("button", { name: "全部", exact: true }).click();
+  await expect.element(toggle.getByText("526", { exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Show 25 more" })).toBeVisible();
 });
 
 it("renders user tag filters, hides cn:favorite, filters by tag, and opens tag dialog for active thread", async () => {
