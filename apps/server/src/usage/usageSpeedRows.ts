@@ -1,4 +1,4 @@
-import type { UsageSpeedRow } from "@t3tools/contracts";
+import type { UsageSpeedRow } from "@t3tools/contracts/usageSpeed";
 import type { UsageRecord } from "@t3tools/provider-core/server/usage";
 import {
   SPEED_LONG_OUTPUT_TOKENS,

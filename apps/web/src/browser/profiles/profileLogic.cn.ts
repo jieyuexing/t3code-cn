@@ -1,13 +1,15 @@
 import {
   BROWSER_PRIVACY_MAX_EXEMPT_SITES,
-  BROWSER_PROFILE_MAX_COUNT,
-  BROWSER_PROFILE_NAME_MAX_LENGTH,
   type BrowserPrivacySettings,
-  type BrowserProfile,
   type BrowserProfilePrivacy,
   resolveBrowserProfilePrivacy,
+} from "@t3tools/contracts/browserPrivacy.cn";
+import {
+  BROWSER_PROFILE_MAX_COUNT,
+  BROWSER_PROFILE_NAME_MAX_LENGTH,
+  type BrowserProfile,
   resolveBrowserProfiles,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserProfile";
 
 import { persistClientSettingsUpdate } from "~/hooks/useSettings";
 import { randomUUID } from "~/lib/utils";

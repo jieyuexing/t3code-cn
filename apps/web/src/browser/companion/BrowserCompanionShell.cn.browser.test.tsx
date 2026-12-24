@@ -1,5 +1,5 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- fork(cn): written before upstream banned mocks (#53201); not in its legacy allowlist.
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -328,7 +328,7 @@ it("adds the sidebar toggle beside the preview menu only inside a companion page
       deviceToolbarVisible={false}
       onToggleDeviceToolbar={() => {}}
       nativePictureInPicture={false}
-      profileName={undefined}
+      profileLabel={undefined}
     />
   );
   await using plain = await render(menu, { router: false });

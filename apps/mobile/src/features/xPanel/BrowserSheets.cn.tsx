@@ -1,6 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, TextInput, View } from "react-native";

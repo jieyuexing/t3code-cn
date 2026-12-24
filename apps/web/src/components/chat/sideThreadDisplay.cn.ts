@@ -1,6 +1,6 @@
 import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
-import type { OrchestrationV2AppThread } from "@t3tools/contracts";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 
 export type ThreadDisplaySource =
   | (Pick<OrchestrationV2AppThread, "title" | "lineage"> &

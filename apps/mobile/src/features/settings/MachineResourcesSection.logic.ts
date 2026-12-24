@@ -3,7 +3,7 @@ import { mSource } from "gt-react-native";
 import type { MessageResolver } from "../../i18n/messages";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { machineGpuMemory } from "@t3tools/client-runtime/machine-resources";
-import type { HostGpu, HostResourcesSnapshot } from "@t3tools/contracts";
+import type { HostGpu, HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
 
 export function formatShare(share: number): string {
   return `${Math.round(share * 100)}%`;

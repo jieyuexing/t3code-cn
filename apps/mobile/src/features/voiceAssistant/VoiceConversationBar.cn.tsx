@@ -3,7 +3,7 @@
 // 只补「静音收尾、自动发出、读完再听」。
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useIsFocused } from "@react-navigation/native";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { msg, useGT, useMessages } from "gt-react-native";

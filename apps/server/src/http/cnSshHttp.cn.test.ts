@@ -11,12 +11,12 @@ import {
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
   type AuthEnvironmentScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { HttpRouter } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
 import { afterAll, beforeAll } from "vite-plus/test";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";

@@ -1,5 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
-import { DEFAULT_BROWSER_PROFILE_ID, type ScopedThreadRef } from "@t3tools/contracts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { Star } from "lucide-react";
 import { useEffect } from "react";
 

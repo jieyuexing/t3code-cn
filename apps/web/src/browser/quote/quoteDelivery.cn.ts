@@ -8,12 +8,9 @@ import {
   effectiveSnoozed,
   type ThreadSnoozeShell,
 } from "@t3tools/client-runtime/state/thread-settled";
-import {
-  isListedThreadLineage,
-  type EnvironmentId,
-  type ProjectId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
+import { type EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { isQuoteComment } from "@t3tools/shared/composerQuote";
 
 import { resolveThreadStatusPill, type ThreadStatusPill } from "~/components/Sidebar.logic";

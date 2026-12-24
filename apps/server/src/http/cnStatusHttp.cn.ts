@@ -1,7 +1,8 @@
-import { AuthDiagnosticsReadScope } from "@t3tools/contracts";
+import { AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { HttpRouter, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import { authenticateMediaRequest } from "../auth/http.ts";
 import * as ServerConfig from "../config.ts";

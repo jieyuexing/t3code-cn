@@ -1,16 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import { refreshUsage } from "@t3tools/client-runtime/state/usage";
-import {
-  AuthDiagnosticsReadScope,
-  type EnvironmentId,
-  type UsageSummaryInput,
-} from "@t3tools/contracts";
+import { AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type UsageSummaryInput } from "@t3tools/contracts/usage";
 import type { LimitPresentations } from "@t3tools/shared/usageLimits";
 import {
   resolveViewerTimeZone,
   type WeeklyApiEstimateResult,
 } from "@t3tools/shared/usageLimitsApiEstimate.cn";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useLocale } from "gt-react";
 import { InfoIcon } from "lucide-react";
 

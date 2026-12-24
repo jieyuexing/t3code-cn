@@ -3,7 +3,7 @@ import {
   squashAtomCommandFailure,
   isAtomCommandInterrupted,
 } from "@t3tools/client-runtime/state/runtime";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { canOpenLinksInApp } from "./browserLinkTarget";
 import {

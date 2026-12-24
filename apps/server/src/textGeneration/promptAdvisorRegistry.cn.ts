@@ -1,4 +1,5 @@
-import { type ServerProvider, TextGenerationError } from "@t3tools/contracts";
+import { type ServerProvider } from "@t3tools/contracts/server";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import { exhaustedUsageWindow, windowLimitsModel } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

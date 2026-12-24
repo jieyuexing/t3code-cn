@@ -7,12 +7,9 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import type {
-  EnvironmentId,
-  OrchestrationV2ThreadProjection,
-  ProjectId,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";

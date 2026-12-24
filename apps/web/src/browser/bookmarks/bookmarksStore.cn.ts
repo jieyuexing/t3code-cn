@@ -1,5 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { create } from "zustand";
 
 import { toastManager } from "~/components/ui/toast";

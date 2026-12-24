@@ -2,11 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthFilesystemReadScope,
-  AuthTerminalOperateScope,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope, AuthTerminalOperateScope } from "@t3tools/contracts/auth";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import * as Schema from "effect/Schema";
 import { T, Var, useGT, useMessages } from "gt-react";

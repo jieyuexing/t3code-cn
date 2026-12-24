@@ -1,5 +1,5 @@
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import type { RightPanelSurface, ThreadRightPanelState } from "~/rightPanelStore";
 import { resolveThreadRouteRenderState } from "~/threadRoutes";

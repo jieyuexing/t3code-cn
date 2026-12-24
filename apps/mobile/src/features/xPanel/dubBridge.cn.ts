@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import type { HubResponse } from "./browserHub.cn";
 import type { DubSpeech, SpeakOutcome } from "./dubSpeech.cn";

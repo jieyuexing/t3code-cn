@@ -2,12 +2,10 @@ import { shownHostPressureKinds } from "@t3tools/client-runtime/host-pressure-di
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   CALM_HOST_PRESSURE,
-  EnvironmentId,
   type HostResourcesSnapshot,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/resourceTelemetry";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeThreadFixture } from "../../test-fixtures";

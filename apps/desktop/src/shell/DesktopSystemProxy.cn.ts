@@ -1,4 +1,4 @@
-import type { DesktopShellEnvironmentSnapshot } from "@t3tools/contracts";
+import type { DesktopShellEnvironmentSnapshot } from "@t3tools/contracts/resourceTelemetry";
 // oxlint-disable effecttsgo/node-builtin-import -- One-shot `scutil --proxy` read behind an injectable function.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";

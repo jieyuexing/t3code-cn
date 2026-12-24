@@ -1,15 +1,14 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 import {
-  isListedThreadLineage,
   worstHostPressureLevel,
-  type EnvironmentId,
   type HostPressure,
   type HostPressureKind,
   type HostResourcesSnapshot,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/resourceTelemetry";
+import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 
 export type SuggestionMachine = "etec2037" | "mbp2015";
 type SuggestionKind = "test" | "build" | "render" | "browser";

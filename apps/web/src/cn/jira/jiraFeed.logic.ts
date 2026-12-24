@@ -1,4 +1,4 @@
-import type { IssueComment, IssueListEntry, IssueListResult } from "@t3tools/contracts";
+import type { IssueComment, IssueListEntry, IssueListResult } from "@t3tools/contracts/issue";
 
 export const JIRA_FEED_ID = "jira";
 export const JIRA_DETAIL_CONCURRENCY = 3;

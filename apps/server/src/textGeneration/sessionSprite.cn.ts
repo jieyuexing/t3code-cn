@@ -1,9 +1,9 @@
 import type {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
-  ProviderInteractionMode,
-  ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
 import { remainingPercent } from "@t3tools/shared/usageLimits";
 import * as Effect from "effect/Effect";

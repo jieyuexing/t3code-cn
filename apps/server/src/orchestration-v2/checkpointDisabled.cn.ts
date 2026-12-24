@@ -2,7 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts";
+import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import * as Effect from "effect/Effect";
 

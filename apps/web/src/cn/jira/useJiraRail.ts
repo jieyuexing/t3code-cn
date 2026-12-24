@@ -1,5 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { resolveCompanionView, useCompanionStore } from "~/browser/companion/companionStore.cn";
 import { useCompanionPage } from "~/browser/companion/useCompanionPage.cn";

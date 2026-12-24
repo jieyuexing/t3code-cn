@@ -1,4 +1,4 @@
-import { HttpServerResponse } from "effect/http";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 // Must match PROMPT_ADVISOR_CONFIG_PATH and PROMPT_ADVISOR_ENABLED_PATH in http/promptRefinerHttp.cn.ts.
 const PUT_PREFLIGHT_PATHS: ReadonlySet<string> = new Set([

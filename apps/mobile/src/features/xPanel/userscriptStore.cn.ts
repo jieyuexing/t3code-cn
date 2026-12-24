@@ -1,5 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { CryptoDigestAlgorithm, digestStringAsync } from "expo-crypto";
 
 import { hubRequest } from "./browserHub.cn";

@@ -1,9 +1,6 @@
-import {
-  isProviderAvailable,
-  ProviderInstanceId,
-  type ServerProvider,
-  TextGenerationError,
-} from "@t3tools/contracts";
+import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import type * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";

@@ -1,7 +1,7 @@
 import {
   PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
 import { mSource } from "gt-react-native";
 import { describe, expect, it } from "vite-plus/test";
 

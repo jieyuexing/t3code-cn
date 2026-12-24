@@ -1,4 +1,7 @@
-import type { OrchestrationV2PlanArtifact, OrchestrationV2RunStatus } from "@t3tools/contracts";
+import type {
+  OrchestrationV2PlanArtifact,
+  OrchestrationV2RunStatus,
+} from "@t3tools/contracts/orchestrationV2";
 
 type TodoListPlan = Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>;
 export type PlanStep = TodoListPlan["steps"][number];

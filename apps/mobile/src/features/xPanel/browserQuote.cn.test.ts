@@ -1,4 +1,4 @@
-import { ReviewCommentContextRecord } from "@t3tools/contracts";
+import { ReviewCommentContextRecord } from "@t3tools/contracts/composerContext";
 import { formatQuoteForProvider, webQuoteDisplay } from "@t3tools/shared/composerQuote";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";

@@ -13,7 +13,8 @@ import {
   toggledAdvisorIndices,
   type AdvisorSelection,
 } from "@t3tools/client-runtime/composer-choices-cn";
-import { EnvironmentId, type OrchestrationV2Run, RunId } from "@t3tools/contracts";
+import { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
+import { type OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

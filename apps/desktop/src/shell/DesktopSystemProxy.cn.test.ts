@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import type { DesktopShellEnvironmentSnapshot } from "@t3tools/contracts";
+import type { DesktopShellEnvironmentSnapshot } from "@t3tools/contracts/resourceTelemetry";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";

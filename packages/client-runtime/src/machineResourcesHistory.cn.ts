@@ -1,4 +1,4 @@
-import type { HostResourcesSnapshot } from "@t3tools/contracts";
+import type { HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
 
 import { machineMemoryUsedShare } from "./machineResources.js";
 

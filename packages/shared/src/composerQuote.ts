@@ -1,7 +1,7 @@
 import {
   COMPOSER_CONTEXT_LABEL_MAX_CHARS,
   type ReviewCommentContextRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
 
 /**
  * A web quote rides the review-comment item so drafts, sending and chips need no new kind:

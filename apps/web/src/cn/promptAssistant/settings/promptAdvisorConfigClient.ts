@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { getMessages } from "gt-react";
 
 import { readAccess } from "../refiner/promptRefinerClient";

@@ -4,9 +4,9 @@ import {
   AuthFilesystemReadScope,
   AuthRelayConfigureScope,
   AuthTerminalOperateScope,
-  type DesktopPortForward,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { type DesktopPortForward } from "@t3tools/contracts/ipc";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useNavigate } from "@tanstack/react-router";
 import { T, Var, useGT, useMessages } from "gt-react";
 import {

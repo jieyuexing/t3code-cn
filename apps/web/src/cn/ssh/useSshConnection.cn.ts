@@ -1,5 +1,6 @@
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
-import type { DesktopDiscoveredSshHost, ScopedThreadRef } from "@t3tools/contracts";
+import type { DesktopDiscoveredSshHost } from "@t3tools/contracts/ipc";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { projectScriptTerminalInput } from "@t3tools/shared/projectScripts";
 
 import { useThreadTerminalActions } from "~/components/terminal/useThreadTerminalActions";

@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { Pin } from "lucide-react";
 
 import { isPseudoPanelRef } from "~/browser/mode/browserMode.logic.cn";

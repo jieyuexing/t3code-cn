@@ -1,22 +1,24 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- fork(cn): mirrors upstream IdleCompaction.test.ts Layer.mock setup; not in its legacy allowlist.
+import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { describe, expect, it } from "@effect/vitest";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
-  DEFAULT_SERVER_SETTINGS,
   EventId,
-  IDLE_COMPACTION_TEXT,
   MessageId,
-  type OrchestrationV2ThreadProjection,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
   ScheduledTaskId,
-  type ScheduledTask,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  IDLE_COMPACTION_TEXT,
+  type OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -200,6 +202,7 @@ describe("idleCompactionWindow (antigravity)", () => {
       runId,
       startMs: COMPLETED_MS + 55 * MINUTE_MS,
       endMs: COMPLETED_MS + 60 * MINUTE_MS,
+      hasNativeBackgroundWork: false,
     };
 
     // Before 55m: returns window with nowMs < startMs so service waits rather than dispatching.
@@ -252,6 +255,7 @@ describe("idleCompactionWindow (antigravity)", () => {
       runId,
       startMs: COMPLETED_MS + 58 * MINUTE_MS,
       endMs: COMPLETED_MS + 60 * MINUTE_MS,
+      hasNativeBackgroundWork: false,
     });
   });
 });
@@ -288,6 +292,7 @@ describe("IdleCompactionService (antigravity)", () => {
       });
       const dependencies = Layer.mergeAll(
         BackgroundCompactionService.layer,
+        Layer.mock(ProviderSessionManagerV2)({}),
         Layer.mock(Orchestrator.OrchestratorV2)({
           streamReactorEvents: () =>
             Stream.make({

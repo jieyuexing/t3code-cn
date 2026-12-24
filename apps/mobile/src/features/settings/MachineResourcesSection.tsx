@@ -9,7 +9,8 @@ import {
   machineVolumeUsedShare,
   type MachineVolumeTone,
 } from "@t3tools/client-runtime/machine-resources";
-import type { EnvironmentId, HostResourcesSnapshot, HostVolume } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { HostResourcesSnapshot, HostVolume } from "@t3tools/contracts/resourceTelemetry";
 import type { ReactNode } from "react";
 import { View } from "react-native";
 

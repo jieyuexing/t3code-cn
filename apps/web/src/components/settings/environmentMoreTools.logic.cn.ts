@@ -1,13 +1,8 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { DeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
-import {
-  ThreadId,
-  type DesktopPortForward,
-  type EnvironmentId,
-  type ProjectId,
-  type ScopedProjectRef,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { ThreadId, type EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { type DesktopPortForward } from "@t3tools/contracts/ipc";
+import { type ScopedProjectRef, type ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as DateTime from "effect/DateTime";
 
 import type { DraftId } from "~/composerDraftStore";

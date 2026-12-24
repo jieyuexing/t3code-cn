@@ -1,4 +1,4 @@
-import type { AssetResource } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
 import { htmlRenderFileName } from "@t3tools/shared/htmlRender";
 import { isNetworkPath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 

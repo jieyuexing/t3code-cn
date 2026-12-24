@@ -3,12 +3,9 @@ import {
   resolveLinkedThreadOpen,
   type LinkedThreadTarget,
 } from "@t3tools/client-runtime/linked-thread";
-import type {
-  EnvironmentId,
-  OrchestrationV2ThreadShell,
-  ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   guessThreadLinkRef,
   parseThreadLinkHref,

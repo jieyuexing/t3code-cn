@@ -1,4 +1,4 @@
-import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

@@ -7,18 +7,19 @@ import {
   EventId,
   MessageId,
   NodeId,
+  ProjectId,
+  ProviderThreadId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   type OrchestrationV2AppThread,
   type OrchestrationV2CheckpointScope,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderThreadId,
-  RunId,
-  T3_PROJECT_FILE_NAME,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { buildT3ProjectFileJsonSchema, parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import * as DateTime from "effect/DateTime";

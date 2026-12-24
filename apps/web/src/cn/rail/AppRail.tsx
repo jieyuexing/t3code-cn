@@ -11,7 +11,7 @@ import {
 import { restrictToParentElement, restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { PanelBottomIcon, PanelRightIcon, PlusIcon, SquareMenuIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 

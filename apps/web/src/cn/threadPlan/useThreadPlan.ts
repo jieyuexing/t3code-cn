@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { useQuietThreadProjection, useQuietThreadShell } from "~/state/entities";
 import { planProgress, selectThreadPlan } from "./threadPlan.logic";

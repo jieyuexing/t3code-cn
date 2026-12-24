@@ -1,6 +1,9 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import type { ResourceMonitorHostDisk, ResourceMonitorHostSystemEvent } from "@t3tools/contracts";
+import type {
+  ResourceMonitorHostDisk,
+  ResourceMonitorHostSystemEvent,
+} from "@t3tools/contracts/resourceTelemetry";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

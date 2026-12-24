@@ -5,11 +5,8 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  type EnvironmentId,
-  type OrchestrationV2AppThreadLineage,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type OrchestrationV2AppThreadLineage } from "@t3tools/contracts/orchestrationV2";
 import { useMessages } from "gt-react";
 import { CheckIcon, TagIcon, XIcon } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";

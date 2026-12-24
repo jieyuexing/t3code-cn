@@ -1,8 +1,6 @@
-import {
-  OrchestrationV2ProviderFailure,
-  ProviderSetupError,
-  TextGenerationError,
-} from "@t3tools/contracts";
+import { OrchestrationV2ProviderFailure } from "@t3tools/contracts/orchestrationV2";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";

@@ -4,7 +4,7 @@ import {
   machineVolumeTone,
   type MachineVolumeTone,
 } from "./machineResources.ts";
-import type { HostResourcesSnapshot, HostVolume } from "@t3tools/contracts";
+import type { HostResourcesSnapshot, HostVolume } from "@t3tools/contracts/resourceTelemetry";
 
 /** Extra vertical space added to each environment card when map load overlay is on. */
 export const CARD_LOAD_HEIGHT = 18;

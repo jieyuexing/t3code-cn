@@ -4,12 +4,11 @@ import {
 } from "@t3tools/client-runtime/composer-choices-cn";
 import { announcedRun } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
+import type { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   OrchestrationV2PromptSuggestion,
   OrchestrationV2Run,
-  RunId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 /** The run whose reply the strip answers: the thread's latest run that ran, once it completed. */
 export function composerChoicesRunId(

@@ -1,5 +1,6 @@
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, IssueListEntry } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { IssueListEntry } from "@t3tools/contracts/issue";
 import { create } from "zustand";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";

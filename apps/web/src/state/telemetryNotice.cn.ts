@@ -1,4 +1,4 @@
-import type { ManagedPolicySummary } from "@t3tools/contracts";
+import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import { msg } from "gt-react";
 
 import { mSource } from "gt-react";

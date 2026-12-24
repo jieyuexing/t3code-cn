@@ -1,4 +1,8 @@
-import type { UsageDispatchScore, UsageSpeedHistogram, UsageSpeedRow } from "@t3tools/contracts";
+import type {
+  UsageDispatchScore,
+  UsageSpeedHistogram,
+  UsageSpeedRow,
+} from "@t3tools/contracts/usageSpeed";
 
 const BIN_RATIO = 1.02;
 const BIN_OFFSET = 200;

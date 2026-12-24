@@ -2,10 +2,10 @@
 import {
   DEFAULT_BROWSER_PROFILE_ID,
   INCOGNITO_BROWSER_PROFILE_ID,
-  type PreviewSessionSnapshot,
-  resolveBrowserProfilePrivacy,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserProfile";
+import { type PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import { resolveBrowserProfilePrivacy } from "@t3tools/contracts/browserPrivacy.cn";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ShieldCheckIcon, UserRoundIcon } from "lucide-react";
 
 import { findBookmarkForSite } from "~/browser/bookmarks/bookmarkLogic.cn";

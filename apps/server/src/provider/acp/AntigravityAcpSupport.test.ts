@@ -360,6 +360,7 @@ describe("applyAntigravityAcpModelSelection", () => {
       const { runtime, selections } = makeModelRuntime();
       const model = yield* applyAntigravityAcpModelSelection({
         runtime,
+        reapplyModel: false,
         model: "gemini-default",
         mapError: (cause) => cause,
       });

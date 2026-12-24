@@ -1,8 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { withVolumesFromDisks } from "@t3tools/client-runtime/machine-resources";
-import { AuthOrchestrationReadScope, type EnvironmentId } from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT, useMessages } from "gt-react";
 import { AlertTriangleIcon } from "lucide-react";
 import { useState } from "react";

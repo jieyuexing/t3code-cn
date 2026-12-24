@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { DEFAULT_BROWSER_PROFILE_ID, type DesktopPreviewExtensionsCn } from "@t3tools/contracts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { type DesktopPreviewExtensionsCn } from "@t3tools/contracts/browserExtensions.cn";
 import { XIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 

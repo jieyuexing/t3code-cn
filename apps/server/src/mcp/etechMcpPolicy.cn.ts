@@ -5,11 +5,10 @@ import type {
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
-  RunId,
-  ServerSettings,
-  ThreadId,
-  ThreadToolOverrides,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ServerSettings } from "@t3tools/contracts/settings";
+import type { ThreadToolOverrides } from "@t3tools/contracts/agentTools";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";

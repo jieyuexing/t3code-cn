@@ -1,4 +1,4 @@
-import { FILESYSTEM_METADATA_BATCH_LIMIT } from "@t3tools/contracts";
+import { FILESYSTEM_METADATA_BATCH_LIMIT } from "@t3tools/contracts/filesystem";
 import {
   needsWorkspaceBasenameLookup,
   pickWorkspaceLinkMatch,

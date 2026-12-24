@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useLocale } from "gt-react";
 
 import { turnSpeedPref } from "../../cn/settings/displayPrefs.cn";
@@ -20,7 +20,7 @@ export function ThreadDetailsSpeed({ threadRef }: { readonly threadRef: ScopedTh
   return (
     <div
       data-thread-details-block
-      className="border-border/65 [[data-thread-details-block]:not(:empty)~&]:border-t [[data-thread-details-unit]:has([data-thread-details-block]:not(:empty))~&]:border-t"
+      className="border-border/65 [[data-thread-details-block]:not(:empty)~&]:border-t [[data-thread-details-unit]:has([data-thread-details-block]>*)~&]:border-t"
     >
       <ThreadDetailsSection
         headingId="thread-details-speed-heading"

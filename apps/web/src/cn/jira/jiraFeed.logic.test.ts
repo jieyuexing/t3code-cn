@@ -1,4 +1,4 @@
-import type { IssueComment, IssueListResult } from "@t3tools/contracts";
+import type { IssueComment, IssueListResult } from "@t3tools/contracts/issue";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

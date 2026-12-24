@@ -1,4 +1,5 @@
-import type { PreviewSessionSnapshot, ScopedThreadRef } from "@t3tools/contracts";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import type { OpenPreviewMutation } from "~/browser/openFileInPreview";
 import { closePreviewSession } from "~/components/preview/closePreviewSession";

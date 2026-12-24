@@ -1,6 +1,8 @@
 import { connectionRoutes } from "@t3tools/client-runtime/connection";
 import { machineVolumeTone } from "@t3tools/client-runtime/machine-resources";
-import type { EnvironmentId, HostResourcesSnapshot, SshDeviceHostConfig } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
+import type { SshDeviceHostConfig } from "@t3tools/contracts/device";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { msg } from "gt-react";
 

@@ -1,14 +1,16 @@
 import { expect, it } from "@effect/vitest";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import {
-  ChatAttachmentId,
   EnvironmentId,
   MessageId,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2TurnItem,
   ProjectId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

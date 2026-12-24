@@ -1,5 +1,5 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- fork(cn): the Jira feed reads through RPC atoms that need a connected environment.
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";

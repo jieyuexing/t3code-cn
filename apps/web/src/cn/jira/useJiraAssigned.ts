@@ -1,5 +1,5 @@
 import { issueEntryKey } from "@t3tools/client-runtime/state/issues";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useEffect } from "react";
 
 import { useIssueList, type IssueListTarget } from "~/state/issues";

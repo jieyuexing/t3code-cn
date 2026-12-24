@@ -1,11 +1,13 @@
 import {
   type IdleCompactionMode,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2Run,
-  type ProviderInstanceId,
   resolveIdleCompaction,
   type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import {
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
+import { type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { COMPACTION_SUGGESTION_MIN_TOKENS } from "@t3tools/shared/claudeCompaction";
 import * as DateTime from "effect/DateTime";
 

@@ -1,11 +1,10 @@
 import { mSource, msg, part, plural, type M } from "gt-i18n";
+import { diskSpaceLevel, type DiskSpaceLevel } from "@t3tools/contracts/diskSpace";
 import {
-  diskSpaceLevel,
-  type DiskSpaceLevel,
   type HostGpu,
   type HostResourcesSnapshot,
   type HostVolume,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/resourceTelemetry";
 
 export type MachineVolumeTone = "default" | "warning" | "danger";
 

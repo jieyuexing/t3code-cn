@@ -4,7 +4,7 @@ import {
   machineVolumeUsedShare,
   withVolumesFromDisks,
 } from "@t3tools/client-runtime/machine-resources";
-import type { HostResourcesSnapshot } from "@t3tools/contracts";
+import type { HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
 
 export function environmentMachineMetrics(snapshot: HostResourcesSnapshot | null) {
   // The light snapshot's capacity pair is for the T3 volume the server considers most constrained.

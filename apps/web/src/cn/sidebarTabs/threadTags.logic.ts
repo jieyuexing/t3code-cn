@@ -3,7 +3,10 @@ import {
   effectiveSnoozed,
   type ThreadSnoozeShell,
 } from "@t3tools/client-runtime/state/thread-settled";
-import { isListedThreadLineage, type OrchestrationV2AppThreadLineage } from "@t3tools/contracts";
+import {
+  isListedThreadLineage,
+  type OrchestrationV2AppThreadLineage,
+} from "@t3tools/contracts/orchestrationV2";
 
 import {
   addSidebarTagStatus,

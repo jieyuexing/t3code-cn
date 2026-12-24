@@ -3,7 +3,8 @@ import {
   machineSummaryParts,
   withVolumesFromDisks,
 } from "@t3tools/client-runtime/machine-resources";
-import { AuthOrchestrationReadScope, type EnvironmentId } from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";

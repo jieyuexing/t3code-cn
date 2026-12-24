@@ -1,4 +1,7 @@
-import { DEFAULT_BROWSER_PROFILE_ID, INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts";
+import {
+  DEFAULT_BROWSER_PROFILE_ID,
+  INCOGNITO_BROWSER_PROFILE_ID,
+} from "@t3tools/contracts/browserProfile";
 
 export const INCOGNITO_SHARED_NOTE = "所有无痕标签共用一个登录状态，关掉最后一个无痕标签就清空。";
 

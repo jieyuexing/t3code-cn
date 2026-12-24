@@ -1,10 +1,6 @@
-import {
-  USAGE_CONTRACT_VERSION,
-  UsageSummary,
-  type EnvironmentId,
-  type UsageDay,
-  type UsageSpeedRow,
-} from "@t3tools/contracts";
+import { USAGE_CONTRACT_VERSION, UsageSummary, type UsageDay } from "@t3tools/contracts/usage";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type UsageSpeedRow } from "@t3tools/contracts/usageSpeed";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 

@@ -1,6 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only browser companion UI */
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useEffect, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
 import { useEnvironmentHasIssues } from "~/cn/jira/useEnvironmentHasIssues";

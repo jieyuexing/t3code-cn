@@ -1,15 +1,19 @@
 import {
   CommandId,
   MessageId,
+  type ScheduledTaskId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   scheduledTaskThreadMode,
   type ScheduledTask,
   type ScheduledTaskError,
-  type ScheduledTaskId,
-  type ThreadId,
+} from "@t3tools/contracts/scheduledTask";
+import {
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";

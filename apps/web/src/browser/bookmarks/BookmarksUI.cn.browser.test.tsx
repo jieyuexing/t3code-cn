@@ -2,14 +2,15 @@
 import {
   BUILT_IN_BROWSER_PROFILES,
   DEFAULT_BROWSER_PROFILE_ID,
+} from "@t3tools/contracts/browserProfile";
+import {
   DEFAULT_PREVIEW_APPEARANCE,
   DEFAULT_PREVIEW_ZOOM_FACTOR,
-  EnvironmentId,
   FILL_PREVIEW_VIEWPORT,
-  ThreadId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+} from "@t3tools/contracts/preview";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -296,7 +297,7 @@ describe("Bookmarks jump page, star button, and sidebar browser entry", () => {
               clearCookies: () => {},
               clearCache: () => {},
             }}
-            profileName="Default"
+            profileLabel="Default"
             findShortcutLabel={null}
             zoomFactor={1}
             colorScheme="system"
@@ -326,7 +327,7 @@ describe("Bookmarks jump page, star button, and sidebar browser entry", () => {
               clearCookies: () => {},
               clearCache: () => {},
             }}
-            profileName="Default"
+            profileLabel="Default"
             findShortcutLabel={null}
             zoomFactor={1}
             colorScheme="system"

@@ -1,5 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only copy, outside upstream catalogs */
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 const DISCUSSIONS_FILE = "video-discussions.json";
 const STORAGE_VERSION = 1;

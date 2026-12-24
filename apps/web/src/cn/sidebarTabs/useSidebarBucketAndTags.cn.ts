@@ -2,8 +2,8 @@ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environ
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
-import type { ScopedThreadRef } from "@t3tools/contracts";
-import { Schema } from "effect";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as Schema from "effect/Schema";
 import { useEffect, useState } from "react";
 
 import { useSidebarListOption } from "~/components/sidebar/sidebarListOptions.cn";

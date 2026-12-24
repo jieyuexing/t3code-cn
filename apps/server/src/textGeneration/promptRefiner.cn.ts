@@ -1,4 +1,5 @@
-import { type OrchestrationV2ProjectedTurnItem, TextGenerationError } from "@t3tools/contracts";
+import { type OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

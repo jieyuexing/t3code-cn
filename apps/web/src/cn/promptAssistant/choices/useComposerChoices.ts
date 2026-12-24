@@ -1,4 +1,6 @@
-import type { EnvironmentId, OrchestrationV2Run, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { announcedRun } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import { useState } from "react";
 

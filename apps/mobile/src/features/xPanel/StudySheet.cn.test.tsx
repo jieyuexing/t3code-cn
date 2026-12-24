@@ -28,7 +28,7 @@ vi.mock("./browserHub.cn", () => ({
     new Promise((resolve) => calls.push({ path, body: init.body, resolve })),
 }));
 
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { StudySheet, type StudyRequest } from "./StudySheet.cn";
 
 const roots: Root[] = [];

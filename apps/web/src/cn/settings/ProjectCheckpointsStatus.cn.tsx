@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts";
+import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { getProjectFileQueryAtom } from "~/components/files/projectFilesQueryState";
 import { SettingsRow, SettingsSection } from "~/components/settings/settingsLayout";

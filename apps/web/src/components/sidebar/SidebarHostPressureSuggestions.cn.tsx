@@ -1,6 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- 沿用 fork 本地中英文案。 */
 import { toServerClock } from "@t3tools/client-runtime/clock";
-import type { EnvironmentId, HostPressure } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { HostPressure } from "@t3tools/contracts/resourceTelemetry";
 import { Link } from "@tanstack/react-router";
 import { useLocale } from "gt-react";
 

@@ -5,7 +5,7 @@ import {
 } from "@t3tools/client-runtime/thread-row-layout";
 
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { useClientSettings } from "../../hooks/useSettings";
 

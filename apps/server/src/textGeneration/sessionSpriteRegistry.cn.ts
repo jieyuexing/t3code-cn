@@ -1,4 +1,4 @@
-import type { RunId, ThreadId } from "@t3tools/contracts";
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 export interface SessionSpriteAdvisorSnapshot {
   readonly threadId: ThreadId;

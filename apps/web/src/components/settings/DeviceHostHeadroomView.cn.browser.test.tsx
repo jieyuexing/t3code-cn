@@ -4,11 +4,14 @@ import {
   BearerConnectionTarget,
   PrimaryConnectionTarget,
 } from "@t3tools/client-runtime/connection";
-import { EnvironmentId, type HostResourcesSnapshot, ServerConfig } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
+import { ServerConfig } from "@t3tools/contracts/server";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -165,7 +168,6 @@ function makeServerConfig(
     },
     settings: {
       enableDeviceSupport: true,
-      simlockDeviceHostsEnabled: true,
       deviceHosts: options.deviceHosts ?? [],
       easDeviceHosts: options.easDeviceHosts ?? [],
       simlockDeviceHosts: options.simlockDeviceHosts ?? [],

@@ -1,8 +1,9 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- fork(cn): the terminal server, terminal list, environment identity and list client are the stubbed boundaries; the test must never reach a real host, a real terminal or the local SSH config.
-import { AuthTerminalReadScope, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { AuthTerminalReadScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { getTerminalLabel, nextTerminalId } from "@t3tools/shared/terminalLabels";
 import * as Cause from "effect/Cause";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

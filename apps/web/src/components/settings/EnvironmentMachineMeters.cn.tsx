@@ -1,5 +1,5 @@
 import type { MachineVolumeTone } from "@t3tools/client-runtime/machine-resources";
-import type { HostResourcesSnapshot } from "@t3tools/contracts";
+import type { HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
 
 import { useEnvironmentStatusCopy } from "../../cn/settings/environmentStatusCopy.cn";
 import { formatBytes, formatFixed } from "../../lib/formatBytes";

@@ -18,12 +18,9 @@ import type * as AcpSchema from "effect-acp/compat";
 import { describe, expect } from "vite-plus/test";
 
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-  TextGenerationError,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type ServerProvider } from "@t3tools/contracts/server";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import type * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import type { AntigravityTextGenerationOptions } from "./AntigravityTextGeneration.ts";
 import { makeClaudePromptAdvisorRuntime } from "./claudePromptAdvisor.cn.ts";
@@ -321,14 +318,13 @@ const makeFixture = Effect.fn("makePromptAdvisorFixture")(function* (options: {
           thinkingOption(thinkingLevel, ["minimal", "low", "high"]),
         ]),
         getEvents: () => Stream.fromQueue(events),
-        setModel: (model) =>
-          Effect.sync(() => {
-            state.models.push(model);
-            currentModel = model;
-            helper.model = model;
-          }),
         setConfigOption: (id, value) =>
           Effect.sync(() => {
+            if (id === "model" && typeof value === "string") {
+              state.models.push(value);
+              currentModel = value;
+              helper.model = value;
+            }
             if (id === "thinking_level" && typeof value === "string") {
               state.thinking.push(value);
               thinkingLevel = value;

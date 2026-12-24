@@ -2,12 +2,9 @@ import {
   machineSummaryParts,
   withVolumesFromDisks,
 } from "@t3tools/client-runtime/machine-resources";
-import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  type EnvironmentId,
-  type HostPressure,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type HostPressure } from "@t3tools/contracts/resourceTelemetry";
 import { T, useGT, useMessages } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
 

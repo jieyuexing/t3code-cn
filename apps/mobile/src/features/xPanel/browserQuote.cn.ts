@@ -5,7 +5,7 @@ import {
   COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
   ComposerContextId,
   type ReviewCommentContextRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
 import { quoteSectionId } from "@t3tools/shared/composerQuote";
 import { sanitizeComposerContextLabel } from "@t3tools/shared/composerContextReferences";
 

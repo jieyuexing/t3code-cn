@@ -1,5 +1,6 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- fork(cn): written before upstream banned mocks (#53201); not in its legacy allowlist.
-import { EnvironmentId, type PreviewSessionSnapshot } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { DesktopPreviewOverlay } from "~/previewStateStore";

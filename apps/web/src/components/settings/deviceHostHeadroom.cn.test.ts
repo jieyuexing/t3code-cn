@@ -1,4 +1,6 @@
-import type { EnvironmentId, HostResourcesSnapshot, SshDeviceHostConfig } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
+import type { SshDeviceHostConfig } from "@t3tools/contracts/device";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 

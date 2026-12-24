@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 import { useLocale } from "gt-react";
 import { use } from "react";
 

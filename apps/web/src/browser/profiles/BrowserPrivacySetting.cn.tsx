@@ -1,5 +1,8 @@
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
-import { type BrowserPrivacyLevel, resolveBrowserProfilePrivacy } from "@t3tools/contracts";
+import {
+  type BrowserPrivacyLevel,
+  resolveBrowserProfilePrivacy,
+} from "@t3tools/contracts/browserPrivacy.cn";
 
 import { useBrowserDefaults } from "~/browser/browserDefaults";
 import { CustomTag } from "~/cn/settings/CustomTag.cn";

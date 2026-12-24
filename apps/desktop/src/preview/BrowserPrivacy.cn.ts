@@ -1,8 +1,8 @@
 import {
   type BrowserPrivacySettings,
-  DEFAULT_BROWSER_PROFILE_ID,
   resolveBrowserProfilePrivacy,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserPrivacy.cn";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
 import type { Session, WebContents } from "electron";
 import { webContents as allWebContents } from "electron";
 import { getDomain } from "tldts";

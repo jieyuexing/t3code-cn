@@ -3,9 +3,9 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_BROWSER_PROFILE_ID,
   INCOGNITO_BROWSER_PROFILE_ID,
-  type DesktopPreviewExtensionsCn,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserProfile";
+import { type DesktopPreviewExtensionsCn } from "@t3tools/contracts/browserExtensions.cn";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { Puzzle } from "lucide-react";
 
 import { tunnelsEnvironmentLoopback } from "~/browser/browserTargetResolver";

@@ -1,7 +1,7 @@
 // fork：语音对话的纯逻辑：说话 → 自动发出 → 等本轮完成 → 用上游朗读读出回复 → 再听，见 fork-notes/voice-assistant.md。
 // 同一时刻只有一个会话在对话；状态只在内存里，App 重启后不恢复。
 import type { ReadAloudState } from "@t3tools/client-runtime/read-aloud";
-import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 
 export type ConversationPhase = "listening" | "transcribing" | "sending" | "waiting" | "speaking";
 

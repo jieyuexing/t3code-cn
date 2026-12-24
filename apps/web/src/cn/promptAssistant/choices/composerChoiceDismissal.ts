@@ -1,4 +1,4 @@
-import type { EnvironmentId, RunId } from "@t3tools/contracts";
+import type { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
 import { useSyncExternalStore } from "react";
 
 // Esc on a run's choices, kept across remounts; run ids derive from thread ids, so the environment is part of the key.

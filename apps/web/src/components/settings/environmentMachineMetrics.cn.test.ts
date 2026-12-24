@@ -1,4 +1,4 @@
-import type { HostResourcesSnapshot } from "@t3tools/contracts";
+import type { HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
 import { expect, it } from "vite-plus/test";
 
 import { environmentMachineMetrics } from "./environmentMachineMetrics.cn";

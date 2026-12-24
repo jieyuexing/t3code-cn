@@ -16,11 +16,9 @@ import {
   type MachineHistoryBucket,
   type MachineHistorySample,
 } from "@t3tools/client-runtime/machine-resources-history-cn";
-import type {
-  BackgroundBooleanState,
-  EnvironmentId,
-  HostResourcesSnapshot,
-} from "@t3tools/contracts";
+import type { BackgroundBooleanState } from "@t3tools/contracts/background";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
 import * as DateTime from "effect/DateTime";
 import { part, plural, useGT, useMessages } from "gt-react";
 import {

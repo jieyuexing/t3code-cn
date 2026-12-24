@@ -8,7 +8,7 @@ import {
   threadWithHistory,
 } from "../../../../test/fakeEnvironment";
 import { createMemoryHistory } from "@tanstack/react-router";
-import { RunId } from "@t3tools/contracts";
+import { RunId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";

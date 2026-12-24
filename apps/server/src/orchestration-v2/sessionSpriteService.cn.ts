@@ -1,4 +1,5 @@
-import { CommandId, MessageId, type ProjectId, type ServerProvider } from "@t3tools/contracts";
+import { CommandId, MessageId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { type ServerProvider } from "@t3tools/contracts/server";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";

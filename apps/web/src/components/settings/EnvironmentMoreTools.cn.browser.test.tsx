@@ -1,5 +1,6 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- fork(cn): written before upstream banned mocks (#53201); not in its legacy allowlist.
-import { EnvironmentId, ThreadId, type DesktopPortForward } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type DesktopPortForward } from "@t3tools/contracts/ipc";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -113,7 +114,7 @@ vi.mock("~/composerDraftStore", () => ({
 }));
 
 vi.mock("~/state/session", async () => {
-  const contracts = await import("@t3tools/contracts");
+  const contracts = await import("@t3tools/contracts/auth");
   return {
     useEnvironmentScope: (_envId: unknown, scope: unknown) => {
       if (scope === contracts.AuthFilesystemReadScope) return testState.canReadFilesystem;

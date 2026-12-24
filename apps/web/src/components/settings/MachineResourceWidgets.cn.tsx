@@ -7,7 +7,11 @@ import {
   machineVolumeUsedShare,
   type MachineVolumeTone,
 } from "@t3tools/client-runtime/machine-resources";
-import type { HostGpu, HostResourcesSnapshot, HostVolume } from "@t3tools/contracts";
+import type {
+  HostGpu,
+  HostResourcesSnapshot,
+  HostVolume,
+} from "@t3tools/contracts/resourceTelemetry";
 import type { ReactNode } from "react";
 import { AlertTriangleIcon, GpuIcon } from "lucide-react";
 

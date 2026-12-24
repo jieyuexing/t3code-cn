@@ -1,4 +1,4 @@
-import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts";
+import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts/orchestrationV2";
 
 // 工具输出自带的错误前缀直接排除，避免工具里的配额/过期字样触发换号。
 const TOOL_ERROR_PREFIX_RE =

@@ -4,11 +4,12 @@ import {
   withDeviceHubQuery,
 } from "@t3tools/client-runtime/state/deviceHubAccess";
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
-import { DockerStatus, type EnvironmentId } from "@t3tools/contracts";
+import { DockerStatus } from "@t3tools/contracts/dockerStatus.cn";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type { AtomRegistry } from "effect/reactivity";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { connectionAtomRuntime } from "~/connection/runtime";
 import { environmentSession } from "~/state/session";

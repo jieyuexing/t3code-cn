@@ -1,5 +1,5 @@
 import type { SidebarRowLayout } from "@t3tools/client-runtime/thread-row-layout";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { workingSoloRow } from "./groupRowLayout.cn";

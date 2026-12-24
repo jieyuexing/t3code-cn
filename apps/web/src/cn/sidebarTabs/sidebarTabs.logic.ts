@@ -6,13 +6,12 @@ import {
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
 import {
   isListedThreadLineage,
-  ScopedThreadRef,
-  type EnvironmentId,
   type OrchestrationV2AppThreadLineage,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
-import { Option, Schema } from "effect";
+} from "@t3tools/contracts/orchestrationV2";
+import { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { type EnvironmentId, type ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
 import {

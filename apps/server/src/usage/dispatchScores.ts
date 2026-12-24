@@ -2,7 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import type { UsageDispatchScore } from "@t3tools/contracts";
+import type { UsageDispatchScore } from "@t3tools/contracts/usageSpeed";
 
 // Score files name the driver; usage names the provider whose transcripts carry the model.
 const USAGE_PROVIDER: Readonly<Record<string, string>> = {

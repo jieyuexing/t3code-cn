@@ -1,4 +1,5 @@
-import { AuthFilesystemWriteScope, type EnvironmentId } from "@t3tools/contracts";
+import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, Var, useGT } from "gt-react";
 import { UploadIcon } from "lucide-react";
 import { type ChangeEvent, type DragEvent, type RefObject, useId, useRef, useState } from "react";
