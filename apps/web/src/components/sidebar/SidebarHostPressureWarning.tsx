@@ -91,7 +91,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
     pressure: pressures.get(environmentId),
   }));
   return (
-    <SidebarMenuItem className="ms-auto shrink-0 [[data-sidebar-update]+&]:ms-0 @max-[14.5rem]:[[data-sidebar-update]+&]:-ms-0.5">
+    <SidebarMenuItem className="ms-auto shrink-0 [&+[data-sidebar-update]]:ms-0 @max-[14.5rem]:[&+[data-sidebar-update]]:-ms-0.5">
       <Popover>
         <SharedTooltipTrigger
           render={
