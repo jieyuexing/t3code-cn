@@ -71,6 +71,7 @@ import {
   toneColor,
 } from "./SubagentMeta.tsx";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
+import { ThreadAgentDeliveries, useThreadAgentDeliveries } from "./ThreadAgentDeliveries.cn.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup.tsx";
 import { useSubagentStop } from "./useSubagentStop.ts";
@@ -496,6 +497,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     [descendantShells, familyReadState, m, subagentsSource, threadRef.threadId],
   );
   const sections = useMemo(() => agentSections(overview.rows), [overview.rows]);
+  const deliveries = useThreadAgentDeliveries(threadRef, overview.rows);
   const reachSubagents = useMemo(
     () => [
       ...overview.rows.flatMap((row) => (row.subagent === null ? [] : [row.subagent])),
@@ -594,6 +596,9 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
       {/* A thread keeps every agent it ever started. Each top-level agent is a List cell of its
         own, so only the ones on screen are mounted; a card's cells join into one card. */}
       <ScrollPage lazy paddingHorizontal={20} paddingTop={8} paddingBottom={24}>
+        {deliveries.entries.length > 0 ? (
+          <ThreadAgentDeliveries key="deliveries" state={deliveries} onOpen={open} />
+        ) : null}
         {sections.length === 0 ? (
           <Text
             key="empty"

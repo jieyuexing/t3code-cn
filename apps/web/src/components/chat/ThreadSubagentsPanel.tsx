@@ -48,6 +48,7 @@ import {
 } from "lucide-react";
 import { createContext, Fragment, use, useState, type ReactNode } from "react";
 
+import { SubagentDeliveries } from "~/cn/subagentDeliveries/SubagentDeliveries.cn";
 import { RelativeTime } from "~/components/RelativeTime";
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
 import { openSideThread } from "~/lib/sideChatPane";
@@ -1033,6 +1034,12 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
               }
               className="flex flex-col p-1.5"
             >
+              <SubagentDeliveries
+                key={threadKey(threadRef)}
+                threadRef={threadRef}
+                rows={overview.rows}
+                onOpen={openInMain}
+              />
               {/* A long-running thread keeps every agent it ever started; only the rows in view
                 are mounted. */}
               <LegendList<ThreadSubagentOverviewRow>

@@ -55,6 +55,7 @@ import {
   type SubagentProviderLookup,
 } from "./SubagentRow";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
+import { ThreadAgentDeliveries } from "./ThreadAgentDeliveries.cn";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
 import { useVisibleElapsedClock } from "./use-visible-second-clock";
 import { useSubagentStop } from "./useSubagentStop";
@@ -424,6 +425,14 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       renderScrollComponent={NativeScrollView}
       nestedScrollEnabled
       data={listItems}
+      ListHeaderComponent={
+        <ThreadAgentDeliveries
+          key={JSON.stringify([target.environmentId, target.threadId])}
+          target={target}
+          rows={overview.rows}
+          onOpen={openChildThread}
+        />
+      }
       ListEmptyComponent={
         <Text className="pt-6 text-center text-sm text-foreground-muted">
           <T>No agents yet</T>

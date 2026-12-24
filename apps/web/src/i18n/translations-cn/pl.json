@@ -692,5 +692,10 @@
   "e42e79b51148edda": "Loading recent media…",
   "41f3dd9a7f2dcde8": "Some media could not be loaded. Try refreshing.",
   "03f60ced41652b60": "No images or HTML previews yet.",
-  "d9a2738176de8ef4": ["Open source thread for ", ["name"]]
+  "d9a2738176de8ef4": ["Open source thread for ", ["name"]],
+  "82928523caaff1de": "Deliveries",
+  "b92270a81449e13c": [["count"], " to review"],
+  "acd09d6d9fc1a4fe": "Mark as seen",
+  "bb1be6ce6dfa751f": "Seen",
+  "9c839cfaf12979c4": "Mark as pending review"
 }

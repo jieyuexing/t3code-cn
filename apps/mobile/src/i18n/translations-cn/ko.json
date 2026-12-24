@@ -63,5 +63,13 @@
   "e5a9159401764803": "Stop reading and listen",
   "50158bd2a0e37758": "This phone cannot transcribe speech itself. In Settings → Voice, choose a computer or a cloud service to transcribe on, then try again.",
   "8353c315a4ac3a0a": "The transcription you chose in Settings → Voice is not ready. Check it there, then try again.",
-  "6d08cfba8b0ed3a1": "Replies are read with Read aloud, which is off. In Settings → Voice → Read aloud, choose a voice such as System voices, then try again."
+  "6d08cfba8b0ed3a1": "Replies are read with Read aloud, which is off. In Settings → Voice → Read aloud, choose a voice such as System voices, then try again.",
+  "82928523caaff1de": "Deliveries",
+  "b92270a81449e13c": [["count"], " to review"],
+  "06833c1a3d034eac": "Source thread",
+  "bb1be6ce6dfa751f": "Seen",
+  "865433d0daa8bd18": "Pending review",
+  "9c839cfaf12979c4": "Mark as pending review",
+  "acd09d6d9fc1a4fe": "Mark as seen",
+  "db3e9efd570398c5": ["Deliveries, ", ["count"], " to review"]
 }
