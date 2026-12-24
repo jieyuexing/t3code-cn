@@ -86,7 +86,7 @@ function MediaPreview({
   imageRef,
   imageSurfaceRef,
   previewRef,
-  imageRevision,
+  assetRevision,
   failedImageSrc,
   onImageError,
 }: {
@@ -101,15 +101,17 @@ function MediaPreview({
   readonly imageRef: RefObject<ZoomableImageHandle | null>;
   readonly imageSurfaceRef: RefObject<HTMLDivElement | null>;
   readonly previewRef: RefObject<HTMLElement | null>;
-  readonly imageRevision: string | undefined;
+  readonly assetRevision: string | undefined;
   readonly failedImageSrc: string | null;
   readonly onImageError: (src: string) => void;
 }) {
   const gt = useGT();
   const resource = mediaAssetResource(item);
-  const asset = useAssetUrlState(item.threadRef.environmentId, resource, imageRevision);
+  const asset = useAssetUrlState(item.threadRef.environmentId, resource, assetRevision);
   const src = asset._tag === "Success" ? asset.url : null;
   const image = item.kind === "image";
+  const documentRevision =
+    asset._tag === "Success" && item.path !== undefined ? (asset.fileRevision ?? asset.url) : null;
   const mimeType =
     item.attachment?.mimeType ??
     mediaMimeTypeFromExtension(item.name.slice(item.name.lastIndexOf("."))) ??
@@ -219,7 +221,7 @@ function MediaPreview({
           </p>
         ) : !image ? (
           <HtmlRenderDocument
-            key={item.id}
+            key={JSON.stringify([item.id, documentRevision])}
             src={src}
             title={item.name}
             threadRef={item.threadRef}
@@ -287,7 +289,7 @@ export default function MediaDrawer({
   const { items, loading, error, refresh } = useMediaSource();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [failedImageSrc, setFailedImageSrc] = useState<string | null>(null);
-  const [imageRetry, setImageRetry] = useState<{ id: string; revision: string }>();
+  const [previewRetry, setPreviewRetry] = useState<{ id: string; revision: string }>();
   const imageRef = useRef<ZoomableImageHandle>(null);
   const previewRef = useRef<HTMLElement>(null);
   const ordered = items.toSorted(
@@ -317,9 +319,9 @@ export default function MediaDrawer({
     if (next) selectItem(next.id);
   };
   const refreshMedia = () => {
-    if (selected?.kind === "image") {
+    if (selected !== undefined) {
       setFailedImageSrc(null);
-      setImageRetry({ id: selected.id, revision: String(Date.now()) });
+      setPreviewRetry({ id: selected.id, revision: String(Date.now()) });
     }
     refresh();
   };
@@ -357,7 +359,7 @@ export default function MediaDrawer({
           <ImagesIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <span className="truncate text-sm font-medium">{gt`Media drawer`}</span>
         </div>
-        {!maximize && (
+        {(!maximize || selected?.kind === "html") && (
           <SharedTooltipTrigger
             render={
               <Button
@@ -400,7 +402,7 @@ export default function MediaDrawer({
           imageRef={imageRef}
           imageSurfaceRef={imageSurfaceRef}
           previewRef={previewRef}
-          imageRevision={imageRetry?.id === selected.id ? imageRetry.revision : undefined}
+          assetRevision={previewRetry?.id === selected.id ? previewRetry.revision : undefined}
           failedImageSrc={failedImageSrc}
           onImageError={(src) => {
             keepPreviewFocus();
