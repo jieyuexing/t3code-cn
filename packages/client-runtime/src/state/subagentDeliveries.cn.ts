@@ -1,4 +1,4 @@
-import type { ThreadId } from "@t3tools/contracts";
+import { canonicalJsonDigest, type ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 import { formatSubagentDisplayTitle, subagentCardPreview } from "./subagentDisplay.ts";
@@ -10,6 +10,7 @@ export interface SubagentDelivery {
   readonly summary: string;
   readonly references: readonly string[];
   readonly version: string;
+  readonly temporaryKey: string;
 }
 
 const MODEL_NOTE =
@@ -70,11 +71,12 @@ export function deriveSubagentDeliveries(
       subagent?.status !== "completed" ||
       subagent.result === null ||
       childThreadId === null ||
-      childShell?.status !== "completed" ||
+      childShell === null ||
+      childShell.archivedAt != null ||
+      childShell.deletedAt != null ||
       childShell.activeRunId !== null ||
       childShell.activityRunStatus != null ||
       childShell.latestRunStopRequested ||
-      childShell.latestRunBackgroundWake ||
       childShell.latestRunQuiet ||
       childShell.pendingRuntimeRequest !== null ||
       childShell.handoff?.state === "departing" ||
@@ -84,25 +86,31 @@ export function deriveSubagentDeliveries(
     }
 
     const completed = subagent.completedAt;
-    const reportedAt = completed ?? subagent.updatedAt;
-    // A child shell and its parent task update independently. Reconciliation may keep the
-    // old body when the newer run was only seen at completion.
-    if (
-      [
-        childShell.latestRunRequestedAt,
-        childShell.latestRunStartedAt,
-        childShell.latestRunCompletedAt,
-        childShell.latestUserAuthoredMessageAt,
-        childShell.latestVisibleMessage?.updatedAt,
-      ].some((time) => time != null && DateTime.isGreaterThan(time, reportedAt))
-    ) {
-      return [];
+    // Native child threads have no runs. Their terminal state and result come from the task.
+    // For app-owned tasks, acknowledging a delivery can advance updatedAt without a new result.
+    const native = subagent.origin === "provider_native";
+    if (native) {
+      if (childShell.status !== "idle" || childShell.latestRunId !== null) return [];
+    } else {
+      if (childShell.status !== "completed" || !childShell.latestRunId || !completed) return [];
+      if (
+        [
+          childShell.latestRunRequestedAt,
+          childShell.latestRunStartedAt,
+          childShell.latestRunCompletedAt,
+          childShell.latestUserAuthoredMessageAt,
+          childShell.latestVisibleMessage?.updatedAt,
+        ].some((time) => time != null && DateTime.isGreaterThan(time, completed))
+      )
+        return [];
     }
 
     const result = subagent.result.trim().replace(MODEL_NOTE, "");
     if (EMPTY_RESULT.test(result)) return [];
     const summary = subagentCardPreview({ status: "completed", result });
     if (summary === null) return [];
+    // Late native corrections can retain the same completion time. Persist no result text.
+    const nativeKey = native ? canonicalJsonDigest([subagent.id, result]) : "";
     const referenceText = subagent.resultOmitted ? result.replace(/\S+…$/u, "") : result;
     return [
       {
@@ -110,11 +118,12 @@ export function deriveSubagentDeliveries(
         title: formatSubagentDisplayTitle(childShell.title.trim() || subagent.title?.trim() || ""),
         summary,
         references: deliveryReferences(referenceText),
+        temporaryKey: completed === null ? nativeKey : "",
         version:
           completed === null
             ? ""
             : JSON.stringify([
-                subagent.id,
+                native ? nativeKey : subagent.id,
                 childShell.latestRunId,
                 DateTime.toEpochMillis(completed),
               ]),

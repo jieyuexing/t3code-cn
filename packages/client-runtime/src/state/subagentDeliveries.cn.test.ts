@@ -92,7 +92,9 @@ it("requires a settled child and a real result instead of old progress or shell 
     overview({}, { status: "running" }),
     overview({}, { status: "failed", latestRunCompletedAt: time(10) }),
     overview({}, { activeRunId: RunId.make("child-run-2") }),
-    overview({}, { latestRunBackgroundWake: true }),
+    overview({}, { archivedAt: time(6) }),
+    overview({}, { deletedAt: time(6) }),
+    overview({ completedAt: null, updatedAt: time(15) }, { latestRunCompletedAt: time(10) }),
     overview({}, { latestUserAuthoredMessageAt: time(6) }),
     overview(
       {},
@@ -151,12 +153,14 @@ it("keeps a result with no reliable version visible and skips a cut-off referenc
   const [delivery] = deriveSubagentDeliveries(
     overview(
       {
+        origin: "provider_native",
         completedAt: null,
         result:
           "已更新 src/dispatch.ts 和 `README.md:5`，排除 [伪链接](javascript:/fake.txt) 和 report.pd…",
         resultOmitted: true,
       },
       {
+        status: "idle",
         latestRunId: null,
         latestRunRequestedAt: null,
         latestRunStartedAt: null,
@@ -165,4 +169,38 @@ it("keeps a result with no reliable version visible and skips a cut-off referenc
     ),
   );
   expect(delivery).toMatchObject({ references: ["src/dispatch.ts", "README.md:5"], version: "" });
+});
+
+it("accepts a completed wake but not a later unrelated wake", () => {
+  expect(deriveSubagentDeliveries(overview({}, { latestRunBackgroundWake: true }))).toHaveLength(1);
+  expect(
+    deriveSubagentDeliveries(
+      overview({}, { latestRunBackgroundWake: true, latestRunCompletedAt: time(9) }),
+    ),
+  ).toEqual([]);
+});
+
+it("identifies a native runless child by task and result, independently of delivery bookkeeping", () => {
+  const shell = {
+    status: "idle",
+    latestRunId: null,
+    latestRunRequestedAt: null,
+    latestRunStartedAt: null,
+    latestRunCompletedAt: null,
+  } as const;
+  const native = (changes: Partial<OrchestrationV2Subagent>) =>
+    deriveSubagentDeliveries(overview({ origin: "provider_native", ...changes }, shell))[0];
+  expect(deriveSubagentDeliveries(overview({}, shell))).toEqual([]);
+  const current = native({});
+  expect(current?.version).toBeTruthy();
+  expect(native({ updatedAt: time(9) })?.version).toEqual(current?.version);
+  expect(native({ result: "Corrected answer" })?.version).not.toEqual(current?.version);
+  const temporary = native({ completedAt: null });
+  expect(temporary?.temporaryKey).toBeTruthy();
+  expect(native({ completedAt: null, updatedAt: time(9) })?.temporaryKey).toBe(
+    temporary?.temporaryKey,
+  );
+  expect(native({ completedAt: null, result: "Corrected answer" })?.temporaryKey).not.toBe(
+    temporary?.temporaryKey,
+  );
 });

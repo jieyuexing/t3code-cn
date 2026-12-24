@@ -1,13 +1,11 @@
-/* oxlint-disable t3code/no-untranslated-copy -- 定制界面文案随界面维护，沿用 fork 的中英语言分支。 */
 import {
   deriveSubagentDeliveries,
   type SubagentDelivery,
 } from "@t3tools/client-runtime/state/subagent-deliveries-cn";
 import type { ThreadSubagentOverviewRow } from "@t3tools/client-runtime/state/thread-subagents";
 import type { ScopedThreadRef, ThreadId } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-import { useLocale } from "gt-react";
+import { useGT } from "gt-react";
 import { ArrowUpRightIcon, ChevronDownIcon } from "lucide-react";
 import { useId, useState } from "react";
 
@@ -18,22 +16,17 @@ import { textDirection } from "~/textDirection";
 
 const seenSchema = Schema.Record(Schema.String, Schema.String);
 const emptySeen: typeof seenSchema.Type = {};
-const english = {
-  title: "Deliveries",
-  pending: (count: number) => `${count} to review`,
-  thread: "Subagent",
-  markSeen: "Mark seen",
-  seen: "Seen",
-  restore: "Mark to review",
-};
-const chinese: typeof english = {
-  title: "交付摘要",
-  pending: (count) => `${count} 项待核对`,
-  thread: "子会话",
-  markSeen: "标为已看",
-  seen: "已看",
-  restore: "恢复待核对",
-};
+function useDeliveryCopy() {
+  const gt = useGT();
+  return {
+    title: gt`Deliveries`,
+    pending: (count: number) => gt`${{ count }} to review`,
+    thread: gt`Source thread`,
+    markSeen: gt`Mark as seen`,
+    seen: gt`Seen`,
+    restore: gt`Mark as pending review`,
+  };
+}
 
 interface Props {
   readonly threadRef: ScopedThreadRef;
@@ -49,7 +42,7 @@ function SubagentDeliveryList({
   onOpen,
 }: {
   readonly deliveries: readonly SubagentDelivery[];
-  readonly copy: typeof english;
+  readonly copy: ReturnType<typeof useDeliveryCopy>;
   readonly isSeen: (delivery: SubagentDelivery) => boolean;
   readonly toggleSeen: (delivery: SubagentDelivery) => void;
   readonly onOpen: Props["onOpen"];
@@ -100,7 +93,7 @@ function SubagentDeliveryList({
 }
 
 export function SubagentDeliveries({ threadRef, rows, onOpen }: Props) {
-  const copy = useLocale()?.toLowerCase().startsWith("zh") ? chinese : english;
+  const copy = useDeliveryCopy();
   const key = `t3code:subagent-deliveries:seen:v1:${JSON.stringify([threadRef.environmentId, threadRef.threadId])}`;
   const [storedSeen] = useLocalStorage(key, emptySeen, seenSchema);
   const [temporarySeen, setTemporarySeen] = useState<ReadonlyMap<ThreadId, string>>(
@@ -111,22 +104,11 @@ export function SubagentDeliveries({ threadRef, rows, onOpen }: Props) {
   const deliveries = deriveSubagentDeliveries(rows);
   if (deliveries.length === 0) return null;
 
-  const unversionedIds = new Map<ThreadId, string>();
-  if (deliveries.some((delivery) => !delivery.version)) {
-    for (const { childThreadId, subagent } of rows) {
-      if (childThreadId === null || subagent === null) continue;
-      unversionedIds.set(
-        childThreadId,
-        JSON.stringify([subagent.id, DateTime.toEpochMillis(subagent.updatedAt)]),
-      );
-    }
-  }
-  const isSeen = ({ childThreadId, version }: SubagentDelivery) =>
+  const isSeen = ({ childThreadId, version, temporaryKey }: SubagentDelivery) =>
     version
       ? storedSeen[childThreadId] === version
-      : temporarySeen.has(childThreadId) &&
-        temporarySeen.get(childThreadId) === unversionedIds.get(childThreadId);
-  const toggleSeen = ({ childThreadId, version }: SubagentDelivery) => {
+      : temporarySeen.get(childThreadId) === temporaryKey;
+  const toggleSeen = ({ childThreadId, version, temporaryKey }: SubagentDelivery) => {
     if (version) {
       writeLocalStorageValue(
         key,
@@ -141,11 +123,9 @@ export function SubagentDeliveries({ threadRef, rows, onOpen }: Props) {
         { keepRejected: true },
       );
     } else {
-      const temporaryId = unversionedIds.get(childThreadId);
-      if (temporaryId === undefined) return;
       const next = new Map(temporarySeen);
-      if (next.get(childThreadId) === temporaryId) next.delete(childThreadId);
-      else next.set(childThreadId, temporaryId);
+      if (next.get(childThreadId) === temporaryKey) next.delete(childThreadId);
+      else next.set(childThreadId, temporaryKey);
       setTemporarySeen(next);
     }
   };

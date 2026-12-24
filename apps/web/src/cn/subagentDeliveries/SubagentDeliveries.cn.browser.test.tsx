@@ -46,7 +46,7 @@ function rows(
     runId: RunId.make("parent-run"),
     threadId: owner,
     parentNodeId: NodeId.make("parent-node"),
-    origin: "app_owned",
+    origin: version === null ? "provider_native" : "app_owned",
     createdBy: "agent",
     driver: ProviderDriverKind.make("codex"),
     providerInstanceId: provider,
@@ -80,7 +80,7 @@ function rows(
     latestRunId: runId,
     latestRunCompletedAt: completed,
     activeRunId: status === "running" ? runId : null,
-    status,
+    status: version === null ? "idle" : status,
     pendingRuntimeRequest: null,
     latestVisibleMessage: null,
     latestUserMessageAt: null,
@@ -191,7 +191,7 @@ it("restores a mark only for the same environment, parent, child and version", a
   await using screen = await render(ui());
   const pending = screen.getByRole("button", { name: "Deliveries 1 to review" });
   await pending.click();
-  await screen.getByRole("button", { name: "Mark seen" }).click();
+  await screen.getByRole("button", { name: "Mark as seen" }).click();
   await screen.rerender(ui(otherEnv));
   await expect.element(pending).toHaveAttribute("aria-expanded", "false");
   await screen.rerender(ui(otherParent));
@@ -218,7 +218,7 @@ it("keeps unversioned marks in memory and can mark a version when storage reject
   });
   using _log = vi.spyOn(console, "error").mockImplementation(() => {});
   await screen.getByRole("button", { name: "Deliveries 1 to review" }).click();
-  const mark = screen.getByRole("button", { name: "Mark seen" });
+  const mark = screen.getByRole("button", { name: "Mark as seen" });
   const seen = screen.getByRole("button", { name: "Deliveries 0 to review" });
   await mark.click();
   await expect.element(seen).toBeVisible();
