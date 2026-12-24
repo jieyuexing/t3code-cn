@@ -1,4 +1,15 @@
 {
   "version": 1,
-  "failures": []
+  "failures": [
+    {
+      "id": "KF-9",
+      "file": "apps/web/src/components/files/FilePreviewPanel.browser.test.tsx",
+      "name": "source file focus does not rewrite a file with mixed line endings reloaded from disk",
+      "firstSeen": "2026-12-24",
+      "source": "总仓 .state/records/t3code-cn/reference/drawer-experiment-20261224/integration/ 下的 upstream-1.log、upstream-2.log 和 five.log",
+      "reason": "macOS Chromium 执行 Control+Home 后输入的 x 落在文末，第 468 行未匹配到 xconst server。素材抽屉补丁前后断言一致。",
+      "upstream": "纯上游 v0.1.18-nightly.20261223.6701（62611089b92）单独运行该用例 2 次均在同一断言失败。",
+      "closeWhen": "上游修复后或本机 macOS Chromium 复跑该用例通过时移除。"
+    }
+  ]
 }
