@@ -9,7 +9,7 @@ import {
   type SidebarRowLine,
   type StoredSidebarRowLayout,
 } from "@t3tools/shared/sidebarRowLayout";
-import type { ServerSettings } from "@t3tools/contracts";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { msg } from "gt-i18n";
 
 import { CN_SIDEBAR_ROW_ITEM_IDS, type CnSidebarRowItemId } from "./threadRowLayout.cn.ts";

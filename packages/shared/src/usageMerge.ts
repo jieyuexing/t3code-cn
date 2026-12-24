@@ -1,14 +1,14 @@
+import type { UsageSpeedRow } from "@t3tools/contracts/usageSpeed";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   USAGE_MERGE_COMPATIBLE_SINCE,
-  type EnvironmentId,
   type UsageBucket,
   type UsageProviderKind,
   type UsageSource,
   type UsageSourceFingerprint,
-  type UsageSpeedRow,
   type UsageSummary,
   type UsageTokenTotals,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import { mergeDispatchScores, rankSpeedRows, type SpeedRanking } from "./usageSpeed.ts";
 
 export interface EnvironmentUsage {
