@@ -1414,16 +1414,6 @@ export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
 );
 export type OrchestrationV2PendingBackgroundTask = typeof OrchestrationV2PendingBackgroundTask.Type;
 
-export const OrchestrationV2AcpDeliveredInstructions = Schema.Struct({
-  interactionMode: ProviderInteractionMode,
-  hasT3Mcp: Schema.Boolean,
-  hasDeviceTools: Schema.Boolean,
-  hasBrowserTools: Schema.optional(Schema.Boolean),
-  runtimeInstructionsDigest: Schema.optional(TrimmedNonEmptyString),
-});
-export type OrchestrationV2AcpDeliveredInstructions =
-  typeof OrchestrationV2AcpDeliveredInstructions.Type;
-
 export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
   cursorStoreCwd: Schema.optional(TrimmedNonEmptyString),
   modelSelection: Schema.optional(ModelSelection),
@@ -1434,7 +1424,6 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
   claudeAttachmentBudget: Schema.optional(
     Schema.Struct({ bytesUsed: NonNegativeInt, pagesUsed: NonNegativeInt }),
   ),
-  acpDeliveredInstructions: Schema.optional(Schema.NullOr(OrchestrationV2AcpDeliveredInstructions)),
   /** MCP app notes already in the Claude session's history: note key to a digest of its text. */
   claudeDeliveredAppContext: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   /** Digests of the T3 instructions already in this native conversation's history. */

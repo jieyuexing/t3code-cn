@@ -575,12 +575,12 @@ describe("AcpAdapter", () => {
         assert.include(initial, "<t3_code_instructions>");
         assert.include(initial, "<runtime_info>");
         const saved = first.thread.currentProviderThread();
-        assert.deepInclude(saved.nativeMetadata?.acpDeliveredInstructions, {
-          interactionMode: "default",
-          hasT3Mcp: true,
-          hasDeviceTools: false,
-        });
-        assert.isString(saved.nativeMetadata?.acpDeliveredInstructions?.runtimeInstructionsDigest);
+        assert.isString(saved.nativeMetadata?.deliveredInstructions?.instructions);
+        assert.isString(saved.nativeMetadata?.deliveredInstructions?.runtimeInstructions);
+        assert.equal(
+          saved.nativeMetadata?.deliveredInstructions?.nativeThreadId,
+          saved.nativeThreadRef?.nativeId,
+        );
         const initialNativeThreadId = saved.nativeThreadRef?.nativeId;
         if (typeof initialNativeThreadId !== "string")
           assert.fail("Expected persisted native session id");
@@ -626,9 +626,9 @@ describe("AcpAdapter", () => {
           .emitSessionUpdate(u.compact("compact-idle-after-resume", "completed"));
         const compacted = yield* idle.harness.awaitEventOf(
           "provider_thread.updated",
-          (event) => event.providerThread.nativeMetadata?.acpDeliveredInstructions === null,
+          (event) => event.providerThread.nativeMetadata?.deliveredInstructions === undefined,
         );
-        assert.isNull(compacted.providerThread.nativeMetadata?.acpDeliveredInstructions);
+        assert.isUndefined(compacted.providerThread.nativeMetadata?.deliveredInstructions);
         const after = yield* reconnect(compacted.providerThread);
         const reinjected = promptText(yield* after.send("Turn after compaction reconnect.", 3));
         assert.include(reinjected, "<t3_code_instructions>");

@@ -25,6 +25,8 @@ function makeTimelineCtx(threadRef: TimelineRowSharedState["threadRef"]): Timeli
     onRespondToApproval: undefined,
     citationRequest: null,
     onReplyToResponse: undefined,
+    onCiteAssistantText: undefined,
+    onAskAssistantTextInSideChat: undefined,
     listRef: createRef(),
     timestampFormat: "locale",
     readAloudEnabled: false,
