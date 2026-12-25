@@ -1,4 +1,4 @@
-// fork：安卓底部第二格（拉取请求与问题共用）的第三项「浏览器」（键名沿用 x），见 fork-notes/mobile-browser.cn.md。
+// fork：底部第二格（拉取请求与问题共用）的第三项「浏览器」（键名沿用 x），见 fork-notes/mobile-browser.cn.md。
 // 只放常量与类型，不 import，上游导航文件引用它时不会形成循环依赖。
 export type XPanelTab = "x";
 

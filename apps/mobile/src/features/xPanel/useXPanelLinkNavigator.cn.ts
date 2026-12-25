@@ -22,7 +22,7 @@ type OpenWorkspaceTab = (
   options?: { readonly columns?: boolean; readonly dismissOverlays?: boolean },
 ) => void;
 
-/** 在根布局登记外部链接切换到安卓内置浏览器 tab 的能力，并记住原页面供返回键退回。 */
+/** 在根布局登记外部链接切换到内置浏览器 tab 的能力，并记住原页面供返回键退回。 */
 export function useXPanelLinkNavigator(input: {
   readonly navigation: RootStackNavigation;
   readonly workspace: WorkspaceTabControls;
@@ -65,7 +65,7 @@ export function useXPanelLinkNavigator(input: {
     return true;
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the workspace switcher so session web links can open the Android browser tab
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the workspace switcher so session web links can open the in-app browser tab
   useEffect(() => {
     if (!X_PANEL_AVAILABLE) return;
     return registerXPanelNavigator(() => openXPanelTab());

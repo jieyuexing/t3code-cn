@@ -1,8 +1,9 @@
 import { WorkspaceNoTabs } from "./WorkspaceNoTabs";
-import { isSharedSlotTab } from "./navigation-tab-order";
 import { SharedSlotTitle } from "./SharedSlotTitle";
 import { WORKSPACE_TAB_LABELS, useEnabledNavigationTabs } from "./navigation-tabs";
 import { WorkspaceExtraTab } from "./WorkspaceExtraTab";
+import { XPanelScreen } from "../../xPanel/XPanelScreen.cn";
+import { isXPanelSlotTab } from "../../xPanel/xPanelTab.cn";
 import { WorkspaceSettingsList } from "../../settings/SettingsRouteScreen";
 import { WorkspaceSectionToolbar, useSectionHeaderCompose } from "./WorkspaceSectionToolbar";
 import { Toolbar } from "../../../components/ui/Toolbar";
@@ -75,7 +76,7 @@ function WorkspaceRootTitle(props: {
     <View style={{ width: maxWidth, minHeight: 32, justifyContent: "center" }}>
       <WorkspaceConnectionTitle
         brand={
-          !settingsOpen && isSharedSlotTab(state.selectedTab) ? (
+          !settingsOpen && isXPanelSlotTab(state.selectedTab) ? (
             <SharedSlotTitle tab={state.selectedTab} />
           ) : (
             <CompactBrandTitle
@@ -187,7 +188,9 @@ function WorkspaceRootContent() {
             // Beside a detail column the tab bar names the tab and the detail header the page,
             // so the sidebar keeps the brand.
             headerTitle:
-              sidebarNavigation || (!settingsOpen && workspaceUsesColumns(state.selectedTab))
+              sidebarNavigation ||
+              (!settingsOpen &&
+                (workspaceUsesColumns(state.selectedTab) || state.selectedTab === "x"))
                 ? renderHeaderTitle
                 : undefined,
           }}
@@ -204,7 +207,12 @@ function WorkspaceRootContent() {
             <PullRequestsScreen />
           ) : state.selectedTab === "issues" ? (
             <IssuesScreen />
-          ) : state.selectedTab === "x" ? null : (
+          ) : state.selectedTab === "x" ? (
+            <>
+              <NativeStackScreenOptions options={{ headerSearchBarOptions: undefined }} />
+              <XPanelScreen />
+            </>
+          ) : (
             <WorkspaceExtraTab
               tab={state.selectedTab}
               headerTrailing={state.selectedTab === "usage" ? usageComposeButton : undefined}
@@ -218,7 +226,9 @@ function WorkspaceRootContent() {
           workspaceUsesColumns(state.selectedTab) ? (
           <WorkspaceToolbar sidebar={sidebarNavigation} onNewTask={startNewTask} />
         ) : (
-          <WorkspaceSectionToolbar showCompose={state.selectedTab !== "usage"} />
+          <WorkspaceSectionToolbar
+            showCompose={state.selectedTab !== "usage" && state.selectedTab !== "x"}
+          />
         )}
       </View>
     </WorkspaceTabsContext>

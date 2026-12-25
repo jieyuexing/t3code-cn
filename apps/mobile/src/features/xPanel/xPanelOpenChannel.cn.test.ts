@@ -13,6 +13,7 @@ import {
   returnFromXPanel,
   setXPanelReturnHandler,
   subscribeXPanelOpen,
+  subscribeXPanelReturn,
   takePendingXPanelUrl,
 } from "./xPanelOpenChannel.cn";
 
@@ -150,5 +151,14 @@ describe("内置浏览器外部打开通道", () => {
     clearXPanelReturnHandler();
     expect(hasXPanelReturnHandler()).toBe(false);
     expect(returnFromXPanel()).toBe(false);
+
+    // iOS 工具栏后退键靠订阅点亮和熄灭。
+    const seen: boolean[] = [];
+    const unsubscribe = subscribeXPanelReturn(() => seen.push(hasXPanelReturnHandler()));
+    setXPanelReturnHandler(goBack);
+    returnFromXPanel();
+    unsubscribe();
+    setXPanelReturnHandler(goBack);
+    expect(seen).toEqual([true, false]);
   });
 });

@@ -28,6 +28,7 @@ let pending: PendingXPanelOpen | null = null;
 let navigator: TabNavigator | null = null;
 let returnHandler: ReturnHandler | null = null;
 const listeners = new Set<OpenListener>();
+const returnListeners = new Set<() => void>();
 
 /** 登录 / OAuth / 设备授权链接在系统 WebView 里常被拒或无法回传，仍交回系统浏览器。 */
 export function isAuthWebUrl(url: string): boolean {
@@ -55,6 +56,15 @@ export function registerXPanelNavigator(next: TabNavigator): () => void {
 /** 记录从会话等页面跳转进来时的一次性返回动作，供浏览器退到头时回到原页面。 */
 export function setXPanelReturnHandler(next: ReturnHandler | null): void {
   returnHandler = next;
+  for (const listener of returnListeners) listener();
+}
+
+/** iOS 没有系统返回键，工具栏后退键要跟着返回记录点亮。 */
+export function subscribeXPanelReturn(listener: () => void): () => void {
+  returnListeners.add(listener);
+  return () => {
+    returnListeners.delete(listener);
+  };
 }
 
 export function hasXPanelReturnHandler(): boolean {
@@ -62,13 +72,13 @@ export function hasXPanelReturnHandler(): boolean {
 }
 
 export function clearXPanelReturnHandler(): void {
-  returnHandler = null;
+  setXPanelReturnHandler(null);
 }
 
 /** 执行并清空一次性返回动作；未登记时返回 false。 */
 export function returnFromXPanel(): boolean {
   const handler = returnHandler;
-  returnHandler = null;
+  clearXPanelReturnHandler();
   return handler !== null && handler();
 }
 
@@ -98,8 +108,8 @@ export function takePendingXPanelUrl(): string | null {
 }
 
 /**
- * 尝试把普通 http(s) 链接交给安卓内置浏览器面板并新开标签。
- * 返回 false 时调用方应回退到系统浏览器（如 iOS、非 http(s)、认证链接、未挂载导航器或 tab 被隐藏）。
+ * 尝试把普通 http(s) 链接交给内置浏览器面板并新开标签。
+ * 返回 false 时调用方应回退到系统浏览器（非 http(s)、认证链接、未挂载导航器或 tab 被隐藏）。
  */
 export function openInXPanel(url: string, available = X_PANEL_AVAILABLE): boolean {
   if (!available || !isWebUrl(url) || isAuthWebUrl(url) || navigator === null) return false;
@@ -123,5 +133,6 @@ export function resetXPanelOpenChannelForTests(): void {
   navigator = null;
   returnHandler = null;
   listeners.clear();
+  returnListeners.clear();
   nextId = 1;
 }

@@ -278,6 +278,27 @@ post({type:"context",link:link,image:image,text:String((a&&a.innerText)||(img&&i
 },true);
 })();`;
 
+/**
+ * WKWebView 长按不发 contextmenu 事件，iOS 补一个：按住链接或图片 500ms 且没挪动就派发，
+ * 交给 PAGE_HELPER_SCRIPT 上报；面板接住后吞掉随后的点击。系统自带的长按浮层要先关掉。
+ */
+export const IOS_LONG_PRESS_SCRIPT = `(function(){
+if(window.top!==window||window.__t3cnLongPress)return;window.__t3cnLongPress=1;
+var timer=0,x=0,y=0,opened=false;
+var cancel=function(){clearTimeout(timer);};
+var style=document.createElement("style");style.textContent="a[href],img{-webkit-touch-callout:none!important}";
+var mount=function(){(document.head||document.documentElement).appendChild(style);};
+if(document.head||document.documentElement)mount();else document.addEventListener("DOMContentLoaded",mount);
+document.addEventListener("touchstart",function(e){cancel();opened=false;
+var t=e.target;if(e.touches.length!==1||!t||!t.closest||!t.closest("a[href],img"))return;
+x=e.touches[0].clientX;y=e.touches[0].clientY;
+timer=setTimeout(function(){opened=!t.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true}));},500);
+},{capture:true,passive:true});
+document.addEventListener("touchmove",function(e){var p=e.touches[0];if(Math.abs(p.clientX-x)>10||Math.abs(p.clientY-y)>10)cancel();},{capture:true,passive:true});
+document.addEventListener("touchend",function(e){cancel();if(opened){e.preventDefault();opened=false;}},{capture:true,passive:false});
+document.addEventListener("touchcancel",cancel,true);
+})();`;
+
 export const EXIT_FULLSCREEN_SCRIPT = `(function(){var d=document;
 if(d.exitFullscreen&&d.fullscreenElement)d.exitFullscreen();else if(d.webkitExitFullscreen)d.webkitExitFullscreen();})();true;`;
 

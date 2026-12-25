@@ -1,32 +1,31 @@
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
 import { StackActions, useIsFocused, useNavigation } from "@react-navigation/native";
 import * as Clipboard from "expo-clipboard";
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import { Pressable, Share, TextInput, View } from "react-native";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Platform, Pressable, Share, TextInput, View } from "react-native";
 import Animated, { FadeOut } from "react-native-reanimated";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import RNCWebViewModule from "react-native-webview/lib/NativeRNCWebViewModule";
 
-import { AndroidAnchoredMenu } from "../../components/ui/AndroidAnchoredMenu.android";
-import { AndroidHeaderIconButton } from "../../components/ui/AndroidScreenHeader.android";
-import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { IconButton } from "../../components/ui/IconButton";
+import { useBarOverlap } from "../../components/ui/useBarInset";
 import { useAppForeground } from "../../lib/appState";
 import { useHardwareBack } from "../../lib/backHandler";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { uuidv4 } from "../../lib/uuid";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
+import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { useSuppressAndroidHomeFab } from "../home/FabScrollContext";
-import { WorkspaceConnectionTitle } from "../home/WorkspaceConnectionTitle";
-import { SharedSlotTitle } from "../layout/workspace/SharedSlotTitle";
-import { useWorkspaceTabsSelector } from "../layout/workspace/WorkspaceTabsContext";
+import {
+  useWorkspaceTabControls,
+  useWorkspaceTabsSelector,
+} from "../layout/workspace/WorkspaceTabsContext";
 import { useEnabledNavigationTabs } from "../layout/workspace/navigation-tabs";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
-import { openSettings } from "../settings/settings-navigation";
 import { useOpenThread } from "../threads/thread-inspector-navigation";
 import {
   BrowserAiSheet,
@@ -118,7 +117,6 @@ import {
 } from "./userscripts.cn";
 import {
   X_PANEL_HOME_URL,
-  desktopUserAgent,
   externalLinkAction,
   isWebUrl,
   resolveBrowserAddress,
@@ -133,9 +131,18 @@ import {
   peekPendingXPanelUrl,
   returnFromXPanel,
   subscribeXPanelOpen,
+  subscribeXPanelReturn,
   takePendingXPanelUrl,
   type PendingXPanelOpen,
 } from "./xPanelOpenChannel.cn";
+import { XPanelHeader } from "./XPanelHeader.cn";
+import type { XPanelMenuAction } from "./xPanelHeader.cn.types";
+import {
+  DEVICE_NOUN,
+  PLATFORM_PAGE_SCRIPT,
+  TOOLBAR_BACK_RETURNS,
+  xPanelWebViewProps,
+} from "./xPanelPlatform.cn";
 
 const TABS_FILE = "tabs.json";
 const BOOKMARKS_FILE = "bookmarks.json";
@@ -143,9 +150,6 @@ const QUOTE_TIMEOUT_MS = 3000;
 // 页面加载时连发同一个外部地址（自动拉起应用）只问一次。
 const EXTERNAL_PROMPT_DEDUPE_MS = 3000;
 const SCRIPT_NOTICE_MS = 5000;
-// 共享顶栏尾部留两个 48dp 空槽，顶栏三个按钮多出的一格从标题区让出。
-const BAR_EXTRA_ACTION_WIDTH = 48;
-
 type SheetName = "tabs" | "bookmarks" | "ai" | "study" | "scripts" | "context" | null;
 
 function loadTabs(): BrowserTabsState {
@@ -162,12 +166,15 @@ function loadCachedBookmarks(): BrowserBookmarksDocument {
 }
 
 /**
- * 安卓底部第二格的浏览器面板：地址栏、多标签、书签与 AI 引文，首开仍是 x.com。只挂一个 WebView，
+ * 底部第二格的浏览器面板：地址栏、多标签、书签与 AI 引文，首开仍是 x.com。只挂一个 WebView，
  * 后台标签只记网址，切换时重新加载；登录态在系统 WebView 的 cookie 与本地存储里。
  */
 export function XPanelScreen() {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  // iOS 的导航栏盖在内容上，底部还浮着工作区标签栏；安卓两者都占自己的位置。
+  const barOverlap = useBarOverlap();
+  const dockClearance = useWorkspaceTabControls()?.bottomClearance ?? 0;
   // KeyboardProvider 让窗口不随键盘缩小，登录框要自己让出键盘高度。
   const keyboardHeight = useKeyboardState((keyboard) => keyboard.height);
   const webView = useRef<WebView<MediaCaptureProps>>(null);
@@ -175,6 +182,8 @@ export function XPanelScreen() {
   const openThread = useOpenThread();
   const selectTab = useSelectWorkspaceTab();
   const threadsEnabled = useEnabledNavigationTabs().includes("threads");
+  const hasReturn = useSyncExternalStore(subscribeXPanelReturn, hasXPanelReturnHandler);
+  const toolbarReturns = TOOLBAR_BACK_RETURNS && hasReturn;
   // 「新建会话」按钮会盖住网页；藏掉后底部只按安全区留白。
   useSuppressAndroidHomeFab(true);
 
@@ -256,6 +265,7 @@ export function XPanelScreen() {
     () =>
       [
         PAGE_HELPER_SCRIPT,
+        PLATFORM_PAGE_SCRIPT,
         VIDEO_RESUME_SCRIPT,
         desktop ? DESKTOP_VIEWPORT_SCRIPT : "",
         SELECTION_WATCH_SCRIPT,
@@ -599,7 +609,11 @@ export function XPanelScreen() {
         return void Clipboard.setStringAsync(image);
       case "share-image":
         return void shareRemoteFile(image, "").then((ok) => {
-          if (!ok) Dialog.alert("没能下载图片", "图片可能要登录才能看，或这台手机不支持分享文件。");
+          if (!ok)
+            Dialog.alert(
+              "没能下载图片",
+              `图片可能要登录才能看，或这台${DEVICE_NOUN}不支持分享文件。`,
+            );
         });
     }
   };
@@ -700,6 +714,20 @@ export function XPanelScreen() {
     }
   };
 
+  const onMenu = (action: XPanelMenuAction) => {
+    if (action === "bookmarks") {
+      setSheet("bookmarks");
+      void refreshBookmarks();
+    } else if (action === "scripts") {
+      setSheet("scripts");
+    } else if (action === "desktop") {
+      commitTabs((prev) => updateTab(prev, current.id, { desktop: !desktop }));
+      setSource({ tabId: current.id, url: current.url });
+    } else {
+      void tryOpenExternalUrl(current.url);
+    }
+  };
+
   const bookmarked = findBookmark(bookmarks, current.url) !== undefined;
   const openStudy = (mode: StudyRequest["mode"]) => {
     if (selection === null) return;
@@ -716,73 +744,35 @@ export function XPanelScreen() {
   return (
     <View
       className="flex-1 bg-screen"
-      style={{ paddingBottom: Math.max(insets.bottom, keyboardHeight) }}
+      style={{
+        paddingTop: NATIVE_LIQUID_GLASS_SUPPORTED ? barOverlap : 0,
+        paddingBottom:
+          Platform.OS === "ios"
+            ? keyboardHeight || dockClearance
+            : Math.max(insets.bottom, keyboardHeight),
+      }}
     >
-      <AppBar
-        title="浏览器"
-        titleContent={
-          // 标题用 grow（flex: 1），包裹层也要 flex: 1，否则在不定高的父级里塌成 0 高。
-          <View style={{ flex: 1, paddingRight: BAR_EXTRA_ACTION_WIDTH }}>
-            <WorkspaceConnectionTitle
-              grow
-              onPress={() => openSettings(navigation, "SettingsEnvironments")}
-              brand={<SharedSlotTitle tab="x" />}
-            />
-          </View>
+      <XPanelHeader
+        bookmarked={bookmarked}
+        web={isWebUrl(current.url)}
+        desktop={desktop}
+        onToggleBookmark={() =>
+          void changeBookmarks((doc) =>
+            toggleBookmark(doc, { url: current.url, title: current.title }, uuidv4()),
+          )
         }
-        // 安卓共享顶栏不接 actions，按钮由这里自己画；它叠在栏尾，比两个空槽多占一格。
-        trailing={
-          <>
-            <AndroidHeaderIconButton
-              accessibilityLabel={bookmarked ? "取消收藏" : "收藏此页"}
-              icon={bookmarked ? "star.fill" : "star"}
-              disabled={!isWebUrl(current.url)}
-              onPress={() =>
-                void changeBookmarks((doc) =>
-                  toggleBookmark(doc, { url: current.url, title: current.title }, uuidv4()),
-                )
-              }
-            />
-            <AndroidHeaderIconButton
-              accessibilityLabel="AI"
-              icon="robot"
-              disabled={!isWebUrl(current.url)}
-              onPress={openAiSheet}
-            />
-            <AndroidAnchoredMenu
-              actions={[
-                { id: "bookmarks", title: "书签" },
-                { id: "scripts", title: "油猴脚本" },
-                { id: "desktop", title: desktop ? "改回手机版网站" : "桌面版网站" },
-                { id: "external", title: "在系统浏览器打开" },
-              ]}
-              onPressAction={({ nativeEvent }) => {
-                if (nativeEvent.event === "bookmarks") {
-                  setSheet("bookmarks");
-                  void refreshBookmarks();
-                } else if (nativeEvent.event === "scripts") {
-                  setSheet("scripts");
-                } else if (nativeEvent.event === "desktop") {
-                  commitTabs((prev) => updateTab(prev, current.id, { desktop: !desktop }));
-                  setSource({ tabId: current.id, url: current.url });
-                } else if (nativeEvent.event === "external") {
-                  void tryOpenExternalUrl(current.url);
-                }
-              }}
-            >
-              {(open) => (
-                <AndroidHeaderIconButton accessibilityLabel="更多" icon="ellipsis" onPress={open} />
-              )}
-            </AndroidAnchoredMenu>
-          </>
-        }
+        onOpenAi={openAiSheet}
+        onMenu={onMenu}
       />
       <View className="flex-row items-center gap-1 border-b border-border px-2 py-1.5">
         <IconButton
           accessibilityLabel="后退"
           icon="chevron.left"
-          disabled={!nav.canGoBack}
-          onPress={() => webView.current?.goBack()}
+          disabled={!nav.canGoBack && !toolbarReturns}
+          onPress={() => {
+            if (nav.canGoBack) webView.current?.goBack();
+            else returnFromXPanel();
+          }}
         />
         <IconButton
           accessibilityLabel="前进"
@@ -830,8 +820,14 @@ export function XPanelScreen() {
           ref={webView}
           style={{ flex: 1 }}
           source={{ uri: source.url }}
-          // 只有用户在这个标签点了「桌面版网站」才换 UA，默认 UA 不动。
-          {...(desktop ? { userAgent: desktopUserAgent(mobileUserAgent) } : {})}
+          {...xPanelWebViewProps({ desktop, mobileUserAgent })}
+          // 下面两个事件只有 iOS 会发：网页进程被系统回收后是一片空白；下载交给系统分享面板。
+          onContentProcessDidTerminate={() => webView.current?.reload()}
+          onFileDownload={({ nativeEvent }) => {
+            void shareRemoteFile(nativeEvent.downloadUrl, "").then((ok) => {
+              if (!ok) Dialog.alert("没能下载文件", "文件可能要登录才能下载。");
+            });
+          }}
           // 不在白名单的地址库会直接交给系统打开（会拉起 X 客户端），所以放开后自己判断。
           originWhitelist={["*"]}
           onShouldStartLoadWithRequest={(request) => {
