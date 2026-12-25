@@ -10,6 +10,10 @@ export interface XPanelHeaderProps {
   readonly onToggleBookmark: () => void;
   readonly onOpenAi: () => void;
   readonly onMenu: (action: XPanelMenuAction) => void;
+  /** iPad 分屏时传：动作行画在浏览器列里，带「整屏浏览器」。安卓和 iPhone 不传。 */
+  readonly onFullBrowser?: (() => void) | undefined;
+  /** iPad 整屏浏览器时传：回到分屏。 */
+  readonly onSplit?: (() => void) | undefined;
 }
 
 export function xPanelMenu(

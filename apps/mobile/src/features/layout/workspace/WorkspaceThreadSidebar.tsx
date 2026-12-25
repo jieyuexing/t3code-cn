@@ -42,8 +42,17 @@ function selectedThreadKey(state: { readonly index: number; readonly routes: rea
   }
 }
 
-/** The thread list in the workspace's sidebar column. */
-export function WorkspaceThreadSidebar() {
+/**
+ * The thread list in the workspace's sidebar column, or in a fork drawer that shows the chosen
+ * thread beside the browser instead of opening it.
+ */
+export function WorkspaceThreadSidebar(props: {
+  readonly drawer?: {
+    readonly width: number;
+    readonly selectedThreadKey: string | null;
+    readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
+  };
+}) {
   const navigation = useNavigation();
   const { layout, setPrimarySidebarSearchQuery, revealPrimarySidebar, openWorkspaceTab } =
     useAdaptiveWorkspaceLayout();
@@ -58,10 +67,10 @@ export function WorkspaceThreadSidebar() {
   const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   return (
     <ThreadNavigationSidebar
-      width={layout.listPaneWidth ?? 0}
-      visible={panes.primarySidebarVisible && tabActive}
+      width={props.drawer?.width ?? layout.listPaneWidth ?? 0}
+      visible={props.drawer !== undefined || (panes.primarySidebarVisible && tabActive)}
       onRequestVisibility={revealPrimarySidebar}
-      selectedThreadKey={selectedThread}
+      selectedThreadKey={props.drawer ? props.drawer.selectedThreadKey : selectedThread}
       onOpenSettings={() => openWorkspaceTab("settings")}
       onOpenEnvironmentSettings={() => openSettings(navigation, "SettingsEnvironments")}
       onNewThreadInProject={(folderProject: EnvironmentProject) => {
@@ -87,11 +96,13 @@ export function WorkspaceThreadSidebar() {
         })
       }
       onOpenPendingTask={openPendingTask}
-      onSelectThread={(thread) =>
-        selectThreadRoute({
-          environmentId: String(thread.environmentId),
-          threadId: String(thread.id),
-        })
+      onSelectThread={
+        props.drawer?.onSelectThread ??
+        ((thread) =>
+          selectThreadRoute({
+            environmentId: String(thread.environmentId),
+            threadId: String(thread.id),
+          }))
       }
       onOpenThread={selectThreadRoute}
       onOpenThreadPullRequests={openThreadPullRequests}

@@ -2,7 +2,7 @@ import { WorkspaceNoTabs } from "./WorkspaceNoTabs";
 import { SharedSlotTitle } from "./SharedSlotTitle";
 import { WORKSPACE_TAB_LABELS, useEnabledNavigationTabs } from "./navigation-tabs";
 import { WorkspaceExtraTab } from "./WorkspaceExtraTab";
-import { XPanelScreen } from "../../xPanel/XPanelScreen.cn";
+import { XPanelSplit, useXPanelSplit } from "../../xPanel/XPanelSplit.cn";
 import { isXPanelSlotTab } from "../../xPanel/xPanelTab.cn";
 import { WorkspaceSettingsList } from "../../settings/SettingsRouteScreen";
 import { WorkspaceSectionToolbar, useSectionHeaderCompose } from "./WorkspaceSectionToolbar";
@@ -65,8 +65,9 @@ function WorkspaceRootTitle(props: {
   const gt = useGT();
   const m = useMessages();
   const { state, settingsOpen } = useWorkspaceTabs()!;
-  // fork：浏览器页三个按钮的玻璃组比按 44pt 估的宽，不多让一格标题会盖住「更多」。
-  const browserExtra = !settingsOpen && state.selectedTab === "x" ? 44 : 0;
+  // fork：浏览器页按钮的玻璃组比按 44pt 估的宽，不多让一格标题会盖住「更多」；iPad 还多一个「分屏」。
+  const canSplit = useXPanelSplit().direction !== null;
+  const browserExtra = !settingsOpen && state.selectedTab === "x" ? (canSplit ? 88 : 44) : 0;
   const itemsWidth = (use(HeaderItemsWidthContext) ?? 160) + browserExtra;
   const maxWidth = Math.max(0, props.columnWidth - itemsWidth);
   const enabled = useEnabledNavigationTabs();
@@ -123,6 +124,8 @@ function WorkspaceRootContent() {
   const { state } = workspace;
   // Settings is a workspace tab too; its list takes the place of the selected tab's.
   const settingsOpen = workspace.settingsOpen;
+  // fork：分屏时两列各画自己的顶栏。
+  const xSplit = useXPanelSplit().split !== null && !settingsOpen && state.selectedTab === "x";
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   const renderHeaderTitle = () => (
     <WorkspaceRootTitle
@@ -171,6 +174,7 @@ function WorkspaceRootContent() {
             width,
             sidebarNavigation,
             enabled.length,
+            xSplit,
           ]}
           options={{
             title: settingsOpen
@@ -178,7 +182,7 @@ function WorkspaceRootContent() {
               : enabled.length
                 ? m(TAB_TITLES[state.selectedTab])
                 : gt({ context: "screen title when every navigation tab is hidden" })`Navigation`,
-            headerShown: true,
+            headerShown: !xSplit,
             headerTransparent: NATIVE_LIQUID_GLASS_SUPPORTED,
             headerStyle: NATIVE_LIQUID_GLASS_SUPPORTED
               ? { backgroundColor: "transparent" }
@@ -213,7 +217,7 @@ function WorkspaceRootContent() {
           ) : state.selectedTab === "x" ? (
             <>
               <NativeStackScreenOptions options={{ headerSearchBarOptions: undefined }} />
-              <XPanelScreen />
+              <XPanelSplit />
             </>
           ) : (
             <WorkspaceExtraTab

@@ -189,7 +189,16 @@ function loadCachedBookmarks(): BrowserBookmarksDocument {
  * 底部第二格的浏览器面板：地址栏、多标签、书签与 AI 引文，首开仍是 x.com。只挂一个 WebView，
  * 后台标签只记网址，切换时重新加载；登录态在系统 WebView 的 cookie 与本地存储里。
  */
-export function XPanelScreen() {
+/** 分屏里的浏览器窗格：自带动作行，底部让位由分屏容器决定。 */
+export interface XPanelSplitPane {
+  readonly bottomInset: number;
+  readonly onFullBrowser: () => void;
+}
+
+export function XPanelScreen(props: {
+  readonly split?: XPanelSplitPane | undefined;
+  readonly onSplit?: (() => void) | undefined;
+}) {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   // iOS 的导航栏盖在内容上，底部还浮着工作区标签栏；安卓两者都占自己的位置。
@@ -816,9 +825,10 @@ export function XPanelScreen() {
     <View
       className="flex-1 bg-screen"
       style={{
-        paddingTop: barOverlap,
-        paddingBottom:
-          Platform.OS === "ios"
+        paddingTop: props.split ? 0 : barOverlap,
+        paddingBottom: props.split
+          ? props.split.bottomInset
+          : Platform.OS === "ios"
             ? keyboardHeight || dockClearance
             : Math.max(insets.bottom, keyboardHeight),
       }}
@@ -834,6 +844,8 @@ export function XPanelScreen() {
         }
         onOpenAi={openAiSheet}
         onMenu={onMenu}
+        onFullBrowser={props.split?.onFullBrowser}
+        onSplit={props.onSplit}
       />
       <View className="flex-row items-center gap-1 border-b border-border px-2 py-1.5">
         <IconButton
