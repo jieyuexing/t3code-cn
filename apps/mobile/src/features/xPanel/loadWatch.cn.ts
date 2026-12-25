@@ -40,8 +40,14 @@ export function crashLooping(times: ReadonlyArray<number>) {
   return times.length >= CRASH_LIMIT;
 }
 
+/** 两个地址不同，但去掉 # 片段后相同：页内跳转，没有重新加载。 */
+function fragmentOnlyChange(from: string | null, to: string) {
+  return from !== null && from !== to && from.split("#")[0] === to.split("#")[0];
+}
+
 /** 页面画出过才算换了新页、重新计时；在那之前的重定向和反复跳转接着累计总等待。 */
 export function startNavigation(trace: LoadTrace, url: string, now: number): LoadTrace {
+  if (fragmentOnlyChange(trace.opening, url)) return { ...trace, opening: url };
   return {
     ...trace,
     ...(trace.shown ? { since: now, progress: 0, shown: false } : {}),

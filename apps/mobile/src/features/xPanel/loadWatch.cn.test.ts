@@ -46,6 +46,21 @@ describe("首帧遮罩看门", () => {
     expect(next).toMatchObject({ since: 60_000, progress: 0, shown: false });
   });
 
+  it("只差 # 片段不算重新加载，同一地址刷新仍重新计时", () => {
+    const shown = {
+      ...startNavigation(newLoadTrace(1_000), "https://x.com/a", 2_000),
+      progress: 1,
+      shown: true,
+      lastEvent: "painted",
+    };
+    const anchored = startNavigation(shown, "https://x.com/a#top", 9_000);
+    expect(anchored).toEqual({ ...shown, opening: "https://x.com/a#top" });
+    expect(startNavigation(anchored, "https://x.com/a", 9_500)).toEqual(shown);
+
+    const reloaded = startNavigation(anchored, "https://x.com/a#top", 60_000);
+    expect(reloaded).toMatchObject({ since: 60_000, progress: 0, shown: false });
+  });
+
   it("诊断写清等了多久、走到哪一步", () => {
     const trace = {
       ...newLoadTrace(1_000),
