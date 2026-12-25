@@ -106,7 +106,7 @@ export function parsePageQuote(
       };
     }
   }
-  return { kind: "link", title, url, text: url };
+  return { kind: "link", title: fallback.title, url, text: url };
 }
 
 // 网页引文没有自己的上下文类型：借评审评论加 `quote:` 分区（与桌面同），发送时代理看到的是 web-quote。

@@ -277,6 +277,7 @@ export const genericArticleExtractor: PageExtractor = {
 
     const blocksOut: string[] = [];
     let remainingTableSlots = 4096;
+    let remainingTablePadding = 4000;
     const BLOCK_TAGS: Record<string, true> = {
       p: true,
       h1: true,
@@ -331,8 +332,14 @@ export const genericArticleExtractor: PageExtractor = {
           cells: Array.from(row.children).filter((cell) => /^(th|td)$/i.test(cell.tagName)),
         }));
 
-      // 在补齐前按总展开预算限制列数，预留表头和分隔行。
-      const maxColumns = Math.floor(remainingTableSlots / (rows.length + 2));
+      // 每个补出的空格位占 3 字符，额外表头和分隔行每列最多占 9 字符。
+      // 原有单元格不计入补齐开销，避免前面的常规表格耗尽后文的预算。
+      const originalCells = rows.reduce((count, row) => count + row.cells.length, 0);
+      const charsPerColumn = 3 * rows.length + 9;
+      const maxColumns = Math.min(
+        Math.floor(remainingTableSlots / (rows.length + 2)),
+        Math.floor((remainingTablePadding + 3 * originalCells) / charsPerColumn),
+      );
       const layout: (Element | undefined)[][] = [];
       const occupiedUntil: number[] = [];
       let group: Node | null = null;
@@ -391,6 +398,7 @@ export const genericArticleExtractor: PageExtractor = {
 
       if (width === 0) return;
       remainingTableSlots -= width * (layout.length + 2);
+      remainingTablePadding -= width * charsPerColumn - 3 * originalCells;
       const header = headerIndex >= 0 ? (layout.splice(headerIndex, 1)[0] ?? []) : [];
       const renderRow = (line: (Element | undefined)[]) => {
         const cells = Array.from({ length: width }, (_, column) => {

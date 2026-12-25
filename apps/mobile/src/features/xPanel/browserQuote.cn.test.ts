@@ -98,6 +98,17 @@ describe("手机浏览器 X 引文", () => {
     expect(read({ ...quote, kind: "page" }).kind).toBe("link");
   });
 
+  it("拒绝错页、跨源和无正文回执时，链接标题只取自浏览器", () => {
+    const raw = { ...captureQuote(post), title: "旧帖作者和正文摘要" };
+    for (const quote of [
+      parsePageQuote({ ...raw, pageUrl: "https://x.com/home" }, xPage, xPage.url),
+      parsePageQuote(raw, xPage, "https://example.com"),
+      parsePageQuote({ ...raw, kind: "link", text: "" }, xPage, xPage.url),
+    ]) {
+      expect(quote).toEqual({ kind: "link", ...xPage, text: xPage.url });
+    }
+  });
+
   it("找不到主帖或提取异常时只引用当前链接", () => {
     for (const message of [captureQuote(ad + reply), captureQuote(post, { fail: true })]) {
       const quote = parsePageQuote(message, xPage);

@@ -528,6 +528,23 @@ describe("browser page quote extractors", () => {
     expect(quote.text).toContain("|  |  |\n| --- | --- |\n| alpha | 1 |\n|  | 2 |");
   });
 
+  it.each([
+    [1, 1000],
+    [2, 1000],
+    [3, 800],
+    [10, 340],
+  ])("preserves content after a %i-row table with a span of %i", (count, span) => {
+    const doc = createTestDocument(`<article>
+        <p>Summary of options and the following steps.</p>
+        <table><tr><td colspan="${span}">Banner</td></tr>
+        ${"<tr><td>Value</td></tr>".repeat(count - 1)}</table>
+        <p>Text after the table.</p></article>`);
+    const quote = extractPageQuoteFromDocument(doc, "https://example.com/guide");
+    expect(quote.truncated).toBe(false);
+    expect(quote.text).toContain("Banner");
+    expect(quote.text).toContain("Text after the table.");
+  });
+
   it("keeps table text when expanding a wide span across rows would exceed the table budget", () => {
     const rows = Array.from({ length: 8 }, (_, index) => `<tr><td>Line ${index}</td></tr>`).join(
       "",
