@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/global-fetch-in-effect -- Exercises the real HTTP route with a stubbed local synthesis service.
+// oxlint-disable effecttsgo/global-fetch -- Exercises the real HTTP route with a stubbed local synthesis service.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -35,7 +35,9 @@ const authLayer = EnvironmentAuth.layer.pipe(
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
-const serve = (reply: () => Response = () => new Response(WAV)) =>
+type Reply = (init: RequestInit | undefined) => Response | Promise<Response>;
+
+const serve = (reply: Reply = () => new Response(WAV)) =>
   Effect.gen(function* () {
     const upstream: Array<Record<string, unknown>> = [];
     const authServices = yield* Layer.build(authLayer);
@@ -47,7 +49,7 @@ const serve = (reply: () => Response = () => new Response(WAV)) =>
     });
     const stubFetch: typeof fetch = async (_url, init) => {
       upstream.push(JSON.parse(String(init?.body)));
-      return reply();
+      return reply(init);
     };
     const services = yield* Layer.build(
       HttpRouter.serve(makeBrowserDubRouteLayer({ fetch: stubFetch }), {
@@ -59,22 +61,59 @@ const serve = (reply: () => Response = () => new Response(WAV)) =>
       ),
     );
     const origin = HttpServer.formatAddress(Context.get(services, HttpServer.HttpServer).address);
+    const post = (body: unknown, authorized = true, signal?: AbortSignal) =>
+      fetch(`${origin}${BROWSER_DUB_PATH}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...(authorized ? { authorization: `Bearer ${session.token}` } : {}),
+        },
+        body: typeof body === "string" ? body : JSON.stringify(body),
+        ...(signal ? { signal } : {}),
+      });
     const call = (body: unknown, authorized = true) =>
       Effect.promise(() =>
-        fetch(`${origin}${BROWSER_DUB_PATH}`, {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            ...(authorized ? { authorization: `Bearer ${session.token}` } : {}),
-          },
-          body: typeof body === "string" ? body : JSON.stringify(body),
-        }).then(async (response) => ({
+        post(body, authorized).then(async (response) => ({
           status: response.status,
           text: await response.text(),
         })),
       );
-    return { call, upstream };
+    return { call, post, upstream };
   });
+
+/** 假合成服务：旧句一直挂着直到被中止，当前句立即返回。 */
+function stuckUpstream() {
+  let reached = 0;
+  let aborted = 0;
+  const bothReached = Promise.withResolvers<void>();
+  const bothAborted = Promise.withResolvers<void>();
+  const reply: Reply = (init) => {
+    if (String(init?.body).includes("当前句")) return new Response(WAV);
+    if (++reached === 2) bothReached.resolve();
+    return new Promise<Response>((_resolve, reject) => {
+      init!.signal!.addEventListener("abort", () => {
+        if (++aborted === 2) bothAborted.resolve();
+        reject(init!.signal!.reason);
+      });
+    });
+  };
+  return { reply, bothReached: bothReached.promise, bothAborted: bothAborted.promise };
+}
+
+/** 手机发出两句旧请求，等它们到达合成服务后断开。 */
+async function abandonBoth(
+  post: (body: unknown, authorized: boolean, signal: AbortSignal) => Promise<Response>,
+  upstream: ReturnType<typeof stuckUpstream>,
+) {
+  const phone = new AbortController();
+  const stale = ["旧一", "旧二"].map((text) =>
+    post({ text }, true, phone.signal).catch(() => undefined),
+  );
+  await upstream.bothReached;
+  phone.abort();
+  await upstream.bothAborted;
+  await Promise.all(stale);
+}
 
 describe("validateDubBody", () => {
   it("accepts the voices older phones and scripts still send, and ignores them", () => {
@@ -132,6 +171,15 @@ describe("browser dub route", () => {
       expect((yield* call({ text: "字".repeat(801) })).status).toBe(400);
       expect((yield* call({ text: "a".repeat(9_000) })).status).toBe(400);
       expect(upstream).toHaveLength(0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("aborts the local synthesis and frees the slot when the phone disconnects", () =>
+    Effect.gen(function* () {
+      const stuck = stuckUpstream();
+      const { call, post } = yield* serve(stuck.reply);
+      yield* Effect.promise(() => abandonBoth(post, stuck));
+      expect((yield* call({ text: "当前句" })).status).toBe(200);
     }).pipe(Effect.scoped),
   );
 

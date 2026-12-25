@@ -58,7 +58,7 @@ fork 自有（`apps/mobile/src/features/xPanel/`）：
 
 原生图标 `modules/t3-native-controls/android/src/main/res/drawable/t3_x.xml`：文件名沿用，内容是 Material「language」地球图标（Apache-2.0），所以上游 `T3WorkspaceNavigationModule.kt` 不用改。
 
-电脑端 fork 路由：`apps/server/src/http/browserUserscriptsHttp.cn.ts`（脚本列表、单文件、翻译转发）与 `browserDubHttp.cn.ts`（`/api/cn/browser/dub`，本机配音），经 `cnRoutes.cn.ts` 挂上。配音接口同样要设备鉴权；请求体 ≤ 8 KiB、文本 ≤ 800 字、超时夹在 1～30 秒，旧版手机与脚本带的云端音色名或 `{design}` 收下但忽略；错误只回固定错误码，不记日志、不回显服务内容。合成客户端 `packages/shared/src/browserDubTts.cn.ts` 与桌面桥共用：直接请求 `127.0.0.1:8017`，只有连接被拒时才执行一次 `~/.local/bin/dub-tts start`（多句共用，失败后冷却 60 秒），命令不存在回 503 `dub_not_configured`；引擎串行，每个进程最多两句在途（合成中一句、排队一句），超出回 429。健康检查、页面加载、脚本列表和鉴权失败的请求都不会拉起服务。
+电脑端 fork 路由：`apps/server/src/http/browserUserscriptsHttp.cn.ts`（脚本列表、单文件、翻译转发）与 `browserDubHttp.cn.ts`（`/api/cn/browser/dub`，本机配音），经 `cnRoutes.cn.ts` 挂上。配音接口同样要设备鉴权；请求体 ≤ 8 KiB、文本 ≤ 800 字、超时夹在 1～30 秒，旧版手机与脚本带的云端音色名或 `{design}` 收下但忽略；错误只回固定错误码，不记日志、不回显服务内容。合成客户端 `packages/shared/src/browserDubTts.cn.ts` 与桌面桥共用：直接请求 `127.0.0.1:8017`，只有连接被拒时才执行一次 `~/.local/bin/dub-tts start`（多句共用，失败后冷却 60 秒），命令不存在回 503 `dub_not_configured`；引擎串行，每个进程最多两句在途（合成中一句、排队一句）；超出的新请求先等名额 2 秒（取消旧句与发来当前句不保证先后到达），仍满回 429。调用方断开即中止对本机服务的请求并归还名额。健康检查、页面加载、脚本列表和鉴权失败的请求都不会拉起服务。
 
 ## 上游接线
 

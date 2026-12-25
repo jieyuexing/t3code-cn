@@ -2,7 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { makeDubTtsClient } from "./browserDubTts.cn.ts";
 
@@ -10,6 +10,7 @@ const WAV = Buffer.from(`RIFF\0\0\0\0WAVE${"\0".repeat(40)}`, "latin1");
 const homes: Array<string> = [];
 
 afterEach(() => {
+  vi.useRealTimers();
   for (const home of homes.splice(0)) NodeFS.rmSync(home, { recursive: true, force: true });
 });
 
@@ -100,6 +101,66 @@ describe("makeDubTtsClient", () => {
     NodeFS.writeFileSync(file("release"), "");
     expect(await next).toMatchObject({ ok: true });
     expect(starts()).toHaveLength(1);
+  });
+
+  it("never posts or starts for a sentence cancelled before it began", async () => {
+    const { client, signals, starts } = setup('touch "$HOME/up"');
+    expect(
+      await client.synthesize("一", { ...request, signal: AbortSignal.abort() }),
+    ).toMatchObject({ ok: false });
+    expect(signals).toHaveLength(0);
+    expect(starts()).toHaveLength(0);
+  });
+
+  it("makes a new sentence wait for the slot a cancelled one is giving back", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const posted: Array<string> = [];
+    const client = makeDubTtsClient({
+      fetch: (_url, init) =>
+        new Promise<Response>((resolve, reject) => {
+          const { input } = JSON.parse(String(init!.body)) as { input: string };
+          posted.push(input);
+          if (input === "当前句") resolve(new Response(WAV));
+          else init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason));
+        }),
+    });
+    const cancel = new AbortController();
+    const stale = ["旧一", "旧二"].map((text) =>
+      client.synthesize(text, { ...request, signal: cancel.signal }),
+    );
+    // 新请求可能比旧请求的取消先到。
+    const current = client.synthesize("当前句", request);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(posted).toEqual(["旧一", "旧二"]);
+    cancel.abort();
+    expect(await current).toMatchObject({ ok: true });
+    await Promise.all(stale);
+    expect(posted).toEqual(["旧一", "旧二", "当前句"]);
+  });
+
+  it("answers busy when no slot frees up, and frees the queue place of a cancelled waiter", async () => {
+    const release: Array<() => void> = [];
+    const client = makeDubTtsClient({
+      slotWaitMs: 20,
+      fetch: () =>
+        new Promise<Response>((resolve) => release.push(() => resolve(new Response(WAV)))),
+    });
+    const busy = [client.synthesize("一", request), client.synthesize("二", request)];
+    const cancel = new AbortController();
+    const waiter = client.synthesize("等待后取消", { ...request, signal: cancel.signal });
+    cancel.abort();
+    expect(await waiter).toMatchObject({ ok: false });
+    expect(await client.synthesize("三", request)).toMatchObject({
+      status: 429,
+      code: "dub_rate_limited",
+    });
+    expect(release).toHaveLength(2);
+    for (const finish of release.splice(0)) finish();
+    await Promise.all(busy);
+    const after = [client.synthesize("四", request), client.synthesize("五", request)];
+    await vi.waitFor(() => expect(release).toHaveLength(2));
+    for (const finish of release.splice(0)) finish();
+    await Promise.all(after);
   });
 
   it.each([

@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- Calls the local synthesis service and its start command from plain Node code shared by the server and the desktop bridge.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers -- Calls the local synthesis service and its start command from plain Node code shared by the server and the desktop bridge.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -10,6 +10,8 @@ export const MAX_DUB_TEXT_CHARS = 800;
 const MAX_AUDIO_BYTES = 12 * 1024 * 1024;
 // 引擎串行：一句在合成、一句排队，再多只会让后面的句子过期。
 const MAX_IN_FLIGHT = 2;
+// 页面取消旧句与发来当前句走两条连接，旧名额可能晚一点归还：先等一下再报忙。
+const SLOT_WAIT_MS = 2_000;
 const START_TIMEOUT_MS = 60_000;
 const START_COOLDOWN_MS = 60_000;
 
@@ -28,6 +30,7 @@ export interface DubTtsClientOptions {
   readonly env?: NodeJS.ProcessEnv | undefined;
   readonly fetch?: typeof fetch | undefined;
   readonly now?: (() => number) | undefined;
+  readonly slotWaitMs?: number | undefined;
 }
 
 export const isDubText = (text: unknown): text is string =>
@@ -93,7 +96,9 @@ export function makeDubTtsClient(options: DubTtsClientOptions = {}) {
   const env = options.env ?? process.env;
   const fetchImpl = options.fetch ?? fetch;
   const now = options.now ?? (() => Date.now());
+  const slotWaitMs = options.slotWaitMs ?? SLOT_WAIT_MS;
   let inFlight = 0;
+  const waiting: Array<() => void> = [];
   let starting: Promise<DubFailure | null> | null = null;
   let lastStartFailure: { readonly failure: DubFailure; readonly until: number } | null = null;
 
@@ -107,6 +112,36 @@ export function makeDubTtsClient(options: DubTtsClientOptions = {}) {
       return failure;
     });
     return starting;
+  };
+
+  const takeSlot = (signal: AbortSignal): Promise<boolean> => {
+    if (signal.aborted) return Promise.resolve(false);
+    if (inFlight < MAX_IN_FLIGHT) {
+      inFlight += 1;
+      return Promise.resolve(true);
+    }
+    return new Promise((resolve) => {
+      const settle = (granted: boolean) => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", giveUp);
+        resolve(granted);
+      };
+      const grant = () => settle(true);
+      const giveUp = () => {
+        waiting.splice(waiting.indexOf(grant), 1);
+        settle(false);
+      };
+      const timer = setTimeout(giveUp, slotWaitMs);
+      signal.addEventListener("abort", giveUp, { once: true });
+      waiting.push(grant);
+    });
+  };
+
+  // 有人在等就把名额直接交给它，在途数不变。
+  const releaseSlot = () => {
+    const next = waiting.shift();
+    if (next) next();
+    else inFlight -= 1;
   };
 
   const request = async (text: string, signal: AbortSignal): Promise<DubSynthesisOutcome> => {
@@ -144,17 +179,20 @@ export function makeDubTtsClient(options: DubTtsClientOptions = {}) {
       text: string,
       { signal, timeoutMs }: { readonly signal?: AbortSignal; readonly timeoutMs: number },
     ): Promise<DubSynthesisOutcome> {
-      if (inFlight >= MAX_IN_FLIGHT) return fail(429, "dub_rate_limited", "本机配音正忙");
-      inFlight += 1;
       const deadline = AbortSignal.timeout(timeoutMs);
+      const cancel = signal ? AbortSignal.any([deadline, signal]) : deadline;
+      const timedOut = () => fail(504, "dub_timeout", "本机配音超时");
+      if (!(await takeSlot(cancel))) {
+        return deadline.aborted ? timedOut() : fail(429, "dub_rate_limited", "本机配音正忙");
+      }
       try {
-        return await request(text, signal ? AbortSignal.any([deadline, signal]) : deadline);
+        return await request(text, cancel);
       } catch {
         return deadline.aborted
-          ? fail(504, "dub_timeout", "本机配音超时")
+          ? timedOut()
           : fail(502, "dub_synthesis_failed", "本机配音服务连不上");
       } finally {
-        inFlight -= 1;
+        releaseSlot();
       }
     },
   };

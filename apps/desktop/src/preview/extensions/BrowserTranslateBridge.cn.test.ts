@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- Tests the loopback HTTP bridge directly via Node fs temp dirs and fetch.
 import * as NodeFS from "node:fs";
+import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { assert, describe, it } from "@effect/vitest";
@@ -1183,30 +1184,67 @@ describe("BrowserTranslateBridge", () => {
     assert.strictEqual(NodeFS.readFileSync(starts, "utf8"), "start\n");
   });
 
-  it("aborts the local synthesis when the page gives up on /v1/dub", async () => {
-    const reached = Promise.withResolvers<void>();
-    const aborted = Promise.withResolvers<void>();
+  it("aborts the local synthesis and frees the slot when the page gives up on /v1/dub", async () => {
+    let reached = 0;
+    let aborted = 0;
     const handle = await startTrackedBridge({
       env: isolatedEnv(),
-      dubFetch: (_url, init) =>
-        new Promise<Response>((_resolve, reject) => {
+      dubFetch: (_url, init) => {
+        if (String(init?.body).includes("当前句")) return Promise.resolve(new Response(FAKE_WAV));
+        reached += 1;
+        return new Promise<Response>((_resolve, reject) => {
           init!.signal!.addEventListener("abort", () => {
-            aborted.resolve();
+            aborted += 1;
             reject(init!.signal!.reason);
           });
-          reached.resolve();
-        }),
+        });
+      },
     });
+    const call = (text: string, signal?: AbortSignal) =>
+      fetch(`${handle.baseUrl}/v1/dub`, {
+        method: "POST",
+        headers: { [BRIDGE_TOKEN_HEADER]: handle.token },
+        body: JSON.stringify({ text }),
+        ...(signal ? { signal } : {}),
+      });
     const page = new AbortController();
-    const pending = fetch(`${handle.baseUrl}/v1/dub`, {
-      method: "POST",
-      headers: { [BRIDGE_TOKEN_HEADER]: handle.token },
-      body: JSON.stringify({ text: "你好" }),
-      signal: page.signal,
-    });
-    await reached.promise;
+    const stale = ["旧一", "旧二"].map((text) => call(text, page.signal));
+    await vi.waitFor(() => assert.strictEqual(reached, 2));
     page.abort();
-    await assertRejects(pending);
-    await aborted.promise;
+    await Promise.all(stale.map((pending) => assertRejects(pending)));
+    await vi.waitFor(() => assert.strictEqual(aborted, 2));
+    assert.strictEqual((await call("当前句")).status, 200);
+  });
+
+  it("neither synthesizes nor starts when the page leaves while sending the body", async () => {
+    const env = isolatedEnv();
+    const starts = NodePath.join(env.HOME!, "starts");
+    const command = makeExecutable(NodePath.join(env.HOME!, ".local/bin/dub-tts"));
+    NodeFS.writeFileSync(command, `#!/bin/sh\necho "$1" >> "${starts}"\n`);
+    let posted = 0;
+    const handle = await startTrackedBridge({
+      env,
+      dubFetch: async () => {
+        posted += 1;
+        throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } });
+      },
+    });
+    const body = JSON.stringify({ text: "你好" });
+    const { port } = new URL(handle.baseUrl);
+    await new Promise<void>((resolve) => {
+      const socket = NodeNet.connect(Number(port), "127.0.0.1", () => {
+        // 声明的长度比实际发出的多一字节，然后直接断开。
+        socket.write(
+          `POST /v1/dub HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n` +
+            `${BRIDGE_TOKEN_HEADER}: ${handle.token}\r\n` +
+            `Content-Length: ${Buffer.byteLength(body) + 1}\r\n\r\n${body}`,
+          () => socket.end(),
+        );
+      });
+      socket.resume();
+      socket.once("close", () => resolve());
+    });
+    assert.strictEqual(posted, 0);
+    assert.isFalse(NodeFS.existsSync(starts));
   });
 });
