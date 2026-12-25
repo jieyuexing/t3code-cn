@@ -138,7 +138,7 @@ const DUB_PATHS = new Set(["/v1/dub", "/v1/dub/speak", "/v1/dub/stop"]);
 const inflightKey = (scope: string, requestId: string) => `${scope}\u0000${requestId}`;
 
 /**
- * KISS 配音桥：`/v1/dub` 转发电脑的 MiMo，`/speak`、`/stop` 用本机中文朗读（播完才回 200）。
+ * KISS 配音桥：`/v1/dub` 转发电脑的本机配音，`/speak`、`/stop` 用本机中文朗读（播完才回 200）。
  * 脚本 id 与真实页面地址不符一律 403；WebView 不可见（`setScopeVisible`）时拒绝新请求，
  * 避免切走后才合成完或开口。在途请求按 scope + GM 请求号登记，可单个取消或整个 scope 取消。
  */

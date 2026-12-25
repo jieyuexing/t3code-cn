@@ -5,6 +5,7 @@ import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { isDubText, makeDubTtsClient, MAX_DUB_TEXT_CHARS } from "@t3tools/shared/browserDubTts.cn";
 import {
   BrowserTranslateCache,
   WarmProviderBalancer,
@@ -39,6 +40,9 @@ const PRIMARY_TRANSLATE_TIMEOUT_MS = 25_000;
 const FALLBACK_TRANSLATE_TIMEOUT_MS = 15_000;
 const MAX_TRANSLATE_BODY_BYTES = 128 * 1024;
 const MAX_TRANSCRIBE_BODY_BYTES = 2 * 1024 * 1024;
+const MAX_DUB_BODY_BYTES = 8 * 1024;
+// 覆盖本机配音冷启动加最长一句，与手机端的上限一致。
+const DUB_TIMEOUT_MS = 30_000;
 // 本机冷加载 SenseVoice 模型实测约 100 秒，热态一秒内完成。
 const TRANSCRIBE_TIMEOUT_MS = 120_000;
 const TRANSCRIBE_KILL_GRACE_MS = 5_000;
@@ -115,6 +119,7 @@ export interface BrowserTranslateBridgeOptions {
   readonly bundledScriptCandidates?: ReadonlyArray<string>;
   readonly bundledXTranslatorScriptCandidates?: ReadonlyArray<string>;
   readonly runHaken?: HakenCommandRunner;
+  readonly dubFetch?: typeof fetch;
   readonly now?: () => number;
   readonly isOnBatteryPower?: () => boolean;
   readonly token?: string;
@@ -953,6 +958,7 @@ export async function startBrowserTranslateBridge(
     filePath: NodePath.join(stateDir, "cn-browser-translate-cache.json"),
   });
   const providerBalancer = new WarmProviderBalancer({ now });
+  const dubTts = makeDubTtsClient({ env, fetch: options.dubFetch, now });
 
   let cachedConfig: { readonly value: HakenBrowserConfig; readonly expiresAt: number } | null =
     null;
@@ -1174,6 +1180,39 @@ export async function startBrowserTranslateBridge(
         config: configOutcome.config,
         capabilities: { transcribe: isTranscribeAvailable(env) },
       });
+      return;
+    }
+
+    // 形状与手机端的 /v1/dub 一致；voice 不看，本机只有一个音色。
+    if (req.method === "POST" && pathname === "/v1/dub") {
+      const cancel = new AbortController();
+      res.once("close", () => cancel.abort());
+      const bodyResult = await readJsonBody(req, MAX_DUB_BODY_BYTES);
+      const text = bodyResult.ok
+        ? (bodyResult.data as { readonly text?: unknown } | null)?.text
+        : undefined;
+      if (!isDubText(text)) {
+        sendJson(res, !bodyResult.ok && bodyResult.tooLarge ? 413 : 400, {
+          schema_version: 1,
+          status: "error",
+          code: "dub_invalid_input",
+          message: bodyResult.ok
+            ? `text 长度必须在 1..${MAX_DUB_TEXT_CHARS} 之间`
+            : bodyResult.message,
+        });
+        return;
+      }
+      const outcome = await dubTts.synthesize(text, {
+        signal: cancel.signal,
+        timeoutMs: DUB_TIMEOUT_MS,
+      });
+      sendJson(
+        res,
+        outcome.ok ? 200 : outcome.status,
+        outcome.ok
+          ? { schema_version: 1, status: "ok", audio: outcome.audio }
+          : { schema_version: 1, status: "error", code: outcome.code, message: outcome.message },
+      );
       return;
     }
 

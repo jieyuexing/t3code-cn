@@ -33,6 +33,15 @@ function isolatedEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   return { HOME: makeTempDir(), PATH: "", ...extra };
 }
 
+async function assertRejects(promise: Promise<unknown>): Promise<void> {
+  assert.isTrue(
+    await promise.then(
+      () => false,
+      () => true,
+    ),
+  );
+}
+
 function makeExecutable(filePath: string): string {
   NodeFS.mkdirSync(NodePath.dirname(filePath), { recursive: true });
   NodeFS.writeFileSync(filePath, "#!/bin/sh\n", { mode: 0o755 });
@@ -1135,5 +1144,69 @@ describe("BrowserTranslateBridge", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("starts local dubbing only for an authenticated /v1/dub request that carries text", async () => {
+    const env = isolatedEnv();
+    const starts = NodePath.join(env.HOME!, "starts");
+    const up = NodePath.join(env.HOME!, "up");
+    const command = makeExecutable(NodePath.join(env.HOME!, ".local/bin/dub-tts"));
+    NodeFS.writeFileSync(command, `#!/bin/sh\necho "$1" >> "${starts}"\n: > "${up}"\n`);
+    const handle = await startTrackedBridge({
+      env,
+      runHaken: async () => ({ code: 1, stdout: "", stderr: "", timedOut: false }),
+      dubFetch: async () => {
+        if (NodeFS.existsSync(up)) return new Response(FAKE_WAV);
+        throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } });
+      },
+    });
+    const call = (path: string, body?: unknown, token = handle.token) =>
+      fetch(`${handle.baseUrl}${path}`, {
+        method: body === undefined ? "GET" : "POST",
+        headers: { [BRIDGE_TOKEN_HEADER]: token },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+
+    await call("/v1/health");
+    await call(SCRIPTS_LIST_ROUTE);
+    assert.strictEqual((await call("/v1/dub", { text: "你好" }, "wrong")).status, 403);
+    assert.strictEqual((await call("/v1/dub", { text: " " })).status, 400);
+    assert.isFalse(NodeFS.existsSync(starts));
+
+    const spoken = await call("/v1/dub", { text: "你好", voice: "冰糖" });
+    assert.strictEqual(spoken.status, 200);
+    assert.deepStrictEqual(await spoken.json(), {
+      schema_version: 1,
+      status: "ok",
+      audio: FAKE_WAV.toString("base64"),
+    });
+    assert.strictEqual(NodeFS.readFileSync(starts, "utf8"), "start\n");
+  });
+
+  it("aborts the local synthesis when the page gives up on /v1/dub", async () => {
+    const reached = Promise.withResolvers<void>();
+    const aborted = Promise.withResolvers<void>();
+    const handle = await startTrackedBridge({
+      env: isolatedEnv(),
+      dubFetch: (_url, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init!.signal!.addEventListener("abort", () => {
+            aborted.resolve();
+            reject(init!.signal!.reason);
+          });
+          reached.resolve();
+        }),
+    });
+    const page = new AbortController();
+    const pending = fetch(`${handle.baseUrl}/v1/dub`, {
+      method: "POST",
+      headers: { [BRIDGE_TOKEN_HEADER]: handle.token },
+      body: JSON.stringify({ text: "你好" }),
+      signal: page.signal,
+    });
+    await reached.promise;
+    page.abort();
+    await assertRejects(pending);
+    await aborted.promise;
   });
 });

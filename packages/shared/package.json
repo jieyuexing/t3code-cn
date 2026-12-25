@@ -216,6 +216,7 @@
     "./hostRequest": "./src/hostRequest.ts",
     "./turnFoldReplies": "./src/turnFoldReplies.ts",
     "./browserTranslateSupport.cn": "./src/browserTranslateSupport.cn.ts",
+    "./browserDubTts.cn": "./src/browserDubTts.cn.ts",
     "./xPostQuote.cn": "./src/xPostQuote.cn.ts",
     "./xPostQuoteScript.cn": "./src/xPostQuoteScript.generated.cn.ts",
     "./composerQuote": "./src/composerQuote.ts",
