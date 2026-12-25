@@ -204,7 +204,7 @@ export function XPanelScreen() {
     id: string;
     finish: (candidates?: ReadonlyArray<unknown>) => void;
   } | null>(null);
-  const quoteWaiters = useRef(new Map<string, (raw: unknown) => void>());
+  const quoteWaiters = useRef(new Map<string, (raw: unknown, sourceUrl?: string) => void>());
   const [scripts, setScripts] = useState(loadScripts);
   const [gmValues, setGmValues] = useState(loadGmValues);
   // 页面脚本的 GM 消息都要带回这个随机串；它只在注入包的闭包里，网页自己的代码拿不到。
@@ -414,10 +414,10 @@ export function XPanelScreen() {
       const fallback = { url: current.url, title: current.title };
       const requestId = uuidv4();
       const timer = setTimeout(() => finish(null), QUOTE_TIMEOUT_MS);
-      const finish = (raw: unknown) => {
+      const finish = (raw: unknown, sourceUrl?: string) => {
         clearTimeout(timer);
         quoteWaiters.current.delete(requestId);
-        resolve(parsePageQuote(raw, fallback));
+        resolve(parsePageQuote(raw, fallback, sourceUrl));
       };
       quoteWaiters.current.set(requestId, finish);
       webView.current?.injectJavaScript(quoteRequestScript(requestId));
@@ -613,7 +613,7 @@ export function XPanelScreen() {
           videoRequest.current.finish(message.candidates);
         return;
       case "quote":
-        quoteWaiters.current.get(message.requestId)?.(message);
+        quoteWaiters.current.get(message.requestId)?.(message, event.nativeEvent.url);
         return;
       case "selection":
         setSelection(message.text ? { text: message.text, block: message.block } : null);

@@ -2,6 +2,8 @@
 // 页面经 `ReactNativeWebView.postMessage` 回传的消息都带 `__t3cn: 1`；任何网页都能伪造这类消息，
 // 所以 RN 侧只信请求号对得上的回执，执行请求类消息前另行校验。
 
+import { X_POST_QUOTE_EXTRACTOR_SCRIPT } from "@t3tools/shared/xPostQuoteScript.cn";
+
 export type PageMessage =
   | {
       readonly type: "video-context";
@@ -14,6 +16,9 @@ export type PageMessage =
       readonly kind: string;
       readonly title: string;
       readonly text: string;
+      readonly pageUrl: string;
+      readonly postUrl: string;
+      readonly translated: boolean;
     }
   | {
       readonly type: "selection";
@@ -108,6 +113,9 @@ export function parsePageMessage(data: string): PageMessage | null {
         kind: str("kind"),
         title: str("title"),
         text: str("text"),
+        pageUrl: str("pageUrl"),
+        postUrl: str("postUrl"),
+        translated: message.translated === true,
       };
     case "selection":
       return { type: "selection", text: str("text"), block: str("block") };
@@ -200,7 +208,7 @@ export function parsePageMessage(data: string): PageMessage | null {
   }
 }
 
-/** 选区优先；没有选区取 article / main 的正文；都读不到时 RN 侧退回链接。 */
+/** 选区优先，X 使用共享提取器，其余页面读取 article / main 正文。 */
 export function quoteRequestScript(requestId: string): string {
   return `(function(){
 var post=function(m){m.__t3cn=1;m.type="quote";m.requestId=${JSON.stringify(requestId)};window.ReactNativeWebView.postMessage(JSON.stringify(m));};
@@ -209,6 +217,13 @@ var meta=document.querySelector('meta[property="og:title"]');
 var title=(meta&&meta.getAttribute("content"))||document.title||"";
 var sel=window.getSelection?String(window.getSelection()).trim():"";
 if(sel){post({kind:"selection",title:title,text:sel.slice(0,20000)});return;}
+var pageUrl=new URL(location.href);
+var xPostExtractor=${X_POST_QUOTE_EXTRACTOR_SCRIPT};
+if(xPostExtractor.match(pageUrl)){
+var result=xPostExtractor.extract(document,pageUrl);
+if(result.fallback){post({kind:"link",title:title,text:""});return;}
+post({kind:"x-post",title:result.title,text:result.text.slice(0,20000),pageUrl:pageUrl.href,postUrl:result.url,translated:result.translated});return;
+}
 var node=null,best=0;
 var picks=document.querySelectorAll('article,main,[role="main"]');
 for(var i=0;i<picks.length&&i<40;i++){var r=picks[i].getBoundingClientRect();if(r.bottom<0||r.top>innerHeight)continue;var n=(picks[i].innerText||"").length;if(n>best){best=n;node=picks[i];}}

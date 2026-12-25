@@ -1,3 +1,5 @@
+import { X_POST_QUOTE_EXTRACTOR_SCRIPT } from "@t3tools/shared/xPostQuoteScript.cn";
+
 import {
   createFallbackPageQuote,
   finalizeExtractedPageQuote,
@@ -72,9 +74,14 @@ export function extractPageQuoteFromDocument(
   const extractors = options?.extractors ?? SITE_EXTRACTORS;
   for (const extractor of extractors) {
     if (!extractor.match(url)) continue;
-    const raw = extractor.extract(doc, url);
-    if (raw !== null) {
-      return finalizeExtractedPageQuote(raw, url.href, pageTitle);
+    try {
+      const raw = extractor.extract(doc, url);
+      if (raw !== null) {
+        return finalizeExtractedPageQuote(raw, url.href, pageTitle);
+      }
+    } catch (error) {
+      if (extractor === xPostExtractor) return createFallbackPageQuote(url.href, pageTitle);
+      throw error;
     }
   }
 
@@ -95,9 +102,10 @@ export function buildPageQuoteScript(
   extractors: ReadonlyArray<PageExtractor> = SITE_EXTRACTORS,
 ): string {
   const serializedSiteExtractors = extractors
-    .map(
-      (extractor) =>
-        `{ id: ${JSON.stringify(extractor.id)}, match: ${extractor.match.toString()}, extract: ${extractor.extract.toString()} }`,
+    .map((extractor) =>
+      extractor === xPostExtractor
+        ? X_POST_QUOTE_EXTRACTOR_SCRIPT
+        : `{ id: ${JSON.stringify(extractor.id)}, match: ${extractor.match.toString()}, extract: ${extractor.extract.toString()} }`,
     )
     .join(",\n    ");
 
@@ -144,7 +152,9 @@ export function buildPageQuoteScript(
         const result = extractor.extract(doc, url);
         if (result) return result;
       }
-    } catch {}
+    } catch {
+      if (extractor.id === "x-post") return null;
+    }
   }
 
   const genericExtract = ${genericArticleExtractor.extract.toString()};

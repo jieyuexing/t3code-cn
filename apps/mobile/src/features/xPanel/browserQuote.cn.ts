@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts/composerContext";
 import { quoteSectionId } from "@t3tools/shared/composerQuote";
 import { sanitizeComposerContextLabel } from "@t3tools/shared/composerContextReferences";
+import { createXPostExtractor } from "@t3tools/shared/xPostQuote.cn";
 
 /** 与桌面 `browserMode.logic.cn.ts` 的 BROWSER_AI_PRESETS 同一组提示词。 */
 export const BROWSER_AI_PRESETS = [
@@ -40,7 +41,7 @@ export const BROWSER_AI_PRESETS = [
 export type BrowserAiPreset = (typeof BROWSER_AI_PRESETS)[number];
 
 export interface PageQuote {
-  readonly kind: "selection" | "page" | "link" | "video";
+  readonly kind: "selection" | "page" | "x-post" | "link" | "video";
   readonly title: string;
   readonly url: string;
   readonly text: string;
@@ -52,19 +53,60 @@ export const PAGE_QUOTE_MAX_TEXT_CHARS = 8000;
 const SOURCE_LABELS: Record<PageQuote["kind"], string> = {
   selection: "网页选区",
   page: "网页正文",
+  "x-post": "X",
   link: "仅网页链接（未能读取正文）",
   video: "视频当前进度",
 };
 
-export function parsePageQuote(raw: unknown, fallback: { url: string; title: string }): PageQuote {
+const { xOrigin, statusId } = createXPostExtractor();
+const CANONICAL_X_POST = /^https:\/\/x\.com\/[A-Za-z0-9_]{1,15}\/status\/(\d{1,25})$/;
+
+function trustedXPostUrl(
+  value: Record<string, unknown>,
+  pageUrl: string,
+  pageOrigin: string,
+  sourceUrl: string,
+): string | null {
+  if (xOrigin(sourceUrl) !== pageOrigin || typeof value.postUrl !== "string") return null;
+  const post = CANONICAL_X_POST.exec(value.postUrl);
+  if (!post?.[1]) return null;
+  try {
+    const currentPage = new URL(pageUrl);
+    if (value.pageUrl !== currentPage.href) return null;
+    const currentId = statusId(currentPage);
+    return currentId && currentId !== post[1] ? null : post[0];
+  } catch {
+    return null;
+  }
+}
+
+export function parsePageQuote(
+  raw: unknown,
+  fallback: { url: string; title: string },
+  sourceUrl = "",
+): PageQuote {
   const value = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
   const text = typeof value.text === "string" ? value.text.trim() : "";
-  const kind = value.kind === "selection" || value.kind === "page" ? value.kind : "link";
   const title =
     typeof value.title === "string" && value.title.trim() ? value.title.trim() : fallback.title;
-  return text.length > 0 && kind !== "link"
-    ? { kind, title, url: fallback.url, text }
-    : { kind: "link", title, url: fallback.url, text: fallback.url };
+  const url = fallback.url;
+  if (text && value.kind === "selection") return { kind: "selection", title, url, text };
+  const pageOrigin = xOrigin(url);
+  if (text && value.kind === "page" && pageOrigin === null)
+    return { kind: "page", title, url, text };
+  if (text && value.kind === "x-post" && pageOrigin !== null) {
+    const postUrl = trustedXPostUrl(value, url, pageOrigin, sourceUrl);
+    if (postUrl) {
+      return {
+        kind: "x-post",
+        title,
+        url: postUrl,
+        text,
+        ...(value.translated === true ? { sourceLabel: "X 页面机翻" } : {}),
+      };
+    }
+  }
+  return { kind: "link", title, url, text: url };
 }
 
 // 网页引文没有自己的上下文类型：借评审评论加 `quote:` 分区（与桌面同），发送时代理看到的是 web-quote。

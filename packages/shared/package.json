@@ -216,9 +216,14 @@
     "./hostRequest": "./src/hostRequest.ts",
     "./turnFoldReplies": "./src/turnFoldReplies.ts",
     "./browserTranslateSupport.cn": "./src/browserTranslateSupport.cn.ts",
+    "./xPostQuote.cn": "./src/xPostQuote.cn.ts",
+    "./xPostQuoteScript.cn": "./src/xPostQuoteScript.generated.cn.ts",
     "./composerQuote": "./src/composerQuote.ts",
     "./usageSpeed": "./src/usageSpeed.ts",
     "./usageLimitsApiEstimate.cn": "./src/usageLimitsApiEstimate.cn.ts"
+  },
+  "scripts": {
+    "generate:x-post-quote": "node scripts/generate-x-post-quote.cn.mjs"
   },
   "dependencies": {
     "@noble/curves": "catalog:",

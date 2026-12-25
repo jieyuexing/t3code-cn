@@ -503,6 +503,75 @@ describe("browser page quote extractors", () => {
     expect(doc.querySelectorAll("script")).toHaveLength(1);
   });
 
+  it("extracts Markdown tables with empty cells, escaped pipes, and headerless data", () => {
+    const doc = createTestDocument(`<!doctype html><html><body><article>
+      <p>A guide with two tables that explain the options and their values.</p>
+      <table>
+        <caption>Option reference</caption>
+        <thead><tr><th>Name</th><th>Type</th><th>Default</th></tr></thead>
+        <tbody>
+          <tr><td>format | mode</td><td></td><td><code>a|b</code></td></tr>
+          <tr><td>flags</td><td colspan="2">any</td></tr>
+        </tbody>
+      </table>
+      <table><tbody>
+        <tr><th scope="row" rowspan="2">alpha</th><td>1</td></tr>
+        <tr><td>2</td></tr>
+      </tbody></table>
+      </article></body></html>`);
+
+    const quote = extractPageQuoteFromDocument(doc, "https://example.com/guide");
+    expect(quote.text).toContain(
+      "Option reference\n\n| Name | Type | Default |\n| --- | --- | --- |\n" +
+        "| format \\| mode |  | `a\\|b` |\n| flags | any |  |",
+    );
+    expect(quote.text).toContain("|  |  |\n| --- | --- |\n| alpha | 1 |\n|  | 2 |");
+  });
+
+  it("keeps table text when expanding a wide span across rows would exceed the table budget", () => {
+    const rows = Array.from({ length: 8 }, (_, index) => `<tr><td>Line ${index}</td></tr>`).join(
+      "",
+    );
+    const doc = createTestDocument(`<!doctype html><html><body><article>
+      <p>A table with one very wide row and eight narrow values.</p>
+      <table><caption>Options</caption><tbody>
+        <tr><td colspan="1000">Wide label</td></tr>${rows}
+      </tbody></table>
+      <p>Text after the table.</p>
+      </article></body></html>`);
+
+    const quote = extractPageQuoteFromDocument(doc, "https://example.com/guide");
+    expect(quote.text).toContain("Options\n\nWide label\n\nLine 0");
+    expect(quote.text).toContain("Line 7\n\nText after the table.");
+    expect(quote.truncated).toBe(false);
+  });
+
+  it("extracts linked figures from the serialized article reader and skips decorative images", () => {
+    const doc =
+      createTestDocument(`<!doctype html><html><head><base href="../assets/"></head><body><article>
+      <p>This guide explains the flow illustrated by the diagram below.</p>
+      <figure>
+        <a href="detail/(large).png"><img src="diagram).png" alt="Overview [A] * B"></a>
+        <figcaption>Figure 1: circuit diagram</figcaption>
+      </figure>
+      <p><img src="diagram).png" alt="Repeated diagram"></p>
+      <p><img src="data:image/png;base64,AAAA" data-src="//cdn.example.com/second.png" alt="Details"></p>
+      <p><img src="https://user:pass@cdn.example.com/secret.png" alt="Credentials"></p>
+      <p><img src="javascript:alert(1)" alt="Script"></p>
+      <p><img src="beacon.gif" width="1" height="1" alt="Beacon"></p>
+      <p><img src="brand.svg" class="logo" alt="Brand"></p>
+      <p><img src="ornament.svg" role="presentation"></p>
+      <p><img src="author.png" style="width:50px;height:50px;border-radius:50%"></p>
+      </article></body></html>`);
+    const url = "https://example.com/blog/post/";
+    const quote = extractPageQuoteFromDocument(doc, url);
+    const expected = String.raw`[![Overview \[A\] \* B](https://example.com/blog/assets/diagram%29.png)](https://example.com/blog/assets/detail/%28large%29.png)`;
+    expect(quote.text).toContain(expected + "\n\nFigure 1: circuit diagram");
+    expect(quote.text).toContain("![Details](https://cdn.example.com/second.png)");
+    expect(quote.text.match(/!\[/g)).toHaveLength(2);
+    expect(runSerializedScript(doc, url)).toMatchObject({ text: quote.text });
+  });
+
   it("supports registering additional site extractors into the registry", () => {
     const extractors = createExtractorRegistry([
       {

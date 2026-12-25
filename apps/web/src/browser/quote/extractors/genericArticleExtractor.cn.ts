@@ -3,7 +3,7 @@ import type { PageExtractor } from "../types.cn";
 
 /**
  * Defuddle 风格通用正文提取器：
- * 优先定位正文容器 -> cloneNode(true) 剔除导航/脚本/广告/隐藏噪音 -> 保留结构化标题、段落、列表、代码块与关键链接。
+ * 优先定位并克隆正文容器，剔除噪音后保留正文的结构和媒体。
  */
 export const genericArticleExtractor: PageExtractor = {
   id: "generic-article",
@@ -179,27 +179,80 @@ export const genericArticleExtractor: PageExtractor = {
       return out;
     }
 
-    function resolveHttpHref(rawHref: string | null): string | null {
+    function resolveHttpUrl(rawHref: string | null, base: string): URL | null {
       if (!rawHref) return null;
       const trimmed = rawHref.trim();
-      if (!trimmed || trimmed.charAt(0) === "#" || /^javascript:/i.test(trimmed)) return null;
+      if (!trimmed || trimmed.startsWith("#")) return null;
       try {
-        const parsed = new URL(trimmed, url.href);
+        const parsed = new URL(trimmed, base);
         if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-        return parsed.href;
+        if (parsed.username || parsed.password) return null;
+        return parsed;
       } catch {
         return null;
       }
     }
 
-    function renderInline(node: Node): string {
+    const baseHref =
+      resolveHttpUrl(doc.querySelector("base[href]")?.getAttribute("href") ?? null, url.href)
+        ?.href ?? url.href;
+    const renderedImages = new Set<string>();
+
+    function markdownDestination(url: URL): string {
+      return url.href.replace(
+        /[()|\\]/g,
+        (char) => "%" + char.charCodeAt(0).toString(16).toUpperCase(),
+      );
+    }
+
+    function renderImage(el: Element): string {
+      const alt = cleanInline(el.getAttribute("alt") ?? "");
+      const role = el.getAttribute("role");
+      const style = el.getAttribute("style") ?? "";
+      const name = (el.getAttribute("class") ?? "") + " " + (el.getAttribute("id") ?? "");
+      const decoration =
+        /(?:^|[\s_-])(?:avatar|badge|emoji|icon|logo|spacer|tracking|pixel)(?:$|[\s_-])/i;
+      const tiny = /^[012](?:\.\d+)?(?:px)?$/i;
+      if (
+        role === "presentation" ||
+        role === "none" ||
+        decoration.test(name) ||
+        tiny.test((el.getAttribute("width") ?? "").trim()) ||
+        tiny.test((el.getAttribute("height") ?? "").trim()) ||
+        /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden|(?:width|height)\s*:\s*[012](?:\.\d+)?px)\s*(?:!important\s*)?(?:;|$)/i.test(
+          style,
+        ) ||
+        (!alt && !el.closest("figure") && /(?:^|;)\s*border-radius\s*:\s*50%/i.test(style))
+      ) {
+        return "";
+      }
+
+      for (const attr of ["src", "data-src", "data-original"]) {
+        const imageUrl = resolveHttpUrl(el.getAttribute(attr), baseHref);
+        if (
+          !imageUrl ||
+          /\/(?:beacon|pixel|spacer|tracking[-_]?pixel)(?:\.[\w-]+)?$/i.test(imageUrl.pathname)
+        ) {
+          continue;
+        }
+        if (renderedImages.has(imageUrl.href)) return "";
+        renderedImages.add(imageUrl.href);
+        const label = alt.replace(/[\\[\]*_`<>]/g, "\\$&");
+        return "![" + label + "](" + markdownDestination(imageUrl) + ")";
+      }
+      return "";
+    }
+
+    function renderInline(node: Node, inLink = false): string {
       if (node.nodeType === 3) {
-        return (node.nodeValue || "").replace(/\s+/g, " ");
+        const text = (node.nodeValue || "").replace(/\s+/g, " ");
+        return inLink ? text.replace(/[\\[\]]/g, "\\$&") : text;
       }
       if (node.nodeType !== 1) return "";
       const el = node as Element;
       const tag = el.tagName ? el.tagName.toLowerCase() : "";
       if (tag === "br") return "\n";
+      if (tag === "img") return renderImage(el);
       if (tag === "code" && !el.closest("pre")) {
         const codeText = cleanInline(el.textContent || "");
         return codeText ? "`" + codeText + "`" : "";
@@ -207,22 +260,23 @@ export const genericArticleExtractor: PageExtractor = {
       if (tag === "a") {
         let label = "";
         for (let child = el.firstChild; child; child = child.nextSibling) {
-          label += renderInline(child);
+          label += renderInline(child, true);
         }
         label = cleanInline(label);
         if (!label) return "";
-        const href = resolveHttpHref(el.getAttribute("href"));
-        if (!href || label === href) return label;
-        return "[" + label + "](" + href + ")";
+        const href = resolveHttpUrl(el.getAttribute("href"), baseHref);
+        if (!href || label === href.href) return label;
+        return "[" + label + "](" + markdownDestination(href) + ")";
       }
       let out = "";
       for (let child = el.firstChild; child; child = child.nextSibling) {
-        out += renderInline(child);
+        out += renderInline(child, inLink);
       }
       return out;
     }
 
     const blocksOut: string[] = [];
+    let remainingTableSlots = 4096;
     const BLOCK_TAGS: Record<string, true> = {
       p: true,
       h1: true,
@@ -236,6 +290,8 @@ export const genericArticleExtractor: PageExtractor = {
       ul: true,
       ol: true,
       table: true,
+      figure: true,
+      figcaption: true,
       hr: true,
     };
 
@@ -261,6 +317,96 @@ export const genericArticleExtractor: PageExtractor = {
     function pushBlock(value: string) {
       const trimmed = value.replace(/[ \t]+\n/g, "\n").trim();
       if (trimmed) blocksOut.push(trimmed);
+    }
+
+    function renderTable(table: Element) {
+      const caption = Array.from(table.children).find(
+        (el) => el.tagName.toLowerCase() === "caption",
+      );
+      if (caption) pushBlock(renderInline(caption));
+      const rows = Array.from(table.querySelectorAll("tr"))
+        .filter((row) => row.closest("table") === table)
+        .map((row) => ({
+          row,
+          cells: Array.from(row.children).filter((cell) => /^(th|td)$/i.test(cell.tagName)),
+        }));
+
+      // 在补齐前按总展开预算限制列数，预留表头和分隔行。
+      const maxColumns = Math.floor(remainingTableSlots / (rows.length + 2));
+      const layout: (Element | undefined)[][] = [];
+      const occupiedUntil: number[] = [];
+      let group: Node | null = null;
+      let headerIndex = -1;
+      let width = 0;
+
+      for (const [rowIndex, { row, cells }] of rows.entries()) {
+        if (row.parentNode !== group) {
+          group = row.parentNode;
+          occupiedUntil.length = 0;
+        }
+        const line: (Element | undefined)[] = [];
+        let column = 0;
+        for (const cell of cells) {
+          while ((occupiedUntil[column] ?? 0) > rowIndex) column += 1;
+          const cols = Math.min(
+            1000,
+            Math.max(1, parseInt(cell.getAttribute("colspan") ?? "", 10) || 1),
+          );
+          if (column + cols > maxColumns) {
+            for (const row of rows) {
+              pushBlock(
+                row.cells
+                  .map((cell) => cleanInline(renderInline(cell)))
+                  .filter(Boolean)
+                  .join(" · "),
+              );
+            }
+            return;
+          }
+          const rowspan = parseInt(cell.getAttribute("rowspan") ?? "", 10);
+          const end = rowspan === 0 ? Infinity : rowIndex + Math.max(1, rowspan || 1);
+          line[column] = cell;
+          for (let offset = 0; offset < cols; offset += 1) {
+            occupiedUntil[column + offset] = end;
+          }
+          column += cols;
+        }
+        if (cells.length === 0 && !occupiedUntil.some((end) => end > rowIndex)) continue;
+        if (
+          headerIndex === -1 &&
+          (row.parentElement?.tagName.toLowerCase() === "thead" ||
+            (layout.length === 0 &&
+              cells.length > 0 &&
+              cells.every(
+                (cell) =>
+                  cell.tagName.toLowerCase() === "th" &&
+                  !/^row(?:group)?$/i.test(cell.getAttribute("scope") ?? ""),
+              )))
+        ) {
+          headerIndex = layout.length;
+        }
+        width = Math.max(width, column);
+        layout.push(line);
+      }
+
+      if (width === 0) return;
+      remainingTableSlots -= width * (layout.length + 2);
+      const header = headerIndex >= 0 ? (layout.splice(headerIndex, 1)[0] ?? []) : [];
+      const renderRow = (line: (Element | undefined)[]) => {
+        const cells = Array.from({ length: width }, (_, column) => {
+          const cell = line[column];
+          return cell
+            ? cleanInline(renderInline(cell)).replace(
+                /(\\*)\|/g,
+                (_, backslashes: string) =>
+                  backslashes + (backslashes.length % 2 === 0 ? "\\|" : "|"),
+              )
+            : "";
+        });
+        return "| " + cells.join(" | ") + " |";
+      };
+      const separator = "|" + " --- |".repeat(width);
+      blocksOut.push([renderRow(header), separator, ...layout.map(renderRow)].join("\n"));
     }
 
     function walkBlocks(node: Node) {
@@ -326,19 +472,7 @@ export const genericArticleExtractor: PageExtractor = {
       }
 
       if (tag === "table") {
-        const rows = Array.prototype.slice.call(el.querySelectorAll("tr")) as Element[];
-        const rowLines: string[] = [];
-        for (let i = 0; i < rows.length; i += 1) {
-          const tr = rows[i];
-          if (!tr) continue;
-          const cells = Array.prototype.slice.call(tr.querySelectorAll("th, td")) as Element[];
-          const line = cells
-            .map((cell) => cleanInline(renderInline(cell)))
-            .filter(Boolean)
-            .join(" | ");
-          if (line) rowLines.push(line);
-        }
-        if (rowLines.length > 0) blocksOut.push(rowLines.join("\n"));
+        renderTable(el);
         return;
       }
 
