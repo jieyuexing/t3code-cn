@@ -298,8 +298,11 @@ export function XPanelScreen() {
       }));
     }
   };
+  // 失败后连遮罩一起揭开：之后再开始加载只收起提示，定时器已经走过，不能把遮罩盖回去。
   const failLoad = () => {
-    if (LOAD_STALL_MS !== null) setCover((previous) => ({ ...previous, stall: "failed" }));
+    if (LOAD_STALL_MS !== null) {
+      setCover((previous) => ({ ...previous, revealed: true, stall: "failed" }));
+    }
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 超时定时器和原生事件记录跟着 WebView 实例建立与销毁
   useEffect(() => {
