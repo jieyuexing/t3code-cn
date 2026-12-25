@@ -11,7 +11,6 @@ import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area
 
 import { AppText } from "../../components/ui/AppText";
 import { IconButton } from "../../components/ui/IconButton";
-import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useDeviceType, useNativeLayoutMetrics } from "../../native/native-layout-metrics";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useThreadShell } from "../../state/entities";
@@ -27,6 +26,15 @@ import {
 import { InspectorContentScope } from "../threads/thread-inspector-preview";
 import { ThreadPreviewRoute } from "../threads/thread-preview-route";
 import { ThreadRouteScreen } from "../threads/ThreadRouteScreen";
+import {
+  chatThreadKey,
+  INITIAL_SPLIT_CHAT,
+  loadSplitChat,
+  pickSplitChat,
+  seeSplitChat,
+  showSplitChat,
+  type ChatThread,
+} from "./splitChat.cn";
 import { splitBrowserLength, splitDirection, type SplitDirection } from "./splitLayout.cn";
 import { saveSplitPreference, setSplitDrawerOpen, useSplitPreference } from "./splitStore.cn";
 import { XPanelScreen } from "./XPanelScreen.cn";
@@ -52,41 +60,30 @@ export function XPanelSplit() {
   return Platform.OS === "ios" && deviceType === "pad" ? <PadSplit /> : <XPanelScreen />;
 }
 
-type ChatThread = { readonly environmentId: string; readonly threadId: string };
-
-const chatThreadKey = (thread: ChatThread) =>
-  scopedThreadKey(EnvironmentId.make(thread.environmentId), ThreadId.make(thread.threadId));
-
-/**
- * 会话窗格跟着最近打开过的会话走；在抽屉里另选后，到别处打开新会话之前保持所选。
- * 每次回到本页要先读出该显示哪个会话，读出前返回 null：先挂旧会话会把没看过的它标成已读。
- */
+/** 会话窗格跟着最近打开过的会话走；在抽屉里另选后，到别处打开新会话之前保持所选。 */
 function useChatThread(tabShown: boolean) {
-  const [chat, setChat] = useState<{ seen: string | null; thread: ChatThread | null }>({
-    seen: null,
-    thread: null,
-  });
-  const [resolved, setResolved] = useState(false);
-  if (resolved && !tabShown) setResolved(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 上次打开的会话记在工作区选择的模块变量里，回到本页时读一次
+  const [chat, setChat] = useState(INITIAL_SPLIT_CHAT);
+  // 渲染期间就定下来：放进 effect 会先挂一帧旧会话，把没看过的它标成已读。
+  if (chat.shown !== tabShown) {
+    setChat((previous) => showSplitChat(previous, tabShown, currentWorkspaceSelections().threads));
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 会话选择还没读完时等一次读盘
   useEffect(() => {
-    if (!tabShown) return;
+    if (!chat.waiting) return;
     void hydrateWorkspaceSelections().then(() => {
-      const last = currentWorkspaceSelections().threads;
-      const seen = last ? chatThreadKey(last) : null;
-      setChat((previous) =>
-        previous.seen === seen
-          ? previous
-          : {
-              seen,
-              thread: last ? { environmentId: last.environmentId, threadId: last.threadId } : null,
-            },
-      );
-      setResolved(true);
+      setChat((previous) => loadSplitChat(previous, currentWorkspaceSelections().threads));
     });
-  }, [tabShown]);
-  const show = (thread: ChatThread) => setChat((previous) => ({ ...previous, thread }));
-  return [tabShown && resolved ? chat.thread : null, show] as const;
+  }, [chat.waiting]);
+  const show = (thread: ChatThread) => {
+    const last = currentWorkspaceSelections().threads;
+    setChat((previous) => pickSplitChat(previous, thread, last));
+    // 没读完就选了：读完时把当时的最近会话记为看过，免得下次进来换掉所选。
+    if (last) return;
+    void hydrateWorkspaceSelections().then(() => {
+      setChat((previous) => seeSplitChat(previous, currentWorkspaceSelections().threads));
+    });
+  };
+  return [tabShown && !chat.waiting ? chat.thread : null, show] as const;
 }
 
 function PadSplit() {
@@ -111,14 +108,18 @@ function PadSplit() {
 
   const side = split === "side";
   const total = side ? window.width : window.height - top;
-  // 拖动中途转屏或改了窗口大小，这次拖动的长度作废。
-  const current = (value: SplitDrag | null) =>
-    value?.direction === split && value.total === total ? value : null;
-  const length = split
-    ? (current(drag)?.length ?? splitBrowserLength(split, total, saved[split]))
-    : 0;
   // 整屏会话盖在浏览器上面，浏览器窗格不改尺寸，回到分屏时网页原样。
   const chatFull = split !== null && saved.full === "chat";
+  // 布局一变就换新对象（变回原样也是新的），按旧布局开始的拖动从此不认。
+  const [layout, setLayout] = useState({ split, total, chatFull });
+  if (layout.split !== split || layout.total !== total || layout.chatFull !== chatFull) {
+    setLayout({ split, total, chatFull });
+  }
+  const length = !split
+    ? 0
+    : drag?.layout === layout
+      ? drag.length
+      : splitBrowserLength(split, total, saved[split]);
 
   return (
     <View className="flex-1 bg-screen">
@@ -151,11 +152,11 @@ function PadSplit() {
           <SplitDivider
             direction={split}
             onDragStart={() => {
-              dragRef.current = { direction: split, total, start: length, length };
+              dragRef.current = { layout, start: length, length };
             }}
             onDrag={(x, y) => {
-              const active = current(dragRef.current);
-              if (!active) return;
+              const active = dragRef.current;
+              if (active?.layout !== layout) return;
               // 左右分时浏览器在右边，往右拖是变窄。
               const next = active.start + (side ? -x : y);
               dragRef.current = {
@@ -165,10 +166,10 @@ function PadSplit() {
               setDrag(dragRef.current);
             }}
             onDragEnd={(success) => {
-              const ended = current(dragRef.current);
+              const ended = dragRef.current;
               dragRef.current = null;
               setDrag(null);
-              if (success && ended && ended.length !== ended.start) {
+              if (success && ended?.layout === layout && ended.length !== ended.start) {
                 saveSplitPreference({ [split]: ended.length / total });
               }
             }}
@@ -214,8 +215,7 @@ function PadSplit() {
 }
 
 interface SplitDrag {
-  readonly direction: SplitDirection | null;
-  readonly total: number;
+  readonly layout: object;
   readonly start: number;
   readonly length: number;
 }
