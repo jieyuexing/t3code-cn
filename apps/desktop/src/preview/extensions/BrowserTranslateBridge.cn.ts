@@ -116,6 +116,7 @@ export interface BrowserTranslateBridgeOptions {
   readonly bundledXTranslatorScriptCandidates?: ReadonlyArray<string>;
   readonly runHaken?: HakenCommandRunner;
   readonly now?: () => number;
+  readonly isOnBatteryPower?: () => boolean;
   readonly token?: string;
 }
 
@@ -494,6 +495,7 @@ interface ValidatedTextTranslateBody {
   readonly to: string | undefined;
   readonly pageUrl: string;
   readonly pageTitle: string | undefined;
+  readonly contentType?: "subtitle";
   readonly segments: ReadonlyArray<TranslateSegmentInput>;
 }
 
@@ -598,6 +600,7 @@ function validateTranslateBody(
       to: obj.to !== undefined && obj.to.trim().length > 0 ? obj.to.trim() : undefined,
       pageUrl: obj.pageUrl.trim(),
       pageTitle: obj.pageTitle,
+      ...(obj.contentType === "subtitle" ? { contentType: "subtitle" as const } : {}),
       segments,
     },
   };
@@ -943,12 +946,13 @@ export async function startBrowserTranslateBridge(
   const stateDir = options.stateDir ?? NodePath.join(home, ".t3", "userdata");
   const runHaken = options.runHaken ?? defaultRunHakenCommand;
   const now = options.now ?? (() => Date.now());
+  const isOnBatteryPower = options.isOnBatteryPower ?? (() => false);
   const token = options.token ?? NodeCrypto.randomBytes(32).toString("hex");
   const loadCompanyPatterns = createCompanyPatternsLoader(NodePath.join(stateDir, AUTO_TAGS_FILE));
   const translateCache = new BrowserTranslateCache({
     filePath: NodePath.join(stateDir, "cn-browser-translate-cache.json"),
   });
-  const providerBalancer = new WarmProviderBalancer();
+  const providerBalancer = new WarmProviderBalancer({ now });
 
   let cachedConfig: { readonly value: HakenBrowserConfig; readonly expiresAt: number } | null =
     null;
@@ -1358,6 +1362,7 @@ export async function startBrowserTranslateBridge(
       const translateSegmentsBalanced = async (
         fromLang: string,
         segments: ReadonlyArray<TranslateSegmentInput>,
+        contentType?: ValidatedTextTranslateBody["contentType"],
       ): Promise<
         | {
             readonly ok: true;
@@ -1391,7 +1396,14 @@ export async function startBrowserTranslateBridge(
         }
 
         const missingSegments = missingIndexes.map((idx) => segments[idx]!);
-        const order = await providerBalancer.chooseOrder(primaryProvider, fallbackProvider);
+        const order =
+          contentType === "subtitle"
+            ? await providerBalancer.chooseSubtitleOrder(
+                primaryProvider,
+                fallbackProvider,
+                isOnBatteryPower(),
+              )
+            : await providerBalancer.chooseOrder(primaryProvider, fallbackProvider);
         const firstProvider = order[0]!;
         const secondProvider = order[1] ?? null;
 
@@ -1570,7 +1582,11 @@ export async function startBrowserTranslateBridge(
         return;
       }
 
-      const translated = await translateSegmentsBalanced(body.from, body.segments);
+      const translated = await translateSegmentsBalanced(
+        body.from,
+        body.segments,
+        body.contentType,
+      );
       if (!translated.ok) {
         sendJson(res, 200, {
           schema_version: 1,

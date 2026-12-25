@@ -920,4 +920,220 @@ describe("BrowserTranslateBridge", () => {
     release!();
     assert.strictEqual((await next).status, 200);
   });
+
+  it("routes subtitle requests by battery and direct probes, leaving web requests unchanged", async () => {
+    const LMS_URL = "http://127.0.0.1:1234/v1/models";
+    const DESKTOP_URL = "https://desktop2037.taile43431.ts.net:8800/api/translate/models/health";
+    const realFetch = globalThis.fetch;
+    let probeState = { lmsOk: true, desktopOk: true };
+    const fetchSpy = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === LMS_URL) {
+        return new Response(JSON.stringify({ data: [] }), {
+          status: probeState.lmsOk ? 200 : 503,
+        });
+      }
+      if (url === DESKTOP_URL) {
+        return new Response(JSON.stringify({ results: [{ available: probeState.desktopOk }] }), {
+          status: probeState.desktopOk ? 200 : 503,
+        });
+      }
+      return realFetch(input, init);
+    });
+    vi.stubGlobal("fetch", fetchSpy);
+
+    try {
+      const runScenario = async (options: {
+        readonly provider: string;
+        readonly fallbackProvider: string;
+        readonly onBattery: boolean;
+        readonly lmsOk: boolean;
+        readonly desktopOk: boolean;
+        readonly contentType?: string;
+        readonly poisonWarmProvider?: string;
+      }) => {
+        let clockMs = 1_000;
+        const providersUsed: Array<string> = [];
+        const runner: HakenCommandRunner = async (input) => {
+          if (input.args[0] === "browser") {
+            return {
+              timedOut: false,
+              code: 0,
+              stdout: JSON.stringify({
+                schema_version: 1,
+                enabled: true,
+                provider: options.provider,
+                fallback_provider: options.fallbackProvider,
+                target_language: "zh-Hans",
+                display: "bilingual",
+              }),
+              stderr: "",
+            };
+          }
+          const req = JSON.parse(input.stdin ?? "{}") as {
+            provider: string;
+            segments: ReadonlyArray<{ key: string; text: string }>;
+          };
+          providersUsed.push(req.provider);
+          if (
+            options.poisonWarmProvider === req.provider &&
+            req.segments[0]?.text === "poison-warm"
+          ) {
+            // 模拟 haken translate 连不上时 rc=0、逐条标 failed 的真实行为
+            return {
+              timedOut: false,
+              code: 0,
+              stdout: JSON.stringify({
+                schema_version: 1,
+                results: req.segments.map((seg) => ({
+                  key: seg.key,
+                  status: "failed",
+                  translation: null,
+                  error: "model transport failed",
+                })),
+              }),
+              stderr: "",
+            };
+          }
+          return {
+            timedOut: false,
+            code: 0,
+            stdout: JSON.stringify({
+              schema_version: 1,
+              results: req.segments.map((seg) => ({
+                key: seg.key,
+                status: "ok",
+                translation: `ok:${req.provider}`,
+                error: null,
+              })),
+            }),
+            stderr: "",
+          };
+        };
+
+        probeState = { lmsOk: options.lmsOk, desktopOk: options.desktopOk };
+        const bridge = await startTrackedBridge({
+          stateDir: makeTempDir(),
+          runHaken: runner,
+          now: () => clockMs,
+          isOnBatteryPower: () => options.onBattery,
+        });
+
+        const send = (text: string, contentType?: string) =>
+          realFetch(`${bridge.baseUrl}/v1/translate`, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              [BRIDGE_TOKEN_HEADER]: bridge.token,
+            },
+            body: JSON.stringify({
+              from: "en",
+              to: "zh-Hans",
+              pageUrl: "https://x.com/user/status/1",
+              segments: [{ key: "0", text }],
+              ...(contentType !== undefined ? { contentType } : {}),
+            }),
+          });
+
+        if (options.poisonWarmProvider) {
+          await send("poison-warm");
+          providersUsed.length = 0;
+          clockMs += 9_000;
+        }
+        const res = await send("Hello subtitle", options.contentType);
+        const body = (await res.json()) as { provider?: string };
+        return { firstProvider: providersUsed[0], reportedProvider: body.provider };
+      };
+
+      // 1. 插电且 M3 在跑 -> lms_gemma
+      const acM3Up = await runScenario({
+        provider: "desktop_translate",
+        fallbackProvider: "lms_gemma",
+        onBattery: false,
+        lmsOk: true,
+        desktopOk: true,
+        contentType: "subtitle",
+      });
+      assert.strictEqual(acM3Up.firstProvider, "lms_gemma");
+
+      // 2. 插电且 M3 没跑（即使先被 rc=0 失败误记为热态）-> desktop_translate
+      const acM3Down = await runScenario({
+        provider: "lms_gemma",
+        fallbackProvider: "desktop_translate",
+        onBattery: false,
+        lmsOk: false,
+        desktopOk: true,
+        contentType: "subtitle",
+        poisonWarmProvider: "lms_gemma",
+      });
+      assert.strictEqual(acM3Down.firstProvider, "desktop_translate");
+
+      // 3. 电池且台式机可达 -> desktop_translate
+      const batDesktopUp = await runScenario({
+        provider: "lms_gemma",
+        fallbackProvider: "desktop_translate",
+        onBattery: true,
+        lmsOk: true,
+        desktopOk: true,
+        contentType: "subtitle",
+      });
+      assert.strictEqual(batDesktopUp.firstProvider, "desktop_translate");
+
+      // 4. 电池、台式机不可达且 M3 在跑 -> lms_gemma
+      const batDesktopDown = await runScenario({
+        provider: "desktop_translate",
+        fallbackProvider: "lms_gemma",
+        onBattery: true,
+        lmsOk: true,
+        desktopOk: false,
+        contentType: "subtitle",
+      });
+      assert.strictEqual(batDesktopDown.firstProvider, "lms_gemma");
+
+      // 5. 两边都不可达 -> 照配置顺序
+      const bothDown = await runScenario({
+        provider: "lms_gemma",
+        fallbackProvider: "desktop_translate",
+        onBattery: false,
+        lmsOk: false,
+        desktopOk: false,
+        contentType: "subtitle",
+      });
+      assert.strictEqual(bothDown.firstProvider, "lms_gemma");
+
+      // 非这一对 provider -> 照配置顺序
+      const nonPair = await runScenario({
+        provider: "volcengine",
+        fallbackProvider: "tencent",
+        onBattery: false,
+        lmsOk: true,
+        desktopOk: true,
+        contentType: "subtitle",
+      });
+      assert.strictEqual(nonPair.firstProvider, "volcengine");
+
+      // 旧请求无 contentType -> 保持网页行为（配置优先 desktop_translate）
+      const legacyWeb = await runScenario({
+        provider: "desktop_translate",
+        fallbackProvider: "lms_gemma",
+        onBattery: false,
+        lmsOk: true,
+        desktopOk: true,
+      });
+      assert.strictEqual(legacyWeb.firstProvider, "desktop_translate");
+
+      // 未知 contentType 按普通网页处理
+      const unknownType = await runScenario({
+        provider: "desktop_translate",
+        fallbackProvider: "lms_gemma",
+        onBattery: false,
+        lmsOk: true,
+        desktopOk: true,
+        contentType: "article",
+      });
+      assert.strictEqual(unknownType.firstProvider, "desktop_translate");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

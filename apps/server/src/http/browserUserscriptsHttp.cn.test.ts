@@ -23,6 +23,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { HAKEN_BIN_ENV } from "./browserStudyHttp.cn.ts";
 import {
   OCR_BASE_URL_ENV,
+  WarmProviderBalancer,
   fetchPublicImageAsDataUrl,
   isAllowedPublicImageUrl,
   splitOcrParagraphs,
@@ -420,6 +421,180 @@ describe("browserTranslateSupport helpers", () => {
       expect(pulled).toBeLessThan(10);
       const small = await fetchPublicImageAsDataUrl("https://img.example.com/c.png");
       expect(small).toEqual({ ok: true, dataUrl: "data:image/png;base64,AQID" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("WarmProviderBalancer subtitle routing", () => {
+  const LMS_URL = "http://127.0.0.1:1234/v1/models";
+  const DESKTOP_URL = "https://desktop2037.taile43431.ts.net:8800/api/translate/models/health";
+
+  function stubProbes(options: {
+    readonly lmsOk: boolean;
+    readonly desktopOk: boolean;
+    readonly lmsHang?: boolean;
+    readonly desktopHang?: boolean;
+  }) {
+    const calledUrls: Array<string> = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      calledUrls.push(url);
+      const waitAbort = () =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () =>
+            reject(new DOMException("aborted", "AbortError")),
+          );
+        });
+      if (url === LMS_URL) {
+        if (options.lmsHang) return waitAbort();
+        return new Response(JSON.stringify({ data: [] }), { status: options.lmsOk ? 200 : 503 });
+      }
+      if (url === DESKTOP_URL) {
+        if (options.desktopHang) return waitAbort();
+        return new Response(JSON.stringify({ results: [{ available: options.desktopOk }] }), {
+          status: options.desktopOk ? 200 : 503,
+        });
+      }
+      throw new Error(`unexpected probe url: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return { fetchMock, calledUrls };
+  }
+
+  it("applies all five subtitle routing rules and ignores poisoned warmHints", async () => {
+    try {
+      // 1. 插电且 M3 在跑 -> lms_gemma -> desktop_translate
+      stubProbes({ lmsOk: true, desktopOk: true });
+      const b1 = new WarmProviderBalancer();
+      expect(await b1.chooseSubtitleOrder("desktop_translate", "lms_gemma", false)).toEqual([
+        "lms_gemma",
+        "desktop_translate",
+      ]);
+
+      // 2. 插电且 M3 没跑（即使 warmHints 误记 M3 为热态）-> desktop_translate -> lms_gemma
+      stubProbes({ lmsOk: false, desktopOk: true });
+      const b2 = new WarmProviderBalancer();
+      b2.noteSuccess("lms_gemma");
+      expect(await b2.chooseSubtitleOrder("lms_gemma", "desktop_translate", false)).toEqual([
+        "desktop_translate",
+        "lms_gemma",
+      ]);
+
+      // 3. 电池且台式机可达 -> desktop_translate -> lms_gemma
+      stubProbes({ lmsOk: true, desktopOk: true });
+      const b3 = new WarmProviderBalancer();
+      b3.noteSuccess("lms_gemma");
+      expect(await b3.chooseSubtitleOrder("lms_gemma", "desktop_translate", true)).toEqual([
+        "desktop_translate",
+        "lms_gemma",
+      ]);
+
+      // 4. 电池、台式机不可达且 M3 在跑 -> lms_gemma -> desktop_translate
+      stubProbes({ lmsOk: true, desktopOk: false });
+      const b4 = new WarmProviderBalancer();
+      b4.noteSuccess("desktop_translate");
+      expect(await b4.chooseSubtitleOrder("desktop_translate", "lms_gemma", true)).toEqual([
+        "lms_gemma",
+        "desktop_translate",
+      ]);
+
+      // 5. 两边都不可达 -> 照配置顺序（AC 与电池、两种配置顺序均核对）
+      stubProbes({ lmsOk: false, desktopOk: false });
+      const b5 = new WarmProviderBalancer();
+      expect(await b5.chooseSubtitleOrder("desktop_translate", "lms_gemma", false)).toEqual([
+        "desktop_translate",
+        "lms_gemma",
+      ]);
+      expect(await b5.chooseSubtitleOrder("lms_gemma", "desktop_translate", false)).toEqual([
+        "lms_gemma",
+        "desktop_translate",
+      ]);
+      expect(await b5.chooseSubtitleOrder("lms_gemma", "desktop_translate", true)).toEqual([
+        "lms_gemma",
+        "desktop_translate",
+      ]);
+      expect(await b5.chooseSubtitleOrder("desktop_translate", "lms_gemma", true)).toEqual([
+        "desktop_translate",
+        "lms_gemma",
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps configured order without probing for non-local-pair providers", async () => {
+    const { fetchMock } = stubProbes({ lmsOk: true, desktopOk: true });
+    try {
+      const balancer = new WarmProviderBalancer();
+      expect(await balancer.chooseSubtitleOrder("volcengine", "tencent", false)).toEqual([
+        "volcengine",
+        "tencent",
+      ]);
+      expect(await balancer.chooseSubtitleOrder("desktop_translate", "tencent", true)).toEqual([
+        "desktop_translate",
+        "tencent",
+      ]);
+      expect(await balancer.chooseSubtitleOrder("desktop_translate", null, false)).toEqual([
+        "desktop_translate",
+      ]);
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("treats hung probes as unreachable on timeout and caches probe results for TTL", async () => {
+    try {
+      // 超时按不可达处理：电池且台式机挂起、M3 在跑 -> 回退到 M3
+      stubProbes({ lmsOk: true, desktopOk: true, desktopHang: true });
+      const bTimeout = new WarmProviderBalancer();
+      expect(await bTimeout.chooseSubtitleOrder("desktop_translate", "lms_gemma", true)).toEqual([
+        "lms_gemma",
+        "desktop_translate",
+      ]);
+
+      // 8s 内复用探测缓存，超时后重新探测
+      let clockMs = 10_000;
+      const firstProbe = stubProbes({ lmsOk: true, desktopOk: true });
+      const bCache = new WarmProviderBalancer({ now: () => clockMs });
+      expect(await bCache.chooseSubtitleOrder("desktop_translate", "lms_gemma", false)).toEqual([
+        "lms_gemma",
+        "desktop_translate",
+      ]);
+      expect(firstProbe.calledUrls).toEqual([LMS_URL]);
+
+      clockMs += 5_000;
+      const secondProbe = stubProbes({ lmsOk: false, desktopOk: true });
+      expect(await bCache.chooseSubtitleOrder("desktop_translate", "lms_gemma", false)).toEqual([
+        "lms_gemma",
+        "desktop_translate",
+      ]);
+      expect(secondProbe.calledUrls).toEqual([]);
+
+      clockMs += 4_000;
+      expect(await bCache.chooseSubtitleOrder("desktop_translate", "lms_gemma", false)).toEqual([
+        "desktop_translate",
+        "lms_gemma",
+      ]);
+      expect(secondProbe.calledUrls).toEqual([LMS_URL, DESKTOP_URL]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps existing web chooseOrder warm-hint behavior unchanged", async () => {
+    const { fetchMock } = stubProbes({ lmsOk: false, desktopOk: false });
+    try {
+      const balancer = new WarmProviderBalancer();
+      balancer.noteSuccess("lms_gemma");
+      balancer.noteFailure("desktop_translate");
+      expect(await balancer.chooseOrder("desktop_translate", "lms_gemma")).toEqual([
+        "lms_gemma",
+        "desktop_translate",
+      ]);
+      expect(fetchMock).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();
     }

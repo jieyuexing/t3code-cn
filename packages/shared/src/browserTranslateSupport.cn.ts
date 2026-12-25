@@ -210,22 +210,23 @@ interface ProbeSnapshot {
 export class WarmProviderBalancer {
   private readonly probeCache = new Map<string, ProbeSnapshot>();
   private readonly warmHints = new Map<string, number>();
+  private readonly now: () => number;
+
+  constructor(options?: { readonly now?: () => number }) {
+    this.now = options?.now ?? (() => Date.now());
+  }
 
   public noteSuccess(provider: string): void {
-    this.warmHints.set(provider, Date.now());
+    this.warmHints.set(provider, this.now());
   }
 
   public noteFailure(provider: string): void {
     this.warmHints.delete(provider);
-    this.probeCache.set(provider, { warm: false, checkedAt: Date.now() });
+    this.probeCache.set(provider, { warm: false, checkedAt: this.now() });
   }
 
-  private async isLocalNodeWarm(provider: string): Promise<boolean | null> {
-    const now = Date.now();
-    const hint = this.warmHints.get(provider);
-    if (hint !== undefined && now - hint < WARM_HINT_TTL_MS) {
-      return true;
-    }
+  private async probeLocalNodeDirect(provider: string): Promise<boolean | null> {
+    const now = this.now();
     const cached = this.probeCache.get(provider);
     if (cached && now - cached.checkedAt < PROBE_TTL_MS) {
       return cached.warm;
@@ -244,15 +245,28 @@ export class WarmProviderBalancer {
     return null;
   }
 
+  private async isLocalNodeWarm(provider: string): Promise<boolean | null> {
+    const now = this.now();
+    const hint = this.warmHints.get(provider);
+    if (hint !== undefined && now - hint < WARM_HINT_TTL_MS) {
+      return true;
+    }
+    return this.probeLocalNodeDirect(provider);
+  }
+
+  private isLocalPair(primary: string, fallback: string): boolean {
+    return (
+      (primary === "desktop_translate" && fallback === "lms_gemma") ||
+      (primary === "lms_gemma" && fallback === "desktop_translate")
+    );
+  }
+
   public async chooseOrder(
     primary: string,
     fallback: string | null,
   ): Promise<ReadonlyArray<string>> {
     if (!fallback || fallback === primary) return [primary];
-    const localPair =
-      (primary === "desktop_translate" && fallback === "lms_gemma") ||
-      (primary === "lms_gemma" && fallback === "desktop_translate");
-    if (!localPair) return [primary, fallback];
+    if (!this.isLocalPair(primary, fallback)) return [primary, fallback];
 
     const [primaryWarm, fallbackWarm] = await Promise.all([
       this.isLocalNodeWarm(primary),
@@ -261,6 +275,34 @@ export class WarmProviderBalancer {
     // 只有当 primary 冷着、而 fallback 已经热在显存里时，才优先借用热态 fallback 免冷启
     if (primaryWarm === false && fallbackWarm === true) {
       return [fallback, primary];
+    }
+    return [primary, fallback];
+  }
+
+  // 字幕路由必须直接探测，不能读 warmHints（haken translate 断连时 rc=0 会误记成功）。
+  public async chooseSubtitleOrder(
+    primary: string,
+    fallback: string | null,
+    onBattery: boolean,
+  ): Promise<ReadonlyArray<string>> {
+    if (!fallback || fallback === primary) return [primary];
+    if (!this.isLocalPair(primary, fallback)) return [primary, fallback];
+
+    if (!onBattery) {
+      if ((await this.probeLocalNodeDirect("lms_gemma")) === true) {
+        return ["lms_gemma", "desktop_translate"];
+      }
+      if ((await this.probeLocalNodeDirect("desktop_translate")) === true) {
+        return ["desktop_translate", "lms_gemma"];
+      }
+      return [primary, fallback];
+    }
+
+    if ((await this.probeLocalNodeDirect("desktop_translate")) === true) {
+      return ["desktop_translate", "lms_gemma"];
+    }
+    if ((await this.probeLocalNodeDirect("lms_gemma")) === true) {
+      return ["lms_gemma", "desktop_translate"];
     }
     return [primary, fallback];
   }

@@ -2,7 +2,7 @@
 import type { DesktopPreviewExtensionsCn } from "@t3tools/contracts/browserExtensions.cn";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
 import type { Session } from "electron";
-import { app, ipcMain } from "electron";
+import { app, ipcMain, powerMonitor } from "electron";
 import * as Effect from "effect/Effect";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -390,6 +390,7 @@ function ensureTranslateBridgeStarted(
       paths,
       X_TRANSLATOR_SCRIPT_FILENAME,
     ),
+    isOnBatteryPower: () => powerMonitor?.isOnBatteryPower?.() ?? false,
     ...options,
   })
     .then((handle) => {
