@@ -379,7 +379,10 @@ function WorkspaceColumns(
         const live = props.navigation.getState();
         const { workspace } = workspaceRoutesOf(live.routes.slice(0, live.index + 1));
         if (workspace.some((route) => route.name !== "Home" && route.name !== "Settings")) return;
-        const tab = workspace.some((route) => route.name === "Settings")
+        const settings = workspace.some((route) => route.name === "Settings");
+        // fork：浏览器没有详情页，继续往下会落到 threads，把旧会话压到浏览器上面。
+        if (!settings && workspaceTabs?.isTabActive("x")) return;
+        const tab = settings
           ? "settings"
           : NAVIGATION_TAB_ORDER.find((candidate) => workspaceTabs?.isTabActive(candidate));
         openWorkspaceTab(tab ?? "threads", { columns: true, keepPages: true });

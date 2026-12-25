@@ -80,7 +80,7 @@ export function BrowserTabsSheet(props: {
       title={`标签（${props.state.tabs.length}/${MAX_BROWSER_TABS}）`}
       onClose={props.onDismiss}
     >
-      <ScrollView contentContainerStyle={listStyle}>
+      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={listStyle}>
         {props.state.tabs.map((tab) => (
           <Row
             key={tab.id}
@@ -110,7 +110,7 @@ export function BrowserBookmarksSheet(props: {
 }) {
   return (
     <Sheet title="书签" onClose={props.onDismiss}>
-      <ScrollView contentContainerStyle={listStyle}>
+      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={listStyle}>
         {props.notice ? (
           <Text className="pb-1 text-xs text-foreground-muted">{props.notice}</Text>
         ) : null}
@@ -220,7 +220,7 @@ export function BrowserAiSheet(props: {
 
   return (
     <Sheet title="AI" dismissDisabled={props.busy} onClose={props.onDismiss}>
-      <ScrollView contentContainerStyle={listStyle}>
+      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={listStyle}>
         {props.videoLoading ? (
           <Text className="pb-1 text-xs text-foreground-muted">
             正在读取当前视频进度与已加载字幕…
@@ -407,7 +407,7 @@ export function BrowserContextSheet(props: {
   const actions = [...(props.link ? LINK_ACTIONS : []), ...(props.image ? IMAGE_ACTIONS : [])];
   return (
     <Sheet title={props.text || props.link || props.image} onClose={props.onDismiss}>
-      <ScrollView contentContainerStyle={listStyle}>
+      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={listStyle}>
         <Text numberOfLines={2} className="text-xs text-foreground-muted">
           {props.link || props.image}
         </Text>

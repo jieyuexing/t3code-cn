@@ -1,7 +1,15 @@
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
 import { StackActions, useIsFocused, useNavigation } from "@react-navigation/native";
 import * as Clipboard from "expo-clipboard";
-import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  use,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Platform, Pressable, Share, TextInput, View } from "react-native";
 import Animated, { FadeOut } from "react-native-reanimated";
 import { useKeyboardState } from "react-native-keyboard-controller";
@@ -18,7 +26,7 @@ import { useHardwareBack } from "../../lib/backHandler";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { uuidv4 } from "../../lib/uuid";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
-import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
+import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useSuppressAndroidHomeFab } from "../home/FabScrollContext";
 import {
   useWorkspaceTabControls,
@@ -278,7 +286,10 @@ export function XPanelScreen() {
   );
 
   // 面板切走、被会话页盖住或 App 进后台时网页还在跑，视频会继续出声。
-  const tabSelected = useWorkspaceTabsSelector((state) => state.selectedTab === "x") !== false;
+  // iOS 每个槽位把 selectedTab 固定成自己的页，切走要看槽位的 active。
+  const slotActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
+  const selected = useWorkspaceTabsSelector((state) => state.selectedTab === "x") !== false;
+  const tabSelected = slotActive && selected;
   const focused = useIsFocused();
   const foreground = useAppForeground();
   const visible = tabSelected && focused && foreground;
@@ -745,7 +756,7 @@ export function XPanelScreen() {
     <View
       className="flex-1 bg-screen"
       style={{
-        paddingTop: NATIVE_LIQUID_GLASS_SUPPORTED ? barOverlap : 0,
+        paddingTop: barOverlap,
         paddingBottom:
           Platform.OS === "ios"
             ? keyboardHeight || dockClearance
@@ -868,7 +879,6 @@ export function XPanelScreen() {
           // 安卓的文档开始注入在 onPageStarted 里补跑，偶尔赶不上；加载完再注入一次，脚本自己去重。
           injectedJavaScript={injected}
           thirdPartyCookiesEnabled
-          sharedCookiesEnabled
           domStorageEnabled
           // 不传时系统 WebView 按系统字号放大网页文字，定高布局（如 V2EX 顶栏）会叠字；同 Fulguris 默认 100，靠双指缩放。
           textZoom={100}

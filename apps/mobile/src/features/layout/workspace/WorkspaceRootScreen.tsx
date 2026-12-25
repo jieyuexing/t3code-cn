@@ -65,7 +65,10 @@ function WorkspaceRootTitle(props: {
   const gt = useGT();
   const m = useMessages();
   const { state, settingsOpen } = useWorkspaceTabs()!;
-  const maxWidth = Math.max(0, props.columnWidth - (use(HeaderItemsWidthContext) ?? 160));
+  // fork：浏览器页三个按钮的玻璃组比按 44pt 估的宽，不多让一格标题会盖住「更多」。
+  const browserExtra = !settingsOpen && state.selectedTab === "x" ? 44 : 0;
+  const itemsWidth = (use(HeaderItemsWidthContext) ?? 160) + browserExtra;
+  const maxWidth = Math.max(0, props.columnWidth - itemsWidth);
   const enabled = useEnabledNavigationTabs();
   const tabTitle = settingsOpen
     ? gt`Settings`

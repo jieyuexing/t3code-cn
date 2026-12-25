@@ -28,12 +28,12 @@ function openPage(handled: boolean) {
   );
   const dispatchEvent = vi.fn(() => !handled);
   const target = { closest: () => ({}), dispatchEvent };
-  const touch = (type: string, clientY = 0) => {
+  const touch = (type: string, clientY = 0, node: unknown = target) => {
     const preventDefault = vi.fn();
-    listeners.get(type)?.({ target, touches: [{ clientX: 0, clientY }], preventDefault });
+    listeners.get(type)?.({ target: node, touches: [{ clientX: 0, clientY }], preventDefault });
     return preventDefault;
   };
-  return { touch, dispatchEvent };
+  return { target, touch, dispatchEvent };
 }
 
 describe("iOS 内置浏览器", () => {
@@ -68,6 +68,14 @@ describe("iOS 内置浏览器", () => {
     unhandled.touch("touchstart");
     vi.advanceTimersByTime(500);
     expect(unhandled.touch("touchend")).not.toHaveBeenCalled();
+  });
+
+  it("手指落在链接文字上时按所在元素处理", () => {
+    vi.useFakeTimers();
+    const page = openPage(true);
+    page.touch("touchstart", 0, { nodeType: 3, parentElement: page.target });
+    vi.advanceTimersByTime(500);
+    expect(page.dispatchEvent).toHaveBeenCalled();
   });
 
   it("摄像头和麦克风交给系统按网站询问，不默认放行", () => {

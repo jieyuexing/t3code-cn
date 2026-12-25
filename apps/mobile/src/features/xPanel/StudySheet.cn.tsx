@@ -141,6 +141,7 @@ export function StudySheet(props: {
   return (
     <Sheet title={title} onClose={props.onDismiss}>
       <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 32, gap: 12 }}
       >
         <Text numberOfLines={3} className="text-sm text-foreground-muted">

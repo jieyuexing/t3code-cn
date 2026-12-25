@@ -44,7 +44,7 @@ export function ScriptsSheet(props: {
 }) {
   return (
     <Sheet title="油猴脚本" onClose={props.onDismiss}>
-      <ScrollView contentContainerStyle={listStyle}>
+      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={listStyle}>
         <ActionRow
           label={props.syncing ? "正在从电脑同步…" : "从电脑同步脚本库"}
           onPress={() => !props.syncing && props.onSync()}
