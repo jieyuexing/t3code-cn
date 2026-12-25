@@ -30,10 +30,10 @@ describe("splitBrowserLength", () => {
 
 describe("parseSplitPreference", () => {
   it("读回记住的值，坏数据退回默认", () => {
-    const saved = { browserOnly: true, side: 0.4, stack: 0.7 };
+    const saved = { full: "chat", side: 0.4, stack: 0.7 };
     expect(parseSplitPreference(saved)).toEqual(saved);
     expect(parseSplitPreference(null)).toEqual(DEFAULT_SPLIT);
-    expect(parseSplitPreference({ browserOnly: "yes", side: 2, stack: Number.NaN })).toEqual(
+    expect(parseSplitPreference({ full: "yes", side: 2, stack: Number.NaN })).toEqual(
       DEFAULT_SPLIT,
     );
   });

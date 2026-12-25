@@ -9,13 +9,14 @@ const SPLIT_MIN = {
 export type SplitDirection = keyof typeof SPLIT_MIN;
 
 export interface SplitPreference {
-  readonly browserOnly: boolean;
+  /** 铺满的那一半；null 是两半都在。 */
+  readonly full: "browser" | "chat" | null;
   /** 浏览器窗格占可分长度的比例，左右分与上下分各记各的。 */
   readonly side: number;
   readonly stack: number;
 }
 
-export const DEFAULT_SPLIT: SplitPreference = { browserOnly: false, side: 0.6, stack: 0.5 };
+export const DEFAULT_SPLIT: SplitPreference = { full: null, side: 0.6, stack: 0.5 };
 
 /** 宽屏左右分，竖屏上下分，都放不下返回 null。 */
 export function splitDirection(window: {
@@ -47,7 +48,7 @@ export function parseSplitPreference(raw: unknown): SplitPreference {
   if (typeof raw !== "object" || raw === null) return DEFAULT_SPLIT;
   const saved = raw as Partial<Record<keyof SplitPreference, unknown>>;
   return {
-    browserOnly: saved.browserOnly === true,
+    full: saved.full === "browser" || saved.full === "chat" ? saved.full : null,
     side: share(saved.side, DEFAULT_SPLIT.side),
     stack: share(saved.stack, DEFAULT_SPLIT.stack),
   };

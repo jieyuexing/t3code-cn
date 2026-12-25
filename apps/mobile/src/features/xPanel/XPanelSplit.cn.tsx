@@ -2,7 +2,7 @@
 import { HeaderHeightContext } from "@react-navigation/elements";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { use, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
+import { use, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform, Pressable, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { useKeyboardState } from "react-native-keyboard-controller";
@@ -15,7 +15,6 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useDeviceType } from "../../native/native-layout-metrics";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useThreadShell } from "../../state/entities";
-import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import {
   currentWorkspaceSelections,
   hydrateWorkspaceSelections,
@@ -28,44 +27,19 @@ import {
 import { InspectorContentScope } from "../threads/thread-inspector-preview";
 import { ThreadPreviewRoute } from "../threads/thread-preview-route";
 import { ThreadRouteScreen } from "../threads/ThreadRouteScreen";
-import { readStoredJson, writeStoredJson } from "./browserStorage.cn";
-import {
-  parseSplitPreference,
-  splitBrowserLength,
-  splitDirection,
-  type SplitDirection,
-  type SplitPreference,
-} from "./splitLayout.cn";
+import { splitBrowserLength, splitDirection, type SplitDirection } from "./splitLayout.cn";
+import { saveSplitPreference, setSplitDrawerOpen, useSplitPreference } from "./splitStore.cn";
 import { XPanelScreen } from "./XPanelScreen.cn";
 
-const SPLIT_FILE = "split.json";
 const LIST_WIDTH = 320;
-
-// 工作区根屏（决定要不要原生导航栏）和分屏容器读同一份记忆，所以放在组件外。
-let preference: SplitPreference | null = null;
-const listeners = new Set<() => void>();
-const readPreference = () => (preference ??= parseSplitPreference(readStoredJson(SPLIT_FILE)));
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
-function savePreference(patch: Partial<SplitPreference>) {
-  preference = { ...readPreference(), ...patch };
-  void writeStoredJson(SPLIT_FILE, preference);
-  for (const listener of listeners) listener();
-}
 
 /** `direction` 为 null 表示这块屏幕不分屏（iPhone、安卓或窗口太小）。 */
 export function useXPanelSplit() {
   const deviceType = useDeviceType();
   const window = useWindowDimensions();
-  const saved = useSyncExternalStore(subscribe, readPreference);
+  const saved = useSplitPreference();
   const direction = Platform.OS === "ios" && deviceType === "pad" ? splitDirection(window) : null;
-  return { direction, saved, split: saved.browserOnly ? null : direction };
+  return { direction, saved, split: saved.full === "browser" ? null : direction };
 }
 
 /** 浏览器标签的内容：iPad 上与会话分屏，其他设备就是整屏浏览器。 */
@@ -116,6 +90,11 @@ function PadSplit() {
   const [thread, showThread] = useChatThread(tabShown);
   const [listOpen, setListOpen] = useState(false);
   if (listOpen && !(tabShown && split)) setListOpen(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 抽屉开着时要让外层原生标签容器收起标签栏
+  useEffect(() => {
+    setSplitDrawerOpen(listOpen);
+    return () => setSplitDrawerOpen(false);
+  }, [listOpen]);
   // 拖动中的浏览器长度，松手才写进记忆。
   const [dragged, setDragged] = useState<number | null>(null);
   const dragStart = useRef(0);
@@ -123,6 +102,8 @@ function PadSplit() {
   const side = split === "side";
   const total = side ? window.width : window.height - insets.top;
   const length = split ? (dragged ?? splitBrowserLength(split, total, saved[split])) : 0;
+  // 整屏会话盖在浏览器上面，浏览器窗格不改尺寸，回到分屏时网页原样。
+  const chatFull = split !== null && saved.full === "chat";
 
   return (
     <View className="flex-1 bg-screen">
@@ -136,21 +117,22 @@ function PadSplit() {
       >
         <View
           collapsable={false}
+          accessibilityElementsHidden={chatFull}
           style={split ? (side ? { width: length } : { height: length }) : { flex: 1 }}
         >
           <XPanelScreen
             split={
               split
                 ? {
-                    bottomInset: side ? keyboardHeight || insets.bottom : 0,
-                    onFullBrowser: () => savePreference({ browserOnly: true }),
+                    bottomInset: side ? (chatFull ? 0 : keyboardHeight) || insets.bottom : 0,
+                    onFullBrowser: () => saveSplitPreference({ full: "browser" }),
                   }
                 : undefined
             }
-            onSplit={direction ? () => savePreference({ browserOnly: false }) : undefined}
+            onSplit={direction ? () => saveSplitPreference({ full: null }) : undefined}
           />
         </View>
-        {split ? (
+        {split && !chatFull ? (
           <SplitDivider
             direction={split}
             onDragStart={() => {
@@ -163,7 +145,7 @@ function PadSplit() {
             }}
             onDragEnd={() => {
               if (dragged === null) return;
-              savePreference({ [split]: dragged / total });
+              saveSplitPreference({ [split]: dragged / total });
               setDragged(null);
             }}
           />
@@ -171,13 +153,14 @@ function PadSplit() {
         {split ? (
           <SplitChat
             thread={tabShown ? thread : null}
-            side={side}
+            full={chatFull}
             onOpenList={() => setListOpen(true)}
           />
         ) : null}
       </View>
+      {/* 分隔条带 z-10，容器被拍平后会压到抽屉上。 */}
       {listOpen ? (
-        <View className="absolute inset-0 flex-row">
+        <View className="absolute inset-0 z-20 flex-row">
           <View style={{ width: LIST_WIDTH }}>
             <WorkspaceThreadSidebar
               drawer={{
@@ -255,14 +238,13 @@ function SplitDivider(props: {
 /** 会话窗格。浏览器标签没被选中时不挂会话页，免得在后台把它标成已读；草稿在全局仓库里。 */
 function SplitChat(props: {
   readonly thread: ChatThread | null;
-  readonly side: boolean;
+  readonly full: boolean;
   readonly onOpenList: () => void;
 }) {
   const { thread } = props;
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardState((keyboard) => keyboard.height);
   const dockClearance = useWorkspaceTabControls()?.bottomClearance ?? 0;
-  const selectDetail = useSelectWorkspaceDetail();
   const shell = useThreadShell(
     thread
       ? scopeThreadRef(EnvironmentId.make(thread.environmentId), ThreadId.make(thread.threadId))
@@ -270,7 +252,13 @@ function SplitChat(props: {
   );
   return (
     // 会话输入框按「窗格底边就是窗口底边」跟随键盘，键盘弹起时不能再给标签栏让位。
-    <View className="flex-1" style={{ paddingBottom: keyboardHeight > 0 ? 0 : dockClearance }}>
+    <View
+      className={props.full ? "absolute inset-x-0 bottom-0 bg-screen" : "flex-1"}
+      style={{
+        top: props.full ? insets.top : 0,
+        paddingBottom: keyboardHeight > 0 ? 0 : dockClearance,
+      }}
+    >
       <View className="flex-row items-center border-b border-border px-2">
         <IconButton accessibilityLabel="会话列表" icon="sidebar.left" onPress={props.onOpenList} />
         <AppText
@@ -279,14 +267,20 @@ function SplitChat(props: {
         >
           {shell?.title ?? "会话"}
         </AppText>
-        <IconButton
-          accessibilityLabel="整屏会话"
-          icon="arrow.up.left.and.arrow.down.right"
-          disabled={!thread}
-          onPress={() => {
-            if (thread) selectDetail({ name: "Thread", params: thread });
-          }}
-        />
+        {props.full ? (
+          <IconButton
+            accessibilityLabel="分屏"
+            icon="square.split.2x1"
+            onPress={() => saveSplitPreference({ full: null })}
+          />
+        ) : (
+          <IconButton
+            accessibilityLabel="整屏会话"
+            icon="arrow.up.left.and.arrow.down.right"
+            disabled={!thread}
+            onPress={() => saveSplitPreference({ full: "chat" })}
+          />
+        )}
       </View>
       {thread ? (
         <HeaderHeightContext value={0}>

@@ -37,6 +37,7 @@ import { useDeviceType } from "../../../native/native-layout-metrics";
 import { WorkspaceTabDock } from "./WorkspaceTabDock";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../AdaptiveWorkspaceLayout";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
+import { useSplitDrawerOpen } from "../../xPanel/splitStore.cn";
 
 const PULL_REQUEST_ICON = require("../../../../assets/icons/pull-request.png");
 const ISSUE_ICON = require("../../../../assets/icons/issue.png");
@@ -180,6 +181,8 @@ export function WorkspaceNativeTabs(props: {
     !panes.primarySidebarVisible;
   const { colors } = useControlTheme();
   const selectedTab = workspace.state.selectedTab;
+  // fork：浏览器分屏的会话抽屉在标签页内，画不到标签栏上面，呼出时收起标签栏。
+  const coveredByDrawer = useSplitDrawerOpen() && selectedTab === "x" && !workspace.settingsOpen;
   const selectedSlot = workspace.settingsOpen ? -1 : primaryTabs.indexOf(selectedTab);
   const selectedScreenKey =
     selectedSlot === -1 ? "settings" : NATIVE_WORKSPACE_TAB_SLOTS[selectedSlot]!;
@@ -294,7 +297,8 @@ export function WorkspaceNativeTabs(props: {
           !workspaceUsesColumns(selectedTab, workspace.settingsOpen))) &&
       !props.hidden &&
       !props.tabsInSidebarColumn &&
-      !hiddenWithSidebar ? (
+      !hiddenWithSidebar &&
+      !coveredByDrawer ? (
         <WorkspaceTabDock placement="window" />
       ) : null}
     </View>

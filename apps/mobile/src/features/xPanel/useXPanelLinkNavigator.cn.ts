@@ -13,6 +13,7 @@ import { workspaceRoutesOf } from "../layout/workspace-overlay-routes";
 import type { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
 import type { WorkspaceTab } from "../layout/workspace/workspace-tabs-state";
 import { X_PANEL_AVAILABLE } from "./xPanelAvailable.cn";
+import { revealSplitBrowser } from "./splitStore.cn";
 import { isXPanelHidden } from "./xPanelNavigation.cn";
 import { registerXPanelNavigator, setXPanelReturnHandler } from "./xPanelOpenChannel.cn";
 
@@ -60,6 +61,7 @@ export function useXPanelLinkNavigator(input: {
       });
     }
     Keyboard.dismiss();
+    revealSplitBrowser();
     input.openWorkspaceTab("x", { dismissOverlays: true });
     workspace.dispatch({ type: "select", tab: "x" });
     return true;
