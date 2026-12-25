@@ -1,6 +1,7 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
+import "~/index.css";
 
 const persisted = vi.hoisted(() => ({ title: "" }));
 const openMenu = vi.hoisted(() => vi.fn());
@@ -22,6 +23,7 @@ vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
 }));
 
 import { render } from "../../../test/render";
+import { MediaDrawerControl, useMediaDrawerEntry } from "~/cn/mediaDrawer/MediaDrawerControl.cn";
 import { ChatHeader } from "./ChatHeader";
 
 function header(title: string) {
@@ -86,3 +88,41 @@ it.each(["blur", "Enter"] as const)(
     expect(persisted.title).toBe("My edited title");
   },
 );
+
+function DetailsMediaEntry() {
+  return useMediaDrawerEntry("details");
+}
+
+it("keeps the media drawer mounted across entry changes and restores focus to the visible entry", async () => {
+  const view = (location: "header" | "details") => (
+    <MediaDrawerControl location={location}>
+      {header("New thread")}
+      <DetailsMediaEntry />
+    </MediaDrawerControl>
+  );
+  await using screen = await render(view("header"));
+  const headerEntry = screen.getByRole("button", { name: "Media drawer", exact: true });
+  const detailsEntry = screen.getByRole("button", { name: "Media library", exact: true });
+  const drawer = page.getByRole("dialog", { name: "Media drawer", exact: true });
+  const close = drawer.getByRole("button", { name: "Close media drawer" });
+
+  await expect.element(detailsEntry).not.toBeInTheDocument();
+  await headerEntry.click();
+  await expect.element(close).toBeVisible();
+  const opened = drawer.element();
+
+  await screen.rerender(view("details"));
+  expect(drawer.element()).toBe(opened);
+  await close.click();
+  await expect.element(detailsEntry).toHaveFocus();
+  await expect.element(headerEntry).not.toBeInTheDocument();
+
+  await detailsEntry.click();
+  await expect.element(close).toBeVisible();
+  const reopened = drawer.element();
+  await screen.rerender(view("header"));
+  expect(drawer.element()).toBe(reopened);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(headerEntry).toHaveFocus();
+  await expect.element(detailsEntry).not.toBeInTheDocument();
+});

@@ -501,6 +501,7 @@ import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-reque
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
+import { MediaDrawerControl } from "~/cn/mediaDrawer/MediaDrawerControl.cn";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
@@ -5161,7 +5162,17 @@ export default function ChatView(props: ChatViewProps) {
       checkpoints={serverProjection?.checkpoints}
       checkpointScopes={serverProjection?.checkpointScopes}
     >
-      {content}
+      <MediaDrawerControl
+        location={
+          embedded || poppedOut
+            ? null
+            : threadPanelPresentation === "inline" && threadPanelInlineOpen
+              ? "details"
+              : "header"
+        }
+      >
+        {content}
+      </MediaDrawerControl>
     </FileMetadataThreadProvider>
   );
 }

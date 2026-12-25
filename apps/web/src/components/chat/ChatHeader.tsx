@@ -53,7 +53,7 @@ import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { MediaDrawerControl } from "~/cn/mediaDrawer/MediaDrawerControl.cn";
+import { useMediaDrawerEntry } from "~/cn/mediaDrawer/MediaDrawerControl.cn";
 
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
@@ -100,6 +100,7 @@ export const ChatHeader = memo(function ChatHeader({
   onFindInThread,
 }: ChatHeaderProps) {
   const gt = useGT();
+  const mediaDrawerEntry = useMediaDrawerEntry("header");
   const m = useMessages();
   const projects = useProjects();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
@@ -463,7 +464,7 @@ export const ChatHeader = memo(function ChatHeader({
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
-      {onNewThreadInProject !== undefined ? <MediaDrawerControl /> : null}
+      {mediaDrawerEntry}
     </div>
   );
 });

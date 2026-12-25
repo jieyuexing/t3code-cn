@@ -50,6 +50,7 @@ import { cn } from "../../lib/utils";
 import { SlidersHorizontalIcon } from "lucide-react";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { ThreadPlanSection } from "../../cn/threadPlan/ThreadPlanSection";
+import { useMediaDrawerEntry } from "../../cn/mediaDrawer/MediaDrawerControl.cn";
 import { ThreadDetailsSpeed } from "./ThreadDetailsSpeed.cn";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
@@ -114,6 +115,7 @@ const scratchWorkspaceRootAtomFamily = Atom.family((environmentId: EnvironmentId
 export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const visible = useClientSettings(resolveThreadDetailsVisibility);
   const order = useClientSettings(resolveThreadDetailsOrder);
+  const mediaDrawerEntry = useMediaDrawerEntry("details");
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
   const t3File = useT3ProjectFileState(
     props.environmentId,
@@ -183,7 +185,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       handle={props.handle}
       contentKey={`${order.join()}:${THREAD_DETAILS_ITEMS.filter((item) => visible[item.id])
         .map((item) => item.id)
-        .join()}:${showChanges}`}
+        .join()}:${showChanges}:${mediaDrawerEntry !== null}`}
       onContextMenu={(event) => {
         // Popups the card opens bubble here through React; they, fields, links, and selected text
         // keep their own menus.
@@ -240,13 +242,19 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               badgeWorkspaceMode={!show.workspace}
             />
           ) : null,
-          workspace: show.workspace ? (
-            <BranchToolbar
-              {...runContextProps}
-              panelSection="workspace"
-              machineRowHidden={!show.environment}
-            />
-          ) : null,
+          workspace:
+            show.workspace || mediaDrawerEntry ? (
+              <>
+                {show.workspace ? (
+                  <BranchToolbar
+                    {...runContextProps}
+                    panelSection="workspace"
+                    machineRowHidden={!show.environment}
+                  />
+                ) : null}
+                {mediaDrawerEntry}
+              </>
+            ) : null,
           openIn: show.openIn ? (
             <OpenInPicker
               openFavoriteEditorShortcutLabel={shortcutLabelForCommand(
