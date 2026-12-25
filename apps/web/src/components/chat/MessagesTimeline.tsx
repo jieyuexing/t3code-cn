@@ -32,7 +32,6 @@ import {
   type MessageId,
   type RunAttemptId,
   type RunId,
-  ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
@@ -347,10 +346,7 @@ interface MessagesTimelineProps {
     readonly open?: () => void;
   } | null;
   workflowOpening?: WorkflowOpening | null;
-  onForkFromRun?: (input: {
-    readonly sourceThreadId: ThreadId;
-    readonly runId: RunId;
-  }) => Promise<void>;
+  onForkFromRun?: TimelineRowSharedState["onForkFromRun"];
   supportsConversationRollback: boolean;
   threadStartCheckpointAvailable?: boolean;
   availableRevertTurnCounts?: ReadonlyMap<RunId | null, number> | undefined;

@@ -347,6 +347,26 @@ export function canForkProjectedAssistantItem(input: {
   return canForkNatively || capabilities.context.supportsFullThreadHandoff;
 }
 
+export type ThreadForkMode = "default" | "learn";
+
+export interface ThreadForkOptions {
+  readonly mode?: ThreadForkMode | undefined;
+}
+
+export function learningForkPreset(
+  sourceTitle: string,
+  resolve: M = mSource,
+): { readonly title: string; readonly prompt: string } {
+  return {
+    title: resolve(msg`Learn | ${{ title: sourceTitle }}`),
+    prompt: resolve(
+      msg(
+        "Around this reply at the fork point, first ask me to predict one concrete outcome. After I answer, verify it with code or a counterexample. Do not implement it for me yet.",
+      ),
+    ),
+  };
+}
+
 export function canDetachThreadProviderSession(projection: Projection): boolean {
   const session = resolveThreadProviderSession(projection);
   return session !== null && session.status !== "stopped" && session.status !== "error";

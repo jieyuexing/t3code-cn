@@ -8,17 +8,20 @@ import {
 } from "../../speech/readAloudHighlight";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { MessageId, type TurnItemId } from "@t3tools/contracts/baseSchemas";
-import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  canForkProjectedAssistantItem,
+  type ThreadForkOptions,
+} from "@t3tools/client-runtime/state/thread-workflows";
 import {
   agentDelegateWorktrees,
   agentGitDirectories,
   agentWorkingDirectories,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
-import { use, useState } from "react";
+import { use, useRef, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { GitForkIcon, LayoutGridIcon, ReplyIcon } from "lucide-react";
+import { BookOpenIcon, GitForkIcon, LayoutGridIcon, ReplyIcon } from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
@@ -205,6 +208,7 @@ function AssistantForkButton({
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const support = useV2ItemSupport({
     environmentId: ctx.activeThreadEnvironmentId,
     sourceThreadId: projectedItem.sourceThreadId,
@@ -218,32 +222,58 @@ function AssistantForkButton({
   const onForkFromRun = ctx.onForkFromRun;
   if (!canFork || onForkFromRun === undefined || projectedItem.item.runId === null) return null;
   const runId = projectedItem.item.runId;
+  const fork = (options?: ThreadForkOptions) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    void onForkFromRun({
+      sourceThreadId: projectedItem.sourceThreadId,
+      runId,
+      ...(options?.mode !== undefined ? { mode: options.mode } : {}),
+    }).finally(() => {
+      busyRef.current = false;
+      setBusy(false);
+    });
+  };
+  const learnLabel = gt`Learn from here`;
 
   return (
-    <SharedTooltipTrigger
-      render={
-        <Button
-          type="button"
-          size="xs"
-          variant="ghost"
-          disabled={busy}
-          onClick={() => {
-            setBusy(true);
-            void onForkFromRun({ sourceThreadId: projectedItem.sourceThreadId, runId }).finally(
-              () => setBusy(false),
-            );
-          }}
-          aria-label={gt`Fork from this response`}
-        />
-      }
-      label={
-        <>
-          <T>Fork from this response</T>
-        </>
-      }
-    >
-      <GitForkIcon className={cn("size-3", busy && "motion-safe:animate-pulse")} />
-    </SharedTooltipTrigger>
+    <>
+      <SharedTooltipTrigger
+        render={
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            disabled={busy}
+            onClick={() => fork()}
+            aria-label={gt`Fork from this response`}
+          />
+        }
+        label={
+          <>
+            <T>Fork from this response</T>
+          </>
+        }
+      >
+        <GitForkIcon className={cn("size-3", busy && "motion-safe:animate-pulse")} />
+      </SharedTooltipTrigger>
+      <SharedTooltipTrigger
+        render={
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            disabled={busy}
+            onClick={() => fork({ mode: "learn" })}
+            aria-label={learnLabel}
+          />
+        }
+        label={learnLabel}
+      >
+        <BookOpenIcon className={cn("size-3", busy && "motion-safe:animate-pulse")} />
+      </SharedTooltipTrigger>
+    </>
   );
 }
 

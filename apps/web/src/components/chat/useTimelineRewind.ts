@@ -20,7 +20,11 @@ import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-check
 import { type ChatMessage } from "../../types";
 import { newThreadId } from "~/lib/utils";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { useComposerDraftStore } from "../../composerDraftStore";
+import {
+  learningForkPreset,
+  type ThreadForkOptions,
+} from "@t3tools/client-runtime/state/thread-workflows";
+import { composerDraftHasUserContent, useComposerDraftStore } from "../../composerDraftStore";
 import { threadEnvironment } from "../../state/threads";
 import { waitForThreadShell } from "../../state/entities";
 import { openRevertConfirm } from "./ChatOverlayHosts";
@@ -180,21 +184,24 @@ export function useTimelineRewind(input: TimelineRewindInput) {
   };
   const onConfirmRevertStable = useStableCallback(onConfirmRevert);
 
-  const onForkFromRun = async (input: {
-    readonly sourceThreadId: ThreadId;
-    readonly runId: RunId;
-  }) => {
+  const onForkFromRun = async (
+    input: {
+      readonly sourceThreadId: ThreadId;
+      readonly runId: RunId;
+    } & ThreadForkOptions,
+  ) => {
     if (!activeThread || activeEnvironmentUnavailable) return;
     const sourcePathname = (router.state.resolvedLocation ?? router.state.location).pathname;
     const targetThreadId = newThreadId();
     const targetThreadRef = scopeThreadRef(environmentId, targetThreadId);
+    const learnPreset = input.mode === "learn" ? learningForkPreset(activeThread.title, m) : null;
     const result = await forkThreadFromRun({
       environmentId,
       input: {
         sourceThreadId: input.sourceThreadId,
         targetThreadId,
         runId: input.runId,
-        title: m(msg`${{ title: activeThread.title }} fork`),
+        title: learnPreset ? learnPreset.title : m(msg`${{ title: activeThread.title }} fork`),
       },
     });
     if (result._tag === "Failure") {
@@ -218,6 +225,12 @@ export function useTimelineRewind(input: TimelineRewindInput) {
         ),
       );
       return;
+    }
+    if (learnPreset !== null) {
+      const draftStore = useComposerDraftStore.getState();
+      if (!composerDraftHasUserContent(draftStore.getComposerDraft(targetThreadRef))) {
+        draftStore.setPrompt(targetThreadRef, learnPreset.prompt);
+      }
     }
     // The source is the chat on screen; latestLocation also holds a pending navigation away from it.
     if (router.latestLocation.pathname !== sourcePathname) return;

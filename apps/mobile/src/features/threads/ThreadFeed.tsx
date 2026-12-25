@@ -620,7 +620,8 @@ function AssistantForkButton(props: {
     sourceItemId: props.projectedItem.sourceItemId,
   });
   const gt = useGT();
-  const { fork, busy } = useForkFromRun(props.environmentId, props.sourceTitle);
+  const m = useMessages();
+  const { fork, busy, busyAction } = useForkFromRun(props.environmentId, props.sourceTitle);
   const canFork = canForkProjectedAssistantItem({
     projectedItem: props.projectedItem,
     capabilities: support.providerSession?.capabilities,
@@ -629,32 +630,54 @@ function AssistantForkButton(props: {
 
   if (!canFork || runId === null) return null;
 
+  const buttonStyle =
+    Platform.OS === "android" ? { width: props.buttonSize, height: props.buttonSize } : undefined;
+
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={gt`Fork from this response`}
-      disabled={busy}
-      onPress={() => {
-        fork({ sourceThreadId: props.projectedItem.sourceThreadId, runId });
-      }}
-      className="h-7 w-7 items-center justify-center disabled:opacity-40"
-      style={
-        Platform.OS === "android"
-          ? { width: props.buttonSize, height: props.buttonSize }
-          : undefined
-      }
-    >
-      {busy ? (
-        <AppActivityIndicator size="small" />
-      ) : (
-        <SymbolView
-          name="arrow.triangle.branch"
-          size={props.iconSize}
-          tintColor={props.iconColor}
-          type="monochrome"
-        />
-      )}
-    </Pressable>
+    <View className="flex-row items-center gap-1">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt`Fork from this response`}
+        disabled={busy}
+        onPress={() => {
+          fork({ sourceThreadId: props.projectedItem.sourceThreadId, runId });
+        }}
+        className="h-7 w-7 items-center justify-center disabled:opacity-40"
+        style={buttonStyle}
+      >
+        {busyAction === "fork" ? (
+          <AppActivityIndicator size="small" />
+        ) : (
+          <SymbolView
+            name="arrow.triangle.branch"
+            size={props.iconSize}
+            tintColor={props.iconColor}
+            type="monochrome"
+          />
+        )}
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={m(msg("Learn from here"))}
+        disabled={busy}
+        onPress={() => {
+          fork({ sourceThreadId: props.projectedItem.sourceThreadId, runId, mode: "learn" });
+        }}
+        className="h-7 w-7 items-center justify-center disabled:opacity-40"
+        style={buttonStyle}
+      >
+        {busyAction === "learn" ? (
+          <AppActivityIndicator size="small" />
+        ) : (
+          <SymbolView
+            name="questionmark.bubble"
+            size={props.iconSize}
+            tintColor={props.iconColor}
+            type="monochrome"
+          />
+        )}
+      </Pressable>
+    </View>
   );
 }
 
@@ -2279,7 +2302,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
         onPlaybackStart={props.onPlaybackStart}
       />
       {showAssistantMeta ? (
-        <View className="mt-1 flex-row items-center gap-1">
+        <View className="mt-1 flex-row flex-wrap items-center gap-1">
           <CopyTextButton
             accessibilityLabel={m(msg("Copy message"))}
             text={renderedText}

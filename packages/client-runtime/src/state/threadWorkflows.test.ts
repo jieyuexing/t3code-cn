@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 import { RunId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import type { M } from "gt-i18n";
 
 import {
   canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
+  learningForkPreset,
   resolveLatestMergeBackRun,
   queuedRunMoves,
   threadCanSteer,
@@ -480,6 +482,31 @@ describe("thread workflows", () => {
         } as never,
       }),
     ).toBe(false);
+  });
+
+  it("builds learning fork title and prompt through the supplied resolver", () => {
+    const seen: unknown[] = [];
+    const resolve = ((message: unknown) => {
+      seen.push(message);
+      if (typeof message === "string") {
+        return `ZH:${message}`;
+      }
+      return `ZH:${JSON.stringify(message)}`;
+    }) as M;
+    const preset = learningForkPreset("Binary search", resolve);
+
+    expect(seen).toHaveLength(2);
+    expect(preset.title).toContain("Binary search");
+    expect(preset.title.startsWith("ZH:")).toBe(true);
+    expect(preset.prompt).toBe(
+      "ZH:Around this reply at the fork point, first ask me to predict one concrete outcome. After I answer, verify it with code or a counterexample. Do not implement it for me yet.",
+    );
+
+    const sourcePreset = learningForkPreset("Binary search");
+    expect(sourcePreset.title).toBe("Learn | Binary search");
+    expect(sourcePreset.prompt).toBe(
+      "Around this reply at the fork point, first ask me to predict one concrete outcome. After I answer, verify it with code or a counterexample. Do not implement it for me yet.",
+    );
   });
 
   it("merges the newest provider-finished run while checkpoint capture is pending", () => {

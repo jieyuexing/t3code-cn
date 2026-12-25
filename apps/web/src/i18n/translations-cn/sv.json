@@ -697,5 +697,8 @@
   "b92270a81449e13c": [["count"], " to review"],
   "acd09d6d9fc1a4fe": "Mark as seen",
   "bb1be6ce6dfa751f": "Seen",
-  "9c839cfaf12979c4": "Mark as pending review"
+  "9c839cfaf12979c4": "Mark as pending review",
+  "4eab9f7431c6a3b4": ["Learn | ", ["title"]],
+  "a8efb04cf270b99c": "Around this reply at the fork point, first ask me to predict one concrete outcome. After I answer, verify it with code or a counterexample. Do not implement it for me yet.",
+  "bad247e8d1c514dd": "Learn from here"
 }
