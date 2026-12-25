@@ -6,7 +6,10 @@ import assetLinks from "../web/public/.well-known/assetlinks.json";
 
 // Keep config parsing independent of local env files and build credentials.
 vi.mock("../../scripts/lib/public-config.ts", () => ({
-  loadRepoEnv: () => ({ APP_VARIANT: process.env.APP_VARIANT }),
+  loadRepoEnv: () => ({
+    APP_VARIANT: process.env.APP_VARIANT,
+    T3CODE_MOBILE_UPDATES_URL: process.env.T3CODE_MOBILE_UPDATES_URL,
+  }),
 }));
 
 afterEach(() => {
@@ -42,4 +45,12 @@ it.each([
     { scheme: "https", host, pathPrefix: "/threads/" },
   ]);
   expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
+});
+
+it.each([
+  [undefined, "https://u.expo.dev/d763fcb8-d37c-41ea-a773-b54a0ab4a454"],
+  ["https://updates.example/ota/manifest", "https://updates.example/ota/manifest"],
+])("reads the update server from T3CODE_MOBILE_UPDATES_URL=%j", async (value, url) => {
+  vi.stubEnv("T3CODE_MOBILE_UPDATES_URL", value);
+  expect((await loadConfig("production")).updates?.url).toBe(url);
 });

@@ -251,7 +251,10 @@ const config: ExpoConfig = {
   userInterfaceStyle: "automatic",
   updates: {
     enabled: repoEnv.T3CODE_MOBILE_UPDATES_ENABLED !== "0",
-    url: "https://u.expo.dev/d763fcb8-d37c-41ea-a773-b54a0ab4a454",
+    // fork：自用包用环境变量指向自建更新服务（scripts/ios-ota-cn.mjs），不传保持上游地址。
+    url:
+      repoEnv.T3CODE_MOBILE_UPDATES_URL?.trim() ||
+      "https://u.expo.dev/d763fcb8-d37c-41ea-a773-b54a0ab4a454",
     checkAutomatically: "ON_LOAD",
     fallbackToCacheTimeout: 0,
   },
