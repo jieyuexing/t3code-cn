@@ -4,6 +4,7 @@ import { Pressable, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { IconButton } from "../../components/ui/IconButton";
 import { Menu } from "../../components/ui/Menu";
+import { SharedSlotTitle } from "../layout/workspace/SharedSlotTitle";
 import { xPanelMenu, type XPanelHeaderProps, type XPanelMenuAction } from "./xPanelHeader.cn.types";
 
 /** 分屏时浏览器列自己的动作行：原生导航栏横跨两列，放不下按列分开的按钮。 */
@@ -17,7 +18,10 @@ export function XPanelPaneHeader(
         icon="arrow.up.left.and.arrow.down.right"
         onPress={props.onFullBrowser}
       />
-      <View className="flex-1" />
+      {/* 分屏没有原生标题：和拉取请求、问题共用一格的下拉放在这里。 */}
+      <View className="min-w-0 flex-1 items-start px-2">
+        <SharedSlotTitle tab="x" />
+      </View>
       <IconButton
         accessibilityLabel={props.bookmarked ? "取消收藏" : "收藏此页"}
         icon={props.bookmarked ? "star.fill" : "star"}

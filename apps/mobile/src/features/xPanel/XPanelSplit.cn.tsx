@@ -12,7 +12,7 @@ import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area
 import { AppText } from "../../components/ui/AppText";
 import { IconButton } from "../../components/ui/IconButton";
 import { scopedThreadKey } from "../../lib/scopedEntities";
-import { useDeviceType } from "../../native/native-layout-metrics";
+import { useDeviceType, useNativeLayoutMetrics } from "../../native/native-layout-metrics";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useThreadShell } from "../../state/entities";
 import {
@@ -38,8 +38,12 @@ export function useXPanelSplit() {
   const deviceType = useDeviceType();
   const window = useWindowDimensions();
   const saved = useSplitPreference();
-  const direction = Platform.OS === "ios" && deviceType === "pad" ? splitDirection(window) : null;
-  return { direction, saved, split: saved.full === "browser" ? null : direction };
+  // 取窗口级的顶部安全区：页面内的可能随原生导航栏显隐变化，判定不能跟着布局变。
+  const insets = useSafeAreaInsets();
+  const top = useNativeLayoutMetrics()?.safeArea.top ?? insets.top;
+  const direction =
+    Platform.OS === "ios" && deviceType === "pad" ? splitDirection(window, top) : null;
+  return { direction, saved, split: saved.full === "browser" ? null : direction, top };
 }
 
 /** 浏览器标签的内容：iPad 上与会话分屏，其他设备就是整屏浏览器。 */
@@ -53,12 +57,17 @@ type ChatThread = { readonly environmentId: string; readonly threadId: string };
 const chatThreadKey = (thread: ChatThread) =>
   scopedThreadKey(EnvironmentId.make(thread.environmentId), ThreadId.make(thread.threadId));
 
-/** 会话窗格跟着最近打开过的会话走；在抽屉里另选后，到别处打开新会话之前保持所选。 */
+/**
+ * 会话窗格跟着最近打开过的会话走；在抽屉里另选后，到别处打开新会话之前保持所选。
+ * 每次回到本页要先读出该显示哪个会话，读出前返回 null：先挂旧会话会把没看过的它标成已读。
+ */
 function useChatThread(tabShown: boolean) {
   const [chat, setChat] = useState<{ seen: string | null; thread: ChatThread | null }>({
     seen: null,
     thread: null,
   });
+  const [resolved, setResolved] = useState(false);
+  if (resolved && !tabShown) setResolved(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 上次打开的会话记在工作区选择的模块变量里，回到本页时读一次
   useEffect(() => {
     if (!tabShown) return;
@@ -73,14 +82,15 @@ function useChatThread(tabShown: boolean) {
               thread: last ? { environmentId: last.environmentId, threadId: last.threadId } : null,
             },
       );
+      setResolved(true);
     });
   }, [tabShown]);
   const show = (thread: ChatThread) => setChat((previous) => ({ ...previous, thread }));
-  return [chat.thread, show] as const;
+  return [tabShown && resolved ? chat.thread : null, show] as const;
 }
 
 function PadSplit() {
-  const { direction, saved, split } = useXPanelSplit();
+  const { direction, saved, split, top } = useXPanelSplit();
   const window = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardState((keyboard) => keyboard.height);
@@ -95,13 +105,18 @@ function PadSplit() {
     setSplitDrawerOpen(listOpen);
     return () => setSplitDrawerOpen(false);
   }, [listOpen]);
-  // 拖动中的浏览器长度，松手才写进记忆。
-  const [dragged, setDragged] = useState<number | null>(null);
-  const dragStart = useRef(0);
+  // 拖动中的浏览器长度，松手才写进记忆。手势回调读 ref，不等重渲染。
+  const [drag, setDrag] = useState<SplitDrag | null>(null);
+  const dragRef = useRef<SplitDrag | null>(null);
 
   const side = split === "side";
-  const total = side ? window.width : window.height - insets.top;
-  const length = split ? (dragged ?? splitBrowserLength(split, total, saved[split])) : 0;
+  const total = side ? window.width : window.height - top;
+  // 拖动中途转屏或改了窗口大小，这次拖动的长度作废。
+  const current = (value: SplitDrag | null) =>
+    value?.direction === split && value.total === total ? value : null;
+  const length = split
+    ? (current(drag)?.length ?? splitBrowserLength(split, total, saved[split]))
+    : 0;
   // 整屏会话盖在浏览器上面，浏览器窗格不改尺寸，回到分屏时网页原样。
   const chatFull = split !== null && saved.full === "chat";
 
@@ -111,7 +126,7 @@ function PadSplit() {
       <View
         style={{
           flex: 1,
-          paddingTop: split ? insets.top : 0,
+          paddingTop: split ? top : 0,
           flexDirection: side ? "row-reverse" : "column",
         }}
       >
@@ -136,24 +151,34 @@ function PadSplit() {
           <SplitDivider
             direction={split}
             onDragStart={() => {
-              dragStart.current = length;
+              dragRef.current = { direction: split, total, start: length, length };
             }}
             onDrag={(x, y) => {
+              const active = current(dragRef.current);
+              if (!active) return;
               // 左右分时浏览器在右边，往右拖是变窄。
-              const next = dragStart.current + (side ? -x : y);
-              setDragged(splitBrowserLength(split, total, next / total));
+              const next = active.start + (side ? -x : y);
+              dragRef.current = {
+                ...active,
+                length: splitBrowserLength(split, total, next / total),
+              };
+              setDrag(dragRef.current);
             }}
-            onDragEnd={() => {
-              if (dragged === null) return;
-              saveSplitPreference({ [split]: dragged / total });
-              setDragged(null);
+            onDragEnd={(success) => {
+              const ended = current(dragRef.current);
+              dragRef.current = null;
+              setDrag(null);
+              if (success && ended && ended.length !== ended.start) {
+                saveSplitPreference({ [split]: ended.length / total });
+              }
             }}
           />
         ) : null}
         {split ? (
           <SplitChat
-            thread={tabShown ? thread : null}
+            thread={thread}
             full={chatFull}
+            top={top}
             onOpenList={() => setListOpen(true)}
           />
         ) : null}
@@ -188,15 +213,22 @@ function PadSplit() {
   );
 }
 
+interface SplitDrag {
+  readonly direction: SplitDirection | null;
+  readonly total: number;
+  readonly start: number;
+  readonly length: number;
+}
+
 function SplitDivider(props: {
   readonly direction: SplitDirection;
   readonly onDragStart: () => void;
   readonly onDrag: (x: number, y: number) => void;
-  readonly onDragEnd: () => void;
+  readonly onDragEnd: (success: boolean) => void;
 }) {
   const start = useEffectEvent(() => props.onDragStart());
   const drag = useEffectEvent((x: number, y: number) => props.onDrag(x, y));
-  const end = useEffectEvent(() => props.onDragEnd());
+  const end = useEffectEvent((success: boolean) => props.onDragEnd(success));
   const [gesture] = useState(() =>
     Gesture.Pan()
       .onStart(() => {
@@ -205,8 +237,8 @@ function SplitDivider(props: {
       .onUpdate((event) => {
         runOnJS(drag)(event.translationX, event.translationY);
       })
-      .onFinalize(() => {
-        runOnJS(end)();
+      .onFinalize((_event, success) => {
+        runOnJS(end)(success);
       }),
   );
   const side = props.direction === "side";
@@ -239,6 +271,7 @@ function SplitDivider(props: {
 function SplitChat(props: {
   readonly thread: ChatThread | null;
   readonly full: boolean;
+  readonly top: number;
   readonly onOpenList: () => void;
 }) {
   const { thread } = props;
@@ -255,7 +288,7 @@ function SplitChat(props: {
     <View
       className={props.full ? "absolute inset-x-0 bottom-0 bg-screen" : "flex-1"}
       style={{
-        top: props.full ? insets.top : 0,
+        top: props.full ? props.top : 0,
         paddingBottom: keyboardHeight > 0 ? 0 : dockClearance,
       }}
     >

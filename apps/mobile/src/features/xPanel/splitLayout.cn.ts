@@ -18,14 +18,15 @@ export interface SplitPreference {
 
 export const DEFAULT_SPLIT: SplitPreference = { full: null, side: 0.6, stack: 0.5 };
 
-/** 宽屏左右分，竖屏上下分，都放不下返回 null。 */
-export function splitDirection(window: {
-  readonly width: number;
-  readonly height: number;
-}): SplitDirection | null {
+/** 宽屏左右分，竖屏上下分，都放不下返回 null。横竖看窗口；上下分的高度要扣掉顶部安全区。 */
+export function splitDirection(
+  window: { readonly width: number; readonly height: number },
+  topInset: number,
+): SplitDirection | null {
   const { width, height } = window;
   if (width >= height && width >= SPLIT_MIN.side.browser + SPLIT_MIN.side.chat) return "side";
-  return width >= SPLIT_MIN.side.browser && height >= SPLIT_MIN.stack.browser + SPLIT_MIN.stack.chat
+  return width >= SPLIT_MIN.side.browser &&
+    height - topInset >= SPLIT_MIN.stack.browser + SPLIT_MIN.stack.chat
     ? "stack"
     : null;
 }

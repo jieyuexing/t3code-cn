@@ -9,14 +9,16 @@ import {
 
 describe("splitDirection", () => {
   it("iPad mini 横屏左右分、竖屏上下分", () => {
-    expect(splitDirection({ width: 1133, height: 744 })).toBe("side");
-    expect(splitDirection({ width: 744, height: 1133 })).toBe("stack");
+    expect(splitDirection({ width: 1133, height: 744 }, 24)).toBe("side");
+    expect(splitDirection({ width: 744, height: 1133 }, 24)).toBe("stack");
   });
 
   it("横向放不下两列时改上下分，都放不下就不分", () => {
-    expect(splitDirection({ width: 700, height: 690 })).toBe("stack");
-    expect(splitDirection({ width: 700, height: 500 })).toBe(null);
-    expect(splitDirection({ width: 375, height: 1000 })).toBe(null);
+    expect(splitDirection({ width: 700, height: 690 }, 24)).toBe("stack");
+    // 扣掉顶部安全区后会话窗格不足 420，就不分。
+    expect(splitDirection({ width: 700, height: 670 }, 24)).toBe(null);
+    expect(splitDirection({ width: 700, height: 500 }, 24)).toBe(null);
+    expect(splitDirection({ width: 375, height: 1000 }, 24)).toBe(null);
   });
 });
 
