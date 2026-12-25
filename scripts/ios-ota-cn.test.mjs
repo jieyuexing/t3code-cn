@@ -59,9 +59,30 @@ function fixture() {
     fake.version = version;
     return publish({ state }, deps);
   };
-  register({ state, root, ipa: "app.ipa", env }, deps);
-  return { state, root, runtime, fake, deps, live, liveBundle, release };
+  const patch = NodePath.join(base, "sign.patch");
+  NodeFS.writeFileSync(patch, "old patch");
+  const enroll = () => register({ state, root, ipa: "app.ipa", patches: [patch], env }, deps);
+  enroll();
+  // 状态目录和下载目录里的全部文件内容，用来确认一次操作什么都没改。
+  const contents = () =>
+    [state, root].flatMap((dir) =>
+      NodeFS.readdirSync(dir, { recursive: true })
+        .toSorted()
+        .map((name) => {
+          const path = NodePath.join(dir, name);
+          return [name, NodeFS.statSync(path).isFile() ? NodeFS.readFileSync(path, "utf8") : ""];
+        }),
+    );
+  return { state, root, runtime, fake, deps, live, liveBundle, release, patch, enroll, contents };
 }
+
+/** 让目标文件的临时名变成目录，写到这一步就失败，等同于在这里被中断。 */
+const interruptAt = (ota, file, action) => {
+  const blocker = NodePath.join(ota.runtime, `${file}.tmp`);
+  NodeFS.mkdirSync(blocker);
+  expect(action).toThrow();
+  NodeFS.rmSync(blocker, { recursive: true });
+};
 
 describe("ios ota", () => {
   it("stores the IPA baseline without going live, then publishes a manifest", () => {
@@ -149,7 +170,7 @@ describe("ios ota", () => {
 
   it("names a leftover lock and how to clear it", () => {
     const ota = fixture();
-    const lock = NodePath.join(ota.runtime, "lock");
+    const lock = NodePath.join(ota.state, "lock");
     const { pid } = NodeChildProcess.spawnSync(process.execPath, ["-e", ""]);
     NodeFS.writeFileSync(lock, JSON.stringify({ pid, command: "publish", startedAt: "x" }));
 
@@ -170,14 +191,6 @@ describe("ios ota", () => {
     expect(() => rollback({ state: ota.state })).toThrow("缺失或损坏");
     expect(ota.live()).toEqual(before);
   });
-
-  /** 让目标文件的临时名变成目录，写到这一步就失败，等同于在这里被中断。 */
-  const interruptAt = (ota, file, action) => {
-    const blocker = NodePath.join(ota.runtime, `${file}.tmp`);
-    NodeFS.mkdirSync(blocker);
-    expect(action).toThrow();
-    NodeFS.rmSync(blocker, { recursive: true });
-  };
 
   it("rolls back from what is live after an interrupted publish", () => {
     const ota = fixture();
@@ -218,6 +231,100 @@ describe("ios ota", () => {
     expect(ota.live()).toEqual(before);
     rollback({ state: ota.state });
     expect(ota.liveBundle()).toBe("bundle-v1");
+  });
+
+  it("refuses to register a fingerprint again and changes nothing", () => {
+    const ota = fixture();
+    ota.release("v1");
+    ota.release("v2");
+    NodeFS.writeFileSync(ota.patch, "new patch");
+    const before = ota.contents();
+
+    expect(ota.enroll).toThrow("已经登记过");
+    expect(ota.contents()).toEqual(before);
+  });
+
+  it("lets a first registration that did not finish run again", () => {
+    const ota = fixture();
+    NodeFS.rmSync(NodePath.join(ota.state, "target.json"));
+
+    ota.enroll();
+    ota.release("v1");
+
+    expect(ota.liveBundle()).toBe("bundle-v1");
+  });
+
+  it("publishes the baseline commit when nothing is live yet", () => {
+    const ota = fixture();
+
+    expect(ota.release("base")).not.toHaveProperty("unchanged");
+    expect(ota.liveBundle()).toBe("bundle-base");
+  });
+
+  it("leaves the old registration alone when a new one fails", () => {
+    const ota = fixture();
+    const target = () => NodeFS.readFileSync(NodePath.join(ota.state, "target.json"), "utf8");
+    const before = target();
+    NodeFS.writeFileSync(ota.patch, "new patch");
+    ota.fake.fingerprint = "fp2";
+    ota.deps.readIpa = () => ({
+      fingerprint: "fp2",
+      plist: { EXUpdatesEnabled: true, EXUpdatesURL: URL_ENV },
+    });
+    ota.deps.exportApp = () => {
+      throw new Error("导出失败");
+    };
+
+    expect(ota.enroll).toThrow("导出失败");
+    expect(target()).toBe(before);
+    expect(NodeFS.readFileSync(JSON.parse(before).patches[0], "utf8")).toBe("old patch");
+  });
+
+  it("runs one operation per state directory at a time", () => {
+    const ota = fixture();
+    const exportApp = ota.deps.exportApp;
+    let refused;
+    ota.deps.exportApp = (options) => {
+      ota.deps.exportApp = exportApp;
+      ota.deps.readIpa = () => ({
+        fingerprint: "fp2",
+        plist: { EXUpdatesEnabled: true, EXUpdatesURL: URL_ENV },
+      });
+      ota.fake.fingerprint = "fp2";
+      try {
+        ota.enroll();
+      } catch (error) {
+        refused = error.message;
+      }
+      ota.fake.fingerprint = "fp1";
+      return exportApp(options);
+    };
+
+    ota.release("v1");
+
+    expect(refused).toMatch("正在进行");
+    expect(NodeFS.readdirSync(ota.root, { recursive: true })).not.toContain("ota/ios/fp1/lock");
+  });
+
+  it("keeps the oldest release when a publish on a full history fails to switch", () => {
+    const ota = fixture();
+    for (const version of ["v1", "v2", "v3"]) ota.release(version);
+    interruptAt(ota, "manifest.json", () => ota.release("v4"));
+
+    expect(status({ state: ota.state }).releases).toEqual(["commit-v1", "commit-v2", "commit-v3"]);
+    rollback({ state: ota.state });
+    rollback({ state: ota.state });
+    expect(ota.liveBundle()).toBe("bundle-v1");
+  });
+
+  it("checks the files a rollback would switch to on a dry run", () => {
+    const ota = fixture();
+    ota.release("v1");
+    const v1 = NodePath.join(ota.runtime, "assets", NodePath.basename(ota.live().launchAsset.url));
+    ota.release("v2");
+    NodeFS.writeFileSync(v1, "");
+
+    expect(() => rollback({ state: ota.state, dryRun: true })).toThrow("缺失或损坏");
   });
 
   it("refuses an IPA built for another update server", () => {

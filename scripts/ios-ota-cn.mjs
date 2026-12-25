@@ -143,7 +143,11 @@ function readHistory(target) {
   const live = readLive(target);
   if (!live) return history.slice(0, 1);
   const index = history.findLastIndex((release) => release.commit === live.metadata.commit);
-  if (index < 0) throw new Error("线上清单和发布历史对不上，重新登记（register）后再发布。");
+  if (index < 0) {
+    throw new Error(
+      `线上清单和发布历史对不上，什么都没改。先查 ${runtimeDir(target)} 下的 manifest.json 与 history.json；要从头来，移走这个指纹目录和状态目录里的 target.json 后重新登记。`,
+    );
+  }
   return history.slice(0, index + 1);
 }
 
@@ -171,9 +175,9 @@ function describeLock(path) {
   return `上次的 ${holder?.command ?? "操作"}没有正常结束，留下了锁。确认没有登记、发布或回退在跑后删掉 ${path} 再重试；线上版本用 status 看。`;
 }
 
-/** 同一指纹的登记、发布、回退一次只跑一个。 */
-function withLock(target, command, use) {
-  const path = NodePath.join(runtimeDir(target), "lock");
+/** 同一状态目录的登记、发布、回退一次只跑一个。 */
+function withLock(state, command, use) {
+  const path = NodePath.resolve(state, "lock");
   NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
   const holder = { pid: process.pid, command, startedAt: new Date().toISOString() };
   try {
@@ -256,11 +260,18 @@ function activate(target, history, { rollingBack = false } = {}) {
     Date.now(),
   );
   const switchLive = () => writeAtomic(manifestPath, JSON.stringify(manifest));
-  if (rollingBack) switchLive();
-  writeHistory(target, history);
-  if (!rollingBack) switchLive();
+  const newest = history.slice(-KEEP_RELEASES);
+  if (rollingBack) {
+    switchLive();
+    writeHistory(target, newest);
+  } else {
+    // 清单切过去之后才丢最早的版本：切换失败时它还得能回退到。
+    writeHistory(target, history);
+    switchLive();
+    writeHistory(target, newest);
+  }
   const kept = new Set(
-    history.flatMap((release) =>
+    newest.flatMap((release) =>
       [release.launchAsset, ...release.assets].map((asset) => NodePath.basename(asset.url)),
     ),
   );
@@ -298,22 +309,28 @@ export function register({ state, root, ipa, commit, patches = [], env }, deps =
   if (plist.EXUpdatesEnabled !== true || plist.EXUpdatesURL !== url) {
     throw new Error("IPA 里的更新开关或地址与当前环境不一致。");
   }
-  // 补丁复制进状态目录，构建脚本所在的临时目录删掉后仍能发布。
-  const stored = patches.map((patch) => {
-    const copy = NodePath.resolve(state, "patches", NodePath.basename(patch));
-    writeAtomic(copy, NodeFS.readFileSync(patch));
-    return copy;
-  });
-  const target = {
-    fingerprint,
-    commit: commit ?? head,
-    root: NodePath.resolve(root),
-    env: buildEnvironment(env),
-    patches: stored,
-  };
-  return withLock(target, "register", () => {
+  return withLock(state, "register", () => {
+    const target = {
+      fingerprint,
+      commit: commit ?? head,
+      root: NodePath.resolve(root),
+      env: buildEnvironment(env),
+    };
+    // 重新登记会把发过的版本压成一个底版，所以只有没做完的首次登记可以重跑。
+    if (
+      readJson(targetPath(state))?.fingerprint === fingerprint ||
+      NodeFS.existsSync(NodePath.join(runtimeDir(target), "manifest.json"))
+    ) {
+      throw new Error(`指纹 ${fingerprint} 已经登记过，什么都没改。发更新直接用 publish。`);
+    }
+    // 补丁复制进状态目录，构建脚本所在的临时目录删掉后仍能发布；按指纹分开放，
+    // 新登记失败不会改到旧登记在用的那份。
+    target.patches = patches.map((patch) => {
+      const copy = NodePath.resolve(state, "patches", fingerprint, NodePath.basename(patch));
+      writeAtomic(copy, NodeFS.readFileSync(patch));
+      return copy;
+    });
     withStage(state, deps, { ...target, expected: fingerprint }, (output) => {
-      NodeFS.rmSync(NodePath.join(runtimeDir(target), "manifest.json"), { force: true });
       writeHistory(target, [storeRelease(target, target.commit, output)]);
     });
     writeAtomic(targetPath(state), `${JSON.stringify(target, null, 2)}\n`);
@@ -322,31 +339,34 @@ export function register({ state, root, ipa, commit, patches = [], env }, deps =
 }
 
 export function publish({ state, commit, dryRun = false }, deps = realDeps) {
-  const target = readTarget(state);
-  const head = deps.cleanHead();
-  const selected = commit ?? head;
-  const options = { ...target, commit: selected, expected: target.fingerprint };
-  return withLock(target, "publish", () => {
-    if (!dryRun && readHistory(target).at(-1)?.commit === selected) {
-      return { unchanged: true, commit: selected, message: "最新版本就是这个提交，什么都没做。" };
+  return withLock(state, "publish", () => {
+    const target = readTarget(state);
+    const head = deps.cleanHead();
+    const selected = commit ?? head;
+    // 没有线上清单时即使是底版同一提交也要发。
+    if (!dryRun && readLive(target) && readHistory(target).at(-1).commit === selected) {
+      return { unchanged: true, commit: selected, message: "线上就是这个提交，什么都没做。" };
     }
+    const options = { ...target, commit: selected, expected: target.fingerprint };
     return withStage(state, deps, options, (output) => {
       if (dryRun) return { dryRun, commit: selected, assets: output.assets.length };
       const release = storeRelease(target, selected, output);
-      const history = [...readHistory(target), release].slice(-KEEP_RELEASES);
-      const manifest = activate(target, history);
+      const manifest = activate(target, [...readHistory(target), release]);
       return { commit: selected, id: manifest.id, createdAt: manifest.createdAt };
     });
   });
 }
 
 export function rollback({ state, dryRun = false }) {
-  const target = readTarget(state);
-  return withLock(target, "rollback", () => {
+  return withLock(state, "rollback", () => {
+    const target = readTarget(state);
     const history = readHistory(target);
     if (history.length < 2) throw new Error("没有更早的版本可以回退。");
     const [from, to] = [history.at(-1).commit, history.at(-2).commit];
-    if (dryRun) return { dryRun, from, to };
+    if (dryRun) {
+      verifyAssets(target, history.at(-2));
+      return { dryRun, from, to };
+    }
     const manifest = activate(target, history.slice(0, -1), { rollingBack: true });
     return { from, to, id: manifest.id, createdAt: manifest.createdAt };
   });
