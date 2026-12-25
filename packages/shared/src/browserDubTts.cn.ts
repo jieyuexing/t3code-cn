@@ -4,8 +4,8 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 // 中文配音只走本机 Qwen3-TTS，不回落云端；正文与上游错误内容都不记日志、不带回调用方。
-export const DUB_TTS_ENDPOINT = "http://127.0.0.1:8017/v1/audio/speech";
-export const DUB_TTS_VOICE = "Uncle_Fu";
+const DUB_TTS_ENDPOINT = "http://127.0.0.1:8017/v1/audio/speech";
+const DUB_TTS_VOICE = "Uncle_Fu";
 export const MAX_DUB_TEXT_CHARS = 800;
 const MAX_AUDIO_BYTES = 12 * 1024 * 1024;
 // 引擎串行：一句在合成、一句排队，再多只会让后面的句子过期。
