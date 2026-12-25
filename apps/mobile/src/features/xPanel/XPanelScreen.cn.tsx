@@ -150,7 +150,10 @@ import {
   newLoadTrace,
   recordTermination,
   redactedAddress,
+  stallAfterReveal,
+  startNavigation,
   type LoadTrace,
+  type Stall,
 } from "./loadWatch.cn";
 import type { XPanelMenuAction } from "./xPanelHeader.cn.types";
 import {
@@ -277,7 +280,7 @@ export function XPanelScreen() {
   const [cover, setCover] = useState({
     key: webViewKey,
     revealed: false,
-    stall: null as "slow" | "failed" | null,
+    stall: null as Stall,
   });
   if (cover.key !== webViewKey) setCover({ key: webViewKey, revealed: false, stall: null });
   // about: 空白页本来就不揭开，不算超时。
@@ -289,12 +292,14 @@ export function XPanelScreen() {
   const reveal = (url: string, event: "painted" | "loadEnd") => {
     const shown = revealsWebView(url);
     noteLoad({ lastEvent: shown ? event : `${event} about:` });
-    // 加载失败也会发 loadEnd，失败提示要留着。
     if (shown) {
+      noteLoad({ shown });
+      const painted = event === "painted" ? url : null;
+      const { opening } = loadTrace.current;
       setCover((previous) => ({
         ...previous,
         revealed: true,
-        stall: previous.stall === "failed" ? "failed" : null,
+        stall: stallAfterReveal(previous.stall, painted, opening),
       }));
     }
   };
@@ -939,8 +944,8 @@ export function XPanelScreen() {
           hasOnMediaCaptureRequest
           onMediaCaptureRequest={({ nativeEvent }) => mediaGate(nativeEvent)}
           onLoadEnd={({ nativeEvent }) => reveal(nativeEvent.url, "loadEnd")}
-          onLoadStart={() => {
-            noteLoad({ lastEvent: "loadStart", error: null });
+          onLoadStart={({ nativeEvent }) => {
+            loadTrace.current = startNavigation(loadTrace.current, nativeEvent.url, Date.now());
             setCover((previous) =>
               previous.stall === "failed" ? { ...previous, stall: null } : previous,
             );
