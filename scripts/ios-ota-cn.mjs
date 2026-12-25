@@ -135,17 +135,70 @@ function readTarget(state) {
   return target;
 }
 
-const readHistory = (target) => readJson(NodePath.join(runtimeDir(target), "history.json"), []);
+const readLive = (target) => readJson(NodePath.join(runtimeDir(target), "manifest.json"));
+
+/** 历史里多出的没上线版本（在切清单前后被中断）按线上清单记的提交截掉。 */
+function readHistory(target) {
+  const history = readJson(NodePath.join(runtimeDir(target), "history.json"), []);
+  const live = readLive(target);
+  if (!live) return history.slice(0, 1);
+  const index = history.findLastIndex((release) => release.commit === live.metadata.commit);
+  if (index < 0) throw new Error("线上清单和发布历史对不上，重新登记（register）后再发布。");
+  return history.slice(0, index + 1);
+}
+
+const digest = (data) => NodeCrypto.createHash("sha256").update(data).digest("base64url");
+
+function isRunning(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+
+function describeLock(path) {
+  let holder;
+  try {
+    holder = JSON.parse(NodeFS.readFileSync(path, "utf8"));
+  } catch {
+    holder = null; // 写到一半被强行结束
+  }
+  if (holder && isRunning(holder.pid)) {
+    return `另一个 ${holder.command} 正在进行（进程 ${holder.pid}，开始于 ${holder.startedAt}），等它结束再试。如果那个进程不是本脚本，删掉 ${path}`;
+  }
+  return `上次的 ${holder?.command ?? "操作"}没有正常结束，留下了锁。确认没有登记、发布或回退在跑后删掉 ${path} 再重试；线上版本用 status 看。`;
+}
+
+/** 同一指纹的登记、发布、回退一次只跑一个。 */
+function withLock(target, command, use) {
+  const path = NodePath.join(runtimeDir(target), "lock");
+  NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
+  const holder = { pid: process.pid, command, startedAt: new Date().toISOString() };
+  try {
+    NodeFS.writeFileSync(path, JSON.stringify(holder), { flag: "wx" });
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    throw new Error(describeLock(path), { cause: error });
+  }
+  try {
+    return use();
+  } finally {
+    NodeFS.rmSync(path, { force: true });
+  }
+}
 
 function storeAsset(target, file, extension) {
   const data = NodeFS.readFileSync(file);
   const key = NodeCrypto.createHash("md5").update(data).digest("hex");
   const name = `${key}.${extension}`;
   const stored = NodePath.join(runtimeDir(target), "assets", name);
-  if (!NodeFS.existsSync(stored)) writeAtomic(stored, data);
+  // 同名文件已存在也重写，损坏的副本随之修好。
+  writeAtomic(stored, data);
   return {
     key,
-    hash: NodeCrypto.createHash("sha256").update(data).digest("base64url"),
+    hash: digest(data),
     fileExtension: `.${extension}`,
     url: `ios/${target.fingerprint}/assets/${name}`,
   };
@@ -172,7 +225,7 @@ export function createManifest(release, runtimeVersion, previousCreatedAt, now) 
     runtimeVersion,
     launchAsset: release.launchAsset,
     assets: release.assets,
-    metadata: {},
+    metadata: { commit: release.commit },
     extra: { expoClient: release.expoClient },
   };
 }
@@ -181,16 +234,31 @@ function writeHistory(target, history) {
   writeAtomic(NodePath.join(runtimeDir(target), "history.json"), JSON.stringify(history));
 }
 
-function activate(target, history) {
+function verifyAssets(target, release) {
+  for (const asset of [release.launchAsset, ...release.assets]) {
+    const file = NodePath.join(runtimeDir(target), "assets", NodePath.basename(asset.url));
+    if (!NodeFS.existsSync(file) || digest(NodeFS.readFileSync(file)) !== asset.hash) {
+      throw new Error(
+        `资源缺失或损坏，线上没有切换：${file}。可改用 publish 发一个还原改动的提交。`,
+      );
+    }
+  }
+}
+
+// 中断恢复靠一条规则：历史里始终有线上那一版。所以发布先写历史再切清单，回退先切清单再写历史。
+function activate(target, history, { rollingBack = false } = {}) {
+  verifyAssets(target, history.at(-1));
   const manifestPath = NodePath.join(runtimeDir(target), "manifest.json");
   const manifest = createManifest(
     history.at(-1),
     target.fingerprint,
-    readJson(manifestPath)?.createdAt,
+    readLive(target)?.createdAt,
     Date.now(),
   );
+  const switchLive = () => writeAtomic(manifestPath, JSON.stringify(manifest));
+  if (rollingBack) switchLive();
   writeHistory(target, history);
-  writeAtomic(manifestPath, JSON.stringify(manifest));
+  if (!rollingBack) switchLive();
   const kept = new Set(
     history.flatMap((release) =>
       [release.launchAsset, ...release.assets].map((asset) => NodePath.basename(asset.url)),
@@ -243,12 +311,14 @@ export function register({ state, root, ipa, commit, patches = [], env }, deps =
     env: buildEnvironment(env),
     patches: stored,
   };
-  withStage(state, deps, { ...target, expected: fingerprint }, (output) => {
-    NodeFS.rmSync(NodePath.join(runtimeDir(target), "manifest.json"), { force: true });
-    writeHistory(target, [storeRelease(target, target.commit, output)]);
+  return withLock(target, "register", () => {
+    withStage(state, deps, { ...target, expected: fingerprint }, (output) => {
+      NodeFS.rmSync(NodePath.join(runtimeDir(target), "manifest.json"), { force: true });
+      writeHistory(target, [storeRelease(target, target.commit, output)]);
+    });
+    writeAtomic(targetPath(state), `${JSON.stringify(target, null, 2)}\n`);
+    return target;
   });
-  writeAtomic(targetPath(state), `${JSON.stringify(target, null, 2)}\n`);
-  return target;
 }
 
 export function publish({ state, commit, dryRun = false }, deps = realDeps) {
@@ -256,28 +326,35 @@ export function publish({ state, commit, dryRun = false }, deps = realDeps) {
   const head = deps.cleanHead();
   const selected = commit ?? head;
   const options = { ...target, commit: selected, expected: target.fingerprint };
-  return withStage(state, deps, options, (output) => {
-    if (dryRun) return { dryRun, commit: selected, assets: output.assets.length };
-    const release = storeRelease(target, selected, output);
-    const history = [...readHistory(target), release].slice(-KEEP_RELEASES);
-    const manifest = activate(target, history);
-    return { commit: selected, id: manifest.id, createdAt: manifest.createdAt };
+  return withLock(target, "publish", () => {
+    if (!dryRun && readHistory(target).at(-1)?.commit === selected) {
+      return { unchanged: true, commit: selected, message: "最新版本就是这个提交，什么都没做。" };
+    }
+    return withStage(state, deps, options, (output) => {
+      if (dryRun) return { dryRun, commit: selected, assets: output.assets.length };
+      const release = storeRelease(target, selected, output);
+      const history = [...readHistory(target), release].slice(-KEEP_RELEASES);
+      const manifest = activate(target, history);
+      return { commit: selected, id: manifest.id, createdAt: manifest.createdAt };
+    });
   });
 }
 
 export function rollback({ state, dryRun = false }) {
   const target = readTarget(state);
-  const history = readHistory(target);
-  if (history.length < 2) throw new Error("没有更早的版本可以回退。");
-  const [from, to] = [history.at(-1).commit, history.at(-2).commit];
-  if (dryRun) return { dryRun, from, to };
-  const manifest = activate(target, history.slice(0, -1));
-  return { from, to, id: manifest.id, createdAt: manifest.createdAt };
+  return withLock(target, "rollback", () => {
+    const history = readHistory(target);
+    if (history.length < 2) throw new Error("没有更早的版本可以回退。");
+    const [from, to] = [history.at(-1).commit, history.at(-2).commit];
+    if (dryRun) return { dryRun, from, to };
+    const manifest = activate(target, history.slice(0, -1), { rollingBack: true });
+    return { from, to, id: manifest.id, createdAt: manifest.createdAt };
+  });
 }
 
 export function status({ state }) {
   const target = readTarget(state);
-  const live = readJson(NodePath.join(runtimeDir(target), "manifest.json"));
+  const live = readLive(target);
   return {
     fingerprint: target.fingerprint,
     ipaCommit: target.commit,

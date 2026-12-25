@@ -1,8 +1,16 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { buildEnvironment, createManifest, publish, register, rollback } from "./ios-ota-cn.mjs";
+import {
+  buildEnvironment,
+  createManifest,
+  publish,
+  register,
+  rollback,
+  status,
+} from "./ios-ota-cn.mjs";
 
 const URL_ENV = "https://updates.example/ota/manifest";
 const env = {
@@ -64,7 +72,7 @@ describe("ios ota", () => {
 
     expect(ota.live()).toMatchObject({
       runtimeVersion: "fp1",
-      metadata: {},
+      metadata: { commit: "commit-v1" },
       extra: { expoClient: { name: "T3" } },
     });
     expect(ota.live().launchAsset.url).toMatch(/^ios\/fp1\/assets\/[0-9a-f]{32}\.bundle$/);
@@ -113,6 +121,103 @@ describe("ios ota", () => {
     expect(snapshot()).toEqual(files);
     expect(ota.live()).toEqual(manifest);
     expect(NodeFS.readdirSync(ota.state).filter((name) => name.startsWith("work-"))).toEqual([]);
+  });
+
+  it("refuses a rollback while a publish is between storing files and switching", () => {
+    const ota = fixture();
+    ota.release("v1");
+    const exportApp = ota.deps.exportApp;
+    let refused;
+    ota.deps.exportApp = (options) => ({
+      ...exportApp(options),
+      // 资源写完之后、读历史之前才会取 expoClient。
+      get expoClient() {
+        try {
+          rollback({ state: ota.state });
+        } catch (error) {
+          refused = error.message;
+        }
+        return { name: "T3" };
+      },
+    });
+
+    ota.release("v2");
+
+    expect(refused).toMatch("正在进行");
+    expect(ota.liveBundle()).toBe("bundle-v2");
+  });
+
+  it("names a leftover lock and how to clear it", () => {
+    const ota = fixture();
+    const lock = NodePath.join(ota.runtime, "lock");
+    const { pid } = NodeChildProcess.spawnSync(process.execPath, ["-e", ""]);
+    NodeFS.writeFileSync(lock, JSON.stringify({ pid, command: "publish", startedAt: "x" }));
+
+    expect(() => ota.release("v1")).toThrow(`删掉 ${lock}`);
+    NodeFS.rmSync(lock);
+    ota.release("v1");
+    expect(ota.liveBundle()).toBe("bundle-v1");
+  });
+
+  it("keeps the live release when a file it would switch to is damaged", () => {
+    const ota = fixture();
+    ota.release("v1");
+    const v1 = NodePath.join(ota.runtime, "assets", NodePath.basename(ota.live().launchAsset.url));
+    ota.release("v2");
+    NodeFS.writeFileSync(v1, "");
+    const before = ota.live();
+
+    expect(() => rollback({ state: ota.state })).toThrow("缺失或损坏");
+    expect(ota.live()).toEqual(before);
+  });
+
+  /** 让目标文件的临时名变成目录，写到这一步就失败，等同于在这里被中断。 */
+  const interruptAt = (ota, file, action) => {
+    const blocker = NodePath.join(ota.runtime, `${file}.tmp`);
+    NodeFS.mkdirSync(blocker);
+    expect(action).toThrow();
+    NodeFS.rmSync(blocker, { recursive: true });
+  };
+
+  it("rolls back from what is live after an interrupted publish", () => {
+    const ota = fixture();
+    ota.release("v1");
+    interruptAt(ota, "manifest.json", () => ota.release("v2"));
+
+    expect(status({ state: ota.state }).releases).toEqual(["commit-base", "commit-v1"]);
+    rollback({ state: ota.state });
+    expect(ota.liveBundle()).toBe("bundle-base");
+  });
+
+  it("forgets a first publish that never went live", () => {
+    const ota = fixture();
+    interruptAt(ota, "manifest.json", () => ota.release("v1"));
+
+    expect(status({ state: ota.state })).toMatchObject({ releases: ["commit-base"], live: null });
+  });
+
+  it("rolls back from what is live after an interrupted rollback", () => {
+    const ota = fixture();
+    ota.release("v1");
+    ota.release("v2");
+    interruptAt(ota, "history.json", () => rollback({ state: ota.state }));
+    expect(ota.liveBundle()).toBe("bundle-v1");
+
+    rollback({ state: ota.state });
+
+    expect(ota.liveBundle()).toBe("bundle-base");
+  });
+
+  it("does nothing when the commit is already the newest release", () => {
+    const ota = fixture();
+    ota.release("v1");
+    ota.release("v2");
+    const before = ota.live();
+
+    expect(ota.release("v2")).toMatchObject({ unchanged: true });
+    expect(ota.live()).toEqual(before);
+    rollback({ state: ota.state });
+    expect(ota.liveBundle()).toBe("bundle-v1");
   });
 
   it("refuses an IPA built for another update server", () => {
