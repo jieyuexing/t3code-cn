@@ -144,9 +144,18 @@ import {
   type PendingXPanelOpen,
 } from "./xPanelOpenChannel.cn";
 import { XPanelHeader } from "./XPanelHeader.cn";
+import { LoadStallNotice } from "./LoadStallNotice.cn";
+import {
+  crashLooping,
+  newLoadTrace,
+  recordTermination,
+  redactedAddress,
+  type LoadTrace,
+} from "./loadWatch.cn";
 import type { XPanelMenuAction } from "./xPanelHeader.cn.types";
 import {
   DEVICE_NOUN,
+  LOAD_STALL_MS,
   PLATFORM_PAGE_SCRIPT,
   TOOLBAR_BACK_RETURNS,
   xPanelWebViewProps,
@@ -262,11 +271,54 @@ export function XPanelScreen() {
   );
   const desktop = current.desktop === true;
   // 切标签、新建标签、桌面版切换都会重挂 WebView，新 WebView 首帧前是系统白底，
-  // 所以每次挂载先盖一层主题色，网页画出首帧或加载结束再揭开。
+  // 所以每次挂载先盖一层主题色，网页画出首帧或加载结束再揭开。两个都等不到时超时揭开，不能一直盖着。
   const webViewKey = `${source.tabId}:${mountNonce}:${desktop ? "desktop" : "mobile"}`;
-  const [revealedKey, setRevealedKey] = useState<string | null>(null);
-  const reveal = (url: string) => {
-    if (revealsWebView(url)) setRevealedKey(webViewKey);
+  // 换一个 WebView 实例，遮罩和超时提示从头算；来回切标签时 key 会重复，所以不能只按 key 比对。
+  const [cover, setCover] = useState({
+    key: webViewKey,
+    revealed: false,
+    stall: null as "slow" | "failed" | null,
+  });
+  if (cover.key !== webViewKey) setCover({ key: webViewKey, revealed: false, stall: null });
+  // about: 空白页本来就不揭开，不算超时。
+  const stall = cover.stall === "slow" && !revealsWebView(source.url) ? null : cover.stall;
+  const loadTrace = useRef(newLoadTrace(0));
+  const noteLoad = (patch: Partial<LoadTrace>) => {
+    loadTrace.current = { ...loadTrace.current, ...patch };
+  };
+  const reveal = (url: string, event: "painted" | "loadEnd") => {
+    const shown = revealsWebView(url);
+    noteLoad({ lastEvent: shown ? event : `${event} about:` });
+    // 加载失败也会发 loadEnd，失败提示要留着。
+    if (shown) {
+      setCover((previous) => ({
+        ...previous,
+        revealed: true,
+        stall: previous.stall === "failed" ? "failed" : null,
+      }));
+    }
+  };
+  const failLoad = () => {
+    if (LOAD_STALL_MS !== null) setCover((previous) => ({ ...previous, stall: "failed" }));
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 超时定时器和原生事件记录跟着 WebView 实例建立与销毁
+  useEffect(() => {
+    loadTrace.current = newLoadTrace(Date.now());
+    if (LOAD_STALL_MS === null) return;
+    const timer = setTimeout(
+      () =>
+        setCover((previous) =>
+          previous.key === webViewKey && !previous.revealed && previous.stall === null
+            ? { ...previous, stall: "slow" }
+            : previous,
+        ),
+      LOAD_STALL_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [webViewKey]);
+  const remount = () => {
+    setSource({ tabId: current.id, url: current.url });
+    setMountNonce((nonce) => nonce + 1);
   };
   // 注入包在每次页面加载时读取；改开关或存值只影响下一次加载，当前页里脚本自己持有最新值。
   const injected = useMemo(
@@ -654,7 +706,7 @@ export function XPanelScreen() {
         setFullscreen(message.on);
         return;
       case "painted":
-        reveal(message.url);
+        reveal(message.url, "painted");
         return;
       case "gm-open":
         if (scriptMay(message, OPEN_TAB_GRANTS) && isWebUrl(message.url)) {
@@ -833,7 +885,22 @@ export function XPanelScreen() {
           source={{ uri: source.url }}
           {...xPanelWebViewProps({ desktop, mobileUserAgent })}
           // 下面两个事件只有 iOS 会发：网页进程被系统回收后是一片空白；下载交给系统分享面板。
-          onContentProcessDidTerminate={() => webView.current?.reload()}
+          onContentProcessDidTerminate={() => {
+            const terminations = recordTermination(loadTrace.current.terminations, Date.now());
+            noteLoad({ terminations, lastEvent: "进程终止" });
+            if (crashLooping(terminations)) failLoad();
+            else webView.current?.reload();
+          }}
+          onLoadProgress={({ nativeEvent }) =>
+            noteLoad({ progress: nativeEvent.progress, lastEvent: "progress" })
+          }
+          onError={({ nativeEvent }) => {
+            noteLoad({
+              error: `${nativeEvent.domain ?? ""} ${nativeEvent.code}`.trim(),
+              lastEvent: "error",
+            });
+            failLoad();
+          }}
           onFileDownload={({ nativeEvent }) => {
             void shareRemoteFile(nativeEvent.downloadUrl, "").then((ok) => {
               if (!ok) Dialog.alert("没能下载文件", "文件可能要登录才能下载。");
@@ -843,6 +910,7 @@ export function XPanelScreen() {
           originWhitelist={["*"]}
           onShouldStartLoadWithRequest={(request) => {
             if (xPanelAllowsLoad(request.url)) return true;
+            noteLoad({ blocked: redactedAddress(request.url), lastEvent: "拦截跳转" });
             promptExternal(request.url);
             return false;
           }}
@@ -867,8 +935,12 @@ export function XPanelScreen() {
           onMessage={onMessage}
           hasOnMediaCaptureRequest
           onMediaCaptureRequest={({ nativeEvent }) => mediaGate(nativeEvent)}
-          onLoadEnd={({ nativeEvent }) => reveal(nativeEvent.url)}
+          onLoadEnd={({ nativeEvent }) => reveal(nativeEvent.url, "loadEnd")}
           onLoadStart={() => {
+            noteLoad({ lastEvent: "loadStart", error: null });
+            setCover((previous) =>
+              previous.stall === "failed" ? { ...previous, stall: null } : previous,
+            );
             clearVideoContext();
             stopDubScope(webViewKey);
             setSelection(null);
@@ -889,12 +961,21 @@ export function XPanelScreen() {
           lackPermissionToDownloadMessage="没有存储权限，下载不了"
           decelerationRate={webViewDecelerationRate}
         />
-        {revealedKey === webViewKey ? null : (
+        {cover.revealed || stall !== null ? null : (
           // WebView 自身底色就是网页的基底色，设成深色会让没写背景的网页变成深底黑字，所以只盖不改。
           <Animated.View
             exiting={FadeOut.duration(150)}
             pointerEvents="none"
             className="absolute inset-0 bg-screen"
+          />
+        )}
+        {stall === null ? null : (
+          <LoadStallNotice
+            failed={stall === "failed"}
+            desktop={desktop}
+            trace={loadTrace}
+            onReload={remount}
+            onToggleDesktop={() => onMenu("desktop")}
           />
         )}
       </View>

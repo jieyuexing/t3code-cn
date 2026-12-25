@@ -10,6 +10,9 @@ export const TOOLBAR_BACK_RETURNS = true;
 
 export const DEVICE_NOUN = "设备";
 
+/** 首帧遮罩最多盖这么久，之后揭开并给出提示和诊断。 */
+export const LOAD_STALL_MS: number | null = 10_000;
+
 export function xPanelWebViewProps(options: {
   readonly desktop: boolean;
   readonly mobileUserAgent: string | null;

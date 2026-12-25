@@ -6,6 +6,8 @@ export const TOOLBAR_BACK_RETURNS = false;
 
 export const DEVICE_NOUN = "手机";
 
+export const LOAD_STALL_MS: number | null = null;
+
 export function xPanelWebViewProps(options: {
   readonly desktop: boolean;
   readonly mobileUserAgent: string | null;
