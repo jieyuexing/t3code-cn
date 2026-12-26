@@ -94,6 +94,21 @@ export const prepareHome = Effect.fn("startApp.prepareHome")(function* (home: st
   );
 });
 
+/**
+ * Removes all but `userdata`, kept for looking into a failed run. Scenarios put Git repositories
+ * anywhere in the home, and T3's storage cleanup never deletes a worktree that holds one.
+ */
+const removeDemoProjects = Effect.fn("startApp.removeDemoProjects")(function* (home: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  for (const name of yield* fs.readDirectory(home)) {
+    if (name === "userdata") continue;
+    yield* fs
+      .remove(path.join(home, name), { recursive: true, force: true })
+      .pipe(Effect.ignore({ log: true }));
+  }
+});
+
 /** Starts a process in the caller's scope and hands each line it prints to `onLine`. */
 export const start = Effect.fn("startApp.start")(function* (input: {
   readonly cwd: string;
@@ -103,6 +118,22 @@ export const start = Effect.fn("startApp.start")(function* (input: {
   readonly onLine: (line: string) => Effect.Effect<void, never, FileSystem.FileSystem>;
 }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  // An interrupted e2e worker exits without waiting for this scope. The child has its own process
+  // group, so it would outlive the worker and still run while the app removes its home.
+  let pid: number | undefined;
+  const killOnExit = () => {
+    if (pid === undefined) return;
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      // Already gone.
+    }
+  };
+  // Registered before the spawn, so it is only lifted once the child has ended.
+  yield* Effect.acquireRelease(
+    Effect.sync(() => process.on("exit", killOnExit)),
+    () => Effect.sync(() => process.off("exit", killOnExit)),
+  );
   const child = yield* spawner.spawn(
     ChildProcess.make(input.command, [...input.args], {
       cwd: input.cwd,
@@ -114,6 +145,7 @@ export const start = Effect.fn("startApp.start")(function* (input: {
       forceKillAfter: "5 seconds",
     }),
   );
+  pid = child.pid;
   yield* child.stdout.pipe(
     Stream.decodeText(),
     Stream.splitLines,
@@ -139,6 +171,10 @@ const startApp = Effect.fn("startApp")(function* (input: {
   // fork: showcase-cn 录制在服务端启动前往 home 里放插件登记与演示数据
   const seed = hostEnvironment.T3_SCENARIO_HOME_SEED;
   if (seed) yield* fs.copy(seed, input.home, { overwrite: true });
+  // Registered before the processes start, so it runs once they have ended.
+  yield* Effect.addFinalizer(() =>
+    removeDemoProjects(input.home).pipe(Effect.ignore({ log: true })),
+  );
   const env = {
     ...hostEnvironment,
     PATH: [path.join(input.home, "bin"), hostEnvironment.PATH ?? ""].join(
