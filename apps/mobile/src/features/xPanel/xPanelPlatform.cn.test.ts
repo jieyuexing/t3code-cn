@@ -80,9 +80,18 @@ describe("iOS 内置浏览器", () => {
 
   it("摄像头和麦克风交给系统按网站询问，不默认放行", () => {
     for (const desktop of [false, true]) {
-      expect(
-        xPanelWebViewProps({ desktop, mobileUserAgent: null }).mediaCapturePermissionGrantType,
-      ).toBe("prompt");
+      const props = xPanelWebViewProps({ desktop, mobileUserAgent: null, isPad: true });
+      expect(props.mediaCapturePermissionGrantType).toBe("prompt");
     }
+  });
+
+  it("手机版传补了 Safari 标记的默认 UA，桌面版不换 UA", () => {
+    const props = (desktop: boolean, isPad: boolean) =>
+      xPanelWebViewProps({ desktop, mobileUserAgent: null, isPad });
+    const suffix =
+      "like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Safari/604.1";
+    expect(props(false, true).userAgent).toBe(`Mozilla/5.0 (iPad; CPU OS 18_7 ${suffix}`);
+    expect(props(false, false).userAgent).toBe(`Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 ${suffix}`);
+    expect(props(true, true)).not.toHaveProperty("userAgent");
   });
 });

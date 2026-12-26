@@ -903,7 +903,11 @@ export function XPanelScreen(props: {
           ref={webView}
           style={{ flex: 1 }}
           source={{ uri: source.url }}
-          {...xPanelWebViewProps({ desktop, mobileUserAgent })}
+          {...xPanelWebViewProps({
+            desktop,
+            mobileUserAgent,
+            isPad: Platform.OS === "ios" && Platform.isPad,
+          })}
           // 下面两个事件只有 iOS 会发：网页进程被系统回收后是一片空白；下载交给系统分享面板。
           onContentProcessDidTerminate={() => {
             const terminations = recordTermination(loadTrace.current.terminations, Date.now());
