@@ -200,3 +200,116 @@ it("identifies a native runless child by task and result, independently of deliv
     temporary?.temporaryKey,
   );
 });
+
+it("recomputes shell guards and titles on repeat calls while reusing unchanged task results", () => {
+  const baseRows = overview({ id: NodeId.make("reuse-task"), result: "报告 `src/a.ts` 已更新。" });
+  const sharedTask = baseRows[0]!.subagent!;
+  const initial = deriveSubagentDeliveries(baseRows);
+  expect(initial).toHaveLength(1);
+  expect(initial[0]?.title).toBe("Dispatch checks");
+
+  const withRow = (shellChanges: Partial<OrchestrationV2ThreadShell>) => [
+    {
+      ...baseRows[0]!,
+      childShell: { ...completedShell, ...shellChanges },
+      subagent: sharedTask,
+    },
+  ];
+  expect(deriveSubagentDeliveries(withRow({ title: "Renamed checks" }))[0]?.title).toBe(
+    "Renamed checks",
+  );
+  expect(
+    deriveSubagentDeliveries(
+      withRow({ latestRunId: RunId.make("child-run-2"), latestRunCompletedAt: time(9) }),
+    ),
+  ).toEqual([]);
+  expect(deriveSubagentDeliveries(withRow({ latestRunStopRequested: true }))).toEqual([]);
+  expect(deriveSubagentDeliveries(withRow({ archivedAt: time(6) }))).toEqual([]);
+  expect(deriveSubagentDeliveries(withRow({ latestUserAuthoredMessageAt: time(6) }))).toEqual([]);
+  const repeated = deriveSubagentDeliveries(baseRows.map((row) => ({ ...row })));
+  expect(repeated).toEqual(initial);
+  expect(repeated[0]?.references).toBe(initial[0]?.references);
+});
+
+it("invalidates cached output when the same task object or ID receives a new result", () => {
+  const shell = {
+    status: "idle",
+    latestRunId: null,
+    latestRunRequestedAt: null,
+    latestRunStartedAt: null,
+    latestRunCompletedAt: null,
+  } as const;
+  const firstRows = overview(
+    { id: NodeId.make("same-id"), origin: "provider_native", result: "初稿 `src/old.ts`。" },
+    shell,
+  );
+  const first = deriveSubagentDeliveries(firstRows)[0];
+  const replaced = deriveSubagentDeliveries(
+    overview(
+      { id: NodeId.make("same-id"), origin: "provider_native", result: "修订稿 `src/new.ts`。" },
+      shell,
+    ),
+  )[0];
+  expect(replaced?.version).not.toBe(first?.version);
+  expect(replaced?.references).toEqual(["src/new.ts"]);
+
+  const mutated = { ...firstRows[0]!.subagent! };
+  const mutatedRow = [{ ...firstRows[0]!, subagent: mutated }];
+  const beforeMutation = deriveSubagentDeliveries(mutatedRow)[0];
+  mutated.result = "原地更新 `src/mutated.ts`。";
+  const afterMutation = deriveSubagentDeliveries(mutatedRow)[0];
+  expect(afterMutation?.version).not.toBe(beforeMutation?.version);
+  expect(afterMutation?.references).toEqual(["src/mutated.ts"]);
+});
+
+it("preserves link priority, 4-reference cap, deduplication, length limit, and omitted cutoff", () => {
+  const oversized = `https://example.test/actions/runs/${"a".repeat(520)}`;
+  const [delivery] = deriveSubagentDeliveries(
+    overview({
+      result:
+        `[超长报告](${oversized}) [报告1](https://example.test/actions/runs/1) ` +
+        "[重复1](https://example.test/actions/runs/1) commit `abcdef1` " +
+        "commit `1234567` `src/fourth.ts` `src/fifth.ts`。",
+    }),
+  );
+  expect(delivery?.references).toEqual([
+    "https://example.test/actions/runs/1",
+    "abcdef1",
+    "1234567",
+    "src/fourth.ts",
+  ]);
+
+  const [fourLinks] = deriveSubagentDeliveries(
+    overview({
+      result:
+        "[报告1](https://example.test/actions/runs/1) [报告2](https://example.test/pulls/2) " +
+        "[报告3](https://example.test/commits/3) [报告4](https://example.test/actions/runs/4) " +
+        "[报告5](https://example.test/pulls/5) commit `deadbeef` `src/ignored.ts`",
+    }),
+  );
+  expect(fourLinks?.references).toEqual([
+    "https://example.test/actions/runs/1",
+    "https://example.test/pulls/2",
+    "https://example.test/commits/3",
+    "https://example.test/actions/runs/4",
+  ]);
+
+  const [omitted] = deriveSubagentDeliveries(
+    overview(
+      {
+        origin: "provider_native",
+        completedAt: null,
+        result: "见 src/keep.ts 和 broken.p…",
+        resultOmitted: true,
+      },
+      {
+        status: "idle",
+        latestRunId: null,
+        latestRunRequestedAt: null,
+        latestRunStartedAt: null,
+        latestRunCompletedAt: null,
+      },
+    ),
+  );
+  expect(omitted?.references).toEqual(["src/keep.ts"]);
+});

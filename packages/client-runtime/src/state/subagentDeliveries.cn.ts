@@ -14,6 +14,23 @@ export interface SubagentDelivery {
   readonly temporaryKey: string;
 }
 
+type SubagentRecord = NonNullable<ThreadSubagentOverviewRow["subagent"]>;
+
+interface CachedSubagentDerivation {
+  readonly id: SubagentRecord["id"];
+  readonly origin: SubagentRecord["origin"];
+  readonly result: string;
+  readonly resultOmitted: SubagentRecord["resultOmitted"];
+  readonly value: {
+    readonly summary: string;
+    readonly references: readonly string[];
+    readonly nativeKey: string;
+  } | null;
+}
+
+// 弱引用缓存绑定到 subagent 快照对象：同 ID 替换或会话回收后正文随对象一并释放。
+const derivationCache = new WeakMap<SubagentRecord, CachedSubagentDerivation>();
+
 const MODEL_NOTE =
   /^Requested model [^;\n]+;\s*the provider reported running [^\n]+?\.(?=\s|$)\s*/i;
 const EMPTY_RESULT = /^Child task (?:completed without an assistant result|ended with status\b)/i;
@@ -46,19 +63,64 @@ function deliveryReferences(text: string): readonly string[] {
   const withoutLinks = text.replace(
     MARKDOWN_LINK,
     (_, label: string, enclosed: string | undefined, plain: string | undefined) => {
-      addTarget(enclosed ?? plain ?? "", label);
+      if (references.size < 4) addTarget(enclosed ?? plain ?? "", label);
       return label;
     },
   );
+  if (references.size >= 4) return [...references];
+  // 复用 matchAll 避免修改模块级正则的 lastIndex；凑满 4 条唯一有效引用后提前结束。
   for (const match of withoutLinks.matchAll(EXPLICIT_COMMIT)) {
     const sha = match[1];
-    if (sha !== undefined) add(sha);
+    if (sha !== undefined) {
+      add(sha);
+      if (references.size >= 4) return [...references];
+    }
   }
   for (const match of withoutLinks.matchAll(REFERENCE_TOKEN)) {
     const target = match[1] ?? match[2]?.replace(/[.,;:!?]+$/u, "");
-    if (target !== undefined) addTarget(target);
+    if (target !== undefined) {
+      addTarget(target);
+      if (references.size >= 4) return [...references];
+    }
   }
-  return [...references].slice(0, 4);
+  return [...references];
+}
+
+function deriveSubagentResult(subagent: SubagentRecord, rawResult: string) {
+  const cached = derivationCache.get(subagent);
+  if (
+    cached !== undefined &&
+    cached.id === subagent.id &&
+    cached.origin === subagent.origin &&
+    cached.result === rawResult &&
+    cached.resultOmitted === subagent.resultOmitted
+  ) {
+    return cached.value;
+  }
+  const result = rawResult.trim().replace(MODEL_NOTE, "");
+  let value: CachedSubagentDerivation["value"] = null;
+  if (!EMPTY_RESULT.test(result)) {
+    const summary = subagentCardPreview({ status: "completed", result });
+    if (summary !== null) {
+      // Late native corrections can retain the same completion time. Persist no result text.
+      const nativeKey =
+        subagent.origin === "provider_native" ? canonicalJsonDigest([subagent.id, result]) : "";
+      const referenceText = subagent.resultOmitted ? result.replace(/\S+…$/u, "") : result;
+      value = {
+        summary,
+        references: deliveryReferences(referenceText),
+        nativeKey,
+      };
+    }
+  }
+  derivationCache.set(subagent, {
+    id: subagent.id,
+    origin: subagent.origin,
+    result: rawResult,
+    resultOmitted: subagent.resultOmitted,
+    value,
+  });
+  return value;
 }
 
 export function deriveSubagentDeliveries(
@@ -106,25 +168,20 @@ export function deriveSubagentDeliveries(
         return [];
     }
 
-    const result = subagent.result.trim().replace(MODEL_NOTE, "");
-    if (EMPTY_RESULT.test(result)) return [];
-    const summary = subagentCardPreview({ status: "completed", result });
-    if (summary === null) return [];
-    // Late native corrections can retain the same completion time. Persist no result text.
-    const nativeKey = native ? canonicalJsonDigest([subagent.id, result]) : "";
-    const referenceText = subagent.resultOmitted ? result.replace(/\S+…$/u, "") : result;
+    const derived = deriveSubagentResult(subagent, subagent.result);
+    if (derived === null) return [];
     return [
       {
         childThreadId,
         title: formatSubagentDisplayTitle(childShell.title.trim() || subagent.title?.trim() || ""),
-        summary,
-        references: deliveryReferences(referenceText),
-        temporaryKey: completed === null ? nativeKey : "",
+        summary: derived.summary,
+        references: derived.references,
+        temporaryKey: completed === null ? derived.nativeKey : "",
         version:
           completed === null
             ? ""
             : JSON.stringify([
-                native ? nativeKey : subagent.id,
+                native ? derived.nativeKey : subagent.id,
                 childShell.latestRunId,
                 DateTime.toEpochMillis(completed),
               ]),
