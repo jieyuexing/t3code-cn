@@ -2,6 +2,7 @@ import { ReviewCommentContextRecord } from "@t3tools/contracts/composerContext";
 import { formatQuoteForProvider, webQuoteDisplay } from "@t3tools/shared/composerQuote";
 import * as Schema from "effect/Schema";
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
 import * as NodeURL from "node:url";
 import * as NodeVM from "node:vm";
 import { describe, expect, it } from "vite-plus/test";
@@ -59,7 +60,9 @@ describe("手机浏览器 X 引文", () => {
     const quote = parsePageQuote(captureQuote(ad + reply + post), xPage, xPage.url);
     expect(quote).toMatchObject({ kind: "x-post", url: xPage.url });
     expect(quote.text).toBe(
-      "主帖正文\n\n引用的帖子：@author https://x.com/author/status/123\n引用正文",
+      `主帖链接：${xPage.url}\n作者：Taeh @taehkimmm\n时间：2026-12-24T02:00:08.817Z\n\n主帖正文\n\n` +
+        "引用的帖子：@author\n链接：https://x.com/author/status/123\n引用正文\n\n" +
+        "未取到上下文：页面上没有可确认的对话列表。",
     );
     expect(buildQuoteContext(quote, "x-1").rangeLabel).toBe("X 页面机翻");
   });
@@ -70,20 +73,40 @@ describe("手机浏览器 X 引文", () => {
     expect(quote).toMatchObject({ kind: "x-post", url: xPage.url });
   });
 
-  it("缺少时间链接时要求同 ID、同作者、唯一的候选", () => {
+  it("新版界面的上下文和各帖链接原样进入草稿", () => {
+    const fixture = NodeFS.readFileSync(
+      new NodeURL.URL(
+        "../../../../web/src/browser/quote/fixtures/x-status-2026-11.cn.html",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const page = { url: "https://x.com/fixture_a/status/2100002000000000000", title: "对话" };
+    const quote = parsePageQuote(captureQuote(fixture, page), page, page.url);
+    expect(quote.kind).toBe("x-post");
+    const { diff } = buildQuoteContext(quote, "x-1");
+    expect(diff).toBe(quote.text);
+    expect(diff.match(/(?<=链接：)\S+/g)).toEqual([
+      page.url,
+      "https://x.com/fixture_a/status/2100003000000000000",
+      "https://x.com/fixture_b/status/2100004000000000000",
+      "https://x.com/fixture_c/status/2100005000000000000",
+      "https://x.com/fixture_e/status/2100006000000000000",
+    ]);
+  });
+
+  it("缺少时间链接时按帖子自身链接认主帖，正文里提到的不算", () => {
     const untimed = post.replace("<time>2h</time>", "图片");
     const read = (html: string) => parsePageQuote(captureQuote(html), xPage, xPage.url);
     expect(read(ad + untimed).kind).toBe("x-post");
     const direct = { ...xPage, url: xPage.url.replace("/taehkimmm/", "/i/") };
     expect(parsePageQuote(captureQuote(untimed, direct), direct, direct.url).url).toBe(xPage.url);
-    const wrongAuthor = untimed.replaceAll("taehkimmm", "grok");
     const bodyLink = untimed.replace(
       /(<a[^>]*>图片<\/a>)\s*<div data-testid="tweetText">/,
       '<div data-testid="tweetText">$1',
     );
-    for (const html of [wrongAuthor, bodyLink, untimed + untimed]) {
-      expect(read(html).kind).toBe("link");
-    }
+    expect(read(bodyLink).kind).toBe("link");
+    expect(read(untimed + untimed).text.match(/主帖正文/g)).toHaveLength(1);
   });
 
   it("核对当前页和平台提供的来源，仅接受 X 帖子地址", () => {
@@ -109,12 +132,18 @@ describe("手机浏览器 X 引文", () => {
     }
   });
 
-  it("找不到主帖或提取异常时只引用当前链接", () => {
-    for (const message of [captureQuote(ad + reply), captureQuote(post, { fail: true })]) {
-      const quote = parsePageQuote(message, xPage);
-      expect(quote).toMatchObject({ kind: "link", url: xPage.url, text: xPage.url });
-      expect(buildQuoteContext(quote, "x-1").rangeLabel).toBe("仅网页链接（未能读取正文）");
-    }
+  it("主帖不在页面时把说明写进草稿，提取异常时只引用当前链接", () => {
+    const missing = parsePageQuote(captureQuote(ad + reply), xPage, xPage.url);
+    expect(missing).toMatchObject({ kind: "link", title: xPage.title, url: xPage.url });
+    const record = buildQuoteContext(missing, "x-1");
+    expect(record.diff).toBe(
+      `主帖链接：${xPage.url}\n\n主帖已不在页面上，未取到内容，请回到主帖再引用`,
+    );
+    expect(record.rangeLabel).toBe("仅网页链接（未能读取正文）");
+    const failed = parsePageQuote(captureQuote(post, { fail: true }), xPage, xPage.url);
+    expect(failed).toEqual({ kind: "link", ...xPage, text: xPage.url });
+    const forged = { ...captureQuote(ad + reply), postUrl: "https://x.com/other/status/456" };
+    expect(parsePageQuote(forged, xPage, xPage.url).text).toBe(xPage.url);
   });
 
   it("优先引用选区，并保留非 X 页面采集", () => {
