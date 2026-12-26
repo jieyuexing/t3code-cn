@@ -16,6 +16,7 @@ import { CloudEnvironmentRows } from "../connection/CloudEnvironmentRows";
 import { LocalEnvironmentList } from "../connection/LocalEnvironmentList";
 import { PullRequestRoutingSettings } from "../connection/PullRequestRoutingSettings";
 import { splitEnvironmentSections } from "../connection/environmentSections";
+import { EnvironmentLoadOverview } from "./EnvironmentLoadOverview.cn";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { relayEnvironmentDiscovery } from "../../state/relay";
@@ -144,6 +145,14 @@ export function SettingsEnvironmentsRouteScreen() {
           ) : undefined
         }
       >
+        <EnvironmentLoadOverview
+          environments={[
+            ...pinnedEnvironments,
+            ...unpinnedLocalEnvironments,
+            ...unpinnedCloudEnvironments,
+          ]}
+          onOpenEnvironment={openEnvironment}
+        />
         {pinnedEnvironments.length > 0 ? (
           <View collapsable={false} className="mb-5 gap-3">
             <View className="px-1">

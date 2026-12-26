@@ -74,5 +74,7 @@
   "db3e9efd570398c5": ["Deliveries, ", ["count"], " to review"],
   "4eab9f7431c6a3b4": ["Learn | ", ["title"]],
   "a8efb04cf270b99c": "Around this reply at the fork point, first ask me to predict one concrete outcome. After I answer, verify it with code or a counterexample. Do not implement it for me yet.",
-  "bad247e8d1c514dd": "Learn from here"
+  "bad247e8d1c514dd": "Learn from here",
+  "6db1a671fe0d556c": "Machine load",
+  "8759902c36c9506c": "No permission to read machine load."
 }

@@ -33,7 +33,7 @@ const ROLE_LABELS = {
 };
 
 // The native Progress control only tints with the primary colour, so tones need a plain bar.
-function UsageBar(props: {
+export function UsageBar(props: {
   readonly share: number;
   readonly label: string;
   readonly tone?: MachineVolumeTone;

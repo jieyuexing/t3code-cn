@@ -3,8 +3,19 @@ import {
   machineStorageState,
   machineVolumeTone,
   type MachineVolumeTone,
+  withVolumesFromDisks,
 } from "./machineResources.ts";
+import {
+  AuthOrchestrationReadScope,
+  type AuthSessionState,
+  sessionGrantsScope,
+} from "@t3tools/contracts/auth";
 import type { HostResourcesSnapshot, HostVolume } from "@t3tools/contracts/resourceTelemetry";
+import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+
+import { sessionDeniesScope } from "./state/session.ts";
 
 /** Extra vertical space added to each environment card when map load overlay is on. */
 export const CARD_LOAD_HEIGHT = 18;
@@ -158,5 +169,47 @@ export function evaluateEnvironmentLoad(
     memoryUsedShare,
     memoryPressureHigh,
     diskWarning,
+  };
+}
+
+/** What a load row reads while it may not poll. */
+export const UNREAD_LOAD_ATOM = Atom.make(AsyncResult.initial<HostResourcesSnapshot>());
+
+/** Whether a load row may read its host, and otherwise what the permission check says. */
+export function environmentLoadAccess(
+  session: AsyncResult.AsyncResult<AuthSessionState, unknown>,
+  connected: boolean,
+): {
+  readonly readable: boolean;
+  readonly blocked: null | "forbidden" | { readonly failed: boolean; readonly rejected: boolean };
+} {
+  const failed = AsyncResult.isFailure(session);
+  const value = AsyncResult.getOrElse(session, () => null);
+  if (!failed && value !== null && sessionGrantsScope(value, AuthOrchestrationReadScope)) {
+    return { readable: connected, blocked: null };
+  }
+  const denied = sessionDeniesScope(session, AuthOrchestrationReadScope);
+  const rejected = failed ? denied : value?.authenticated === false;
+  return { readable: false, blocked: denied && !rejected ? "forbidden" : { failed, rejected } };
+}
+
+/** A load row's reading of its query. Numbers that outlived a failed refresh carry their time. */
+export function environmentLoadReading(
+  result: AsyncResult.AsyncResult<HostResourcesSnapshot, unknown>,
+  input: {
+    readonly connected: boolean;
+    readonly enabled: boolean;
+    readonly canRead: boolean;
+    readonly error: string | null;
+  },
+) {
+  const snapshot = Option.getOrNull(AsyncResult.value(result));
+  return {
+    load: evaluateEnvironmentLoad(snapshot && withVolumesFromDisks(snapshot), {
+      ...input,
+      isPending: result.waiting,
+    }),
+    cpuShare: snapshot?.cpuUtilization ?? null,
+    staleSampledAt: input.error !== null && snapshot !== null ? snapshot.sampledAt : null,
   };
 }

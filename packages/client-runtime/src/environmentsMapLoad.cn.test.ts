@@ -1,7 +1,11 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
 import { type PeerLinkSummary } from "@t3tools/contracts/peerLink";
+import { AuthOrchestrationReadScope, type AuthSessionState } from "@t3tools/contracts/auth";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -14,6 +18,8 @@ import {
 } from "./environmentsMap.ts";
 import {
   CARD_LOAD_HEIGHT,
+  environmentLoadAccess,
+  environmentLoadReading,
   evaluateEnvironmentLoad,
   formatCompactDiskBadgeValue,
   formatCompactLoadMemory,
@@ -295,5 +301,50 @@ describe("fleet map layout with showLoad", () => {
         expect(overlaps).toBe(false);
       }
     }
+  });
+});
+
+describe("environmentLoadAccess", () => {
+  const session = (scopes: AuthSessionState["scopes"], authenticated = true) =>
+    AsyncResult.success({ authenticated, scopes } as AuthSessionState);
+
+  it("reads only a connected environment whose session may read it", () => {
+    const granted = session([AuthOrchestrationReadScope]);
+    expect(environmentLoadAccess(granted, true)).toEqual({ readable: true, blocked: null });
+    expect(environmentLoadAccess(granted, false).readable).toBe(false);
+    expect(environmentLoadAccess(session([]), true)).toEqual({
+      readable: false,
+      blocked: "forbidden",
+    });
+    expect(environmentLoadAccess(session([], false), true)).toEqual({
+      readable: false,
+      blocked: { failed: false, rejected: true },
+    });
+    expect(environmentLoadAccess(AsyncResult.initial(), true)).toEqual({
+      readable: false,
+      blocked: { failed: false, rejected: false },
+    });
+  });
+});
+
+describe("environmentLoadReading", () => {
+  const row = { connected: true, enabled: true, canRead: true, error: null };
+
+  it("dates the numbers only once a failed refresh leaves them behind", () => {
+    expect(environmentLoadReading(AsyncResult.initial(), row).load).toEqual({
+      kind: "loading",
+    });
+    const fresh = AsyncResult.success(makeSnapshot());
+    expect(environmentLoadReading(fresh, row)).toMatchObject({
+      load: { kind: "ready" },
+      staleSampledAt: null,
+    });
+    const failed = AsyncResult.failureWithPrevious(Cause.fail("timeout"), {
+      previous: Option.some(fresh),
+    });
+    expect(environmentLoadReading(failed, { ...row, error: "timeout" })).toMatchObject({
+      load: { kind: "ready" },
+      staleSampledAt: fresh.value.sampledAt,
+    });
   });
 });
