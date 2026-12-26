@@ -1,4 +1,6 @@
 import * as NodeModule from "node:module";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 
 const requireFromNative = NodeModule.createRequire(
@@ -66,7 +68,14 @@ vi.mock("../../../state/threads", () => ({
   startOpeningEnvironmentThread: vi.fn(),
 }));
 
-import { launchWorkspaceURL } from "./workspace-selection-store";
+import {
+  currentWorkspaceSelections,
+  launchWorkspaceURL,
+  markWorkspaceThreadReopened,
+  recordWorkspaceSelections,
+  rememberWorkspaceThread,
+  workspaceThreadReopening,
+} from "./workspace-selection-store";
 
 it("reopens a remembered chat whose id has reserved characters at that same chat", async () => {
   const url = await launchWorkspaceURL();
@@ -80,4 +89,19 @@ it("reopens a remembered chat whose id has reserved characters at that same chat
     name: "Thread",
     params: { environmentId: ENVIRONMENT_ID, threadId: MCP_THREAD_ID },
   });
+});
+
+it("treats a chat picked in the browser split as one the user opened over an unsent draft", () => {
+  const picked = scopeThreadRef(EnvironmentId.make(ENVIRONMENT_ID), ThreadId.make("picked"));
+  recordWorkspaceSelections({
+    index: 0,
+    routes: [{ name: "Thread", key: "draft", params: { draft: "new" } }],
+  } as never);
+  markWorkspaceThreadReopened(picked);
+
+  rememberWorkspaceThread(picked);
+
+  expect(currentWorkspaceSelections().threads).toEqual(picked);
+  expect(currentWorkspaceSelections().threadsDraft).toBeUndefined();
+  expect(workspaceThreadReopening(picked.environmentId, picked.threadId)).toBeNull();
 });

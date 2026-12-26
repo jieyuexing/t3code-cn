@@ -1,5 +1,6 @@
 import type { NavigationState } from "@react-navigation/native";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Linking from "expo-linking";
 import { AppState, Dimensions, Platform } from "react-native";
 
@@ -162,6 +163,13 @@ export const workspaceSelectionCheck: WorkspaceSelectionCheck = {
   pullRequest: (selection) => !environmentRemoved(selection.environmentId),
   issue: (selection) => !environmentRemoved(selection.environmentId),
 };
+
+/** 浏览器分屏里选中会话即打开它：聊天页随之显示这一个，不再显示未发出的草稿。 */
+export function rememberWorkspaceThread(thread: ScopedThreadRef) {
+  const { threadsDraft: _, ...rest } = selections;
+  selections = { ...rest, threads: thread };
+  reopened = undefined;
+}
 
 /** Stops reopening a chat its own screen found archived or deleted. */
 export function forgetWorkspaceThread(environmentId: EnvironmentId, threadId: ThreadId) {

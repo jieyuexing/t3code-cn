@@ -1,7 +1,9 @@
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
 import { HeaderHeightContext } from "@react-navigation/elements";
+import { useIsFocused } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { use, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform, Pressable, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -13,11 +15,12 @@ import { AppText } from "../../components/ui/AppText";
 import { IconButton } from "../../components/ui/IconButton";
 import { useDeviceType, useNativeLayoutMetrics } from "../../native/native-layout-metrics";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useThreadShell } from "../../state/entities";
 import {
   currentWorkspaceSelections,
   hydrateWorkspaceSelections,
-  workspaceThreadReopening,
+  rememberWorkspaceThread,
 } from "../layout/workspace/workspace-selection-store";
 import { WorkspaceThreadSidebar } from "../layout/workspace/WorkspaceThreadSidebar";
 import {
@@ -27,15 +30,6 @@ import {
 import { InspectorContentScope } from "../threads/thread-inspector-preview";
 import { ThreadPreviewRoute } from "../threads/thread-preview-route";
 import { ThreadRouteScreen } from "../threads/ThreadRouteScreen";
-import {
-  chatThreadKey,
-  INITIAL_SPLIT_CHAT,
-  loadSplitChat,
-  pickSplitChat,
-  showSplitChat,
-  type ChatThread,
-  type RecentThread,
-} from "./splitChat.cn";
 import { splitBrowserLength, splitDirection, type SplitDirection } from "./splitLayout.cn";
 import { saveSplitPreference, setSplitDrawerOpen, useSplitPreference } from "./splitStore.cn";
 import { XPanelScreen } from "./XPanelScreen.cn";
@@ -61,34 +55,41 @@ export function XPanelSplit() {
   return Platform.OS === "ios" && deviceType === "pad" ? <PadSplit /> : <XPanelScreen />;
 }
 
-function recentThread(): RecentThread | undefined {
+function recentThread() {
   const last = currentWorkspaceSelections().threads;
-  if (!last) return undefined;
-  const { environmentId, threadId } = last;
-  // 路由 key 只有本次运行里打开过的页面才有，读盘时会去掉。
-  const opened =
-    last.key !== undefined &&
-    workspaceThreadReopening(EnvironmentId.make(environmentId), ThreadId.make(threadId)) === null;
-  return { environmentId, threadId, opened };
+  return last
+    ? scopeThreadRef(EnvironmentId.make(last.environmentId), ThreadId.make(last.threadId))
+    : null;
 }
 
-/** 会话窗格跟着最近打开过的会话走；在抽屉里另选后，到别处打开新会话之前保持所选。 */
-function useChatThread(tabShown: boolean) {
-  const [chat, setChat] = useState(INITIAL_SPLIT_CHAT);
+/** 会话窗格显示最近会话；进入本页、盖住本页的整页返回时各取一次。 */
+function useChatThread(tabShown: boolean, focused: boolean) {
+  const view = !tabShown ? "hidden" : focused ? "front" : "covered";
+  const [chat, setChat] = useState<{ view: typeof view; thread: ScopedThreadRef | null }>({
+    view: "hidden",
+    thread: null,
+  });
   // 渲染期间就定下来：放进 effect 会先挂一帧旧会话，把没看过的它标成已读。
-  if (chat.shown !== tabShown) {
-    setChat((previous) => showSplitChat(previous, tabShown, recentThread()));
+  if (chat.view !== view) {
+    setChat((previous) => ({
+      view,
+      thread: previous.view === "hidden" || view === "front" ? recentThread() : previous.thread,
+    }));
   }
+  // 内存里还没有时，可能只是盘还没读完。
+  const missing = tabShown && !chat.thread;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 会话选择还没读完时等一次读盘
   useEffect(() => {
-    if (!chat.waiting) return;
+    if (!missing) return;
     void hydrateWorkspaceSelections().then(() => {
-      setChat((previous) => loadSplitChat(previous, recentThread()));
+      setChat((previous) => ({ ...previous, thread: recentThread() }));
     });
-  }, [chat.waiting]);
-  const show = (thread: ChatThread) =>
-    setChat((previous) => pickSplitChat(previous, thread, recentThread()));
-  return [tabShown && !chat.waiting ? chat.thread : null, show] as const;
+  }, [missing]);
+  const pick = (thread: ScopedThreadRef) => {
+    rememberWorkspaceThread(thread);
+    setChat((previous) => ({ ...previous, thread }));
+  };
+  return [tabShown ? chat.thread : null, pick] as const;
 }
 
 function PadSplit() {
@@ -99,7 +100,7 @@ function PadSplit() {
   const slotActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   const selected = useWorkspaceTabsSelector((state) => state.selectedTab === "x") !== false;
   const tabShown = slotActive && selected;
-  const [thread, showThread] = useChatThread(tabShown);
+  const [thread, pickThread] = useChatThread(tabShown, useIsFocused());
   const [listOpen, setListOpen] = useState(false);
   if (listOpen && !(tabShown && split)) setListOpen(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 抽屉开着时要让外层原生标签容器收起标签栏
@@ -197,12 +198,11 @@ function PadSplit() {
             <WorkspaceThreadSidebar
               drawer={{
                 width: LIST_WIDTH,
-                selectedThreadKey: thread ? chatThreadKey(thread) : null,
+                selectedThreadKey: thread
+                  ? scopedThreadKey(thread.environmentId, thread.threadId)
+                  : null,
                 onSelectThread: (next) => {
-                  showThread({
-                    environmentId: String(next.environmentId),
-                    threadId: String(next.id),
-                  });
+                  pickThread(scopeThreadRef(next.environmentId, next.id));
                   setListOpen(false);
                 },
               }}
@@ -275,7 +275,7 @@ function SplitDivider(props: {
 
 /** 会话窗格。浏览器标签没被选中时不挂会话页，免得在后台把它标成已读；草稿在全局仓库里。 */
 function SplitChat(props: {
-  readonly thread: ChatThread | null;
+  readonly thread: ScopedThreadRef | null;
   readonly full: boolean;
   readonly top: number;
   readonly onOpenList: () => void;
@@ -284,11 +284,7 @@ function SplitChat(props: {
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardState((keyboard) => keyboard.height);
   const dockClearance = useWorkspaceTabControls()?.bottomClearance ?? 0;
-  const shell = useThreadShell(
-    thread
-      ? scopeThreadRef(EnvironmentId.make(thread.environmentId), ThreadId.make(thread.threadId))
-      : null,
-  );
+  const shell = useThreadShell(thread);
   return (
     // 会话输入框按「窗格底边就是窗口底边」跟随键盘，键盘弹起时不能再给标签栏让位。
     <View
