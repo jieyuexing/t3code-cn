@@ -311,9 +311,9 @@ export const X_POST_QUOTE_EXTRACTOR_SCRIPT: string = `(function createXPostExtra
     }
 
     /** 推荐区的标题是独立一格；排序按钮、分隔线和隐藏标题不算。 */
-    function isSectionTitle(item         )          {
+    function isSectionTitle(item         , end                )          {
       return all(item, 'h1, h2, h3, [role="heading"]').some(
-        (node) => !hiddenWithin(node, null) && !node.closest("a, " + BUTTON) && textOf(node) !== "",
+        (node) => !hiddenWithin(node, end) && !node.closest("a, " + BUTTON) && textOf(node) !== "",
       );
     }
 
@@ -342,7 +342,7 @@ export const X_POST_QUOTE_EXTRACTOR_SCRIPT: string = `(function createXPostExtra
             current.contains(article) &&
             (listHidden ? !hiddenWithin(article, list) : isVisible(article)),
         );
-        if (posts.length === 0 && isSectionTitle(current)) {
+        if (posts.length === 0 && isSectionTitle(current, listHidden ? list : null)) {
           if (!before) break;
           context.ancestors = [];
         }
