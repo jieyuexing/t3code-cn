@@ -1,6 +1,10 @@
 /* Clerk injects its component styles into the clerk layer (clerkAppearance.cssLayerName). */
 @layer theme, base, clerk, components, utilities;
-@import "tailwindcss";
+/* Explicit sources only: automatic detection has exhausted memory in a checkout without .git. */
+@import "tailwindcss" source(none);
+@source "./";
+@source "../index.html";
+@source "../epub-preview.html";
 /* The terminal surface builds its DOM with utility classes from the shared package. */
 @source "../../../packages/terminal-ghostty/src";
 
