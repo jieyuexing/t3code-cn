@@ -32,6 +32,7 @@ const reactTests = [
   "src/components/ui/AppBar.android.test.tsx",
   "src/features/xPanel/browserQuote.cn.test.ts",
   "src/features/xPanel/StudySheet.cn.test.tsx",
+  "src/features/xPanel/XPanelSplit.cn.test.tsx",
   "src/components/ui/AppBar.test.tsx",
   "src/components/ui/SearchField.test.tsx",
   "src/features/files/ZipArchiveView.test.tsx",
@@ -153,6 +154,8 @@ export default defineConfig({
         test: {
           name: "react",
           include: reactTests,
+          // Lets a test drive the real navigation container over a mocked react-native.
+          server: { deps: { inline: [/\/@react-navigation\/native\//] } },
           // Native components mock React Native and render through react-dom in these tests.
           environment: "jsdom",
           setupFiles: [

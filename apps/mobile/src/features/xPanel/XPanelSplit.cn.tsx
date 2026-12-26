@@ -323,7 +323,12 @@ function SplitChat(props: {
             value={{ ...insets, top: 0, bottom: keyboardHeight > 0 ? insets.bottom : 0 }}
           >
             <InspectorContentScope>
-              <ThreadPreviewRoute environmentId={thread.environmentId} threadId={thread.threadId}>
+              {/* 换会话要连导航状态一起换：只换里层导航器，正文和发送目标会停在上一个会话。 */}
+              <ThreadPreviewRoute
+                key={scopedThreadKey(thread.environmentId, thread.threadId)}
+                environmentId={thread.environmentId}
+                threadId={thread.threadId}
+              >
                 {(route) => (
                   <ThreadRouteScreen
                     route={route}
