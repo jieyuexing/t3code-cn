@@ -1000,10 +1000,15 @@ describe("X 帖子引文", () => {
     expect(sections.replies).toEqual([xEntry(30, "CURRENT")]);
   });
 
-  it("页面另有可见列表时，不用新版隐藏列表补上下文", () => {
+  it("新版隐藏列表遇推荐标题停止；页面另有可见列表时不用它补上下文", () => {
     const item = (content: string) => `<li><div>${content}</div></li>`;
     const hidden = `<div hidden><ul>${item(xMain())}${item(xPost(40, "STALE"))}</ul></div>`;
     expect(xSections(readX(xMain() + hidden).text).replies).toEqual([xEntry(40, "STALE")]);
+    const recommended = hidden.replace(
+      "</ul>",
+      `<li><h2>发现更多</h2></li>${item(xPost(50, "RECOMMENDED"))}</ul>`,
+    );
+    expect(xSections(readX(xMain() + recommended).text).replies).toEqual([xEntry(40, "STALE")]);
     const quote = readX(xMain() + hidden + `<ul>${item(xPost(30, "OTHER"))}</ul>`);
     expect(quote.text.endsWith(`MAIN\n\n${X_NO_LIST}`)).toBe(true);
   });
