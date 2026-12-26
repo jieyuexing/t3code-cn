@@ -19,6 +19,11 @@ import { useDeviceType } from "../../native/native-layout-metrics";
 import { isDuoDevice } from "../../lib/device-type";
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/AdaptiveWorkspaceLayout";
 import { useSidebarToggle } from "../../features/layout/useSidebarToggle";
+import {
+  useWorkspaceTabControls,
+  useWorkspaceTabsSelector,
+} from "../../features/layout/workspace/WorkspaceTabsContext";
+import { workspaceUsesColumns } from "../../features/layout/workspace/workspace-tabs-state";
 import { InspectorCloseContext } from "../../features/layout/inspector-bar-store";
 import {
   createNativeMailSearchToolbarItem,
@@ -99,7 +104,13 @@ export function AppBar(props: AppBarProps) {
       return route?.name === "Thread" && index > 0 && routes?.[index - 1]?.name === "Thread";
     },
   );
-  const listBeside = layout.usesSplitView && props.onBackToList !== undefined && !threadBelow;
+  // A page tab (the browser, usage) has no list column, so its pushed pages keep Back.
+  const settingsOpen = useWorkspaceTabControls()?.settingsOpen ?? false;
+  const onTabPage = useWorkspaceTabsSelector(
+    (state) => !workspaceUsesColumns(state.selectedTab, settingsOpen),
+  );
+  const listBeside =
+    layout.usesSplitView && !onTabPage && props.onBackToList !== undefined && !threadBelow;
   const rootBack =
     ownsInspectorBar && props.onBack
       ? props.onBack

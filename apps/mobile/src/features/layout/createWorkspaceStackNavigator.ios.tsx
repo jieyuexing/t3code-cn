@@ -561,7 +561,7 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
         hidden={
           projection.detail.length > 0 &&
           !primaryVisible &&
-          !layout.usesSplitView &&
+          (!layout.usesSplitView || workspacePage) &&
           (metrics?.verticalBarEdge ?? "none") === "none"
         }
       >

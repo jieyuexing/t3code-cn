@@ -213,6 +213,7 @@ function PadSplit() {
                   pickThread(scopeThreadRef(next.environmentId, next.id));
                   setListOpen(false);
                 },
+                onOpenPage: () => setListOpen(false),
               }}
             />
           </View>

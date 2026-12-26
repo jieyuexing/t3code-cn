@@ -27,6 +27,8 @@ const ui = vi.hoisted(() => ({
   openList: () => {},
   pick: (_thread: { environmentId: string; id: string }) => {},
   selected: null as string | null,
+  openPage: () => {},
+  drawerOpen: false,
   openLinked: (_thread: { environmentId: string; threadId: string }) => {},
   dispatch: (_action: { type: string }) => {},
   selectDetail: (_detail: unknown) => {},
@@ -88,8 +90,13 @@ vi.mock("../../state/shell", () => ({}));
 vi.mock("../../state/threads", () => ({}));
 vi.mock("../layout/workspace/WorkspaceThreadSidebar", () => ({
   WorkspaceThreadSidebar: (props: {
-    drawer: { selectedThreadKey: string | null; onSelectThread: typeof ui.pick };
+    drawer: {
+      selectedThreadKey: string | null;
+      onSelectThread: typeof ui.pick;
+      onOpenPage: () => void;
+    };
   }) => {
+    ui.openPage = props.drawer.onOpenPage;
     ui.pick = props.drawer.onSelectThread;
     ui.selected = props.drawer.selectedThreadKey;
     return null;
@@ -129,7 +136,7 @@ vi.mock("../threads/ThreadRouteScreen", async () => {
 vi.mock("./splitStore.cn", () => ({
   useSplitPreference: () => ({ full: null, side: 0.5, stack: 0.5 }),
   saveSplitPreference: () => {},
-  setSplitDrawerOpen: () => {},
+  setSplitDrawerOpen: (open: boolean) => void (ui.drawerOpen = open),
 }));
 vi.mock("./XPanelScreen.cn", () => ({ XPanelScreen: () => null }));
 
@@ -239,4 +246,13 @@ it("opens a new task draft from the pane as the workspace's page, not under this
   expect(selectDetail.mock.calls).toEqual([[{ name: "Thread", params: { draft } }]]);
   expect(ui.mounted).not.toContain("draft");
   expect(await app.chat()).toEqual({ body: "d", selected: "env:d", recent: "d" });
+});
+
+it("closes the drawer when it opens a whole page, so Back lands on the split", async () => {
+  using app = await openBrowserTab("a");
+  await act(async () => ui.openList());
+  expect(ui.drawerOpen).toBe(true);
+  await act(async () => ui.openPage());
+  expect(ui.drawerOpen).toBe(false);
+  expect(app.body()).toBe("a");
 });
