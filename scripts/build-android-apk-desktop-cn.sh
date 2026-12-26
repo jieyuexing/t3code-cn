@@ -271,7 +271,7 @@ if [ ! -x "$REMOTE_ROOT/jdk17/bin/javac" ] || ! "$REMOTE_ROOT/jdk17/bin/java" -v
   mv "$jdk_stage" "$REMOTE_ROOT/jdk17"
 fi
 
-NODE_VER="26.14.0"
+NODE_VER="26.15.1"
 PNPM_VER="12.26.0"
 if [ ! -x "$REMOTE_ROOT/node/bin/node" ] || [ "$("$REMOTE_ROOT/node/bin/node" -v 2>/dev/null || true)" != "v$NODE_VER" ]; then
   node_tar="$SETUP_TMP/node-v$NODE_VER-linux-x64.tar.xz"
