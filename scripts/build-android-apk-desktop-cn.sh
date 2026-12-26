@@ -11,6 +11,7 @@
 #      scripts/build-android-apk-desktop-cn.sh --signing-dir <目录> --out-dir <目录> [--init-script <gradle>] [--install]
 #   4) 仅远端编译并拉回未签名 APK（不碰签名与发布目录）：
 #      scripts/build-android-apk-desktop-cn.sh --unsigned-only --out-apk <本机路径> [--init-script <gradle>]
+# 源码目录可以是没有 .git 的导出目录；此时签名包只进 <out-dir>/trial/，提交号记为 nogit。
 #
 # 可选环境变量：
 #   T3CODE_DESKTOP_HOST（默认 desktop）、T3CODE_DESKTOP_WSL_DISTRO（默认 Ubuntu）、
@@ -47,11 +48,11 @@ check_safe_token() {
 }
 
 WORK_TMP=""
-LOCAL_LOCK=""
-LOCAL_LOCK_HELD=0
+LOCAL_LOCKS=()
 REAP_LOCK=""
 REAP_LOCK_HELD=0
 cleanup() {
+  local lock
   if [ -n "$WORK_TMP" ] && [ -d "$WORK_TMP" ]; then
     rm -rf "$WORK_TMP"
   fi
@@ -59,10 +60,11 @@ cleanup() {
     rmdir "$REAP_LOCK" 2>/dev/null || true
     REAP_LOCK_HELD=0
   fi
-  if [ "$LOCAL_LOCK_HELD" = 1 ] && [ -n "$LOCAL_LOCK" ]; then
-    rm -rf "$LOCAL_LOCK" 2>/dev/null || true
-    LOCAL_LOCK_HELD=0
-  fi
+  # macOS 自带的 bash 3.2 在 set -u 下展开空数组会报错。
+  for lock in ${LOCAL_LOCKS[@]+"${LOCAL_LOCKS[@]}"}; do
+    rm -rf "$lock" 2>/dev/null || true
+  done
+  LOCAL_LOCKS=()
 }
 on_signal() {
   local rc="$1"
@@ -76,26 +78,23 @@ trap 'on_signal 143' TERM
 trap 'on_signal 129' HUP
 
 claim_local_lock() {
-  mkdir "$LOCAL_LOCK" 2>/dev/null || return 1
-  LOCAL_LOCK_HELD=1
-  printf '%s\n' "$$" > "$LOCAL_LOCK/pid"
+  mkdir "$1" 2>/dev/null || return 1
+  LOCAL_LOCKS+=("$1")
+  printf '%s\n' "$$" > "$1/pid"
   return 0
 }
-acquire_local_lock() {
-  local git_common
-  git_common="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || printf '%s/.git' "$ROOT")"
-  mkdir -p "$git_common"
-  LOCAL_LOCK="$git_common/t3code-desktop-android-build.lock"
-  REAP_LOCK="$git_common/t3code-desktop-android-build.reap"
-  claim_local_lock && return 0
+hold_local_lock() {
+  local lock="$1"
+  REAP_LOCK="${lock%.lock}.reap"
+  claim_local_lock "$lock" && return 0
 
   local lock_pid="" i=0
   while [ "$i" -lt 10 ]; do
-    if [ -f "$LOCAL_LOCK/pid" ]; then
-      lock_pid="$(sed -n '1p' "$LOCAL_LOCK/pid" 2>/dev/null || true)"
+    if [ -f "$lock/pid" ]; then
+      lock_pid="$(sed -n '1p' "$lock/pid" 2>/dev/null || true)"
       [ -n "$lock_pid" ] && break
     fi
-    [ -d "$LOCAL_LOCK" ] || break
+    [ -d "$lock" ] || break
     sleep 0.05
     i=$((i + 1))
   done
@@ -107,19 +106,26 @@ acquire_local_lock() {
     if mkdir "$REAP_LOCK" 2>/dev/null; then
       REAP_LOCK_HELD=1
       local cur_pid
-      cur_pid="$(sed -n '1p' "$LOCAL_LOCK/pid" 2>/dev/null || true)"
+      cur_pid="$(sed -n '1p' "$lock/pid" 2>/dev/null || true)"
       if [ "$cur_pid" = "$lock_pid" ]; then
-        rm -rf "$LOCAL_LOCK" 2>/dev/null || true
+        rm -rf "$lock" 2>/dev/null || true
       fi
       rmdir "$REAP_LOCK" 2>/dev/null || true
       REAP_LOCK_HELD=0
-      claim_local_lock && return 0
+      claim_local_lock "$lock" && return 0
     fi
-  elif [ ! -d "$LOCAL_LOCK" ]; then
-    claim_local_lock && return 0
+  elif [ ! -d "$lock" ]; then
+    claim_local_lock "$lock" && return 0
   fi
-  echo "本机台式机安卓构建锁已被占用（${LOCAL_LOCK}），退出（锁冲突）" >&2
+  echo "本机台式机安卓构建锁已被占用（${lock}），退出（锁冲突）" >&2
   exit 75
+}
+acquire_local_lock() {
+  # 远端 flock 在两次 ssh/rsync 之间会放开，靠本机锁补上；它不随源码目录变化，独立 clone 和导出目录也互斥。
+  mkdir -p "$HOME/.cache"
+  hold_local_lock "$HOME/.cache/t3code-desktop-android-build.lock"
+  # 仓内锁照旧持有：同仓其他 worktree 里的旧版脚本只认它。
+  [ -z "$GIT_COMMON" ] || hold_local_lock "$GIT_COMMON/t3code-desktop-android-build.lock"
 }
 
 SETUP=0 UNINSTALL=0 UNSIGNED_ONLY=0
@@ -214,6 +220,13 @@ run_remote() {
   fi
   return "$rc"
 }
+
+# 只认源码目录自己的仓库：导出目录不向上找父仓；没有 HEAD 的空 .git 目录也算没有仓库。
+GIT_COMMON=""
+if [ -f "$ROOT/.git" ] || [ -e "$ROOT/.git/HEAD" ]; then
+  GIT_COMMON="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)"
+  [ "$(git -C "$ROOT" rev-parse --show-toplevel)" -ef "$ROOT" ] || { echo "源码目录的 .git 无效：$ROOT/.git" >&2; exit 1; }
+fi
 
 if [ "$SETUP" = 1 ]; then
   acquire_local_lock
@@ -358,8 +371,14 @@ EOF
   exit 0
 fi
 
-M3_COMMIT="$(git -C "$ROOT" rev-parse --short HEAD)"
-M3_BRANCH="$(git -C "$ROOT" rev-parse --abbrev-ref HEAD)"
+if [ -n "$GIT_COMMON" ]; then
+  M3_COMMIT="$(git -C "$ROOT" rev-parse --short HEAD)"
+  M3_BRANCH="$(git -C "$ROOT" rev-parse --abbrev-ref HEAD)"
+else
+  # 没有来源信息的签名包按非 main 试用包发布。
+  M3_COMMIT=nogit M3_BRANCH=nogit
+  [ "$UNSIGNED_ONLY" = 1 ] || echo "源码目录没有 Git 仓库，签名包按试用包发布到 ${OUT_DIR}/trial，提交号记为 nogit" >&2
+fi
 VERSION_CODE="${T3CODE_ANDROID_VERSION_CODE:-$(date +%y%m%d%H)}"
 if ! [[ "$VERSION_CODE" =~ ^[0-9]+$ ]]; then
   echo "T3CODE_ANDROID_VERSION_CODE 必须为纯数字：$VERSION_CODE" >&2
