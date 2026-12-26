@@ -115,6 +115,8 @@ elif [ "$(uname -s)" != Linux ]; then
 elif [ -n "${JAVA_HOME:-}" ]; then
   export JAVA_HOME
 fi
+# apksigner 从 PATH 找 java，不看 JAVA_HOME。
+[ -z "${JAVA_HOME:-}" ] || export PATH="$JAVA_HOME/bin:$PATH"
 
 prop() { sed -n "s/^$1=//p" "$SIGNING_DIR/signing.properties" | head -n 1 | tr -d '\r'; }
 
@@ -205,6 +207,13 @@ if [ "$UNSIGNED" = 0 ]; then
   # 只有 main 出的包进顶层：App「从电脑更新」只读顶层 latest.json，试用分支的包放 trial/，互不挤占。
   [ "$(git -C "$ROOT" rev-parse --abbrev-ref HEAD)" = main ] || OUT_DIR="$OUT_DIR/trial"
   mkdir -p "$OUT_DIR"
+fi
+
+# 语法库由依赖的 postinstall 下载，跳过或下载失败时照样能编译，但包里没有代码高亮。
+MARKDOWN_PKG="$MOBILE/node_modules/react-native-enriched-markdown"
+if [ ! -f "$MARKDOWN_PKG/cpp/highlight/vendor/grammars/.stamp" ]; then
+  echo "缺代码高亮语法库，先执行：node $MARKDOWN_PKG/postinstall.mjs" >&2
+  exit 1
 fi
 
 export APP_VARIANT=production T3CODE_MOBILE_UPDATES_ENABLED=0 EXPO_NO_GIT_STATUS=1 NODE_ENV=production
