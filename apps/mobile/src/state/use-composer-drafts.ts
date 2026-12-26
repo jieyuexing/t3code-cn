@@ -450,10 +450,16 @@ export function setComposerDraftContext(
   draftKey: string,
   context: OrchestrationMessageContext | undefined,
 ): void {
-  updateComposerDrafts((current) => ({
-    ...current,
-    [draftKey]: { ...normalizeDraft(current[draftKey]), context },
-  }));
+  updateComposerDrafts((current) => {
+    const existing = current[draftKey];
+    if (existing !== undefined && existing.context === context) {
+      return current;
+    }
+    return {
+      ...current,
+      [draftKey]: { ...normalizeDraft(existing), context },
+    };
+  });
 }
 
 export function insertComposerDraftContext(
