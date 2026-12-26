@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- 二进制夹具通过 Node 的文件系统和子进程构造真实 Git 仓库。
 import { describe, expect, it } from "vite-plus/test";
 import {
+  archiveRoot,
   validateTemplateMembers,
   verifyOfficialTemplate,
   verifyDependencyBaseline,
@@ -13,12 +14,16 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-const stem = "t3-0.0.46-nightly.20261008.2833-linux-x64";
+const stem = archiveRoot("0.0.46-nightly.20261008.2833", "linux", "x64");
 const members = [
   stem,
   ...["node_modules", "resource-monitor", "client", "t3"].map((name) => `${stem}/${name}`),
 ];
 describe("official template safety", () => {
+  it("matches the root folder each official archive uses", () => {
+    expect(archiveRoot("1.2.3", "linux", "x64")).toBe("t3-linux-x64");
+    expect(archiveRoot("1.2.3", "win", "x64")).toBe("t3-1.2.3-win32-x64");
+  });
   it.each([
     `${stem}/../escape`,
     "/absolute",
@@ -328,7 +333,7 @@ function createTemplateBaselineFixture(setupCurrent?: (repoRoot: string) => void
     setupCurrent(repoRoot);
   }
 
-  const stem = `t3-${NIGHTLY_VERSION}-linux-x64`;
+  const stem = "t3-linux-x64";
   const stageDir = NodePath.join(root, "stage");
   const stemDir = NodePath.join(stageDir, stem);
   for (const sub of ["node_modules", "resource-monitor", "client"]) {
@@ -336,7 +341,7 @@ function createTemplateBaselineFixture(setupCurrent?: (repoRoot: string) => void
   }
   NodeFS.writeFileSync(NodePath.join(stemDir, "t3"), "bin");
 
-  const archiveName = `${stem}.tar.gz`;
+  const archiveName = `t3-${NIGHTLY_VERSION}-linux-x64.tar.gz`;
   const archive = NodePath.join(assetsDir, archiveName);
   NodeChildProcess.execFileSync("tar", ["-czf", archive, "-C", stageDir, stem], { stdio: "pipe" });
 

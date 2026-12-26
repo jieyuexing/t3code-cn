@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 
 import { cliArchiveFileName, cliArchiveStem } from "./build-cli-archive.ts";
+import { wslRuntimeArchiveStem } from "./build-desktop-artifact.ts";
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 
 type CliPlatform = Parameters<typeof cliArchiveStem>[1];
@@ -418,6 +419,10 @@ const toolOutput = (command: string, args: string[], cwd?: string) =>
     maxBuffer: 32 * 1024 * 1024,
   });
 
+// 与 build-cli-archive.ts 的打包根目录一致：Linux 包不带版本号，Windows 包带。
+export const archiveRoot = (version: string, platform: CliPlatform, arch: CliArch) =>
+  platform === "linux" ? wslRuntimeArchiveStem(arch) : cliArchiveStem(version, platform, arch);
+
 export function validateTemplateMembers(names: string[], verbose: string[], stem: string) {
   if (!names.length || names.length !== verbose.length) throw new Error("Archive listing mismatch");
   const seen = new Set<string>();
@@ -551,7 +556,7 @@ export function verifyOfficialTemplate(input: {
   validateTemplateMembers(
     listing("-tf"),
     listing("-tvf"),
-    cliArchiveStem(input.version, input.platform, input.arch),
+    archiveRoot(input.version, input.platform, input.arch),
   );
   return {
     tag,
@@ -578,7 +583,7 @@ export const stageOfficialTemplate = Effect.fn("stageOfficialTemplate")(function
   contentDir: string;
 }) {
   const provenance = yield* Effect.sync(() => verifyOfficialTemplate(input));
-  const stem = cliArchiveStem(input.version, input.platform, input.arch);
+  const stem = archiveRoot(input.version, input.platform, input.arch);
   yield* Effect.sync(() =>
     NodeChildProcess.execFileSync(
       input.hostPlatform === "win32" ? windowsSystemTar() : "tar",

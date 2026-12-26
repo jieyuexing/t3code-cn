@@ -185,9 +185,15 @@ export async function smokeCli({ artifact, candidateFile, output }) {
   requireSuccess(listing, "archive listing");
   const seen = new Set();
   const stem = `t3-${candidate.version}-${candidate.platform}-x64`;
+  const { archiveRoot, assertX64Binary } = await import("./cli-official-template-cn.ts");
+  const root = archiveRoot(
+    candidate.version,
+    candidate.kind === "windows" ? "win" : "linux",
+    candidate.arch,
+  );
   for (const item of listing.stdout.trim().split(/\r?\n/)) {
     const name = safeRelative(item.replace(/\/$/, ""));
-    if (seen.has(name.toLowerCase()) || (name !== stem && !name.startsWith(stem + "/")))
+    if (seen.has(name.toLowerCase()) || (name !== root && !name.startsWith(root + "/")))
       throw new Error("Invalid CLI archive path");
     seen.add(name.toLowerCase());
   }
@@ -205,11 +211,10 @@ export async function smokeCli({ artifact, candidateFile, output }) {
   const extraction = synchronous(tar, ["-xf", artifact, "-C", extracted]);
   record("extraction", extraction);
   requireSuccess(extraction, "archive extraction");
-  const cwd = NodePath.join(extracted, stem);
+  const cwd = NodePath.join(extracted, root);
   inventory(cwd);
   assertAncestors(cwd);
   const executable = NodePath.join(cwd, candidate.kind === "windows" ? "t3.exe" : "t3");
-  const { assertX64Binary } = await import("./cli-official-template-cn.ts");
   assertX64Binary(executable, candidate.kind === "windows" ? "win" : "linux");
   const probeHome = NodePath.join(output, "home"),
     temp = NodePath.join(output, "temp");
