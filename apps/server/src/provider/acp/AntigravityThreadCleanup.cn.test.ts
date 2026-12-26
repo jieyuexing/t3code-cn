@@ -18,9 +18,11 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ServerConfig from "../../config.ts";
 import * as GitManager from "../../git/GitManager.ts";
 import * as GitWorkflowService from "../../git/GitWorkflowService.ts";
+import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
@@ -548,6 +550,10 @@ describe("AntigravityThreadCleanup", () => {
             ProviderSessionManager.ProviderSessionManagerV2,
             providerSessions as unknown as ProviderSessionManager.ProviderSessionManagerV2["Service"],
           ),
+          Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer))),
+          Effect.provideService(EventSink.EventSinkV2, {
+            write: () => Effect.succeed([]),
+          } as unknown as EventSink.EventSinkV2["Service"]),
           Effect.provideService(Orchestrator.OrchestratorV2, {
             streamReactorEvents: () => events,
           } as unknown as Orchestrator.OrchestratorV2["Service"]),

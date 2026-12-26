@@ -44,6 +44,7 @@ import { blockConfirmationShortcut } from "../shortcuts/dispatcher";
 import { serverEnvironment } from "../state/server";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProject, readThreadShell } from "../state/entities";
+import { usePagePanelRef } from "../state/pagePanel";
 import { previewEnvironment } from "../state/preview";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentShell } from "../state/shell";
@@ -144,9 +145,10 @@ export function ReopenClosedViewShortcut() {
     useRightPanelStore(
       (state) => selectActiveRightPanel(state.byThreadKey, threadRef) === "preview",
     ) || pinnedWindowOpen;
+  const pagePanelRef = usePagePanelRef();
   const rightPanelOpen =
     useRightPanelStore(
-      (state) => selectThreadRightPanelState(state.byThreadKey, threadRef).isOpen,
+      (state) => selectThreadRightPanelState(state.byThreadKey, threadRef ?? pagePanelRef).isOpen,
     ) || pinnedWindowOpen;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const hasHistory = useClosedViewStore((state) => state.entries.length > 0);

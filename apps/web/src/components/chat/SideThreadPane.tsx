@@ -126,6 +126,19 @@ export function SubagentPaneHeader(props: {
 }
 
 /**
+ * Leaves focus in the pane when its chat goes away under the user. Focus dropped to the page would
+ * move to the main composer, along with the rest of the sentence.
+ */
+function keepFocusInPane(chat: HTMLDivElement) {
+  const pane = chat.closest<HTMLElement>("[data-side-chat-pane]");
+  return () => {
+    if (!chat.contains(chat.ownerDocument.activeElement)) return;
+    // After the commit, when the pane can take focus. A closed pane is detached and takes none.
+    queueMicrotask(() => pane?.focus({ preventScroll: true }));
+  };
+}
+
+/**
  * A side chat or a subagent as a tab: the thread's own chat, which decides its bottom, the
  * composer or the read-only bar, as it does on the main screen.
  */
@@ -192,9 +205,15 @@ export default function SideThreadPane(props: {
       : parentRef;
   const ownerParentProjection = useQuietThreadProjection(ownerParentRef)?.projection;
   // 普通顶层会话也会在右侧分屏打开（t3-thread:// 链接），不当作 subagent。
-  const sideKind = sideThreadKindOf(threadMeta ?? thread);
+  const liveKind = sideThreadKindOf(threadMeta ?? thread);
+  // A deleted thread takes its data with it, so the tab remembers what it showed.
+  const [shownKind, setShownKind] = useState(liveKind);
+  if (liveKind !== null && liveKind !== shownKind) setShownKind(liveKind);
+  const sideKind = liveKind ?? shownKind;
   const isSideChat = sideKind === "side-chat";
   const isSubagent = sideKind !== null && !isSideChat;
+  // A focused pane stays focusable when its chat comes back, or focus would drop to the page then.
+  const [paneFocused, setPaneFocused] = useState(false);
   const canOperate = useEnvironmentScope(parentRef.environmentId, AuthOrchestrationOperateScope);
   const canOperateWorkflow = useAtomValue(
     orchestrationEnvironment.stopWorkflow.permissionAtom(parentRef.environmentId),
@@ -337,7 +356,16 @@ export default function SideThreadPane(props: {
     <div
       data-side-chat-pane={threadId}
       data-testid="side-thread-pane"
-      className="flex h-full min-h-0 flex-col"
+      tabIndex={paneFocused || thread === null || renderState === "missing" ? -1 : undefined}
+      onFocus={(event) => {
+        if (event.target === event.currentTarget) setPaneFocused(true);
+      }}
+      onBlur={(event) => {
+        // Switching windows blurs the pane too, but it stays the active element.
+        if (event.currentTarget.ownerDocument.activeElement !== event.currentTarget)
+          setPaneFocused(false);
+      }}
+      className="flex h-full min-h-0 flex-col outline-none"
     >
       {isSideChat ? (
         <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
@@ -469,12 +497,14 @@ export default function SideThreadPane(props: {
       ) : (
         <BackgroundThreadContext value>
           <ComposerHandleContext value={null}>
-            <ChatView
-              environmentId={parentRef.environmentId}
-              threadId={threadId}
-              routeKind="server"
-              embedded={props.parentPanel}
-            />
+            <div ref={keepFocusInPane} className="contents">
+              <ChatView
+                environmentId={parentRef.environmentId}
+                threadId={threadId}
+                routeKind="server"
+                embedded={props.parentPanel}
+              />
+            </div>
           </ComposerHandleContext>
         </BackgroundThreadContext>
       )}
