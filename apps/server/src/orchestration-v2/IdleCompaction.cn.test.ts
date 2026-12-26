@@ -319,6 +319,7 @@ describe("IdleCompactionService (antigravity)", () => {
         }),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({
           findSettled: () => Effect.succeed(input.scheduledTask ?? null),
+          list: () => Effect.succeed({ tasks: input.scheduledTask ? [input.scheduledTask] : [] }),
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThread: () => Effect.succeed(input.data.thread),

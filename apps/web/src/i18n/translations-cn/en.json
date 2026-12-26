@@ -104,7 +104,6 @@
   "aea03e59fa5c5271": "Power, idle, lock, and thermal state are supplied by the desktop host. Machine telemetry remains active in this browser session.",
   "f887fdb02cc47b5b": ["Paused at ", ["time"]],
   "201d23b39a70d0df": "Resume",
-  "434e56cd74e98446": "Pause",
   "1fc5c12fde92e039": "Refresh machine resources",
   "d87f14c8d9a1e099": "Overview",
   "24f4d17d35fc6097": "CPU & memory",
