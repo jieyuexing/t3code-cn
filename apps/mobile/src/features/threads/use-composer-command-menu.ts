@@ -37,6 +37,7 @@ import {
   assistantCitationDraftWithinLimit,
   environmentComposerContext,
 } from "../../lib/composerContext";
+import { appName, isYuezhanBrand } from "../../lib/appBrand.cn";
 import { uuidv4 } from "../../lib/uuid";
 import {
   type ComposerDraftInsertion,
@@ -183,7 +184,11 @@ export function buildComposerSlashCommandItems(
       type: "slash-command",
       command: "wrapped",
       label: "/wrapped",
-      description: resolve(msg("Open your T3 Code Wrapped 2026")),
+      description: resolve(
+        isYuezhanBrand
+          ? msg`Open your ${{ app: appName() }} Wrapped 2026`
+          : msg("Open your T3 Code Wrapped 2026"),
+      ),
     });
   }
 

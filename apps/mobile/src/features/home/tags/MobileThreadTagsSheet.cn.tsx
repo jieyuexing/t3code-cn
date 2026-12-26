@@ -21,15 +21,19 @@ import { cn } from "../../../lib/cn";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { threadEnvironment } from "../../../state/threads";
 import { useAtomCommand } from "../../../state/use-atom-command";
+import { fetchTargetAutoTagRules } from "./autoTagRules.cn";
 import {
   collectMobileTagSuggestions,
   getEffectiveMobileThreadTags,
   getSuppressedAutoTagLabels,
+  hasAutoVisibleMarker,
   inferMobileAutoTags,
   isSameTag,
   isTagInList,
   normalizeUserTagInput,
   planThreadTagEdit,
+  protectedTagOf,
+  resolveTagEditRules,
   type ServerAutoTagTitleRule,
 } from "./threadTags.cn";
 
@@ -105,10 +109,11 @@ export function MobileThreadTagsSheet(props: {
   const pendingKey = (tag: string) => `${targetKey}\0${tag.trim().toLowerCase()}`;
   const isPending = (tag: string) => pendingKeys.has(pendingKey(tag));
 
+  const reportError = (message: string) => {
+    setDraft((prev) => (prev.targetKey === targetKey ? { ...prev, error: message } : prev));
+  };
+
   const writeTag = async (tag: string, tagged: boolean): Promise<boolean> => {
-    const reportError = (message: string) => {
-      setDraft((prev) => (prev.targetKey === targetKey ? { ...prev, error: message } : prev));
-    };
     const result = await executeSetTag({
       environmentId: thread.environmentId,
       input: { threadId: thread.id, tag, tagged },
@@ -128,12 +133,19 @@ export function MobileThreadTagsSheet(props: {
   const editTag = async (tag: string, tagged: boolean) => {
     const key = pendingKey(tag);
     if (activeEdits.current.has(key)) return false;
-    const changes = planThreadTagEdit(thread, tag, tagged, findMatchingAutoTag(tag));
     activeEdits.current.add(key);
     setPendingKeys((prev) => new Set([...prev, key]));
     setDraft((prev) => ({ ...prev, error: null }));
 
-    let ok = true;
+    const rules = await resolveTagEditRules(thread, tagged, props.serverRules, () =>
+      fetchTargetAutoTagRules(thread.environmentId),
+    );
+    if (rules === null) {
+      reportError("读不到这台电脑的标签规则，为避免丢掉后台保护，本次没有移除。请确认连接后重试。");
+    }
+    const changes =
+      rules === null ? [] : planThreadTagEdit(thread, tag, tagged, findMatchingAutoTag(tag), rules);
+    let ok = rules !== null;
     for (const change of changes) {
       ok = await writeTag(change.tag, change.tagged);
       if (!ok) break;
@@ -147,7 +159,7 @@ export function MobileThreadTagsSheet(props: {
     return ok;
   };
 
-  const parsedDraft = normalizeUserTagInput(draft.value);
+  const parsedDraft = normalizeUserTagInput(draft.value, props.serverRules);
   const isSubmitting = parsedDraft.ok && isPending(parsedDraft.value);
 
   const handleAddInput = async () => {
@@ -156,10 +168,13 @@ export function MobileThreadTagsSheet(props: {
       return;
     }
     if (isSubmitting) return;
-    const promoteEtech =
-      parsedDraft.value.toUpperCase() === "ETECH" &&
-      effectiveTags.some((item) => item.source === "auto" && item.tag.toUpperCase() === "ETECH");
-    if (!promoteEtech && isTagInList(currentNames, parsedDraft.value)) {
+    const protectedTag = protectedTagOf(props.serverRules);
+    const promoteProtected =
+      hasAutoVisibleMarker(thread, parsedDraft.value) ||
+      (protectedTag !== null &&
+        isSameTag(parsedDraft.value, protectedTag) &&
+        effectiveTags.some((item) => item.source === "auto" && isSameTag(item.tag, protectedTag)));
+    if (!promoteProtected && isTagInList(currentNames, parsedDraft.value)) {
       setDraft((prev) => ({ ...prev, error: "该标签已存在" }));
       return;
     }

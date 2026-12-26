@@ -26,6 +26,7 @@ import {
   splashLift,
 } from "@t3tools/client-runtime/welcome-motion";
 
+import { isYuezhanBrand } from "../../lib/appBrand.cn";
 import { useLaunchSplashHidden } from "../../lib/launch-splash";
 import { useControlTheme } from "./useControlTheme";
 
@@ -35,7 +36,9 @@ const sources = {
   dark: {
     horizon: require("../../../assets/welcome-motion/horizon.jpg"),
     orbits: require("../../../assets/welcome-motion/orbits.png"),
-    mark: require("../../../assets/welcome-motion/mark.png"),
+    mark: isYuezhanBrand
+      ? require("../../../assets/brand-yuezhan/welcome-mark.png")
+      : require("../../../assets/welcome-motion/mark.png"),
     light: require("../../../assets/welcome-motion/light.png"),
     trail: require("../../../assets/welcome-motion/trail.png"),
     spark: require("../../../assets/welcome-motion/spark.png"),
@@ -43,12 +46,17 @@ const sources = {
   light: {
     horizon: require("../../../assets/welcome-motion/light/horizon.jpg"),
     orbits: require("../../../assets/welcome-motion/light/orbits.png"),
-    mark: require("../../../assets/welcome-motion/light/mark.png"),
+    mark: isYuezhanBrand
+      ? require("../../../assets/brand-yuezhan/welcome-mark-light.png")
+      : require("../../../assets/welcome-motion/light/mark.png"),
     light: require("../../../assets/welcome-motion/light/light.png"),
     trail: require("../../../assets/welcome-motion/light/trail.png"),
     spark: require("../../../assets/welcome-motion/light/spark.png"),
   },
 } satisfies Record<Scheme, Record<LayerName, number>>;
+
+// 独立品牌版只画自己的标志，上游的地平线、轨道和光点不加载。
+const shownLayers = isYuezhanBrand ? layers.filter((layer) => layer.name === "mark") : layers;
 
 const decoded: Partial<Record<Scheme, Record<LayerName, ImageRef>>> = {};
 
@@ -58,7 +66,7 @@ const decoded: Partial<Record<Scheme, Record<LayerName, ImageRef>>> = {};
  */
 export async function preloadWelcomeArt(scheme: Scheme) {
   if (decoded[scheme]) return;
-  const names = Object.keys(sources[scheme]) as LayerName[];
+  const names = [...new Set(shownLayers.map((layer) => layer.name))];
   const refs = await Promise.all(names.map((name) => Image.loadAsync(sources[scheme][name])));
   decoded[scheme] = Object.fromEntries(names.map((name, i) => [name, refs[i]])) as Record<
     LayerName,
@@ -153,7 +161,7 @@ export function WelcomeIntro({ children }: { children: ReactNode }) {
   const reduced = useReducedMotion();
   const clock = useSharedValue(reduced ? duration : 0);
   const { colorScheme } = useControlTheme();
-  const waiting = useRef(layers.length);
+  const waiting = useRef(shownLayers.length);
   const [ready, setReady] = useState(() => decoded[colorScheme] !== undefined);
   const art = useRef<ComponentRef<typeof View>>(null);
   // Where the iOS launch splash drew frame 0: full window width, centred in the window.
@@ -190,7 +198,7 @@ export function WelcomeIntro({ children }: { children: ReactNode }) {
     if (--waiting.current === 0) setReady(true);
   }
 
-  const artLayers = layers.map((layer) => (
+  const artLayers = shownLayers.map((layer) => (
     <LayerImage
       key={"index" in layer ? `${layer.name}-${layer.index}` : layer.name}
       layer={layer}

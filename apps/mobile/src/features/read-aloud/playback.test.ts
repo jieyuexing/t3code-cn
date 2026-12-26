@@ -22,6 +22,8 @@ vi.mock("react-native", () => ({
     },
   },
 }));
+vi.mock("expo-constants", () => ({ default: { expoConfig: null } }));
+
 vi.mock("expo-speech", () => ({
   getAvailableVoicesAsync: vi.fn(async () => []),
   speak: vi.fn(),

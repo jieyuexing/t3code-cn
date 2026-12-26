@@ -8,68 +8,15 @@ import {
   type OrchestrationV2AppThreadLineage,
 } from "@t3tools/contracts/orchestrationV2";
 
-const ETECH_TAG = "ETECH";
-
-export const DEFAULT_SUGGESTED_TAGS = [
-  ETECH_TAG,
-  "T3",
-  "总仓",
-  "定时",
-  "开源",
-  "游戏",
-  "写作",
-  "紧急",
-] as const;
+import { ownerPresets } from "../../../lib/ownerPresets.cn";
 
 export const AUTO_TAG_MARKER_PREFIX = "cn:auto:";
 export const AUTO_UNTAG_PREFIX = "cn:untag:";
 
 const COMPANY_MARKER_TAG = "cn:company";
-const ETECH_TAG_KEY = ETECH_TAG.toLowerCase();
-const LEGACY_AUTO_ETECH_TAG = `${AUTO_TAG_MARKER_PREFIX}${ETECH_TAG_KEY}`;
-const AUTO_VISIBLE_ETECH_TAG = `cn:auto-visible:${ETECH_TAG_KEY}`;
+const AUTO_VISIBLE_PREFIX = "cn:auto-visible:";
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
 const MAX_THREAD_TAG_LENGTH = 64;
-const UNIVERSE_PROJECT_PATTERN = /(?<![a-z0-9])(?:jieyuexing-universe|universe)(?![a-z0-9])/i;
-
-const AUTO_TAG_RULES: ReadonlyArray<{
-  readonly tag: string;
-  readonly pattern: RegExp;
-  readonly scope: "title" | "project" | "titleAndProject" | "titleProjectAndPr";
-}> = [
-  {
-    tag: "T3",
-    scope: "titleProjectAndPr",
-    pattern: /(?<![a-z0-9])(?:t3|t3code|pluginradar)(?![a-z0-9])|t3\s+code/i,
-  },
-  {
-    tag: "总仓",
-    scope: "title",
-    pattern: /(?<![a-z0-9])(?:universe|workspaces)(?![a-z0-9])|总仓|台式机|多机/i,
-  },
-  {
-    tag: "定时",
-    scope: "title",
-    pattern:
-      /定时任务|定时会话|每日同步|巡检|周检|日检|[（(](?:每[天日周月]|工作日)|一次性[）)]|(?<![a-z0-9])cron(?![a-z0-9])/i,
-  },
-  {
-    tag: "开源",
-    scope: "titleAndProject",
-    pattern:
-      /(?<![a-z0-9])(?:haken|modelpace|inline-brief|page-imagery|fork-guard|pluginradar)(?![a-z0-9])|开源/i,
-  },
-  {
-    tag: "游戏",
-    scope: "titleAndProject",
-    pattern: /(?<![a-z0-9])(?:game-planet|party-play)(?![a-z0-9])|游戏|汴梁|像素/i,
-  },
-  {
-    tag: "写作",
-    scope: "titleAndProject",
-    pattern: /(?<![a-z0-9])writing(?![a-z0-9])|写作|读书|博客|X\s*运营/i,
-  },
-];
 
 export interface ServerAutoTagTitleRule {
   readonly tag: string;
@@ -153,6 +100,19 @@ export const makeAutoMarkerInternalTag = (tag: string): string =>
 export const makeAutoUntagInternalTag = (tag: string): string =>
   `${AUTO_UNTAG_PREFIX}${tag.trim().toLowerCase()}`;
 
+/** 公开包不内置受保护标签的名字，认服务端下发的无匹配规则项（公司规则只下发名称）。 */
+export function protectedTagOf(serverRules: ReadonlyArray<ServerAutoTagTitleRule>): string | null {
+  if (ownerPresets.protectedTag !== null) return ownerPresets.protectedTag;
+  const named = serverRules.find(
+    (rule) => !rule.titlePatterns?.length && !rule.projectNamePatterns?.length,
+  );
+  const tag = named?.tag.trim() ?? "";
+  return tag.length > 0 && !isInternalTag(tag) ? tag : null;
+}
+
+const isProtected = (tag: string, protectedTag: string | null): boolean =>
+  protectedTag !== null && isSameTag(tag, protectedTag);
+
 function compilePattern(source: string): RegExp | null {
   if (source.length === 0) return null;
   try {
@@ -168,9 +128,10 @@ function compileServerRules(
   const cached = compiledRuleCache.get(rules);
   if (cached !== undefined) return cached;
   const compiled: CompiledServerRule[] = [];
+  const protectedTag = protectedTagOf(rules);
   for (const rule of rules) {
     const tag = rule.tag.trim();
-    if (tag.length === 0 || isInternalTag(tag) || isSameTag(tag, ETECH_TAG)) continue;
+    if (tag.length === 0 || isInternalTag(tag) || isProtected(tag, protectedTag)) continue;
     const titleRegexes = (rule.titlePatterns ?? [])
       .map(compilePattern)
       .filter((re): re is RegExp => re !== null);
@@ -185,7 +146,7 @@ function compileServerRules(
   return compiled;
 }
 
-/** 大类沿用服务端顺序，手动 ETECH 保留原来的位置和配色。 */
+/** 大类沿用服务端顺序，手动打的受保护标签保留原来的位置和配色。 */
 export function resolveMajorTags(
   serverRules: ReadonlyArray<ServerAutoTagTitleRule>,
 ): ReadonlyArray<string> {
@@ -236,11 +197,18 @@ function getSuppressedAutoTagKeys(thread: MobileTagThreadSource): ReadonlySet<st
   return suppressed;
 }
 
-function getAutoMarkerKeys(thread: MobileTagThreadSource): ReadonlySet<string> {
+function getAutoMarkerKeys(
+  thread: MobileTagThreadSource,
+  protectedTag: string | null,
+): ReadonlySet<string> {
   const markers = new Set<string>();
+  const protectedKey = protectedTag?.toLowerCase() ?? null;
   for (const raw of readRawTags(thread)) {
     const lower = raw.trim().toLowerCase();
-    if (lower === AUTO_VISIBLE_ETECH_TAG) markers.add(ETECH_TAG_KEY);
+    if (lower.startsWith(AUTO_VISIBLE_PREFIX)) {
+      const key = lower.slice(AUTO_VISIBLE_PREFIX.length);
+      if (key === protectedKey || hasAutoVisibleMarker(thread, key)) markers.add(key);
+    }
     if (!lower.startsWith(AUTO_TAG_MARKER_PREFIX)) continue;
     const key = lower.slice(AUTO_TAG_MARKER_PREFIX.length).trim();
     if (key.length > 0) markers.add(key);
@@ -248,7 +216,10 @@ function getAutoMarkerKeys(thread: MobileTagThreadSource): ReadonlySet<string> {
   return markers;
 }
 
-function getUserThreadTags(thread: MobileTagThreadSource): ReadonlyArray<string> {
+function getUserThreadTags(
+  thread: MobileTagThreadSource,
+  protectedTag: string | null,
+): ReadonlyArray<string> {
   const rawTags = readRawTags(thread);
   const seen = new Set<string>();
   const result: string[] = [];
@@ -257,7 +228,8 @@ function getUserThreadTags(thread: MobileTagThreadSource): ReadonlyArray<string>
     if (trimmed.length === 0 || isInternalTag(trimmed)) continue;
     const key = trimmed.toLowerCase();
     if (seen.has(key)) continue;
-    if (key === ETECH_TAG_KEY && rawTags.some((tag) => isSameTag(tag, LEGACY_AUTO_ETECH_TAG))) {
+    const legacyMarker = makeAutoMarkerInternalTag(key);
+    if (isProtected(key, protectedTag) && rawTags.some((tag) => isSameTag(tag, legacyMarker))) {
       continue;
     }
     seen.add(key);
@@ -294,6 +266,14 @@ export function findStoredAutoTagMarker(thread: MobileTagThreadSource, tag: stri
   return null;
 }
 
+/** 服务端只给受保护标签写 cn:auto-visible:，公开包拿不到规则时这条标记就是依据。 */
+export function hasAutoVisibleMarker(thread: MobileTagThreadSource, tag: string): boolean {
+  return (
+    ownerPresets.protectedTag === null &&
+    isTagInList(readRawTags(thread), `${AUTO_VISIBLE_PREFIX}${tag.trim()}`)
+  );
+}
+
 export function findStoredSuppressionTag(
   thread: MobileTagThreadSource,
   tag: string,
@@ -307,8 +287,10 @@ export function findStoredSuppressionTag(
   return null;
 }
 
-function normalizeTagName(tag: string): string {
-  return isSameTag(tag.replace(/^#/, ""), ETECH_TAG) ? ETECH_TAG : tag;
+function normalizeTagName(tag: string, protectedTag: string | null): string {
+  return protectedTag !== null && isSameTag(tag.replace(/^#/, ""), protectedTag)
+    ? protectedTag
+    : tag;
 }
 
 export interface ThreadTagChange {
@@ -321,11 +303,21 @@ export function planThreadTagEdit(
   tag: string,
   tagged: boolean,
   inferredTag: string | null,
+  serverRules: ReadonlyArray<ServerAutoTagTitleRule> = [],
 ): ReadonlyArray<ThreadTagChange> {
-  if (isSameTag(tag, ETECH_TAG)) {
+  const ruledTag = protectedTagOf(serverRules);
+  const protectedTag =
+    ruledTag !== null && isSameTag(tag, ruledTag)
+      ? ruledTag
+      : hasAutoVisibleMarker(thread, tag)
+        ? (findStoredMatchingTag(thread, tag) ?? tag.trim())
+        : null;
+  if (protectedTag !== null) {
     const rawTags = [...new Set(readRawTags(thread))];
-    const storedTags = rawTags.filter((item) => isSameTag(item, ETECH_TAG));
-    const suppression = makeAutoUntagInternalTag(ETECH_TAG);
+    const storedTags = rawTags.filter((item) => isSameTag(item, protectedTag));
+    const suppression = makeAutoUntagInternalTag(protectedTag);
+    const legacyMarker = makeAutoMarkerInternalTag(protectedTag);
+    const visibleMarker = `${AUTO_VISIBLE_PREFIX}${protectedTag.toLowerCase()}`;
     const changes: ThreadTagChange[] = [];
 
     // 清除旧标记或可见标签前，先确保后台公司资料保护仍然有效。
@@ -335,17 +327,15 @@ export function planThreadTagEdit(
     const suppressions = rawTags.filter((item) => isSameTag(item, suppression));
     if (tagged) {
       for (const item of suppressions) changes.push({ tag: item, tagged: false });
-      if (!storedTags.includes(ETECH_TAG)) changes.push({ tag: ETECH_TAG, tagged: true });
+      if (!storedTags.includes(protectedTag)) changes.push({ tag: protectedTag, tagged: true });
     } else if (storedTags.length > 0 && suppressions.length === 0) {
-      // 撤标记录让规则不再自动补回；再次手动添加或在消息里写 #etech 时清除。
+      // 撤标记录让规则不再自动补回；再次手动添加或在消息里写 #标签 时清除。
       changes.push({ tag: suppression, tagged: true });
     }
     // 手动添加会把自动打上的标签升为手动，同时清掉两种自动标记。
     const removals = [
-      ...storedTags.filter((item) => !tagged || item !== ETECH_TAG),
-      ...rawTags.filter(
-        (item) => isSameTag(item, LEGACY_AUTO_ETECH_TAG) || isSameTag(item, AUTO_VISIBLE_ETECH_TAG),
-      ),
+      ...storedTags.filter((item) => !tagged || item !== protectedTag),
+      ...rawTags.filter((item) => isSameTag(item, legacyMarker) || isSameTag(item, visibleMarker)),
     ];
     return [...changes, ...removals.map((item) => ({ tag: item, tagged: false }))];
   }
@@ -367,7 +357,33 @@ export function planThreadTagEdit(
   return changes;
 }
 
-export function normalizeUserTagInput(raw: string): NormalizeUserTagResult {
+/** 上游版和更早的电脑端没有规则接口（404 或网页兜底页），它们也从没写过后台标记。 */
+export function isMissingRulesRoute(response: Response): boolean {
+  if (response.status === 404) return true;
+  return response.ok && (response.headers.get("content-type")?.includes("text/html") ?? false);
+}
+
+/**
+ * 公开包不内置受保护标签名，改标签前向会话所在的电脑要规则。
+ * 返回 null 表示规则未知且这次摘标可能丢掉后台保护。
+ */
+export async function resolveTagEditRules(
+  thread: MobileTagThreadSource,
+  tagged: boolean,
+  shownRules: ReadonlyArray<ServerAutoTagTitleRule>,
+  fetchTargetRules: () => Promise<ReadonlyArray<ServerAutoTagTitleRule> | null>,
+): Promise<ReadonlyArray<ServerAutoTagTitleRule> | null> {
+  if (ownerPresets.protectedTag !== null) return shownRules;
+  const rules = await fetchTargetRules();
+  if (rules !== null) return rules;
+  // 加标签不清除任何保护，已带后台标记的会话摘什么也不丢。
+  return tagged || isTagInList(readRawTags(thread), COMPANY_MARKER_TAG) ? [] : null;
+}
+
+export function normalizeUserTagInput(
+  raw: string,
+  serverRules: ReadonlyArray<ServerAutoTagTitleRule> = [],
+): NormalizeUserTagResult {
   const trimmed = raw.trim();
   if (trimmed.length === 0) return { ok: false, error: "标签不能为空" };
   if (CONTROL_CHAR_PATTERN.test(trimmed)) {
@@ -379,7 +395,7 @@ export function normalizeUserTagInput(raw: string): NormalizeUserTagResult {
   if (isInternalTag(trimmed)) {
     return { ok: false, error: "不能使用系统保留前缀 cn:" };
   }
-  return { ok: true, value: normalizeTagName(trimmed) };
+  return { ok: true, value: normalizeTagName(trimmed, protectedTagOf(serverRules)) };
 }
 
 export function inferMobileAutoTags(
@@ -407,19 +423,20 @@ export function inferMobileAutoTags(
     if (titleMatched || projectMatched) add(rule.tag);
   }
 
-  for (const rule of AUTO_TAG_RULES) {
+  const { autoTagRules, rootProjectPattern } = ownerPresets;
+  for (const rule of autoTagRules) {
     let matched = false;
     if (rule.scope === "title") {
       matched = title.length > 0 && rule.pattern.test(title);
     } else if (rule.scope === "project") {
       matched = project.length > 0 && rule.pattern.test(project);
     } else if (rule.scope === "titleAndProject") {
-      const cleanProject = UNIVERSE_PROJECT_PATTERN.test(project) ? "" : project;
+      const cleanProject = rootProjectPattern?.test(project) ? "" : project;
       matched =
         (title.length > 0 && rule.pattern.test(title)) ||
         (cleanProject.length > 0 && rule.pattern.test(cleanProject));
     } else {
-      const cleanProject = UNIVERSE_PROJECT_PATTERN.test(project) ? "" : project;
+      const cleanProject = rootProjectPattern?.test(project) ? "" : project;
       matched =
         (title.length > 0 && rule.pattern.test(title)) ||
         (cleanProject.length > 0 && rule.pattern.test(cleanProject)) ||
@@ -436,9 +453,10 @@ export function getEffectiveMobileThreadTags(
   projectTitle: string | null | undefined,
   serverRules: ReadonlyArray<ServerAutoTagTitleRule> = [],
 ): ReadonlyArray<ResolvedMobileThreadTag> {
-  const manualTags = getUserThreadTags(thread);
+  const protectedTag = protectedTagOf(serverRules);
+  const manualTags = getUserThreadTags(thread, protectedTag);
   const suppressed = getSuppressedAutoTagKeys(thread);
-  const autoMarkers = getAutoMarkerKeys(thread);
+  const autoMarkers = getAutoMarkerKeys(thread, protectedTag);
   const autoTags = inferMobileAutoTags(thread, projectTitle, serverRules);
 
   const manualByKey = new Map<string, string>();
@@ -501,8 +519,9 @@ export function getSuppressedAutoTagLabels(
     result.push(autoTag);
   }
 
+  const protectedTag = protectedTagOf(serverRules);
   for (const key of suppressed) {
-    if (key === ETECH_TAG_KEY || isInternalTag(key) || emitted.has(key)) continue;
+    if (isProtected(key, protectedTag) || isInternalTag(key) || emitted.has(key)) continue;
     emitted.add(key);
     const fromServer = serverRules
       .find((rule) => rule.tag.trim().toLowerCase() === key)
@@ -510,7 +529,7 @@ export function getSuppressedAutoTagLabels(
     const preset =
       fromServer && !isInternalTag(fromServer)
         ? fromServer
-        : DEFAULT_SUGGESTED_TAGS.find((candidate) => candidate.toLowerCase() === key);
+        : ownerPresets.suggestedTags.find((candidate) => candidate.toLowerCase() === key);
     result.push(preset ?? key);
   }
 
@@ -526,8 +545,10 @@ export function collectMobileTagSuggestions<T extends MobileTagThreadLike>(
   const seen = new Set<string>();
   const suggestions: string[] = [];
 
+  const protectedTag = protectedTagOf(serverRules);
+
   const pushTag = (raw: string) => {
-    const trimmed = normalizeTagName(raw.trim());
+    const trimmed = normalizeTagName(raw.trim(), protectedTag);
     if (trimmed.length === 0 || isInternalTag(trimmed)) return;
     const key = trimmed.toLowerCase();
     if (seen.has(key)) return;
@@ -548,7 +569,7 @@ export function collectMobileTagSuggestions<T extends MobileTagThreadLike>(
     }
   }
   for (const tag of currentTags) pushTag(tag);
-  for (const tag of DEFAULT_SUGGESTED_TAGS) pushTag(tag);
+  for (const tag of ownerPresets.suggestedTags) pushTag(tag);
   return suggestions;
 }
 

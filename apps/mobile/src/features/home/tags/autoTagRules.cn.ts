@@ -13,7 +13,7 @@ import * as SecureStore from "expo-secure-store";
 import { connectionAtomRuntime } from "../../../connection/runtime";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { environmentSession } from "../../../state/session";
-import type { ServerAutoTagTitleRule } from "./threadTags.cn";
+import { isMissingRulesRoute, type ServerAutoTagTitleRule } from "./threadTags.cn";
 
 const AUTO_TAG_RULES_HUB_BASE_PATH = "/api/cn";
 const AUTO_TAG_RULES_ROUTE_PATH = "/auto-tag-rules";
@@ -72,8 +72,9 @@ function buildAutoTagRulesUrl(access: DeviceHubAccess): string {
 
 export async function fetchMobileServerAutoTagRules(
   environmentId: EnvironmentId,
+  refresh = false,
 ): Promise<ReadonlyArray<ServerAutoTagTitleRule> | null> {
-  for (const renew of [false, true]) {
+  for (const renew of refresh ? [true] : [false, true]) {
     const access = await readAutoTagRulesAccess(environmentId, renew);
     if (access === null) return null;
     const response = await fetch(buildAutoTagRulesUrl(access), {
@@ -82,12 +83,27 @@ export async function fetchMobileServerAutoTagRules(
     }).catch(() => null);
     if (response === null) return null;
     if (response.status === 401 && !renew) continue;
+    if (isMissingRulesRoute(response)) return [];
     if (!response.ok) return null;
     const json = await response.json().catch(() => null);
     const parsed = Option.getOrNull(decodeRulesPayload(json));
     return parsed === null ? null : parsed.rules;
   }
   return null;
+}
+
+/** 改标签前取会话所在电脑的规则，失败换新凭证再取一次，仍失败返回 null。 */
+export async function fetchTargetAutoTagRules(
+  environmentId: EnvironmentId,
+): Promise<ReadonlyArray<ServerAutoTagTitleRule> | null> {
+  const attempt = (refresh: boolean) =>
+    Effect.runPromise(
+      Effect.promise(() => fetchMobileServerAutoTagRules(environmentId, refresh)).pipe(
+        Effect.timeout("10 seconds"),
+        Effect.catchCause(() => Effect.succeed(null)),
+      ),
+    );
+  return (await attempt(false)) ?? (await attempt(true));
 }
 
 export async function loadMobileExcludedTags(): Promise<ReadonlyArray<string>> {

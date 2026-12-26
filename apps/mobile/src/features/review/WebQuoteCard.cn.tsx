@@ -8,7 +8,7 @@ import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import { useAppearanceCodeSurface } from "../settings/appearance/useAppearanceCodeSurface";
-import type { ReviewCommentColors } from "./ReviewCommentCard";
+import type { ReviewCommentColors } from "./reviewCommentColors.types";
 import type { ReviewInlineComment } from "./reviewCommentSelection";
 
 /** Card body for `quote:` items on mobile so links never render as file paths or diffs. */

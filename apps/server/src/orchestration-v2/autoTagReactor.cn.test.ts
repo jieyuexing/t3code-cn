@@ -45,6 +45,7 @@ import {
   normalizeDynamicToolMcp,
   parseAutoTagsDocument,
 } from "./autoTagReactor.cn.ts";
+import { applyThreadTagSet } from "./companyTagGuard.cn.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
 const UNIVERSE_ROOT = "/workspace/universe";
@@ -160,6 +161,20 @@ function baseTurnItem(threadId: ThreadId, id: string) {
 }
 
 describe("autoTagReactor.cn pure extraction and matching", () => {
+  it("增删可见公司标签时服务端补后台标记，不影响普通标签和显式撤销标记", () => {
+    for (const [current, tag, tagged, expected] of [
+      [["ETECH"], "ETECH", false, ["cn:company"]],
+      [["etech", "cn:auto:etech"], "etech", false, ["cn:auto:etech", "cn:company"]],
+      [[], "ETECH", true, ["ETECH", "cn:company"]],
+      [["ETECH", "cn:company"], "ETECH", true, ["ETECH", "cn:company"]],
+      [[], "ETECH", false, []],
+      [["demo"], "demo", false, []],
+      [["ETECH", "cn:company"], "cn:company", false, ["ETECH"]],
+    ] as const) {
+      expect(applyThreadTagSet(current, tag, tagged)).toEqual(expected);
+    }
+  });
+
   it("公司标签只保留大类顺序，客户端不接收其标题或项目匹配条件", () => {
     const rules = [
       { tag: "eTeCh", titlePatterns: ["工时"], projectNamePatterns: ["^work$"] },

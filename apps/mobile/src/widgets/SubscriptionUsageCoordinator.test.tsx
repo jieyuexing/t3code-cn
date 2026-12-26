@@ -18,6 +18,8 @@ vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
 }));
 
+vi.mock("expo-constants", () => ({ default: { expoConfig: null } }));
+
 vi.mock("expo-linking", () => ({
   createURL: (path: string) => `t3://${path}`,
 }));

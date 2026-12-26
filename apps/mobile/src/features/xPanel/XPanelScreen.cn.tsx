@@ -42,6 +42,7 @@ import {
   createVideoDiscussionDraft,
   deliverQuoteToDraft,
 } from "./browserAi.cn";
+import { isDubScript } from "./dubBridge.cn";
 import {
   isAllowedVideoPageUrl,
   selectActiveVideoContext,
@@ -677,10 +678,7 @@ export function XPanelScreen() {
         ]);
         return;
       case "gm-xhr-abort":
-        if (
-          trustedScript(message.scriptId, message.token) &&
-          message.scriptId === "kiss-translator-haken"
-        ) {
+        if (trustedScript(message.scriptId, message.token) && isDubScript(message.scriptId)) {
           abortGmXhr(webViewKey, message.requestId);
         }
         return;

@@ -43,10 +43,8 @@
     ". Ask Claude to start the APK download service, then try again."
   ],
   "3f7d6b9bdc5acc6c": "Download failed",
-  "db11a7dd7e8379db": "The download service stopped. Ask Claude to start it, then try again.",
   "8ad01e7f0e9dc653": "Could not download the update. Check the connection and try again.",
   "1842a0b93e5fcc1d": "Could not open the installer",
-  "a9f3bc1b1e4914fa": "Allow T3 Code to install unknown apps in Android settings, then try again.",
   "723a2898683ea1ae": ["Downloaded ", ["megabytes"], " MB, tap to cancel"],
   "f448eb406a814c6a": ["Downloading ", ["percent"], "%, tap to cancel"],
   "456a6ad40590aee4": "Opening installer…",
@@ -76,5 +74,27 @@
   "a8efb04cf270b99c": "Around this reply at the fork point, first ask me to predict one concrete outcome. After I answer, verify it with code or a counterexample. Do not implement it for me yet.",
   "bad247e8d1c514dd": "Learn from here",
   "6db1a671fe0d556c": "Machine load",
-  "8759902c36c9506c": "No permission to read machine load."
+  "8759902c36c9506c": "No permission to read machine load.",
+  "161550a6031fc938": [
+    "Allow ",
+    ["app"],
+    " to install unknown apps in Android settings, then try again."
+  ],
+  "b541fca2414ca622": "Downloads from GitHub, or from your computer when GitHub is unavailable",
+  "79cd8ef03a675abe": "GitHub could not be reached, and no connected computer offered an update. Check your network, or connect to your computer and start its APK download service, then try again.",
+  "534eff1fe5e7cf9c": "Verification failed",
+  "d55c8bb5cb0f5997": "The downloaded file failed the size and checksum check and will not be installed. Try again.",
+  "3b007c10bde8aa4d": [
+    ["app"],
+    " is an unofficial, independent version based on the T3 Code source code. It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc."
+  ],
+  "c677644c7f42fd09": [
+    "Your year in ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "6f0c1b49a43ccf7c": ["Open your ", ["app"], " Wrapped 2026"]
 }

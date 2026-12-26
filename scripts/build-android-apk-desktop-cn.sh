@@ -389,6 +389,20 @@ REMOTE_APK_NAME="app-release-unsigned-$RUN_ID.apk"
 
 acquire_local_lock
 
+# WSL 副本没有 .git，出包脚本的来源记录只能在本机补：同步前后都干净且是同一提交才写。
+clean_head() {
+  local dirty
+  [ -n "$GIT_COMMON" ] || return 0
+  dirty="$(git -C "$ROOT" status --porcelain --untracked-files=all)" || return 0
+  [ -n "$dirty" ] || git -C "$ROOT" rev-parse HEAD
+}
+write_source_record() {
+  rm -f "$1.source.json"
+  [ -z "$SOURCE_COMMIT" ] || printf '{"commit":"%s","sha256":"%s"}\n' \
+    "$SOURCE_COMMIT" "$(shasum -a 256 "$1" | cut -d' ' -f1)" >"$1.source.json"
+}
+SOURCE_COMMIT="$(clean_head)"
+
 # 先确认远端锁空闲与独立工具链完备，再同步源码，避免覆盖正在运行中的远端工作树。
 run_remote "$REMOTE_ROOT" <<'EOF'
 set -euo pipefail
@@ -421,6 +435,7 @@ rsync_to --delete \
   --exclude=/.local \
   --exclude=/.t3 \
   "$ROOT/" "$HOST:$REMOTE_ROOT/src/"
+[ "$(clean_head)" = "$SOURCE_COMMIT" ] || SOURCE_COMMIT=""
 
 HAS_INIT=0
 if [ -n "$INIT_SCRIPT" ]; then
@@ -480,6 +495,7 @@ if [ "$UNSIGNED_ONLY" = 1 ]; then
   mkdir -p "$(dirname "$OUT_APK")"
   rsync_to "$HOST:$REMOTE_ROOT/out/$REMOTE_APK_NAME" "$OUT_APK.tmp"
   mv -f "$OUT_APK.tmp" "$OUT_APK"
+  write_source_record "$OUT_APK"
   run_remote "$REMOTE_ROOT" "$REMOTE_APK_NAME" <<'EOF' || true
 rm -f -- "$1/out/$2"
 EOF
@@ -490,6 +506,7 @@ fi
 WORK_TMP="$(mktemp -d)"
 LOCAL_UNSIGNED_APK="$WORK_TMP/app-release-unsigned.apk"
 rsync_to "$HOST:$REMOTE_ROOT/out/$REMOTE_APK_NAME" "$LOCAL_UNSIGNED_APK"
+write_source_record "$LOCAL_UNSIGNED_APK"
 run_remote "$REMOTE_ROOT" "$REMOTE_APK_NAME" <<'EOF' || true
 rm -f -- "$1/out/$2"
 EOF

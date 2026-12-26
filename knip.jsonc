@@ -155,6 +155,8 @@
         "fingerprint.config.js",
         "plugins/*.cjs",
         "scripts/generate-device-stream.mts",
+        "scripts/generate-yuezhan-brand.mjs",
+        "src/widgets/SubscriptionUsage.yuezhan.tsx!",
         "src/features/devices/device-stream.browser.ts!",
         "src/features/browser/preview-stream.browser.ts!",
       ],

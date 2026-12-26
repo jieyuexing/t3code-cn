@@ -1,10 +1,12 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
+import { ownerPresets } from "../../lib/ownerPresets.cn";
 import type { HubResponse } from "./browserHub.cn";
 import type { DubSpeech, SpeakOutcome } from "./dubSpeech.cn";
 
-/** KISS 配音只在这个脚本、X 公开视频所在页上开放；页面地址取 WebView 真实地址，不信请求体里的任何 URL。 */
-export const DUB_SCRIPT_ID = "kiss-translator-haken";
+/** KISS 配音只对指定脚本、在 X 公开视频所在页上开放；页面地址取 WebView 真实地址，不信请求体里的任何 URL。 */
+export const isDubScript = (scriptId: string | undefined) =>
+  scriptId !== undefined && ownerPresets.dubScriptPattern.test(scriptId);
 const DUB_HOSTS = new Set([
   "x.com",
   "www.x.com",
@@ -181,11 +183,7 @@ export function createDubBridge(deps: { readonly hub: HubCall; readonly speech: 
       /** GM 请求自带的 timeout（毫秒），夹紧后同时用于电脑上游与朗读。 */
       readonly timeoutMs?: number;
     }): Promise<DubReply> {
-      if (
-        !DUB_PATHS.has(input.path) ||
-        input.scriptId !== DUB_SCRIPT_ID ||
-        !isDubPage(input.pageUrl)
-      ) {
+      if (!DUB_PATHS.has(input.path) || !isDubScript(input.scriptId) || !isDubPage(input.pageUrl)) {
         return reply(403, { status: "error", error_code: "dub_not_allowed" });
       }
       let body: Record<string, unknown> | null = null;

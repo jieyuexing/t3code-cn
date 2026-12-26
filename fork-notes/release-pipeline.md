@@ -98,3 +98,94 @@ dry-run 无 GitHub 写入。完整本地预检通过后才查远端：HEAD 必�
 获准正式发布时才去掉 `--dry-run`：先建立 draft、上传套装产物和自动生成的 SHA256SUMS/PROVENANCE.json，逐件核对 GitHub 存储 digest/size，完整才 publish。同源码、同套装 draft 可恢复；同名异 hash、额外资产、错误 tag 或另一套源码均拒绝，不删除或覆盖修复。本机路径（已不再使用）经既有 2080 代理，令牌由 `gh auth token` 取出，只经 stdin 配置交给 `/usr/bin/curl` 上传，不进入 argv/env/日志；GitHub Actions 上（`GITHUB_ACTIONS=true`）只接受工作流注入的 `GH_TOKEN`（发版仓自身的 `github.token`，publish 作业 `contents: write`），直连并用 `gh release upload`。公开 provenance 只含必要版本、仓库/commit、源码与产物 hash、目标与检查边界，不上传私有候选清单或回执；口径为 `schema: 2`，`repository` 是 Release 所在的发版仓 `jieyuexing/t3code-cn-build`，`source.repository` 是源码仓 `jieyuexing/t3code-cn`，与 `upstream.repository` 并列（schema 1 是 fork 自发时期，`repository` 指 fork、没有 `source.repository`）。Release 正文末尾的 `t3zh-source` 标记是改名前沿用的草稿恢复标识，保持原样。
 
 定向验证：`vp test run scripts/build-desktop-cn.test.ts scripts/build-cli-archive.test.ts scripts/cli-official-template-cn.test.ts scripts/build-desktop-artifact.test.ts`、`node --test scripts/release-desktop-cn.test.mjs`。严格自包含测试需祖先无 node_modules 的合格隔离 TMP 根，不移动宿主目录来通过。归档来源检查仍可用 `--verify-template-only`；fixture 通过不能替代目标系统运行。
+
+## 安卓公开发版
+
+安卓端以非官方独立应用「月栈」（Yuezhan）公开分发。`scripts/publish-android-apk-cn.mjs` 把每日出包、M3 签名的正式 APK 发到发版仓 `jieyuexing/t3code-cn-build` 的 `android-latest` 预发布。预发布不占桌面端下载用的 `releases/latest`，这条线只增改 `android-latest` 里的资产，不碰 `cn-v*` Release。
+
+客户端固定读 `https://github.com/jieyuexing/t3code-cn-build/releases/download/android-latest/latest.json`，内容为 `{"file":"yuezhan-<versionCode>.apk","versionCode":N,"size":字节数,"sha256":"小写 hex"}`，安装包与清单同目录。
+
+### 发版前核对
+
+任一不符即拒绝且不写远端：
+
+- 出包目录顶层 `latest.json` 指向的文件名以 `-<versionCode>-<源码短提交>.apk` 结尾，且不在 `trial/` 下；
+- 包名 `com.t3tools.t3code`，所有语言的应用名称都是「月栈」或 `Yuezhan`（旧的 `T3 Code` 包会被拒），versionCode 与清单一致；
+- 非调试包、非测试包，只含 `arm64-v8a`，签名证书是固定的 M3 发版证书（指纹写在脚本里）；
+- 包旁有来源记录 `<包名>.apk.source.json`（`{"commit":"完整提交","sha256":"本包摘要"}`），摘要与包一致，提交与文件名里的短提交一致；
+- 记录里的提交就是远端 `jieyuexing/t3code-cn` 的 `main` 当前提交（GitHub compare 为 `identical`），落后或超前都拒。APK 上传后、换清单前再核一次。
+
+来源记录由两个出包脚本写：构建前后工作树都干净（含未跟踪且未忽略的文件，不受 `status.showUntrackedFiles` 设置影响；`git status` 失败按不干净处理）且提交没变才写；隔离工作树先 `--unsigned`、M3 再 `--sign-apk` 时，输入 APK 和记录先复制进本次临时目录，按这份副本核对摘要与 `--commit`，之后只签这份副本，再把记录带到签名包；台式机路径的源码副本没有 `.git`，由 M3 上的包装脚本在同步前后核对后补写；M3 侧源码目录自己没有 Git 仓库时（导出目录）不写记录，也不借外层仓库的提交。记录只防误拷试用包和脏树出包，不防人为伪造；被 `.gitignore` 忽略的文件（如 `.env*`）不在检查范围。`main` 在出包后前进了，就用新的 `main` 重新出包。
+
+### 用法
+
+命令默认只预演（本地验包、只读查 GitHub），加 `--execute` 才写。需要本机 Android build-tools、JDK 17（同出包脚本的 `T3CODE_ANDROID_JAVA_HOME`）和已登录的 `gh`；脚本不读取令牌，主机固定 `github.com`，代理沿用当前环境。脚本把副本和下载件放在系统临时目录并在结束时删除，定时任务与手工执行都用 `TMPDIR` 指到总仓临时目录。
+
+```sh
+mkdir -p <总仓>/.local/tmp/t3code-cn/apk-release
+export TMPDIR=<总仓>/.local/tmp/t3code-cn/apk-release
+# 首发成功后接入每日任务，在出包步骤之后调用。同一版已发过时零写入，出包跳过或上轮发版失败时照样调用。
+# 本次若只是补做上次中断的清单切换或回滚，新包不会同时发出；要当场发就再调一次。
+node scripts/publish-android-apk-cn.mjs --apk-dir <总仓>/.local/build/t3code-cn/apk --execute
+# 首发：Release 还不存在，须带人工定稿的公开说明；先不带 --execute 预演。
+node scripts/publish-android-apk-cn.mjs --apk-dir <总仓>/.local/build/t3code-cn/apk --notes-file <说明.md> --execute
+# 回滚前先暂停每日安卓发版与电脑端 APK 分发，按下文核对备用来源。先不带 --execute 预演。
+node scripts/publish-android-apk-cn.mjs --rollback <versionCode> --execute
+```
+
+### 回滚时同步处理电脑备用来源
+
+`--rollback` 只改 GitHub。旧客户端直接读电脑的 `latest.json`，月栈在 GitHub 不可用时也会尝试电脑。只撤回 GitHub 上的包，手机仍可能从电脑装到问题版本。
+
+1. 暂停每日安卓发版，停止电脑端 APK 分发，确认问题包的原链接已不可下载。若与其他资源共用服务，先核对停用范围。
+2. 预演并确认目标版本，再执行回滚。检查 GitHub 上的 `latest.json` 和目标包，确认撤回的版本已改名。
+3. 恢复电脑分发前，核对本地 `latest.json` 的文件名、版本号和实际 APK，确认与安全版本的签名、摘要一致，问题包已移出分发目录。恢复后复查清单和原下载链接。无法确认时保持关闭。
+4. 等 `main` 修复并验包后再恢复每日安卓发版。已装问题版本的设备需要更高版本号的修复包。
+
+### 写入顺序
+
+- 首发先建草稿预发布；公开前重新分页列出草稿资产，须恰好是本版 APK 与 `latest.json` 两项且状态、大小、摘要全对，否则保持草稿，脚本不删任何多余文件。中断后原样重跑会续用同一个草稿。
+- 平时先传 APK，核对 GitHub 返回的 size 与 sha256，再换清单，所以 APK 传坏时客户端仍读到旧版。
+- 回滚先把目标包下载回来按发版标准重验，再传 `rollback.json`（回滚意图）、换清单，最后把更新的包改名为 `withdrawn-yuezhan-<versionCode>.apk`（不删除）。意图传上去之后任一步中断，下一次发版调用都会先把回滚做完。
+- 清单无法原子覆盖：先传 `latest.next.json`，核对后删旧 `latest.json` 再改名。这两步之间客户端取不到清单；停在这里时，下一次调用只补做改名就结束（不再复核 `main`，这份清单上传前已核过），新包要再下一次调用才发。
+
+同版同内容零写入；比远端清单旧、或同一 versionCode 内容不同的包一律拒绝：已公开的版本要出更高 versionCode，草稿里的冲突先人工核对。旧版 APK 全部保留。每日任务遇到已撤回的版本直接跳过。单写者使用，不要并发执行。
+
+### 失败与恢复
+
+发版失败不影响 DMG，记下报错。
+
+| 情形                                                                                                            | 远端状态                             | 处理                                                                                                                                                                |
+| --------------------------------------------------------------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 验包、来源记录或 `main` 核对未过                                                                                | 未写                                 | 从干净的最新 `main` 重新出包                                                                                                                                        |
+| 上传期间 `main` 前进                                                                                            | 多一个清单未指向的 APK，现用版本不变 | 重新出包；首发草稿因此残留旧版资产时，删掉草稿重跑                                                                                                                  |
+| APK 或清单上传中断、超时、HTTP 408，留下半截资产                                                                | 现用清单不变                         | 原样重跑，半截资产会删掉重传；反复超时换网络，或 `env -u HTTPS_PROXY -u HTTP_PROXY -u ALL_PROXY node …` 直连再试                                                    |
+| APK 传完了但内容不对（“上传后核对不符”“远端已传完的…是不同内容”）                                               | 现用清单不变                         | 重跑不会覆盖它：在 GitHub 删掉该资产再重跑                                                                                                                          |
+| `latest.json` 有效，只有临时的 `latest.next.json` 坏了                                                          | 现用清单不变                         | 原样重跑，换清单时脚本自动替换它，不用手删                                                                                                                          |
+| `latest.json` 或 `rollback.json` 提示“已上传但不是合格清单”；`latest.json` 缺失时 `latest.next.json` 也这样提示 | 脚本不覆盖不删除                     | 是损坏的正式资产或补做依据：核对后在 GitHub 删掉它再重跑；`latest.json` 与 `latest.next.json` 都没了时脚本无从比较版本，先确认出包目录是最新的，否则用 `--rollback` |
+| 删了旧清单、改名没成功                                                                                          | 客户端暂时取不到清单                 | 立即原样重跑（只补改名）；脚本也跑不了时按下方命令把 `latest.next.json` 改名                                                                                        |
+| 首发公开那一步失败                                                                                              | 草稿                                 | 带 `--notes-file` 重跑                                                                                                                                              |
+| `rollback.json` 没传成功                                                                                        | 未回滚                               | 重跑 `--rollback`                                                                                                                                                   |
+| 回滚意图已在、之后中断                                                                                          | 切换期间现用清单可能暂时缺失         | 重跑任一发版命令即补做                                                                                                                                              |
+| 补做清单切换或回滚时提示目标 APK“缺失或内容与清单不符”                                                          | 脚本不动（预演同样拒绝）             | 按下方说明核对目标包和残留清单，再选择恢复方式                                                                                                                      |
+| 回滚目标下载或验包未过                                                                                          | 未写                                 | 换一个旧版本，或修复后发更高版本                                                                                                                                    |
+| 提示“草稿未公开”（多余、缺失、不合格，或同版内容不同的资产）                                                    | 保持草稿                             | 先在 GitHub 人工核对草稿，再删掉冲突的资产或整个草稿，带 `--notes-file` 重跑；只提高 versionCode 不行，旧资产会算多余                                               |
+| 提示切换后清单核对不符                                                                                          | 清单状态待查                         | 先按下方命令看 `latest.json` 内容，再重跑                                                                                                                           |
+| 提示草稿现状不符、有多个 Release                                                                                | 脚本不动                             | 按下方命令查看后在 GitHub 网页处理                                                                                                                                  |
+
+回滚中断后，若 `latest.json` 缺失，`rollback.json` 和 `latest.next.json` 可能同时留在远端。逐份核对它们指向的 APK 文件名、大小和 SHA-256。若两份都指向同一个坏包，只移除回滚意图仍会触发暂存清单的恢复检查。先保存两份清单，确认哪些指向缺失或损坏的包，再移除对应的无效清单。选择已核验的版本回滚或重新发版，先预演。
+
+手工查看资产和改名：
+
+```sh
+export GH_HOST=github.com
+gh api "repos/jieyuexing/t3code-cn-build/releases?per_page=100" \
+  --jq '.[] | select(.tag_name=="android-latest") | .id, (.assets[] | "\(.id) \(.name) \(.state) \(.size) \(.digest)")'
+gh api -X PATCH repos/jieyuexing/t3code-cn-build/releases/assets/<资产 id> -f name=latest.json
+# 删掉一个坏资产（不可恢复，先核对 id）
+gh api -X DELETE repos/jieyuexing/t3code-cn-build/releases/assets/<资产 id>
+```
+
+误撤回的版本按同一命令把 `withdrawn-` 前缀改掉。Release 资产上限 1000 个，不自动清理。
+
+尚未实发验证：约 114 MB 的 APK 经代理上传是否超时、`gh release upload` 向草稿传资产与公开草稿、客户端从 GitHub 下载安装。定向验证（假 GitHub、打桩的出包工具，不代表实发或真实构建）：`node --test scripts/publish-android-apk-cn.test.mjs scripts/build-android-apk-cn.test.mjs`。

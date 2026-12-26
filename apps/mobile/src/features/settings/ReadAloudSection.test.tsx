@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   connection: { environmentId: "voice-host" },
   playback: { id: null, status: "idle" },
 }));
+vi.mock("../../lib/appBrand.cn", () => ({ useAppName: () => "T3 Code" }));
 vi.mock("../../components/EnvironmentMachineSymbol", () => ({
   EnvironmentMachineSymbol: () => null,
 }));

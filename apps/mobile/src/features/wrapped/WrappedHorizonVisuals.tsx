@@ -2,7 +2,12 @@ import { T3_WORDMARK_PATH, WRAPPED_START as START } from "@t3tools/client-runtim
 import { View } from "react-native";
 import Svg, { Defs, G, LinearGradient, Mask, Path, Rect, Stop } from "react-native-svg";
 
-/** The T3 on its own reflection. */
+import { isYuezhanBrand } from "../../lib/appBrand.cn";
+import { YUEZHAN_WRAPPED_MARK_PATH } from "./wrappedBrand.cn";
+
+const MARK_PATH = isYuezhanBrand ? YUEZHAN_WRAPPED_MARK_PATH : T3_WORDMARK_PATH;
+
+/** The mark on its own reflection. */
 export function T3Reflection({ width }: { readonly width: number }) {
   const mark = Math.min(300, Math.round(width * 0.74));
   const height = Math.round((mark * 56.96) / 94.3941);
@@ -11,7 +16,7 @@ export function T3Reflection({ width }: { readonly width: number }) {
     <View>
       <View style={{ paddingHorizontal: 24 }}>
         <Svg width={mark} height={height} viewBox="15.5309 37 94.3941 56.96">
-          <Path d={T3_WORDMARK_PATH} fill={START.accent} />
+          <Path d={MARK_PATH} fill={START.accent} />
         </Svg>
       </View>
       <View
@@ -35,11 +40,7 @@ export function T3Reflection({ width }: { readonly width: number }) {
             </Mask>
           </Defs>
           <G mask="url(#fade)">
-            <Path
-              d={T3_WORDMARK_PATH}
-              fill={START.accent}
-              transform="translate(0, 130.96) scale(1, -1)"
-            />
+            <Path d={MARK_PATH} fill={START.accent} transform="translate(0, 130.96) scale(1, -1)" />
           </G>
         </Svg>
       </View>

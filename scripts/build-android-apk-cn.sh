@@ -130,8 +130,36 @@ latest_build_tools() {
   ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -1 || true
 }
 
+# 公开发版只认带来源记录的包：<apk>.source.json 记下干净工作树的完整提交和这个文件的摘要。
+clean_head() {
+  local dirty
+  # 源码副本没有自己的 .git 时，不能拿外层仓库的提交顶替。
+  [ "$(git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null)" -ef "$ROOT" ] || return 0
+  dirty="$(git -C "$ROOT" status --porcelain --untracked-files=all 2>/dev/null)" || return 0
+  [ -n "$dirty" ] || git -C "$ROOT" rev-parse HEAD 2>/dev/null || true
+}
+
+file_sha256() { shasum -a 256 "$1" | cut -d' ' -f1; }
+
+write_source_record() {
+  rm -f "$1.source.json"
+  if [ -z "$2" ]; then
+    echo "本步未写来源记录（没有自己的 .git、工作树不干净、中途有变动或输入包没有记录）；台式机路径由本机包装脚本补写" >&2
+    return 0
+  fi
+  printf '{"commit":"%s","sha256":"%s"}\n' "$2" "$(file_sha256 "$1")" >"$1.source.json"
+}
+
+# 未签名包的记录须与它的摘要和 --commit 都对得上，签名包才沿用。
+recorded_commit() {
+  local commit
+  [ -f "$1.source.json" ] || return 0
+  commit="$(sed -n 's/^{"commit":"\([0-9a-f]\{40\}\)","sha256":"'"$(file_sha256 "$1")"'"}$/\1/p' "$1.source.json")"
+  [[ "$commit" != "$2"* ]] || printf '%s\n' "$commit"
+}
+
 publish_signed_apk() {
-  local signed_apk="$1" commit_sha="$2"
+  local signed_apk="$1" commit_sha="$2" source_commit="$3"
   local badging version_name version_code out old_apk
   badging="$("$BUILD_TOOLS/aapt" dump badging "$signed_apk")"
   version_name="$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<<"$badging")"
@@ -142,16 +170,20 @@ publish_signed_apk() {
   # 出包目录经 tailscale serve 发给手机，留最新两个包：新包有问题时上一个还在。
   cp "$signed_apk" "$out.tmp"
   mv -f "$out.tmp" "$out"
+  write_source_record "$out" "$source_commit"
   # App 设置「关于 → 从电脑更新」读它找最新包；先写临时文件再改名，手机不会读到半截。
   printf '{"file":"%s","versionCode":%s}\n' "$(basename "$out")" "$version_code" >"$OUT_DIR/latest.json.tmp"
   mv -f "$OUT_DIR/latest.json.tmp" "$OUT_DIR/latest.json"
   while IFS= read -r old_apk; do
-    [ -n "$old_apk" ] && rm -f "$old_apk"
+    [ -n "$old_apk" ] && rm -f "$old_apk" "$old_apk.source.json"
   done < <(ls -t "$OUT_DIR"/t3code-fork-*.apk | tail -n +3)
   echo "APK：$out"
   [ "$INSTALL" = 1 ] && adb install -r "$out"
   return 0
 }
+
+SOURCE_COMMIT=""
+[ -n "$SIGN_APK" ] || SOURCE_COMMIT="$(clean_head)"
 
 if [ -n "$SIGN_APK" ]; then
   [ -n "$BRANCH" ] || BRANCH="$(git -C "$ROOT" rev-parse --abbrev-ref HEAD)"
@@ -169,8 +201,13 @@ if [ -n "$SIGN_APK" ]; then
   WORK_TMP="$(mktemp -d)"
   ALIGNED_APK="$WORK_TMP/aligned.apk"
   SIGNED_APK="$WORK_TMP/signed.apk"
+  # 原路径可能在签名途中被另一次构建覆盖：包与来源记录只取一次，之后只认这份副本。
+  INPUT_APK="$WORK_TMP/input.apk"
+  cp "$SIGN_APK" "$INPUT_APK"
+  [ ! -f "$SIGN_APK.source.json" ] || cp "$SIGN_APK.source.json" "$INPUT_APK.source.json"
+  SOURCE_COMMIT="$(recorded_commit "$INPUT_APK" "$COMMIT")"
 
-  "$BUILD_TOOLS/zipalign" -f -P 16 4 "$SIGN_APK" "$ALIGNED_APK"
+  "$BUILD_TOOLS/zipalign" -f -P 16 4 "$INPUT_APK" "$ALIGNED_APK"
 
   T3_KS_PASS="$(prop storePassword)"
   T3_KEY_PASS="$(prop keyPassword)"
@@ -199,7 +236,7 @@ if [ -n "$SIGN_APK" ]; then
   fi
   "$BUILD_TOOLS/zipalign" -c -P 16 4 "$SIGNED_APK"
 
-  publish_signed_apk "$SIGNED_APK" "$COMMIT"
+  publish_signed_apk "$SIGNED_APK" "$COMMIT" "$SOURCE_COMMIT"
   exit 0
 fi
 
@@ -216,7 +253,7 @@ if [ ! -f "$MARKDOWN_PKG/cpp/highlight/vendor/grammars/.stamp" ]; then
   exit 1
 fi
 
-export APP_VARIANT=production T3CODE_MOBILE_UPDATES_ENABLED=0 EXPO_NO_GIT_STATUS=1 NODE_ENV=production
+export APP_VARIANT=production T3CODE_MOBILE_UPDATES_ENABLED=0 EXPO_NO_GIT_STATUS=1 NODE_ENV=production T3CODE_MOBILE_BRAND=yuezhan
 export T3CODE_ANDROID_VERSION_CODE="${T3CODE_ANDROID_VERSION_CODE:-$(date +%y%m%d%H)}"
 # 与官方发布同一组公开标识（见仓库根 .env.example），不是密钥。
 export T3CODE_CLERK_PUBLISHABLE_KEY=pk_live_Y2xlcmsudDMuY29kZXMk T3CODE_CLERK_JWT_TEMPLATE=t3-relay \
@@ -271,6 +308,9 @@ for attempt in 1 2 3; do
   echo "第 $attempt 次构建失败，重试" >&2
 done
 
+# 构建期间提交或工作树变了，这个包就说不清来源。
+[ "$(clean_head)" = "$SOURCE_COMMIT" ] || SOURCE_COMMIT=""
+
 if [ "$UNSIGNED" = 1 ]; then
   APK="$MOBILE/android/app/build/outputs/apk/release/app-release-unsigned.apk"
   [ -s "$APK" ] || { echo "未生成有效未签名 APK：$APK" >&2; exit 1; }
@@ -285,6 +325,7 @@ if [ "$UNSIGNED" = 1 ]; then
   mkdir -p "$(dirname "$OUT_APK")"
   cp "$APK" "$OUT_APK.tmp"
   mv -f "$OUT_APK.tmp" "$OUT_APK"
+  write_source_record "$OUT_APK" "$SOURCE_COMMIT"
   echo "未签名 APK：$OUT_APK"
   exit 0
 fi
@@ -297,5 +338,5 @@ if grep -q "Android Debug" <<<"$VERIFY_OUT"; then
   echo "APK 用了 debug 签名，停止" >&2
   exit 1
 fi
-publish_signed_apk "$APK" "$(git -C "$ROOT" rev-parse --short HEAD)"
+publish_signed_apk "$APK" "$(git -C "$ROOT" rev-parse --short HEAD)" "$SOURCE_COMMIT"
 exit 0

@@ -2,6 +2,9 @@ import type { ColorValue } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { withUniwind } from "uniwind";
 
+import { appName, isYuezhanBrand } from "../lib/appBrand.cn";
+import { YUEZHAN_MARK } from "../lib/brand.cn";
+
 const ThemedPath = withUniwind(Path);
 
 export function T3Wordmark(props: {
@@ -10,6 +13,26 @@ export function T3Wordmark(props: {
   readonly colorClassName?: string;
 }) {
   const aspectRatio = 94.3941 / 56.96;
+  if (isYuezhanBrand) {
+    return (
+      <Svg
+        accessibilityLabel={appName()}
+        height={props.height}
+        width={props.height * (68 / 82)}
+        viewBox="16 8 68 82"
+      >
+        {[YUEZHAN_MARK.moon, ...YUEZHAN_MARK.layers].map((d) => (
+          <ThemedPath
+            key={d}
+            d={d}
+            color={props.color}
+            colorClassName={props.colorClassName}
+            fill="currentColor"
+          />
+        ))}
+      </Svg>
+    );
+  }
   return (
     <Svg
       accessibilityLabel="T3"

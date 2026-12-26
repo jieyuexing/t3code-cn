@@ -53,6 +53,7 @@ import {
   deviceMicrophoneOrder,
   localVoiceTranscriberAtom,
 } from "../voice-input/VoiceInputProvider";
+import { useAppName } from "../../lib/appBrand.cn";
 
 type MicrophonePermission = "checking" | "granted" | "ask" | "denied";
 
@@ -241,6 +242,7 @@ function useGrantEnvironment() {
 
 export function SettingsVoiceRouteScreen() {
   const gt = useGT();
+  const appName = useAppName();
   const m = useMessages();
   const navigation = useNavigation();
   const transcriber = useAtomValue(localVoiceTranscriberAtom);
@@ -357,7 +359,7 @@ export function SettingsVoiceRouteScreen() {
             footer={
               permission === "ask"
                 ? gt`Allow microphone access to record and to see your microphones.`
-                : gt`Turn on microphone access for ${{ product: "T3 Code" }} in Settings to use voice input.`
+                : gt`Turn on microphone access for ${{ product: appName }} in Settings to use voice input.`
             }
           >
             <SettingsActionRow

@@ -1,7 +1,7 @@
 import { useMessages, useLocale } from "gt-react-native";
 import { memo, useMemo, useState } from "react";
 import { getFiletypeFromFileName } from "@pierre/diffs/utils/getFiletypeFromFileName";
-import { ScrollView, StyleSheet, Text as NativeText, View, type ColorValue } from "react-native";
+import { ScrollView, StyleSheet, Text as NativeText, View } from "react-native";
 import { isQuoteComment } from "@t3tools/shared/composerQuote";
 import {
   isFileQuoteReviewComment,
@@ -29,15 +29,9 @@ import {
 import { buildReviewParsedDiff } from "./reviewModel";
 import { reviewCommentSectionText, type ReviewInlineComment } from "./reviewCommentSelection";
 import { useMarkdownCodeHighlight } from "../threads/markdownCodeHighlightState";
+import type { ReviewCommentColors } from "./reviewCommentColors.types";
 
-export interface ReviewCommentColors {
-  readonly background: ColorValue;
-  readonly border: ColorValue;
-  readonly mutedBackground: ColorValue;
-  readonly text: ColorValue;
-  readonly mutedText: ColorValue;
-  readonly codeBackground: ColorValue;
-}
+export type { ReviewCommentColors };
 
 export function useReviewCommentColors(): ReviewCommentColors {
   const theme = useUniwindTheme();

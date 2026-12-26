@@ -28,6 +28,7 @@ import {
   speechModelDownloadErrorDetail,
 } from "@t3tools/client-runtime/voice-input";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
+import { useAppName } from "../../lib/appBrand.cn";
 import { saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironments } from "../../state/environments";
@@ -48,6 +49,7 @@ import { useReadAloudSettings } from "../read-aloud/useReadAloudSettings";
 
 export function ReadAloudSection() {
   const gt = useGT();
+  const app = useAppName();
   const speedFormat = new Intl.NumberFormat(useFormattingLocale());
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const settings = useReadAloudSettings();
@@ -338,7 +340,10 @@ export function ReadAloudSection() {
                   ? readAloudController.stop()
                   : void readAloudController.start(
                       "preview",
-                      gt`This is T3 Code. Your agent’s response is ready to read aloud.`,
+                      gt`This is T3 Code. Your agent’s response is ready to read aloud.`.replace(
+                        "T3 Code",
+                        app,
+                      ),
                       settings,
                     )
               }

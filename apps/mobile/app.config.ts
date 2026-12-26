@@ -2,6 +2,14 @@ import type { ExpoConfig } from "expo/config";
 
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
+import {
+  YUEZHAN_APP_NAME,
+  YUEZHAN_APP_NAME_ZH,
+  YUEZHAN_BRAND,
+  YUEZHAN_COLORS,
+  YUEZHAN_MARK,
+  isYuezhanBuild,
+} from "./src/lib/brand.cn.ts";
 
 type AppVariant = "development" | "preview" | "production";
 
@@ -11,6 +19,8 @@ Object.assign(process.env, repoEnv);
 process.env.EXPO_NO_TYPESCRIPT_SETUP = "1";
 
 const APP_VARIANT = resolveAppVariant(repoEnv.APP_VARIANT);
+// fork 自建安卓发行版换独立名称和图标；applicationId、scheme 和签名方式不变，仍可覆盖安装。
+const isYuezhan = isYuezhanBuild(repoEnv);
 const isIosPersonalTeamBuild = repoEnv.T3CODE_IOS_PERSONAL_TEAM === "1";
 const runtimeVersionPolicy =
   process.env.MOBILE_VERSION_POLICY ??
@@ -71,6 +81,17 @@ const RELEASE_ASSETS = {
   androidNotificationColor: "#FFFFFF",
 } as const;
 
+const YUEZHAN_ASSETS = {
+  ...RELEASE_ASSETS,
+  appIcon: "./assets/brand-yuezhan/icon.png",
+  androidAdaptiveForeground: "./assets/brand-yuezhan/adaptive-foreground.png",
+  androidAdaptiveBackgroundColor: YUEZHAN_COLORS.nightBottom,
+  androidAdaptiveBackgroundImage: "./assets/brand-yuezhan/adaptive-background.png",
+  androidMonochromeIcon: "./assets/brand-yuezhan/monochrome.png",
+  androidNotificationIcon: "./assets/brand-yuezhan/notification-icon.png",
+  androidNotificationColor: YUEZHAN_COLORS.nightTop,
+} as const;
+
 const VARIANT_CONFIG = {
   development: {
     appName: "T3 Code Dev",
@@ -111,7 +132,9 @@ function resolveAppVariant(value: string | undefined): AppVariant {
   }
 }
 
-const variant = VARIANT_CONFIG[APP_VARIANT];
+const variant = isYuezhan
+  ? { ...VARIANT_CONFIG.production, appName: YUEZHAN_APP_NAME, assets: YUEZHAN_ASSETS }
+  : VARIANT_CONFIG[APP_VARIANT];
 // Copied thread links open the app. app.t3.codes/.well-known lists every variant's identifiers.
 const HOSTED_APP_HOST = "app.t3.codes";
 const iosBundleIdentifier = isIosPersonalTeamBuild
@@ -142,7 +165,9 @@ const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
       {
         name: "SubscriptionUsage",
         displayName: "Subscription usage",
-        description: "Subscription quotas from your connected T3 Code environments.",
+        description: isYuezhan
+          ? "Subscription quotas from your connected environments."
+          : "Subscription quotas from your connected T3 Code environments.",
         ios: {
           configuration: {
             title: "Subscription usage",
@@ -188,7 +213,9 @@ const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
           targetCellHeight: 3,
           resizeMode: "both",
           // The embedded layout renders before first launch; publishing replaces it with stored props.
-          initialLayout: "./src/widgets/SubscriptionUsage.android.tsx",
+          initialLayout: isYuezhan
+            ? "./src/widgets/SubscriptionUsage.yuezhan.tsx"
+            : "./src/widgets/SubscriptionUsage.android.tsx",
         },
       },
       {
@@ -247,6 +274,17 @@ const config: ExpoConfig = {
     policy: runtimeVersionPolicy,
   },
   orientation: "portrait",
+  // 繁体地区不会回退到 `zh`（脚本不同），需要单独给 `zh-Hant`。
+  ...(isYuezhan
+    ? {
+        locales: Object.fromEntries(
+          ["zh", "zh-Hant", "zh-TW", "zh-HK", "zh-MO"].map((locale) => [
+            locale,
+            { android: { app_name: YUEZHAN_APP_NAME_ZH } },
+          ]),
+        ),
+      }
+    : {}),
   icon: variant.assets.appIcon,
   userInterfaceStyle: "automatic",
   updates: {
@@ -444,7 +482,7 @@ const config: ExpoConfig = {
       {
         backgroundColor: "#ffffff",
         dark: {
-          backgroundColor: "#0a0a0a",
+          backgroundColor: isYuezhan ? YUEZHAN_COLORS.nightBottom : "#0a0a0a",
         },
         // The welcome animation starts from this exact frame (WelcomeIntro). The legacy
         // full-screen mode is the only way to fit it to the screen width.
@@ -496,10 +534,20 @@ const config: ExpoConfig = {
     "./plugins/withAndroidWindowDisplayMetrics.cjs",
     "./plugins/withAndroidTabletOrientation.cjs",
     "./plugins/withAndroidFreshLaunchIntent.cjs",
+    ...(isYuezhan
+      ? [
+          "./plugins/withAndroidYuezhanSourcePaths.cjs",
+          [
+            "./plugins/withAndroidYuezhanNotificationIcon.cjs",
+            { paths: [YUEZHAN_MARK.moon, ...YUEZHAN_MARK.layers] },
+          ] satisfies [string, { paths: string[] }],
+        ]
+      : []),
     ...(isIosPersonalTeamBuild ? ["./plugins/withoutIosPersonalTeamCapabilities.cjs"] : []),
   ],
   extra: {
     appVariant: APP_VARIANT,
+    ...(isYuezhan ? { brand: YUEZHAN_BRAND } : {}),
     iosPersonalTeamBuild: isIosPersonalTeamBuild,
     relay: {
       url: repoEnv.T3CODE_RELAY_URL ?? null,

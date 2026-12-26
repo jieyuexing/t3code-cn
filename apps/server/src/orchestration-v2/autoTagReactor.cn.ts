@@ -26,20 +26,19 @@ import * as Stream from "effect/Stream";
 import * as ServerConfig from "../config.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { forkParked } from "../serverActivation.ts";
+import { COMPANY_MARKER_TAG, COMPANY_TAG, COMPANY_TAG_KEY } from "./companyTagGuard.cn.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 export const AUTO_TAGS_FILE = "cn-auto-tags.json";
 const AUTO_TAG_MARKER_PREFIX = "cn:auto:";
 const AUTO_TAG_UNTAG_PREFIX = "cn:untag:";
-const COMPANY_TAG = "ETECH";
-export const COMPANY_TAG_KEY = COMPANY_TAG.toLowerCase();
+export { COMPANY_TAG_KEY };
 export const COMPANY_AUTO_TAG = `${AUTO_TAG_MARKER_PREFIX}${COMPANY_TAG_KEY}`;
 const COMPANY_UNTAG = `${AUTO_TAG_UNTAG_PREFIX}${COMPANY_TAG_KEY}`;
 // 规则自动打上的可见 ETECH 带此标记，MCP 不把它当成本人手动标签。
 // 刻意不用 `cn:auto:` 前缀：该前缀下的 ETECH 是旧版隐藏标记，客户端保持不显示。
 export const COMPANY_AUTO_VISIBLE_TAG = `cn:auto-visible:${COMPANY_TAG_KEY}`;
-const COMPANY_MARKER_TAG = "cn:company";
 
 const MAX_TAG_LENGTH = 64;
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;

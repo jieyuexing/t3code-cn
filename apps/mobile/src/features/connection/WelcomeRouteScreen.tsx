@@ -19,11 +19,13 @@ import { resetRootStack } from "../../lib/root-stack-reset";
 import { rootNavigationRef, whenRootNavigationReady } from "../../lib/rootNavigation";
 import { environmentCatalog } from "../../connection/catalog";
 import { accountSheetPresentedAtom, openAccount } from "../layout/account-presentation";
+import { isYuezhanBrand, useAppName } from "../../lib/appBrand.cn";
+import { YUEZHAN_COLORS } from "../../lib/brand.cn";
 
 // Backgrounds match the native splash and the edges of the welcome artwork.
 const palettes = {
   dark: {
-    background: "#000000",
+    background: isYuezhanBrand ? YUEZHAN_COLORS.nightBottom : "#000000",
     foreground: "#ffffff",
     muted: "#aaa9b2",
     underline: "#626168",
@@ -40,6 +42,7 @@ const palettes = {
 
 export function WelcomeRouteScreen() {
   const gt = useGT();
+  const appName = useAppName();
   const navigation = useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList>>();
   const insets = useSafeAreaInsets();
   const signIn = gt`Sign in to ${{ product: "T3 Connect" }}`;
@@ -117,7 +120,7 @@ export function WelcomeRouteScreen() {
             className="text-center font-t3-bold"
             style={{ fontSize: 32, lineHeight: 39, letterSpacing: -1.25, color: colors.foreground }}
           >
-            {gt`Welcome to ${{ product: "T3 Code" }}`}
+            {gt`Welcome to ${{ product: appName }}`}
           </Text>
           <Text
             className="mt-3 max-w-[246px] text-center"

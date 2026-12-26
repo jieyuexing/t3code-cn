@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { getMessages, msg } from "gt-react-native";
 
+import { appName } from "../../lib/appBrand.cn";
 import { findStackRoute } from "../../lib/appLinking";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { scopedThreadKey } from "../../lib/scopedEntities";
@@ -57,7 +58,10 @@ export function takeThreadPromptLink(
   const parsed = readPrompt(new URLSearchParams(search));
   if (!parsed.ok) {
     void getMessages().then((m) =>
-      Dialog.alert(m(msg("Could not open link")), promptLinkErrorMessage(parsed.error, m)),
+      Dialog.alert(
+        m(msg("Could not open link")),
+        promptLinkErrorMessage(parsed.error, m).replace("T3 Code", appName()),
+      ),
     );
     return nextState;
   }

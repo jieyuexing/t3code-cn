@@ -6,6 +6,7 @@ import { useEffect, useEffectEvent } from "react";
 import { Platform } from "react-native";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { environmentCatalog } from "../connection/catalog";
+import { shortAppName } from "../lib/appBrand.cn";
 import { environmentPresentations } from "../state/presentation";
 import { republishAgentActivityWidget } from "./publishAgentActivityWidget";
 import { publishSubscriptionUsage } from "./publishSubscriptionUsage";
@@ -18,13 +19,14 @@ import type { MessageResolver } from "../i18n/messages";
 // One atom per UI language, so a language switch republishes the widget's copy.
 const snapshotAtoms = new Map<string, ReturnType<typeof makeSnapshotAtom>>();
 
-function makeSnapshotAtom(resolve: MessageResolver) {
+function makeSnapshotAtom(locale: string, resolve: MessageResolver) {
   return Atom.make((get) =>
     buildSubscriptionUsageSnapshot(
       get(environmentPresentations.presentationsWithProvidersAtom),
       Linking.createURL("settings/usage", { queryParams: { tab: "limits" } }),
       Platform.OS === "android" ? Infinity : 6,
       resolve,
+      shortAppName(locale),
     ),
   ).pipe(Atom.withEquality((a, b) => JSON.stringify(a) === JSON.stringify(b)));
 }
@@ -32,7 +34,7 @@ function makeSnapshotAtom(resolve: MessageResolver) {
 function snapshotAtom(locale: string, resolve: MessageResolver) {
   let atom = snapshotAtoms.get(locale);
   if (atom === undefined) {
-    atom = makeSnapshotAtom(resolve);
+    atom = makeSnapshotAtom(locale, resolve);
     snapshotAtoms.set(locale, atom);
   }
   return atom;

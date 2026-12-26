@@ -170,9 +170,10 @@ const resetTime = (at: number) =>
 function subscriptionUsageText(
   resolve: MessageResolver,
   maxHiddenWindows: number,
+  app: string,
 ): SubscriptionUsageText {
   return {
-    refresh: resolve(msg`Open ${{ app: "T3" }} to refresh`),
+    refresh: resolve(msg`Open ${{ app }} to refresh`),
     noSessionLimit: resolve(msg("No session limit reported")),
     noWeeklyLimit: resolve(msg("No weekly limit reported")),
     subscriptionRemaining: resolve(msg("Subscription remaining")),
@@ -182,10 +183,10 @@ function subscriptionUsageText(
     ),
     left: resolve(msg({ context: "follows a bold percentage, as in 40% left" })`left`),
     notApplicable: resolve(msg({ context: "no usage limit for the chosen period" })`N/A`),
-    openApp: resolve(msg`Open ${{ app: "T3" }}`),
+    openApp: resolve(msg`Open ${{ app }}`),
     noLimits: resolve(msg("No subscription limits available.")),
     asOf: resolve(msg`As of ${{ time: "{time}" }}`),
-    tapToConnect: resolve(msg`Tap to connect in ${{ app: "T3" }}`),
+    tapToConnect: resolve(msg`Tap to connect in ${{ app }}`),
     providerAccessibility: resolve(
       // oxlint-disable-next-line t3code/no-untranslated-copy -- placeholders the widget fills in
       msg`${{ provider: "{provider}" }}. ${{ detail: "{detail}" }}.`,
@@ -201,8 +202,8 @@ function subscriptionUsageText(
           msg`${plural(
             { count: index + 1 },
             {
-              one: part`${{ count: index + 1 }} more in ${{ app: "T3" }}`,
-              other: part`${{ count: index + 1 }} more in ${{ app: "T3" }}`,
+              one: part`${{ count: index + 1 }} more in ${{ app }}`,
+              other: part`${{ count: index + 1 }} more in ${{ app }}`,
             },
           )}`,
         ),
@@ -217,6 +218,7 @@ function subscriptionUsageProps(
   configuredDrivers: ReadonlySet<string>,
   maxWindowsPerProvider: number,
   resolve: MessageResolver,
+  app: string,
 ): SubscriptionUsageSnapshot {
   const pools = collectLimitPools(accounts, now);
   const checked = accounts
@@ -268,7 +270,7 @@ function subscriptionUsageProps(
           name,
           colors,
           detail: !fresh
-            ? resolve(msg`Open ${{ app: "T3" }} to refresh`)
+            ? resolve(msg`Open ${{ app }} to refresh`)
             : pool.accounts.length > 1
               ? resolve(
                   msg`${plural(
@@ -305,6 +307,7 @@ export function buildSubscriptionUsageSnapshot(
   url: string,
   maxWindowsPerProvider = 6,
   resolve: MessageResolver = mSource,
+  app = "T3",
 ): SubscriptionUsageSnapshot {
   const configuredDrivers = new Set(
     [...presentations.values()].flatMap((presentation) =>
@@ -325,6 +328,7 @@ export function buildSubscriptionUsageSnapshot(
     configuredDrivers,
     maxWindowsPerProvider,
     resolve,
+    app,
   );
   return {
     ...props,
@@ -333,6 +337,7 @@ export function buildSubscriptionUsageSnapshot(
     text: subscriptionUsageText(
       resolve,
       props.providers.reduce((sum, provider) => sum + Math.max(1, provider.totalWindows), 0),
+      app,
     ),
   };
 }

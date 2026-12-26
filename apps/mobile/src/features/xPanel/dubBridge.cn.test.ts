@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { DUB_SCRIPT_ID, createDubBridge, isDubPage, type HubCall } from "./dubBridge.cn";
+import { ownerPresets as publicPresets } from "../../lib/ownerPresets.public.cn";
+import { createDubBridge, isDubScript, isDubPage, type HubCall } from "./dubBridge.cn";
 import { createDubSpeech, type SpeechEngine } from "./dubSpeech.cn";
 
 const PAGE = "https://x.com/someone/status/1234567890";
@@ -44,7 +45,7 @@ function setup() {
       scope: overrides.scope ?? "tab:1",
       requestId: overrides.requestId ?? `r${(seq += 1)}`,
       ...(overrides.timeoutMs === undefined ? {} : { timeoutMs: overrides.timeoutMs }),
-      scriptId: "scriptId" in overrides ? overrides.scriptId : DUB_SCRIPT_ID,
+      scriptId: "scriptId" in overrides ? overrides.scriptId : "kiss-translator-haken",
       pageUrl: overrides.pageUrl ?? PAGE,
       path,
       data: JSON.stringify(body),
@@ -59,6 +60,21 @@ function setup() {
     hangHub: () => void (hubHangs = true),
   };
 }
+
+describe("配音脚本判断", () => {
+  it("自用版和公开版各只认一个精确名称", () => {
+    const ids = [
+      "kiss-translator-haken",
+      "kiss-translator",
+      "kiss-translator-other",
+      "kiss-translatorx",
+    ];
+    expect(ids.filter(isDubScript)).toEqual(["kiss-translator-haken"]);
+    expect(ids.filter((id) => publicPresets.dubScriptPattern.test(id))).toEqual([
+      "kiss-translator",
+    ]);
+  });
+});
 
 describe("配音页面判断", () => {
   it("只认 X 公开视频所在页", () => {

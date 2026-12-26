@@ -34,6 +34,7 @@ import * as Atom from "effect/reactivity/Atom";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import { getMessages, msg, type M } from "gt-react-native";
 
+import { appName } from "../../lib/appBrand.cn";
 import { findLinkedRoute, findStackRoute, updateLinkedRoute } from "../../lib/appLinking";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { scopedThreadKey } from "../../lib/scopedEntities";
@@ -392,7 +393,7 @@ async function resolveLink(linkSearch: string) {
   const threads = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
   const parsed = parseNewThreadLink(linkSearch, m);
   if (!parsed.ok) {
-    Dialog.alert(m(msg("Could not open link")), parsed.error);
+    Dialog.alert(m(msg("Could not open link")), parsed.error.replace("T3 Code", appName()));
     return;
   }
   const link = parsed.value;

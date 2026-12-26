@@ -4,6 +4,7 @@ const { pathToFileURL } = require("node:url");
 const { getDefaultConfig } = require("expo/metro-config");
 const { withUniwindConfig } = require("uniwind/metro");
 const extraThemes = require("./generated-uniwind-theme-names.json");
+const withYuezhanAssets = require("./metro-yuezhan.cn.cjs");
 
 /** @type {import("expo/metro-config").MetroConfig} */
 const config = getDefaultConfig(__dirname);
@@ -110,11 +111,12 @@ async function prepareStreamScripts() {
   }
 }
 
-module.exports = Promise.all([generateMobileThirdPartyLicenses(), prepareStreamScripts()]).then(
-  () =>
-    withUniwindConfig(config, {
+module.exports = Promise.all([generateMobileThirdPartyLicenses(), prepareStreamScripts()])
+  .then(() => withYuezhanAssets(config))
+  .then((brandedConfig) =>
+    withUniwindConfig(brandedConfig, {
       cssEntryFile: "./global.css",
       extraThemes,
       polyfills: { rem: 14 },
     }),
-);
+  );

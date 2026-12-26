@@ -1,6 +1,8 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
+import { ownerPresets } from "../../lib/ownerPresets.cn";
+import { ownerPresets as publicPresets } from "../../lib/ownerPresets.public.cn";
 import {
   composeScreen,
   composeView,
@@ -173,5 +175,27 @@ describe("本机直译与完整版合并", () => {
       loading: false,
       notice: "生成超时，稍后再试",
     });
+  });
+});
+
+describe("公开包预设", () => {
+  it("同样的错误码给出不带工具名的提示，讲解超时不当成工具故障", () => {
+    const own = { ...ownerPresets };
+    Object.assign(ownerPresets, publicPresets);
+    try {
+      const error = (code: string) => parseStudyOutcome({ status: "error", code });
+      expect(lookupView(error("haken_missing"))).toEqual({
+        notice: "电脑上没装查词工具，划词学英语不可用",
+      });
+      expect(lookupView(error("lookup_denied"))).toEqual({
+        notice: "暂时无法查询：查词工具未开启翻译外发",
+      });
+      expect(explainView(error("explain_timeout"))).toEqual({ notice: "讲解超时" });
+      expect(composeView(error("compose_task_off"))).toEqual({
+        notice: "查词工具没有绑定讲解模型",
+      });
+    } finally {
+      Object.assign(ownerPresets, own);
+    }
   });
 });

@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
+import { ownerPresets } from "../../../lib/ownerPresets.cn";
+import { ownerPresets as publicPresets } from "../../../lib/ownerPresets.public.cn";
 import { mobileMajorTagTone } from "./majorTagTone.cn";
 import {
   collectMobileTagCounts,
@@ -16,6 +18,8 @@ import {
   planThreadTagEdit,
   resolveIsolatedWorkTag,
   resolveMajorTags,
+  isMissingRulesRoute,
+  resolveTagEditRules,
   toggleTagInList,
   withPinnedMobileTags,
   type MobileTagThreadLike,
@@ -233,5 +237,110 @@ describe("mobile threadTags.cn", () => {
     expect(suggestions[0]).toBe("WORK");
     expect(suggestions).toContain("个人");
     expect(suggestions).toContain("T3");
+  });
+});
+
+describe("公开包预设", () => {
+  const own = { ...ownerPresets };
+  beforeEach(() => void Object.assign(ownerPresets, publicPresets));
+  afterEach(() => void Object.assign(ownerPresets, own));
+
+  it("不再按标题猜标签，已存标签、自定义标签和服务端规则照常", () => {
+    const stored = makeThread("t3code 开源游戏", { tags: ["cn:auto:t3", "T3", "个人"] });
+    expect(getEffectiveMobileThreadTags(stored, null)).toEqual([
+      { tag: "T3", source: "auto" },
+      { tag: "个人", source: "manual" },
+    ]);
+    expect(getEffectiveMobileThreadTagNames(makeThread("t3code 开源游戏"), null)).toEqual([]);
+    expect(getEffectiveMobileThreadTagNames(makeThread("ACME-1 业务"), null, SERVER_RULES)).toEqual(
+      ["WORK"],
+    );
+    expect(collectMobileTagSuggestions([], [], () => null)).toEqual(["紧急"]);
+  });
+
+  it("服务端只下发名称的规则项仍按受保护标签处理", () => {
+    const rules: ReadonlyArray<ServerAutoTagTitleRule> = [{ tag: "WORK" }];
+    const tagged = makeThread("普通会话", { tags: ["WORK"] });
+    expect(planThreadTagEdit(tagged, "WORK", false, null, rules)).toEqual([
+      { tag: "cn:company", tagged: true },
+      { tag: "cn:untag:work", tagged: true },
+      { tag: "WORK", tagged: false },
+    ]);
+    expect(planThreadTagEdit(tagged, "WORK", false, null)).toEqual([
+      { tag: "WORK", tagged: false },
+    ]);
+    expect(normalizeUserTagInput(" #work ", rules)).toEqual({ ok: true, value: "WORK" });
+    const legacy = makeThread("普通会话", { tags: ["WORK", "cn:auto:work"] });
+    expect(getEffectiveMobileThreadTagNames(legacy, null, rules)).toEqual([]);
+  });
+
+  it("拿不到规则时按会话自带的同名自动标记撤标和转手动", async () => {
+    const thread = makeThread("普通会话", {
+      tags: ["WORK", "cn:auto-visible:work", "cn:company", "WORKS"],
+    });
+    const failed = async () => null;
+    expect(getEffectiveMobileThreadTags(thread, null)).toEqual([
+      { tag: "WORK", source: "auto" },
+      { tag: "WORKS", source: "manual" },
+    ]);
+
+    for (const fetchRules of [failed, async () => []]) {
+      const rules = await resolveTagEditRules(thread, false, [], fetchRules);
+      expect(planThreadTagEdit(thread, "WORK", false, null, rules!)).toEqual([
+        { tag: "cn:untag:work", tagged: true },
+        { tag: "WORK", tagged: false },
+        { tag: "cn:auto-visible:work", tagged: false },
+      ]);
+    }
+    expect(planThreadTagEdit(thread, "work", true, null)).toEqual([
+      { tag: "cn:auto-visible:work", tagged: false },
+    ]);
+    expect(planThreadTagEdit(thread, "WORKS", false, null)).toEqual([
+      { tag: "WORKS", tagged: false },
+    ]);
+
+    const unmarked = makeThread("普通会话", { tags: ["WORK", "cn:auto-visible:work"] });
+    expect(planThreadTagEdit(unmarked, "WORK", false, null)[0]).toEqual({
+      tag: "cn:company",
+      tagged: true,
+    });
+
+    const removed = makeThread("普通会话", { tags: ["cn:company", "cn:untag:work"] });
+    expect(planThreadTagEdit(removed, "WORK", true, null)).toEqual([
+      { tag: "cn:untag:work", tagged: false },
+      { tag: "WORK", tagged: true },
+    ]);
+
+    Object.assign(ownerPresets, own);
+    expect(planThreadTagEdit(thread, "WORK", false, null)).toEqual([
+      { tag: "WORK", tagged: false },
+    ]);
+  });
+
+  it("改标签只认目标电脑的规则，读不到时只挡可能丢保护的摘标", async () => {
+    const shown: ReadonlyArray<ServerAutoTagTitleRule> = [{ tag: "OTHER" }];
+    const target: ReadonlyArray<ServerAutoTagTitleRule> = [{ tag: "WORK" }];
+    const unmarked = makeThread("普通会话", { tags: ["WORK", "cn:auto:work"] });
+    const marked = makeThread("普通会话", { tags: ["WORK", "cn:company"] });
+    const failed = async () => null;
+
+    expect(await resolveTagEditRules(unmarked, false, shown, async () => target)).toBe(target);
+    expect(await resolveTagEditRules(unmarked, false, shown, async () => [])).toEqual([]);
+    expect(await resolveTagEditRules(unmarked, false, shown, failed)).toBeNull();
+    expect(await resolveTagEditRules(unmarked, true, shown, failed)).toEqual([]);
+    expect(await resolveTagEditRules(marked, false, shown, failed)).toEqual([]);
+
+    Object.assign(ownerPresets, own);
+    expect(await resolveTagEditRules(unmarked, false, shown, failed)).toBe(shown);
+  });
+
+  it("没有规则接口的服务端按空规则处理，其他失败仍算未知", () => {
+    const reply = (status: number, type: string) =>
+      new Response("", { status, headers: { "content-type": type } });
+    expect(isMissingRulesRoute(reply(404, "text/plain"))).toBe(true);
+    expect(isMissingRulesRoute(reply(200, "text/html; charset=utf-8"))).toBe(true);
+    expect(isMissingRulesRoute(reply(200, "application/json"))).toBe(false);
+    expect(isMissingRulesRoute(reply(502, "text/html"))).toBe(false);
+    expect(isMissingRulesRoute(reply(401, "application/json"))).toBe(false);
   });
 });

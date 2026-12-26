@@ -7,6 +7,7 @@ import { Platform, View } from "react-native";
 import { AppText as Text } from "./ui/AppText";
 import { T3Wordmark } from "./T3Wordmark";
 import { IPAD_HOME_TITLE_OFFSET } from "../lib/layoutMetrics";
+import { isYuezhanBrand, useAppName } from "../lib/appBrand.cn";
 import { resolveMobileStageLabel } from "../lib/mobileBranding";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
 
@@ -27,6 +28,7 @@ export function CompactBrandTitle(
   } = {},
 ) {
   const gt = useGT();
+  const appName = useAppName();
   const stageLabel = resolveMobileStageLabel(Constants.expoConfig?.extra?.appVariant);
   const titleOffset = brandTitleOffset();
   const { scale } = useAndroidControlSizing();
@@ -43,7 +45,7 @@ export function CompactBrandTitle(
         props.fit && showStage ? (event) => setFullWidth(event.nativeEvent.layout.width) : undefined
       }
       aria-level={1}
-      accessibilityLabel={props.accessibilityLabel ?? gt`T3 Code, Threads`}
+      accessibilityLabel={props.accessibilityLabel ?? gt`${{ appName }}, Threads`}
       accessible
       role="heading"
       className="flex-row items-center gap-1.5"
@@ -61,7 +63,7 @@ export function CompactBrandTitle(
         className="font-t3-medium text-foreground-muted"
         style={{ fontSize: 21 * scale, letterSpacing: -0.5 * scale }}
       >
-        {WORDMARK_SUFFIX}
+        {isYuezhanBrand ? appName : WORDMARK_SUFFIX}
       </Text>
       {showStage ? (
         <View

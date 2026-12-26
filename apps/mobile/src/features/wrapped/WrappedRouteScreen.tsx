@@ -13,7 +13,7 @@ import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
 import { WRAPPED_MIN_PROMPTS, type WrappedReport } from "@t3tools/shared/wrappedReport";
 import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
-import { T, useGT, useLocale } from "gt-react-native";
+import { T, useGT, useLocale, Var } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";
 import { Alert, Pressable, ScrollView, StatusBar, useWindowDimensions, View } from "react-native";
 import Animated, { Easing, FadeIn } from "react-native-reanimated";
@@ -27,6 +27,7 @@ import { useControlTheme } from "../../components/ui/useControlTheme";
 import { useConnectionController } from "../connection/useConnectionController";
 import { environmentCatalog } from "../../connection/catalog";
 import { mediaLibraryKind, saveToMediaLibrary } from "../../lib/saveToMediaLibrary";
+import { isYuezhanBrand, useAppName } from "../../lib/appBrand.cn";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -34,6 +35,7 @@ import { useWrapped } from "../../state/wrapped";
 import { markWrappedOpened } from "../../state/wrapped-notice";
 import { UsageAccessCard } from "../usage/UsageAccessCard";
 import { T3Reflection } from "./WrappedHorizonVisuals";
+import { brandWrappedBundle } from "./wrappedBrand.cn";
 import wrappedBundle from "./wrappedWebBundle.generated.json";
 
 const EASE = Easing.bezier(0.22, 1, 0.36, 1);
@@ -106,6 +108,7 @@ function WrappedWebViewStage({
 }) {
   const gt = useGT();
   const locale = useLocale();
+  const app = useAppName();
   const [fileUri, setFileUri] = useState<string | null>(null);
   const [isDarkSlide, setIsDarkSlide] = useState(false);
 
@@ -122,7 +125,7 @@ function WrappedWebViewStage({
     if (!dir) return;
     const uri = `${dir}t3-wrapped-${report.year}-${appearance}-${locale}-${bundleVersion}.html`;
     const html = wrappedWebDocument({
-      bundle: wrappedBundle,
+      bundle: isYuezhanBrand ? brandWrappedBundle(wrappedBundle, app) : wrappedBundle,
       report,
       appearance,
       locale,
@@ -138,9 +141,9 @@ function WrappedWebViewStage({
     return () => {
       active = false;
     };
-  }, [report, topInset, bottomInset, appearance, locale, bundleVersion]);
+  }, [report, topInset, bottomInset, appearance, locale, bundleVersion, app]);
 
-  const filename = `t3-code-wrapped-${report.year}.png`;
+  const filename = `${isYuezhanBrand ? "yuezhan" : "t3-code"}-wrapped-${report.year}.png`;
   const handleMessage = (event: WebViewMessageEvent) => {
     const payload = parseWrappedWebViewMessage(event.nativeEvent.data);
     if (!payload) return;
@@ -227,6 +230,7 @@ function useConnectableMachines(live: ReturnType<typeof useWrapped>) {
 
 export function WrappedRouteScreen() {
   const gt = useGT();
+  const app = useAppName();
   const { colorScheme } = useControlTheme();
   const appearance: "light" | "dark" = colorScheme === "light" ? "light" : "dark";
   const navigation = useNavigation();
@@ -338,7 +342,15 @@ export function WrappedRouteScreen() {
           paddingHorizontal: 24,
         }}
       >
-        {isTooFew ? <T>Not enough prompts.</T> : <T>Your year in T3 Code.</T>}
+        {isTooFew ? (
+          <T>Not enough prompts.</T>
+        ) : isYuezhanBrand ? (
+          <T>
+            Your year in <Var>{app}</Var>.
+          </T>
+        ) : (
+          <T>Your year in T3 Code.</T>
+        )}
       </Text>
 
       <Animated.View entering={FadeIn.duration(650).easing(EASE)}>

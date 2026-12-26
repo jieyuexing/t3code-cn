@@ -1,6 +1,7 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only copy, outside upstream catalogs */
 // 移植自桌面 apps/desktop/src/preview/study/studyLogic.cn.ts（跨 app 不能互相 import）。
 // 与桌面的差别：手机上划词是用户主动点的，haken 不可用、连不上电脑、站点跳过都要说清楚，不静默隐藏。
+
+import { ownerPresets } from "../../lib/ownerPresets.cn";
 
 export type StudyOutcome =
   | { readonly status: "ok"; readonly data: Record<string, unknown> }
@@ -66,10 +67,10 @@ const list = (value: unknown): ReadonlyArray<Record<string, unknown>> =>
     : [];
 
 const OFFLINE = "连不上电脑，划词学英语暂不可用（不影响浏览）";
-const SHARED_NOTICES: Readonly<Record<string, string>> = {
-  haken_missing: "电脑上没装 haken，划词学英语不可用",
-  haken_outdated: "电脑上的 haken 版本过旧，请更新",
-  haken_timeout: "haken 超时未返回，稍后再试",
+const TOOL_FAULT_NOTICES: Readonly<Record<string, string>> = {
+  missing: "电脑上没装 {tool}，划词学英语不可用",
+  outdated: "电脑上的 {tool} 版本过旧，请更新",
+  timeout: "{tool} 超时未返回，稍后再试",
 };
 const SKIPPED: Readonly<Record<string, string>> = {
   intranet: "内网页面不查词",
@@ -80,7 +81,11 @@ const SKIPPED: Readonly<Record<string, string>> = {
 export function studyNotice(outcome: StudyOutcome | null): string | null {
   if (outcome === null) return OFFLINE;
   if (outcome.status === "skipped") return SKIPPED[outcome.reason] ?? "这个页面不能查词";
-  if (outcome.status === "error") return SHARED_NOTICES[outcome.code] ?? null;
+  if (outcome.status === "error") {
+    const fault = ownerPresets.studyFaultPattern.exec(outcome.code)?.[1];
+    const notice = fault === undefined ? undefined : TOOL_FAULT_NOTICES[fault];
+    return notice === undefined ? null : ownerPresets.studyText(notice);
+  }
   return null;
 }
 
@@ -109,11 +114,11 @@ export function lookupView(
   if (outcome.status === "error") {
     const notices: Readonly<Record<string, string>> = {
       study_no_result: "没查到这个词",
-      lookup_denied: "暂时无法查询：haken 未开启翻译外发",
+      lookup_denied: "暂时无法查询：{tool} 未开启翻译外发",
       study_unavailable: "暂时无法查询：词典没有结果，翻译也不可用",
       study_invalid_input: "暂时无法查询：选中的文字不合要求",
     };
-    return { notice: notices[outcome.code] ?? "查询失败，稍后再试" };
+    return { notice: ownerPresets.studyText(notices[outcome.code] ?? "查询失败，稍后再试") };
   }
   const data = outcome.data;
   const kind = data.kind === "phrase" || data.kind === "sentence" ? data.kind : "word";
@@ -148,7 +153,7 @@ export function lookupView(
           : translationCode === "translation_timeout"
             ? "翻译超时"
             : translationCode === "lookup_denied" || translationCode === "translation_off"
-              ? "haken 未开启翻译外发"
+              ? ownerPresets.studyText("{tool} 未开启翻译外发")
               : "翻译服务暂不可用",
     },
   };
@@ -156,8 +161,8 @@ export function lookupView(
 
 const EXPLAIN_NOTICES: Readonly<Record<string, string>> = {
   explain_quota: "讲解额度用完，稍后再试",
-  explain_task_off: "haken 没有绑定讲解模型",
-  explain_denied: "haken 未开启讲解外发",
+  explain_task_off: "{tool} 没有绑定讲解模型",
+  explain_denied: "{tool} 未开启讲解外发",
   explain_timeout: "讲解超时",
 };
 
@@ -169,7 +174,10 @@ export function explainView(
     if (markdown !== null) return { markdown };
   }
   const code = outcome?.status === "error" ? outcome.code : "";
-  return { notice: studyNotice(outcome) ?? EXPLAIN_NOTICES[code] ?? "讲解失败，稍后再试" };
+  return {
+    notice:
+      studyNotice(outcome) ?? ownerPresets.studyText(EXPLAIN_NOTICES[code] ?? "讲解失败，稍后再试"),
+  };
 }
 
 export interface MarkdownBlock {
@@ -220,8 +228,8 @@ export interface ComposeResult {
 
 const COMPOSE_NOTICES: Readonly<Record<string, string>> = {
   compose_quota: "模型额度用完，稍后再试",
-  compose_task_off: "haken 没有绑定讲解模型",
-  compose_denied: "haken 未开启讲解外发",
+  compose_task_off: "{tool} 没有绑定讲解模型",
+  compose_denied: "{tool} 未开启讲解外发",
   compose_timeout: "生成超时，稍后再试",
   study_invalid_input: `文字为空或超过 ${MAX_COMPOSE_CHARS} 字`,
 };
@@ -267,7 +275,10 @@ export function composeView(
     }
   }
   const code = outcome?.status === "error" ? outcome.code : "";
-  return { notice: studyNotice(outcome) ?? COMPOSE_NOTICES[code] ?? "生成失败，稍后再试" };
+  return {
+    notice:
+      studyNotice(outcome) ?? ownerPresets.studyText(COMPOSE_NOTICES[code] ?? "生成失败，稍后再试"),
+  };
 }
 
 const HAN_LETTER = /\p{Script=Han}/gu;

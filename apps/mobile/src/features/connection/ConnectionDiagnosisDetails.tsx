@@ -19,7 +19,9 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { environmentCatalog } from "../../connection/catalog";
 import { cn } from "../../lib/cn";
+import { useAppName } from "../../lib/appBrand.cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { withOwnAppName } from "./connectionSelfName.cn";
 
 const HOP_MARK = { ok: "✓", failed: "✕", unchecked: "–" } as const;
 
@@ -29,6 +31,7 @@ export function useConnectionDiagnosis(
   presentation: EnvironmentPresentation | null,
 ) {
   const messages = useMessages();
+  const app = useAppName();
   const state = AsyncResult.getOrElse(
     useAtomValue(environmentCatalog.stateAtom(environmentId)),
     () => AVAILABLE_CONNECTION_STATE,
@@ -48,7 +51,7 @@ export function useConnectionDiagnosis(
     },
     messages,
   );
-  return { diagnosis, state };
+  return { diagnosis: diagnosis && withOwnAppName(diagnosis, messages, app), state };
 }
 
 export function ConnectionDiagnosisDetails(props: {
@@ -56,6 +59,7 @@ export function ConnectionDiagnosisDetails(props: {
   readonly diagnosis: ConnectionDiagnosis;
 }) {
   const gt = useGT();
+  const app = useAppName();
   const { diagnosis } = props;
   const { moreInfoUrl } = diagnosis;
   return (
@@ -94,9 +98,9 @@ export function ConnectionDiagnosisDetails(props: {
         label={gt`Copy diagnostics`}
         icon="doc.on.doc"
         onPress={() => {
-          copyTextWithHaptic(connectionDiagnosisText(props.hostLabel, diagnosis), {
-            target: "connection-diagnostics",
-          });
+          // The first line names this app; later mentions of the product are the host.
+          const text = connectionDiagnosisText(props.hostLabel, diagnosis).replace("T3 Code", app);
+          copyTextWithHaptic(text, { target: "connection-diagnostics" });
         }}
       />
       {moreInfoUrl ? (
