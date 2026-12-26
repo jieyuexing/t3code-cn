@@ -138,7 +138,11 @@ function appsFromCwd() {
 }
 
 const [mode, ...requested] = process.argv.slice(2);
-const apps = requested.length > 0 ? requested : appsFromCwd();
+// check:changed 传入 apps/web 等目录，手动检查仍支持 web 等短名。
+const apps =
+  requested.length > 0
+    ? requested.map((app) => ALL_APPS.find((name) => app === `apps/${name}`) ?? app)
+    : appsFromCwd();
 if (mode === "check") {
   const problems = apps.flatMap(checkApp);
   if (problems.length > 0) {
