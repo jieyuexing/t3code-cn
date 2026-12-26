@@ -94,8 +94,12 @@ export function parsePageQuote(
   const pageOrigin = xOrigin(url);
   if (text && value.kind === "page" && pageOrigin === null)
     return { kind: "page", title, url, text };
-  if (text && value.kind === "x-post" && pageOrigin !== null) {
+  if (text && (value.kind === "x-post" || value.kind === "link") && pageOrigin !== null) {
     const postUrl = trustedXPostUrl(value, url, pageOrigin, sourceUrl);
+    // 主帖没取到时，提取器给的是链接加说明；说明要进草稿，否则只剩一个看不出原因的裸链接。
+    if (postUrl && value.kind === "link") {
+      return { kind: "link", title: fallback.title, url: postUrl, text };
+    }
     if (postUrl) {
       return {
         kind: "x-post",

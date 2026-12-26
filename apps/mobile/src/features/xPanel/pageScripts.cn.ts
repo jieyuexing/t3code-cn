@@ -221,8 +221,7 @@ var pageUrl=new URL(location.href);
 var xPostExtractor=${X_POST_QUOTE_EXTRACTOR_SCRIPT};
 if(xPostExtractor.match(pageUrl)){
 var result=xPostExtractor.extract(document,pageUrl);
-if(result.fallback){post({kind:"link",title:title,text:""});return;}
-post({kind:"x-post",title:result.title,text:result.text.slice(0,20000),pageUrl:pageUrl.href,postUrl:result.url,translated:result.translated});return;
+post({kind:result.fallback?"link":"x-post",title:result.title,text:result.text.slice(0,20000),pageUrl:pageUrl.href,postUrl:result.url,translated:result.translated});return;
 }
 var node=null,best=0;
 var picks=document.querySelectorAll('article,main,[role="main"]');

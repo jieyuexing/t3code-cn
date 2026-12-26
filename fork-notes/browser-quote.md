@@ -6,7 +6,14 @@
 
 - **可插拔提取器注册表（`apps/web/src/browser/quote/extractors/`）**：借鉴 Defuddle 分层，全部采用无外部依赖、不修改页面 DOM 的只读纯前端逻辑，可通过 `SITE_EXTRACTORS` 与 `createExtractorRegistry` 扩展更多站点（后续接 GitHub / Jira / 文档站只需新增一个 `PageExtractor` 模块并注册进数组）：
   1. **选区优先**：只要页面存在非空选区（`window.getSelection().toString().trim()`），直接返回 `kind: "selection"`（保留原文 + 页面标题 + URL + 来源标签「网页选区」）。
-  2. **X 帖子提取器**（`xPostExtractor.cn.ts`）匹配 `x.com`、`twitter.com` 及其子域。手机和桌面共用 [帖子规则](../packages/shared/src/xPostQuote.cn.ts)，修改后用 `vp run --filter @t3tools/shared generate:x-post-quote` 更新注入脚本。详情页（含图片页）先按帖子自身时间链接中的 ID 定位主帖。没有时间链接时，只有自身链接、作者和当前帖子相符且候选唯一，才会采用。找不到主帖时仅保留链接，避免混入广告和回复。时间线取视口内最靠上的可识别帖子。输出保留作者、规范链接和媒体摘要，单列引用帖，机翻标为「X 页面机翻」，长帖未展开时提示「正文可能不全」。
+  2. **X 帖子提取器**（`xPostExtractor.cn.ts`）匹配 `x.com`、`twitter.com` 及其子域。手机和桌面共用 [帖子规则](../packages/shared/src/xPostQuote.cn.ts)，修改后用 `vp run --filter @t3tools/shared generate:x-post-quote` 更新注入脚本。提取规则如下：
+     - **两套界面**。旧版靠 `data-testid` 识别。2026-11 的新版没有 `data-testid` 和 `time`，靠 `article`、`ul > li`、带 `lang` 的正文块和 `data-slot="embedded-tweet-frame"` 识别，依据是 Defuddle 收录的公开页面快照。识别思路借鉴 [Defuddle](https://github.com/kepano/defuddle)（MIT）的 `twitter.ts` 与 `x-article.ts`。脱敏夹具在 `apps/web/src/browser/quote/fixtures/`。
+     - **主帖与账号**。详情页（含图片页）只认自身状态链接里的 ID 与地址一致的帖子。账号和链接也只取自这条链接，昵称仅用于显示。链接是 `/i/status/` 时，主帖改用地址里的账号，其他帖保留原样。没有 `time` 时，时间由帖子 ID 换算。
+     - **上下文**。只收与主帖同一列表的帖子，分为上级帖、作者续帖和已加载评论，各带链接。遇到推荐区标题就停，广告、隐藏内容和取不到位置的单元格不收。认不出列表时只引主帖，并写明未取到上下文。
+     - **主帖不在页面上**。只给主帖链接，并提示回到主帖再引用。
+     - **正文**。外链还原成完整地址，图片给出地址，引用帖单列作者、链接和正文。机翻标为「X 页面机翻」，长帖未展开时提示「正文可能不全」。
+     - **长度**。全文最多 8000 字，依次裁评论、作者续帖、上级帖、引用帖，最后才动主帖，并写明省略条数。
+     - **时间线**。取视口内最靠上的可识别帖子，不带相邻帖。
   3. **通用正文提取器（`genericArticleExtractor.cn.ts`）** 优先定位并克隆正文容器，再剔除导航、弹窗和侧栏等噪音。输出保留标题、列表、围栏代码和链接。表格转为 GFM Markdown，保留空单元格，无表头时加空表头，合并单元格展开为空占位。每页最多展开 4,096 个单元格，补空列、表头及分隔行的额外开销限制在 4,000 字符内，超过剩余预算的表格按原行保留内容。正文图片保留替代文本、原有链接和图注，相对地址按页面基准 URL 解析，仅接受 HTTP(S)，过滤明显装饰图与跟踪像素。正文仍按 8000 字符限长（`PAGE_QUOTE_MAX_TEXT_CHARS`），超长时标注「正文已截断」。
 - **桌面 `<webview>` 读取与降级桥（`readPreviewPageQuote.cn.ts`）**：经 `buildPageQuoteScript()` 将选区检查、`SITE_EXTRACTORS` 与 `genericArticleExtractor` 序列化为自包含 IIFE，查找 `webview[data-preview-tab="<runtimeTabId>"]`（回退 `webview[data-preview-server-tab="<tabId>"]`）并在 3000ms 超时保护下调用 `executeJavaScript(..., false)` 只读求值；若在服务端无头浏览器标签、无 `<webview>`、超时或脚本异常时，优雅降级为 `{ kind: "fallback", title, url, text: url, source: "仅网页链接（未能读取正文）", fallback: true }`。
 - **跨线程标准 `quote:` 投递（`quoteDelivery.cn.ts`）**：所有投递均调用 `apps/web/src/browser/composerQuote.ts` 的 `addQuoteToComposer`（底层生成 `sectionId: "quote:<id>"` 的 `ReviewCommentContext` 写入 `useComposerDraftStore`，并立刻读回核验是否写入成功），只写草稿，绝不自动发送。
@@ -36,6 +43,7 @@
 - 上游预览标注工具的 `Select / Region / Draw / Erase` 悬浮工具条（`apps/desktop/src/preview/PickPreload.ts`，closed shadow root）与本功能相互独立：它不清除也不会向页面暴露选中元素，因此只要页面还残留非空文本选区，`buildPageQuoteScript()` 仍按「选区优先」返回该文本选区（可在菜单提示或联动前视需要单独设计）。
 - 服务端无头浏览器（Canvas/WebRTC 流模式）页面运行在远端宿主机，前端 `<webview>` 桥无法直接读其 DOM，会走「仅网页链接（未能读取正文）」降级路径。
 - 未在真实 Electron 桌面端真机上点验 `<webview>.executeJavaScript` 在登录态页面（含 X 长帖、机翻页面）的实际渲染表现；现行测试覆盖了 Node 单测（`parse5` DOM + 脚本序列化）与 Chromium 浏览器测试（真实 iframe DOM + 选区 + 桩 `<webview>`）。
+- X 新版的长文和长文预览卡没有快照，预览卡用例的结构是合成的。旧版页面不含引用帖的链接，引文里写「未取到链接」。链接卡片的地址不收。
 
 ## 撤回与同步上游
 
