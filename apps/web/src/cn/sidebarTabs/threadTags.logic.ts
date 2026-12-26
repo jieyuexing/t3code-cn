@@ -183,10 +183,13 @@ function readRawThreadTags(thread: ThreadTagSource): ReadonlyArray<string> {
   return thread.tags ?? thread.source?.tags ?? [];
 }
 
+function readRawPullRequests(thread: ThreadTagSource): ReadonlyArray<ThreadTagPullRequestLike> {
+  return thread.pullRequests ?? thread.source?.pullRequests ?? [];
+}
+
 function readPullRequestRepositories(thread: ThreadTagSource): ReadonlyArray<string> {
-  const prs = thread.pullRequests ?? thread.source?.pullRequests ?? [];
   const repos: string[] = [];
-  for (const pr of prs) {
+  for (const pr of readRawPullRequests(thread)) {
     if (typeof pr.repository === "string" && pr.repository.trim().length > 0) {
       repos.push(pr.repository);
     }
@@ -382,11 +385,72 @@ export function threadHasUserTag(thread: ThreadTagSource, tag: string): boolean 
   return getUserThreadTags(thread).some((candidate) => candidate.toLowerCase() === needle);
 }
 
+// 侧栏每次重绘都会对全部会话反复取标签。按会话对象记住上次结果，命中前逐项核对用到的
+// 原始值，对象或数组被原地改写时不会返回旧标签。
+const effectiveTagsCache = new WeakMap<
+  ThreadTagSource,
+  {
+    readonly title: ThreadTagSource["title"];
+    readonly rawTags: ReadonlyArray<string>;
+    readonly repositories: ReadonlyArray<ThreadTagPullRequestLike["repository"]>;
+    readonly projectTitle: string | null | undefined;
+    readonly serverRules: ReadonlyArray<ServerAutoTagTitleRule>;
+    readonly ruleTags: ReadonlyArray<string>;
+    readonly tags: ReadonlyArray<ResolvedThreadTag>;
+  }
+>();
+
+const readRawTag = (tag: string) => tag;
+const readRepository = (pr: ThreadTagPullRequestLike) => pr.repository;
+// 规则正则按数组只编译一次，之后仍会现读的只有标签名及其顺序。
+const readRuleTag = (rule: ServerAutoTagTitleRule) => rule.tag;
+
+function matchesSnapshot<T>(
+  items: ReadonlyArray<T>,
+  read: (item: T) => unknown,
+  snapshot: ReadonlyArray<unknown>,
+): boolean {
+  return items.length === snapshot.length && items.every((item, i) => read(item) === snapshot[i]);
+}
+
 /** Merges auto-inferred tags with manual overrides and `cn:untag:*` suppressions. */
 export function getEffectiveThreadTags(
   thread: ThreadTagSource,
   projectTitle?: string | null,
   serverRules: ReadonlyArray<ServerAutoTagTitleRule> = activeServerAutoTagRules,
+): ReadonlyArray<ResolvedThreadTag> {
+  const title = thread.title;
+  const rawTags = readRawThreadTags(thread);
+  const pullRequests = readRawPullRequests(thread);
+  const cached = effectiveTagsCache.get(thread);
+  if (
+    cached !== undefined &&
+    cached.title === title &&
+    cached.projectTitle === projectTitle &&
+    cached.serverRules === serverRules &&
+    matchesSnapshot(rawTags, readRawTag, cached.rawTags) &&
+    matchesSnapshot(pullRequests, readRepository, cached.repositories) &&
+    matchesSnapshot(serverRules, readRuleTag, cached.ruleTags)
+  ) {
+    return cached.tags;
+  }
+  const tags = computeEffectiveThreadTags(thread, projectTitle, serverRules);
+  effectiveTagsCache.set(thread, {
+    title,
+    rawTags: rawTags.slice(),
+    repositories: pullRequests.map(readRepository),
+    projectTitle,
+    serverRules,
+    ruleTags: serverRules.map(readRuleTag),
+    tags,
+  });
+  return tags;
+}
+
+function computeEffectiveThreadTags(
+  thread: ThreadTagSource,
+  projectTitle: string | null | undefined,
+  serverRules: ReadonlyArray<ServerAutoTagTitleRule>,
 ): ReadonlyArray<ResolvedThreadTag> {
   const manualTags = getUserThreadTags(thread);
   const suppressed = getSuppressedAutoTagKeys(thread);
