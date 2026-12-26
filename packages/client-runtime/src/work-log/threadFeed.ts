@@ -3472,6 +3472,8 @@ export function buildThreadFeed(
     nodesKeepAttempts(previous, options?.nodes) &&
     previous.restarts.length > 0
   ) {
+    const nodes = options?.nodes;
+    if (cache && previous.nodes !== nodes) cache.feedBuild = { ...previous, nodes };
     return previous.feed;
   }
   const hasAttempts = (options?.attempts?.length ?? 0) > 0;
