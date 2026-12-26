@@ -20,6 +20,11 @@ describe("splitDirection", () => {
     expect(splitDirection({ width: 700, height: 500 }, 24)).toBe(null);
     expect(splitDirection({ width: 375, height: 1000 }, 24)).toBe(null);
   });
+
+  it("尺寸或安全区读不出数时不分", () => {
+    expect(splitDirection({ width: 1133, height: Number.NaN }, 24)).toBe(null);
+    expect(splitDirection({ width: 1133, height: 744 }, Number.NaN)).toBe(null);
+  });
 });
 
 describe("splitBrowserLength", () => {

@@ -24,6 +24,8 @@ export function splitDirection(
   topInset: number,
 ): SplitDirection | null {
   const { width, height } = window;
+  // 尺寸或安全区读不出数时不分屏，免得 NaN 进到样式和记忆里。
+  if (!Number.isFinite(width + height + topInset)) return null;
   if (width >= height && width >= SPLIT_MIN.side.browser + SPLIT_MIN.side.chat) return "side";
   return width >= SPLIT_MIN.side.browser &&
     height - topInset >= SPLIT_MIN.stack.browser + SPLIT_MIN.stack.chat

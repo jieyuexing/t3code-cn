@@ -17,6 +17,7 @@ import { useThreadShell } from "../../state/entities";
 import {
   currentWorkspaceSelections,
   hydrateWorkspaceSelections,
+  workspaceThreadReopening,
 } from "../layout/workspace/workspace-selection-store";
 import { WorkspaceThreadSidebar } from "../layout/workspace/WorkspaceThreadSidebar";
 import {
@@ -31,9 +32,9 @@ import {
   INITIAL_SPLIT_CHAT,
   loadSplitChat,
   pickSplitChat,
-  seeSplitChat,
   showSplitChat,
   type ChatThread,
+  type RecentThread,
 } from "./splitChat.cn";
 import { splitBrowserLength, splitDirection, type SplitDirection } from "./splitLayout.cn";
 import { saveSplitPreference, setSplitDrawerOpen, useSplitPreference } from "./splitStore.cn";
@@ -60,29 +61,33 @@ export function XPanelSplit() {
   return Platform.OS === "ios" && deviceType === "pad" ? <PadSplit /> : <XPanelScreen />;
 }
 
+function recentThread(): RecentThread | undefined {
+  const last = currentWorkspaceSelections().threads;
+  if (!last) return undefined;
+  const { environmentId, threadId } = last;
+  // 路由 key 只有本次运行里打开过的页面才有，读盘时会去掉。
+  const opened =
+    last.key !== undefined &&
+    workspaceThreadReopening(EnvironmentId.make(environmentId), ThreadId.make(threadId)) === null;
+  return { environmentId, threadId, opened };
+}
+
 /** 会话窗格跟着最近打开过的会话走；在抽屉里另选后，到别处打开新会话之前保持所选。 */
 function useChatThread(tabShown: boolean) {
   const [chat, setChat] = useState(INITIAL_SPLIT_CHAT);
   // 渲染期间就定下来：放进 effect 会先挂一帧旧会话，把没看过的它标成已读。
   if (chat.shown !== tabShown) {
-    setChat((previous) => showSplitChat(previous, tabShown, currentWorkspaceSelections().threads));
+    setChat((previous) => showSplitChat(previous, tabShown, recentThread()));
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 会话选择还没读完时等一次读盘
   useEffect(() => {
     if (!chat.waiting) return;
     void hydrateWorkspaceSelections().then(() => {
-      setChat((previous) => loadSplitChat(previous, currentWorkspaceSelections().threads));
+      setChat((previous) => loadSplitChat(previous, recentThread()));
     });
   }, [chat.waiting]);
-  const show = (thread: ChatThread) => {
-    const last = currentWorkspaceSelections().threads;
-    setChat((previous) => pickSplitChat(previous, thread, last));
-    // 没读完就选了：读完时把当时的最近会话记为看过，免得下次进来换掉所选。
-    if (last) return;
-    void hydrateWorkspaceSelections().then(() => {
-      setChat((previous) => seeSplitChat(previous, currentWorkspaceSelections().threads));
-    });
-  };
+  const show = (thread: ChatThread) =>
+    setChat((previous) => pickSplitChat(previous, thread, recentThread()));
   return [tabShown && !chat.waiting ? chat.thread : null, show] as const;
 }
 
@@ -112,7 +117,8 @@ function PadSplit() {
   const chatFull = split !== null && saved.full === "chat";
   // 布局一变就换新对象（变回原样也是新的），按旧布局开始的拖动从此不认。
   const [layout, setLayout] = useState({ split, total, chatFull });
-  if (layout.split !== split || layout.total !== total || layout.chatFull !== chatFull) {
+  // total 用 Object.is：尺寸读成 NaN 时 !== 永远不等，会一直重渲染。
+  if (layout.split !== split || !Object.is(layout.total, total) || layout.chatFull !== chatFull) {
     setLayout({ split, total, chatFull });
   }
   const length = !split
