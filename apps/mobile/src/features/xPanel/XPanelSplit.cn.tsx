@@ -4,7 +4,7 @@ import { useIsFocused } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { use, useEffect, useEffectEvent, useRef, useState } from "react";
+import { use, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Platform, Pressable, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { useKeyboardState } from "react-native-keyboard-controller";
@@ -17,6 +17,11 @@ import { useDeviceType, useNativeLayoutMetrics } from "../../native/native-layou
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useThreadShell } from "../../state/entities";
+import {
+  useWorkspacePaneState,
+  WorkspacePaneStateContext,
+} from "../layout/adaptive-workspace-context";
+import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import {
   currentWorkspaceSelections,
   hydrateWorkspaceSelections,
@@ -100,7 +105,8 @@ function PadSplit() {
   const slotActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   const selected = useWorkspaceTabsSelector((state) => state.selectedTab === "x") !== false;
   const tabShown = slotActive && selected;
-  const [thread, pickThread] = useChatThread(tabShown, useIsFocused());
+  const focused = useIsFocused();
+  const [thread, pickThread] = useChatThread(tabShown, focused);
   const [listOpen, setListOpen] = useState(false);
   if (listOpen && !(tabShown && split)) setListOpen(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 抽屉开着时要让外层原生标签容器收起标签栏
@@ -185,6 +191,8 @@ function PadSplit() {
         {split ? (
           <SplitChat
             thread={thread}
+            front={focused}
+            onPick={pickThread}
             full={chatFull}
             top={top}
             onOpenList={() => setListOpen(true)}
@@ -276,6 +284,9 @@ function SplitDivider(props: {
 /** 会话窗格。浏览器标签没被选中时不挂会话页，免得在后台把它标成已读；草稿在全局仓库里。 */
 function SplitChat(props: {
   readonly thread: ScopedThreadRef | null;
+  /** 没有整页盖在浏览器上。 */
+  readonly front: boolean;
+  readonly onPick: (thread: ScopedThreadRef) => void;
   readonly full: boolean;
   readonly top: number;
   readonly onOpenList: () => void;
@@ -285,6 +296,23 @@ function SplitChat(props: {
   const keyboardHeight = useKeyboardState((keyboard) => keyboard.height);
   const dockClearance = useWorkspaceTabControls()?.bottomClearance ?? 0;
   const shell = useThreadShell(thread);
+  const paneState = useWorkspacePaneState();
+  const selectDetail = useSelectWorkspaceDetail();
+  const [handoffs, setHandoffs] = useState(0);
+  // 里层导航器只许停在窗格的这个会话上：要去别处就交给外层，里层按新 key 重建。
+  const handoff = (target: ReactNavigation.RootParamList["Thread"]) => {
+    setHandoffs((count) => count + 1);
+    if (target.draft) {
+      selectDetail({ name: "Thread", params: { draft: target.draft } });
+    } else if (target.environmentId && target.threadId) {
+      props.onPick(
+        scopeThreadRef(
+          EnvironmentId.make(String(target.environmentId)),
+          ThreadId.make(String(target.threadId)),
+        ),
+      );
+    }
+  };
   return (
     // 会话输入框按「窗格底边就是窗口底边」跟随键盘，键盘弹起时不能再给标签栏让位。
     <View
@@ -323,19 +351,31 @@ function SplitChat(props: {
             value={{ ...insets, top: 0, bottom: keyboardHeight > 0 ? insets.bottom : 0 }}
           >
             <InspectorContentScope>
-              {/* 换会话要连导航状态一起换：只换里层导航器，正文和发送目标会停在上一个会话。 */}
-              <ThreadPreviewRoute
-                key={scopedThreadKey(thread.environmentId, thread.threadId)}
-                environmentId={thread.environmentId}
-                threadId={thread.threadId}
+              {/* 窗格没有检查器栏：关联会话、设备和本地预览走和竖屏一样的路。 */}
+              <WorkspacePaneStateContext
+                value={{ ...paneState, fileInspector: { supported: false, width: null } }}
               >
-                {(route) => (
-                  <ThreadRouteScreen
-                    route={route}
-                    inspectorPresentation={{ onClose: props.onOpenList }}
-                  />
-                )}
-              </ThreadPreviewRoute>
+                {/* 换会话要连导航状态一起换：只换里层导航器，正文和发送目标会停在上一个会话。 */}
+                <ThreadPreviewRoute
+                  key={`${scopedThreadKey(thread.environmentId, thread.threadId)}:${handoffs}`}
+                  environmentId={thread.environmentId}
+                  threadId={thread.threadId}
+                >
+                  {(route) => {
+                    const params: ReactNavigation.RootParamList["Thread"] = route.params;
+                    return !params.draft &&
+                      params.environmentId === thread.environmentId &&
+                      params.threadId === thread.threadId ? (
+                      <ThreadRouteScreen
+                        route={route}
+                        inspectorPresentation={{ onClose: props.onOpenList }}
+                      />
+                    ) : (
+                      <PaneHandoff front={props.front} onHandoff={() => handoff(params)} />
+                    );
+                  }}
+                </ThreadPreviewRoute>
+              </WorkspacePaneStateContext>
             </InspectorContentScope>
           </SafeAreaInsetsContext>
         </HeaderHeightContext>
@@ -352,4 +392,14 @@ function SplitChat(props: {
       )}
     </View>
   );
+}
+
+/** 正文不挂，避免在旧标题下显示别的会话或把它标成已读。整页盖着时先等，用户另开了会话就以那个为准。 */
+function PaneHandoff(props: { readonly front: boolean; readonly onHandoff: () => void }) {
+  const handoff = useEffectEvent(() => props.onHandoff());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 里层导航器换了路由，外层要在上屏前跟着换
+  useLayoutEffect(() => {
+    if (props.front) handoff();
+  }, [props.front]);
+  return null;
 }
