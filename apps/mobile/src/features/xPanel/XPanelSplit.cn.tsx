@@ -1,6 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
 import { HeaderHeightContext } from "@react-navigation/elements";
-import { useIsFocused } from "@react-navigation/native";
+import { useIsFocused, useNavigationState } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -32,6 +32,7 @@ import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
+import { workspaceRoutesOf } from "../layout/workspace-overlay-routes";
 import { InspectorContentScope } from "../threads/thread-inspector-preview";
 import { ThreadPreviewRoute } from "../threads/thread-preview-route";
 import { ThreadRouteScreen } from "../threads/ThreadRouteScreen";
@@ -108,7 +109,12 @@ function PadSplit() {
   const focused = useIsFocused();
   const [thread, pickThread] = useChatThread(tabShown, focused);
   const [listOpen, setListOpen] = useState(false);
-  if (listOpen && !(tabShown && split)) setListOpen(false);
+  // 抽屉里的会话行和徽标都能推入整页；弹层盖在上面时抽屉留着。
+  const pageOnTop = useNavigationState(
+    (state) =>
+      workspaceRoutesOf(state.routes.slice(0, state.index + 1)).workspace.at(-1)?.name !== "Home",
+  );
+  if (listOpen && !(tabShown && split && !pageOnTop)) setListOpen(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 抽屉开着时要让外层原生标签容器收起标签栏
   useEffect(() => {
     setSplitDrawerOpen(listOpen);
@@ -213,7 +219,6 @@ function PadSplit() {
                   pickThread(scopeThreadRef(next.environmentId, next.id));
                   setListOpen(false);
                 },
-                onOpenPage: () => setListOpen(false),
               }}
             />
           </View>

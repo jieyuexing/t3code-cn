@@ -51,8 +51,6 @@ export function WorkspaceThreadSidebar(props: {
     readonly width: number;
     readonly selectedThreadKey: string | null;
     readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
-    /** A row or action that leaves the split for a whole page. */
-    readonly onOpenPage: () => void;
   };
 }) {
   const navigation = useNavigation();
@@ -62,10 +60,8 @@ export function WorkspaceThreadSidebar(props: {
   const selectDetail = useSelectWorkspaceDetail();
   const openThreadPullRequests = useOpenThreadPullRequests();
   const selectedThread = useNavigationState(selectedThreadKey);
-  const selectThreadRoute = (params: ReactNavigation.RootParamList["Thread"]) => {
-    props.drawer?.onOpenPage();
+  const selectThreadRoute = (params: ReactNavigation.RootParamList["Thread"]) =>
     selectDetail({ name: "Thread", params });
-  };
   const { openPendingTask } = usePendingTaskListActions(selectThreadRoute);
   // A retained Android tab pane keeps this list mounted while another tab is shown.
   const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;

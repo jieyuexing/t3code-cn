@@ -27,7 +27,6 @@ const ui = vi.hoisted(() => ({
   openList: () => {},
   pick: (_thread: { environmentId: string; id: string }) => {},
   selected: null as string | null,
-  openPage: () => {},
   drawerOpen: false,
   openLinked: (_thread: { environmentId: string; threadId: string }) => {},
   dispatch: (_action: { type: string }) => {},
@@ -90,13 +89,8 @@ vi.mock("../../state/shell", () => ({}));
 vi.mock("../../state/threads", () => ({}));
 vi.mock("../layout/workspace/WorkspaceThreadSidebar", () => ({
   WorkspaceThreadSidebar: (props: {
-    drawer: {
-      selectedThreadKey: string | null;
-      onSelectThread: typeof ui.pick;
-      onOpenPage: () => void;
-    };
+    drawer: { selectedThreadKey: string | null; onSelectThread: typeof ui.pick };
   }) => {
-    ui.openPage = props.drawer.onOpenPage;
     ui.pick = props.drawer.onSelectThread;
     ui.selected = props.drawer.selectedThreadKey;
     return null;
@@ -177,6 +171,9 @@ async function openBrowserTab(remembered: string, inspector = false) {
           <App.Navigator>
             <App.Screen name="Home" component={XPanelSplit} />
             <App.Screen name="Thread">{() => null}</App.Screen>
+            <App.Screen name="PullRequest">{() => null}</App.Screen>
+            <App.Screen name="Issue">{() => null}</App.Screen>
+            <App.Screen name="ThreadPullRequests">{() => null}</App.Screen>
           </App.Navigator>
         </NavigationContainer>
       </WorkspacePaneStateContext>,
@@ -248,11 +245,26 @@ it("opens a new task draft from the pane as the workspace's page, not under this
   expect(await app.chat()).toEqual({ body: "d", selected: "env:d", recent: "d" });
 });
 
-it("closes the drawer when it opens a whole page, so Back lands on the split", async () => {
+it.each([
+  ["a pull request", "PullRequest", {}],
+  ["an issue", "Issue", {}],
+  ["a new task draft", "Thread", { draft: {} }],
+])("closes the drawer under a page: %s", async (_, name, params) => {
   using app = await openBrowserTab("a");
   await act(async () => ui.openList());
   expect(ui.drawerOpen).toBe(true);
-  await act(async () => ui.openPage());
+  await act(async () => app.navigation.dispatch(StackActions.push(name, params)));
   expect(ui.drawerOpen).toBe(false);
-  expect(app.body()).toBe("a");
+  await act(async () => app.navigation.goBack());
+  // 抽屉开着会收起标签栏，返回后它得保持关着。
+  expect(ui.drawerOpen).toBe(false);
+});
+
+it("keeps the drawer under a sheet", async () => {
+  using app = await openBrowserTab("a");
+  await act(async () => ui.openList());
+  await act(async () => app.navigation.dispatch(StackActions.push("ThreadPullRequests")));
+  expect(ui.drawerOpen).toBe(true);
+  await act(async () => app.navigation.goBack());
+  expect(ui.drawerOpen).toBe(true);
 });
