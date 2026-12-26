@@ -26,6 +26,7 @@ import {
   turnItemNeedsDetailFetch,
 } from "./itemDetail.ts";
 import { commandDisplayText, commandProgramName } from "./commandLabel.ts";
+import { nodesKeepAttempts } from "./threadFeedNodes.cn.ts";
 import {
   commandlessCommandLabel,
   workEntryCommandDescription,
@@ -3391,6 +3392,8 @@ interface ThreadFeedBuild {
   readonly nodes: ReadonlyArray<OrchestrationV2ExecutionNode> | undefined;
   readonly foldedAnswerRunIdByMessageId: ReadonlyMap<string, RunId | null>;
   readonly delegatedChildrenByRun: ReadonlyMap<RunId, ReadonlySet<string>>;
+  readonly compactPromptRunIds: ReadonlySet<RunId>;
+  readonly compactedRunIds: ReadonlySet<RunId>;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
   /** Grouping is empty before `row`: the rows before it produced `feed.slice(0, feedLength)`. */
   readonly restarts: ReadonlyArray<{ readonly row: number; readonly feedLength: number }>;
@@ -3466,7 +3469,7 @@ export function buildThreadFeed(
     anchoredMessages.length === 0 &&
     previous.locale === locale &&
     previous.attempts === options?.attempts &&
-    previous.nodes === options?.nodes &&
+    nodesKeepAttempts(previous, options?.nodes) &&
     previous.restarts.length > 0
   ) {
     return previous.feed;
@@ -3544,9 +3547,11 @@ export function buildThreadFeed(
     anchoredMessages.length === 0 &&
     previous.locale === locale &&
     previous.attempts === options?.attempts &&
-    previous.nodes === options?.nodes &&
+    nodesKeepAttempts(previous, options?.nodes) &&
     mapsEqual(previous.foldedAnswerRunIdByMessageId, foldedAnswerRunIdByMessageId) &&
-    setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun)
+    setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun) &&
+    setsEqual(previous.compactPromptRunIds, compactPromptRunIds) &&
+    setsEqual(previous.compactedRunIds, compactedRunIds)
   ) {
     const firstChanged =
       getProjectionArrayReplacementIndex(previous.rows, visibleTurnItems) ??
@@ -3786,6 +3791,8 @@ export function buildThreadFeed(
             nodes: options?.nodes,
             foldedAnswerRunIdByMessageId,
             delegatedChildrenByRun,
+            compactPromptRunIds,
+            compactedRunIds,
             feed,
             restarts,
           };
