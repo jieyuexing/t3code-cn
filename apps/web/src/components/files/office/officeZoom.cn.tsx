@@ -7,12 +7,11 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  Suspense,
   type ReactNode,
   type RefObject,
 } from "react";
 import { Button } from "~/components/ui/button";
-import { FileSurfaceAction, FileSurfaceLoading } from "../fileSurfaceChrome";
+import { FileSurfaceAction } from "../fileSurfaceChrome";
 import { PDF_MAX_ZOOM, PDF_MIN_ZOOM, stepPdfZoom } from "../pdfLayout";
 import type { PageSize } from "./OfficePages";
 
@@ -30,16 +29,12 @@ export type OfficeZoom = {
 
 const OfficeZoomContext = createContext<OfficeZoom | null>(null);
 
-/** The viewer's lazy boundary, handing its zoom to the pages below. */
-export function OfficeZoomSuspense(props: {
+/** Hands the viewer's zoom to the pages below. */
+export function OfficeZoomProvider(props: {
   readonly zoom: OfficeZoom;
   readonly children: ReactNode;
 }) {
-  return (
-    <OfficeZoomContext value={props.zoom}>
-      <Suspense fallback={<FileSurfaceLoading />}>{props.children}</Suspense>
-    </OfficeZoomContext>
-  );
+  return <OfficeZoomContext value={props.zoom}>{props.children}</OfficeZoomContext>;
 }
 
 /** Zoom for the document at `source`; another document opens at fit width. */
