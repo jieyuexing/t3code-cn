@@ -41,6 +41,7 @@ import {
 } from "@t3tools/client-runtime/environments-map";
 import { peerLinkStatusText, useForgetPeerLink } from "./LinkedEnvironmentsSettings";
 import { EnvironmentNodeDiagnosticsBar } from "./EnvironmentsMapLoad.cn";
+import { EnvironmentVpnRow } from "./EnvironmentVpnRow.cn";
 import { savedBackendStatus } from "./SavedEnvironmentRows";
 
 type GT = ReturnType<typeof useGT>;
@@ -819,6 +820,11 @@ function NodeDetails({
           }
         />
         {environment && saved !== null ? <Reconnect environment={environment} /> : null}
+        <EnvironmentVpnRow
+          environmentId={node.environmentId}
+          label={node.label}
+          connected={node.phase === "connected"}
+        />
         {note ? <p className="max-w-2xl text-muted-foreground">{note}</p> : null}
         <LinkList
           title={

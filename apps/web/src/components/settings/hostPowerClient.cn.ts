@@ -29,7 +29,7 @@ const hostPowerAccessAtom = Atom.family((environmentId: EnvironmentId) =>
     .pipe(Atom.setIdleTTL(60_000), Atom.withLabel(`host-power-access:${environmentId}`)),
 );
 
-function readHostPowerAccess(
+export function readHostPowerAccess(
   environmentId: EnvironmentId,
   refresh: boolean,
 ): Promise<DeviceHubAccess | null> {

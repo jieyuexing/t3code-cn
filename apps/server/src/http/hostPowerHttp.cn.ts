@@ -13,6 +13,7 @@ import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 
 import { authenticateMediaRequest } from "../auth/http.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { hostVpnRouteLayer } from "./hostVpnHttp.cn.ts";
 
 // Human-only HTTP route; never exposed as an MCP tool because host power actions are one-way doors.
 export const HOST_POWER_PATH = "/api/cn/host/power";
@@ -206,4 +207,5 @@ export const makeHostPowerRouteLayer = (options?: HostPowerRouteOptions) =>
     }),
   ).pipe(Layer.provide(ProcessRunner.layer));
 
-export const hostPowerRouteLayer = makeHostPowerRouteLayer();
+// The VPN switch mounts here with the other host controls.
+export const hostPowerRouteLayer = Layer.merge(makeHostPowerRouteLayer(), hostVpnRouteLayer);

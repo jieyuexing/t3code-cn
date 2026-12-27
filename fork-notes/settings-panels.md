@@ -16,6 +16,7 @@
 | 回合速率                            | 通用 › Display                                                          | 开关，默认开                            |
 | 实时分段汇总                        | 聊天 › Activity                                                         | 开关，默认开                            |
 | `t3.json` 的 `disableCheckpoints`   | 项目页「检查点」                                                        | 只读，按检出显示                        |
+| 公司 VPN 开关与隧道流量             | 设置 › 环境 › 拓扑图选中机器的详情                                      | 开关、隧道总流量、最近连接；需本机配置  |
 
 ## 口径
 
@@ -39,7 +40,48 @@ fork 新增或改过的设置项，在标题后挂一枚小灰标签（用户 12
 - 整段都是 fork 的（App rail、上下文顾问、Prompt advisor / refiner / Session sprite、派活与额度、检查点）标在段标题（`SettingsSection` 的 `titleAction`）；混在上游段里的单行标在行标题后（`SettingsRow` 的 `badge`，上游多 4 行）；挂在上游行 `status` 槽里的说明（Prompt suggestions、Antigravity 闲置压缩）把标签放在说明开头；侧栏面板「列表与分组」每个开关各一枚。
 - 上游原有的开关本身不贴标签，哪怕 fork 改过它的说明。
 
+## 公司 VPN 开关与隧道流量
+
+给一台装了固定开关脚本的 Windows 网关机用，脚本在仓外。开关和采样由**提供界面的那台服务**经自己的 SSH 执行，目标机的 T3 不用升级。
+
+脚本接收 `status|on|off`。`status` 开头依次是两行计划任务 `名称: 状态`、`openvpn.exe: N`、若干 `TAP:` 行、`tunnel: OK|DOWN|off`、可选 `auth failures: N`，之后的日志不读；`on` 超时退出码为 2。
+
+### 启用与回退
+
+在提供界面的服务的状态目录放 `cn-vpn-switch.json`（桌面版为 `~/.t3/userdata/`），键是目标环境 id（其 `/.well-known/t3/environment` 返回的 `environmentId`）：
+
+```json
+{
+  "<environmentId>": {
+    "ssh": "<ssh 别名>",
+    "script": "C:\\path\\to\\vpn-switch.ps1",
+    "tasks": ["<任务一>", "<任务二>"],
+    "tunnel": { "adapter": "{<网卡 GUID>}", "routes": ["<隧道网段>", "<推送路由>"] }
+  }
+}
+```
+
+每次请求时读取，不用重启；删掉文件即停用。没有 `tunnel` 就只有开关。开关的手动回退：`ssh <别名> 'powershell -NoProfile -ExecutionPolicy Bypass -File <脚本> on'`。
+
+`routes` 里的网段必须全部在该网卡的路由表上，要写进本线路独有的一条（如隧道地址网段），备用线路复用同一网卡时才认得出来。
+
+### 权限与行为
+
+- 服务端每个动作都要求**本服务**会话同时有 `relay:configure` 和 `terminal:operate`。目标环境会话要有 `terminal:operate`（标准配对即有，只读没有），这一层只在界面判断。
+- 开关表示两个任务是否都启用，旁边是脚本实测的隧道状态；任务缺失、未知或两者不一致显示异常。开启、重连、关闭都先确认。
+- 接口 `POST /api/cn/host/vpn`，不做 MCP 工具；请求只带环境 id 和动作。同一目标同时只跑一个开关动作，页面断开也会跑完。脚本本身没有锁，目标机上直接操作不受约束。
+- 只在详情面板可见时采样（上次结束 4 秒后再来）。连接只在展开后读取，浏览器内存最多 20 条，折叠即清空；权限或配置撤销后整行移除。服务端不落盘、不记日志。
+
+### 能看到什么
+
+- 流量是指定网卡的计数，含目标机自身和转发的流量。
+- 网关侧是本地地址为隧道地址的已建立 TCP 连接。经 Tailscale 转发的显示为 `tailscaled`，认不出原始设备。
+- 本机侧（仅 macOS 服务端）按路由**推断**：`lsof` 中源地址为本机 Tailscale IP、目的在 `tunnel.routes` 内、且所有节点里最长前缀只属于网关节点的连接。网关节点按 `ssh -G` 主机名匹配；认不出就提示没能核对。
+- 都是采样瞬间的快照，没有 UDP，短连接会漏。指定隧道没连通时两侧都不读连接。
+
 ## 同步上游时
+
+- VPN 接线共 2 处：`hostPowerHttp.cn.ts` 末尾把 VPN 路由并进 `hostPowerRouteLayer`，`EnvironmentsMapDetails.tsx` 在 `Reconnect` 后挂一行 `EnvironmentVpnRow`；另有 `hostPowerClient.cn.ts` 导出 `readHostPowerAccess` 供复用。
 
 - `settingsLayout.tsx` 的 `badge` 4 行：冲突取上游，再插回 prop、类型和 `{badge}` 渲染。
 
