@@ -75,7 +75,12 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge.tsx";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
-import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { researchCopy } from "@t3tools/client-runtime/mobile-research/copy";
+import {
+  RESEARCH_MENU_IMAGE,
+  researchActionOf,
+} from "@t3tools/client-runtime/mobile-research/threads";
+import { currentLocale, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { beginNewChat, updateNewChat } from "../../state/newChat.ts";
@@ -99,6 +104,7 @@ import {
   type ThreadHostPressureNote,
   useThreadHostPressureNote,
 } from "../thread/ThreadHostPressureIcon.tsx";
+import { readResearchMenu, researchActions } from "../research/nitroResearch.cn";
 import * as Actions from "./threadListActions.ts";
 import {
   addThreadToNewGroup,
@@ -1449,6 +1455,11 @@ function ThreadListRowView(props: ThreadRowData) {
           snoozedUntil === undefined ? false : Actions.snoozeThread(thread, snoozedUntil),
         );
     }
+    const research = researchActionOf(id);
+    if (research) {
+      researchActions.run(research, thread);
+      return;
+    }
     if (id.startsWith("group:join:")) {
       const groupId = id.slice("group:join:".length);
       const group = appAtomRegistry
@@ -2160,6 +2171,18 @@ function threadRowMenu(input: {
         : []),
     ];
   })();
+  const researchItems = readResearchMenu(thread);
+  const researchMenuItems: RowMenuAction[] =
+    researchItems.length === 0
+      ? []
+      : [
+          {
+            id: "research-menu",
+            title: researchCopy(currentLocale()).menu,
+            image: RESEARCH_MENU_IMAGE,
+            subactions: researchItems,
+          },
+        ];
   const groupsUnderMore = Platform.OS === "ios";
   const organizeBase: RowMenuAction[] = [
     ...(groupsUnderMore ? [] : groupMenuItems),
@@ -2213,7 +2236,7 @@ function threadRowMenu(input: {
     { id: "copy-thread-id", title: m(msg("Copy thread ID")), image: "doc.on.doc" },
   ];
   const shared = {
-    secondary: groupsUnderMore ? [...secondaryMeta, ...groupMenuItems] : secondaryMeta,
+    secondary: [...secondaryMeta, ...researchMenuItems, ...(groupsUnderMore ? groupMenuItems : [])],
     handOff,
     destructive: [DELETE],
   };

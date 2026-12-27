@@ -51,10 +51,12 @@ import {
   type CodexFeedbackSubmission,
 } from "@t3tools/client-runtime/state/threads";
 import {
+  type EnvironmentThreadShell,
   resolveThreadWorkingStartedAt,
   type ThreadStructure,
   type ThreadStructureVisibleTurnItem,
 } from "@t3tools/client-runtime/state/models";
+import { keepsResearchPlanMode } from "@t3tools/client-runtime/mobile-research/threads";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import type { UpgradedLegacyContext } from "@t3tools/shared/composerContextLegacy";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
@@ -124,7 +126,7 @@ import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime
 import { prepareTurnAttachments } from "../lib/attachmentUpload";
 import { DEFAULT_FOLLOW_UP_BEHAVIOR } from "../lib/followUpBehavior";
 import { mobilePreferencesAtom } from "./preferences";
-import { environmentThreadDetails } from "./threads";
+import { environmentThreadDetails, environmentThreadShells } from "./threads";
 import {
   endQueuedRunEdit,
   getQueuedRunEdit,
@@ -148,6 +150,7 @@ import {
 } from "./use-thread-detail";
 import { useThreadSelection } from "./use-thread-selection";
 import { enqueueThreadOutboxMessage } from "./thread-outbox";
+import { resolveProviderInteractionMode } from "./thread-outbox-model";
 import { hasComposerDraftOperations } from "./composerDraftOperations";
 import { dispatchingQueuedMessageIdsAtom, useThreadOutboxMessages } from "./use-thread-outbox";
 import { threadEnvironment } from "./threads";
@@ -258,6 +261,16 @@ function activeComposerDraftKey(thread: {
   const threadKey = scopedThreadKey(thread.environmentId, thread.id);
   const edit = getQueuedRunEdit(threadKey);
   return edit === null ? threadKey : queuedEditDraftKey(threadKey, edit.runId);
+}
+
+/** Absent for research threads in plan mode, so delivery sends with the mode the thread has then. */
+function queuedInteractionMode(thread: EnvironmentThreadShell) {
+  return keepsResearchPlanMode(
+    thread,
+    appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+  )
+    ? {}
+    : { interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE };
 }
 
 export function useThreadDraftForThread(input: {
@@ -403,8 +416,19 @@ export function useThreadComposerState(input: {
   );
   const pendingHandoff = useThreadStructureValue(selectedThreadDetailRef, selectPendingHandoff);
   const runtimeMode = threadDraftSettings.runtimeMode ?? selectedThread?.runtimeMode ?? null;
-  // Plan mode is not offered to users; every send runs in build mode.
-  const interactionMode = selectedThread ? DEFAULT_PROVIDER_INTERACTION_MODE : null;
+  const keepsPlanMode = useAtomValue(
+    environmentThreadShells.threadShellsAtom,
+    (shells) => selectedThreadShell !== null && keepsResearchPlanMode(selectedThreadShell, shells),
+  );
+  // Plan mode is not offered to users; every send runs in build mode. fork: except research threads.
+  const interactionMode = !selectedThread
+    ? null
+    : keepsPlanMode
+      ? resolveProviderInteractionMode(
+          providers?.find((provider) => provider.instanceId === modelSelection?.instanceId),
+          selectedThread.interactionMode,
+        )
+      : DEFAULT_PROVIDER_INTERACTION_MODE;
   const canSwitchThreadProvider = threadAllowsProviderSwitch({
     thread: selectedThreadShell,
     projection: selectedThreadProjection?.projection,
@@ -1001,7 +1025,7 @@ export function useThreadComposerState(input: {
       context: draft.context,
       modelSelection,
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
-      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      ...queuedInteractionMode(thread),
       ...(compactBeforeSend
         ? { compactBeforeSend, dispatchMode: "queue" as const }
         : followUpDispatchMode === null
@@ -1110,7 +1134,7 @@ export function useThreadComposerState(input: {
       attachments: [],
       modelSelection,
       runtimeMode: thread.runtimeMode,
-      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      ...queuedInteractionMode(thread),
       createdAt: metadata.createdAt,
     });
     return messageId;

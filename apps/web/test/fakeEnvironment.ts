@@ -249,6 +249,8 @@ export interface FakeThread {
   readonly deleted?: true;
   readonly id: ThreadId;
   readonly title: string;
+  readonly interactionMode?: OrchestrationV2ThreadShell["interactionMode"];
+  readonly tags?: OrchestrationV2ThreadShell["tags"];
   /** Defaults to GPT-5.4 on Codex. */
   readonly modelSelection?: ModelSelection;
   /** The first is the thread's active provider thread. */
@@ -302,7 +304,8 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     providerInstanceId: modelSelection.instanceId,
     modelSelection,
     runtimeMode: "full-access",
-    interactionMode: "default",
+    interactionMode: thread.interactionMode ?? "default",
+    ...(thread.tags === undefined ? {} : { tags: thread.tags }),
     branch: "main",
     worktreePath: null,
     activeProviderThreadId: thread.providerThreads?.[0]?.id ?? null,

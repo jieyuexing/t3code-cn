@@ -97,7 +97,7 @@ export function ShelfHeader(props: {
   );
 }
 
-const FOLDER_DOT_COLOR: Record<ProjectFolderDot, (theme: Theme) => string> = {
+export const FOLDER_DOT_COLOR: Record<ProjectFolderDot, (theme: Theme) => string> = {
   attention: (theme) => theme.warningForeground,
   failed: (theme) => theme.danger,
   unread: (theme) => theme.online,
@@ -114,10 +114,10 @@ const GROUP_MENU_ACTION_IDS = {
   snooze: "group:snooze",
   snoozeCustom: "snooze:custom",
 } as const;
-const GROUP_HEADER_MIN_HEIGHT = Platform.OS === "android" ? 48 : 44;
-const GROUP_CHEVRON_LAYOUT = { width: 20, alignItems: "flex-start" as const };
+export const GROUP_HEADER_MIN_HEIGHT = Platform.OS === "android" ? 48 : 44;
+export const GROUP_CHEVRON_LAYOUT = { width: 20, alignItems: "flex-start" as const };
 const GROUP_TITLE_LAYOUT = { flex: 1 } as const;
-const GROUP_DOT_LAYOUT = { width: 6, height: 6 } as const;
+export const GROUP_DOT_LAYOUT = { width: 6, height: 6 } as const;
 const GROUP_WAKE_LAYOUT = { flexDirection: "row" as const, alignItems: "center" as const, gap: 4 };
 const GROUP_PR_LAYOUT = { flexDirection: "row" as const, alignItems: "center" as const, gap: 2 };
 const GROUP_COUNT_LAYOUT = { minWidth: 12 } as const;

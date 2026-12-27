@@ -107,6 +107,31 @@ export function threadContextRecord(ref: ScopedThreadRef, title: string): Thread
   };
 }
 
+/**
+ * `threadContextRecord` for a draft that already holds `existing`. Its id names only the thread,
+ * and machines can share thread ids, so a thread whose id another record holds gets a new one.
+ */
+export function threadContextRecordForDraft(
+  ref: ScopedThreadRef,
+  title: string,
+  existing: ReadonlyArray<ComposerContextRecord>,
+  newId: () => string,
+): ThreadContextRecord {
+  const record = threadContextRecord(ref, title);
+  const attached = existing.find(
+    (candidate) =>
+      candidate.kind === "thread" &&
+      "threadId" in candidate &&
+      candidate.environmentId === ref.environmentId &&
+      candidate.threadId === ref.threadId,
+  );
+  if (attached) return { ...record, contextId: attached.contextId };
+  const taken = new Set(existing.map(({ contextId }) => contextId));
+  let { contextId } = record;
+  while (taken.has(contextId)) contextId = toKindScopedComposerContextId("thread", newId());
+  return { ...record, contextId };
+}
+
 /** One record per machine, so mentioning the same machine twice reuses its chip. */
 export function environmentContextRecord(
   environmentId: EnvironmentId,

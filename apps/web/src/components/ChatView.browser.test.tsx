@@ -10,6 +10,7 @@ import {
   BearerConnectionRegistration,
   BearerConnectionTarget,
 } from "@t3tools/client-runtime/connection";
+import { researchTagFor } from "@t3tools/client-runtime/state/research-threads";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   EnvironmentId,
@@ -33,7 +34,10 @@ import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   decodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import {
+  formatComposerContextReference,
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -50,6 +54,7 @@ import { environmentCatalog } from "~/connection/catalog";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
+import { openResearchDialog } from "~/cn/researchThreads/researchDialog.cn";
 import {
   composerFileNeedsReattach,
   DraftId,
@@ -697,6 +702,80 @@ it("a message sends in browsers without Promise.withResolvers, such as Safari be
     expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
   );
   await expect.element(editor).not.toHaveTextContent("Hi?");
+});
+
+it("research threads and their summaries stay in plan mode from the first message on", async () => {
+  const main = { ...threadWithHistory("research-main", 1), interactionMode: "plan" as const };
+  const child = {
+    ...threadWithHistory("research-child", 0),
+    interactionMode: "plan" as const,
+    tags: [researchTagFor(main.id)],
+  };
+  using _environment = installFakeEnvironment([main, child], { acceptCommands: true });
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${child.id}`);
+  const editor = page.getByTestId("composer-editor");
+  const send = async (text: string) => {
+    await insertText(text);
+    await userEvent.keyboard("{Enter}");
+  };
+  // The message carries no mode: it runs in the one saved on its thread, so a send that must
+  // stay in plan mode saves none.
+  const sent = () =>
+    dispatchedCommands().flatMap((command) =>
+      command.type === "thread.interaction-mode.set"
+        ? [`${command.threadId}: ${command.interactionMode}`]
+        : command.type === "message.dispatch"
+          ? [`${command.threadId}: message`]
+          : [],
+    );
+  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  await userEvent.click(editor);
+  await send("First question");
+  await vi.waitFor(() => expect(sent()).toEqual(["research-child: message"]));
+
+  await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${main.id}` });
+  await expect.element(page.getByText(`Answer 0 for ${main.id}.`)).toBeVisible();
+  const childRef = scopeThreadRef(ENVIRONMENT_ID, child.id);
+  // Before the chip is there: clicking the chip would open its thread.
+  await userEvent.click(editor);
+  useComposerDraftStore
+    .getState()
+    .addThreadContexts(scopeThreadRef(ENVIRONMENT_ID, main.id), [
+      threadContextRecord(childRef, child.title),
+    ]);
+  await send(" summarize");
+  await vi.waitFor(() => expect(sent().slice(1)).toEqual(["research-main: message"]));
+
+  // Any other message leaves plan mode, which the web composer has no switch for.
+  await expect.element(editor).toHaveTextContent("");
+  await send("Go on");
+  await vi.waitFor(() =>
+    expect(sent().slice(2)).toEqual(["research-main: default", "research-main: message"]),
+  );
+});
+
+it("a research dialog ends for good when its main thread goes away, even if it comes back", async () => {
+  const main = threadWithHistory("dialog-main", 1);
+  const child = { ...threadWithHistory("dialog-child", 1), tags: [researchTagFor(main.id)] };
+  using _environment = installFakeEnvironment([main, child]);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${child.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${child.id}.`)).toBeVisible();
+  act(() =>
+    openResearchDialog({ kind: "summary", threadRef: scopeThreadRef(ENVIRONMENT_ID, main.id) }),
+  );
+  const dialog = page.getByRole("dialog", { name: "Summarize research" });
+  await expect.element(dialog.getByRole("checkbox")).toBeChecked();
+
+  using _hidden = installFakeEnvironment([child]);
+  const changed = dialog.getByText("The thread list just changed. Choose again.");
+  await expect.element(changed).toBeVisible();
+  using _back = installFakeEnvironment([main, child]);
+  // The sidebar lists the main thread again, so the dialog has seen it return.
+  await expect.element(page.getByText(main.title).first()).toBeInTheDocument();
+  await expect.element(changed).toBeVisible();
+  await expect.element(dialog.getByRole("checkbox")).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
 });
 
 it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {

@@ -14,7 +14,12 @@ import type * as Atom from "effect/reactivity/Atom";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { threadOutboxRetryDelayMs, type QueuedThreadMessage } from "./thread-outbox-model";
+import {
+  decodeQueuedThreadMessage,
+  encodeQueuedThreadMessage,
+  threadOutboxRetryDelayMs,
+  type QueuedThreadMessage,
+} from "./thread-outbox-model";
 
 const state = vi.hoisted(() => ({
   draftText: "Keep this draft separate",
@@ -163,6 +168,7 @@ vi.mock("./use-composer-drafts", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
     composerDraftsAtom: Atom.make({}),
+    dropUnreadableComposerDrafts: () => [],
     removeDeliveredCloudQueuedMessage: async () => {},
     appendComposerDraftAttachments: vi.fn(),
     clearComposerDraft: vi.fn(),
@@ -441,6 +447,45 @@ describe("queued task operation access", () => {
     expect(state.prepare).toHaveBeenCalledOnce();
     expect(state.start).toHaveBeenCalledOnce();
     expect(remaining()).toEqual([]);
+  });
+});
+
+describe("first message of a research thread in plan mode", () => {
+  const planThread = { ...state.thread, interactionMode: "plan" };
+  const sentAfterRelaunch = async (overrides: Partial<QueuedThreadMessage> = {}) => {
+    setOperateGrant("secondary", true);
+    appAtomRegistry.set(state.threadShells, [planThread]);
+    await state.manager.enqueue(
+      decodeQueuedThreadMessage(
+        JSON.parse(JSON.stringify(encodeQueuedThreadMessage(message(overrides)))),
+      ),
+    );
+    await runDrain();
+    expect(state.start).toHaveBeenCalledOnce();
+    return state.start.mock.lastCall![0].input;
+  };
+
+  it("starts in plan mode without changing the thread", async () => {
+    expect(await sentAfterRelaunch()).toMatchObject({ interactionMode: "plan" });
+    expect(state.interaction).not.toHaveBeenCalled();
+  });
+
+  it("runs in build mode with an agent that has no plan mode", async () => {
+    state.config.providers.push({
+      instanceId: "build-only",
+      driver: "opencode",
+      models: [],
+      showInteractionModeToggle: false,
+    } as never);
+    const modelSelection = { instanceId: ProviderInstanceId.make("build-only"), model: "any" };
+    try {
+      expect(await sentAfterRelaunch({ modelSelection })).toMatchObject({
+        interactionMode: "default",
+      });
+      expect(state.interaction).toHaveBeenCalledOnce();
+    } finally {
+      state.config.providers.pop();
+    }
   });
 });
 

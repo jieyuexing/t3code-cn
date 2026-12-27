@@ -1,0 +1,699 @@
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { ThreadTag } from "@t3tools/contracts/threadTags";
+import {
+  formatComposerContextReference,
+  projectComposerContextForProvider,
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
+import * as Effect from "effect/Effect";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { describe, expect, it } from "vite-plus/test";
+
+import { type EnvironmentThreadShell, presentThreadShell } from "../state/models.ts";
+import { v2ThreadShell } from "../state/orchestrationV2TestFixtures.ts";
+import { researchTagFor, researchTagsOf } from "../state/researchThreads.cn.ts";
+import { hiddenThreadKeys } from "../state/threadTagFilter.ts";
+import {
+  buildThreadListItems,
+  buildThreadListRowItems,
+  resolveThreadGroupHeadingAction,
+} from "../state/threadList.ts";
+import { createResearchActions, type ResearchHost } from "./actions.cn.ts";
+import { researchCopy } from "./copy.cn.ts";
+import {
+  createResearchListNester,
+  initialResearchPicks,
+  keepsResearchPlanMode,
+  keyOf,
+  refOf,
+  researchCollapseId,
+  researchMenu,
+  researchRoles,
+  researchSheet,
+  type ThreadRef,
+  withResearchGroupMembers,
+  withoutResearchHidden,
+  withResearchRows,
+} from "./threads.cn.ts";
+
+const env = EnvironmentId.make("env");
+const copy = researchCopy("zh-CN");
+type Thread = EnvironmentThreadShell;
+
+function thread(
+  id: string,
+  { main, tags = [], ...patch }: Partial<Thread> & { main?: string; tags?: string[] } = {},
+): Thread {
+  const base: Thread = {
+    ...presentThreadShell(env, {
+      ...v2ThreadShell,
+      id: ThreadId.make(id),
+      projectId: ProjectId.make("project"),
+      title: id,
+    }),
+    visibleItemCount: 1,
+    ...patch,
+  };
+  const all = [...tags, ...(main ? [researchTagFor(ThreadId.make(main))] : [])];
+  return { ...base, source: { ...base.source, tags: all.map((tag) => ThreadTag.make(tag)) } };
+}
+
+const run = { runId: RunId.make("run") } as unknown as Thread["latestRun"];
+
+interface Changes {
+  readonly hide: (id: string) => void;
+  readonly retag: (id: string, tags: readonly string[]) => void;
+  readonly revoke: () => void;
+}
+
+/** 内存里的两端状态：会话、隐藏名单、草稿，命令直接改会话。 */
+function world(
+  initial: readonly Thread[],
+  options: {
+    createFails?: boolean;
+    picked?: RuntimeMode;
+    /** 新会话刚到这台设备时还缺的，以及随后陆续到的；都没到齐就算超时。 */
+    arrives?: readonly Partial<Thread>[];
+    /** 命令或草稿读取等待期间，别处发生的事。 */
+    during?: (step: "brief" | "draft" | "create" | "tag", state: Changes) => void;
+  } = {},
+) {
+  let threads = [...initial];
+  const hidden = new Set<string>();
+  const drafts = new Map<string, Awaited<ReturnType<ResearchHost["readDraft"]>>>();
+  const created: unknown[] = [];
+  const opened: string[] = [];
+  const notices: { message: string; undo?: (() => void) | undefined }[] = [];
+  const alerts: string[] = [];
+  const picks: unknown[] = [];
+  const draftKey = (ref: ThreadRef) => `${ref.environmentId}:${ref.threadId}`;
+  const draft = (id: string) => drafts.get(`${env}:${id}`) ?? { text: "", records: [] };
+  let nextId = 0;
+  let operable = true;
+  const writes: string[] = [];
+  const briefs: string[] = [];
+  const reasons: string[] = [];
+  const changes: Changes = {
+    hide: (id) => hidden.add(id),
+    retag: (id, tags) => {
+      threads = threads.map((shell) =>
+        shell.id === id
+          ? { ...shell, source: { ...shell.source, tags: tags.map((tag) => ThreadTag.make(tag)) } }
+          : shell,
+      );
+    },
+    revoke: () => {
+      operable = false;
+    },
+  };
+  const registry = AtomRegistry.make();
+  const actions = createResearchActions({
+    registry,
+    commands: {
+      createResearch: {
+        label: "create",
+        run: (_registry, { input }) =>
+          options.createFails
+            ? Effect.die("refused")
+            : Effect.sync(() => {
+                created.push(input);
+                threads.push({
+                  ...thread(input.targetThreadId, {
+                    main: input.main.id,
+                    tags: input.main.tags.filter((tag) => tag === "cn:company"),
+                    runtimeMode: input.main.runtimeMode,
+                    interactionMode: input.main.interactionMode,
+                  }),
+                  ...options.arrives?.[0],
+                });
+                options.during?.("create", changes);
+              }),
+      },
+      readResearchBrief: {
+        label: "brief",
+        run: () =>
+          Effect.sync(() => {
+            briefs.push("read");
+            options.during?.("brief", changes);
+            return { requests: ["问题"], answer: "答复" };
+          }),
+      },
+      setTag: {
+        label: "tag",
+        run: (_registry, { environmentId, input }) =>
+          Effect.sync(() => {
+            writes.push(input.threadId);
+            threads = threads.map((shell) => {
+              if (shell.id !== input.threadId || shell.environmentId !== environmentId)
+                return shell;
+              const rest = (shell.source.tags ?? []).filter((tag) => tag !== input.tag);
+              const tags = input.tagged ? [...rest, ThreadTag.make(input.tag)] : rest;
+              return { ...shell, source: { ...shell.source, tags } };
+            });
+            options.during?.("tag", changes);
+          }) as never,
+      },
+    },
+    copy: () => copy,
+    messages: () => ((message: string) => message) as never,
+    newId: () => `new-${++nextId}`,
+    canOperate: () => operable,
+    threads: () => threads,
+    listed: () => threads.filter((shell) => !hidden.has(shell.id)),
+    waitForThread: async (ref, ready) => {
+      const arrived = () => threads.find((shell) => shell.id === ref.threadId)!;
+      for (const patch of options.arrives?.slice(1) ?? []) {
+        if (ready(arrived())) return true;
+        threads = threads.map((shell) => (shell === arrived() ? { ...shell, ...patch } : shell));
+      }
+      return ready(arrived());
+    },
+    pickedRuntimeMode: async () => options.picked,
+    watchPage: () => () => true,
+    open: (ref) => opened.push(ref.threadId),
+    pick: (request) => picks.push(request),
+    expand: () => {},
+    readDraft: async (ref) => {
+      const current = drafts.get(draftKey(ref)) ?? { text: "", records: [] };
+      options.during?.("draft", changes);
+      return current;
+    },
+    appendDraft: (ref, text, records) => {
+      const current = drafts.get(draftKey(ref)) ?? { text: "", records: [] };
+      const byId = new Map([...current.records, ...records].map((item) => [item.contextId, item]));
+      drafts.set(draftKey(ref), { text: current.text + text, records: [...byId.values()] });
+      return true;
+    },
+    notify: (message, undo) => notices.push({ message, undo: undo?.run }),
+    alert: (title, message) => {
+      alerts.push(title);
+      reasons.push(message);
+    },
+  });
+  return {
+    actions,
+    drafts,
+    draft,
+    created,
+    opened,
+    notices,
+    alerts,
+    reasons,
+    picks,
+    writes,
+    briefs,
+    hidden,
+    ...changes,
+    add: (...more: Thread[]) => (threads = [...threads, ...more]),
+    threads: () => threads,
+    links: () =>
+      Object.fromEntries(
+        threads.map((shell) => [shell.id, researchRoles(threads, threads).get(keyOf(shell))]),
+      ),
+  };
+}
+
+describe("create", () => {
+  it("keeps plan mode and hands over the main thread's tags, then drafts the brief", async () => {
+    const main = thread("main", { interactionMode: "plan", tags: ["cn:company", "业务"] });
+    const state = world([main]);
+    state.drafts.set(`${env}:new-1`, { text: "已经写的", records: [] });
+    await state.actions.create(main, "brief");
+    expect(state.created).toMatchObject([
+      {
+        start: "blank",
+        creationSource: "mobile",
+        main: { interactionMode: "plan", tags: ["cn:company", "业务"] },
+      },
+    ]);
+    expect(state.draft("new-1").text).toMatch(/^已经写的\n\n[^]*问题[^]*答复/);
+    expect(state.opened).toEqual(["new-1"]);
+  });
+
+  it("drafts nothing when the thread was not created", async () => {
+    const main = thread("main");
+    const state = world([main], { createFails: true });
+    await state.actions.create(main, "brief");
+    expect([state.drafts.size, state.opened, state.alerts]).toEqual([0, [], [copy.createFailed]]);
+  });
+});
+
+describe("a new thread whose settings arrive after it", () => {
+  const main = thread("main", {
+    interactionMode: "plan",
+    runtimeMode: "approval-required",
+    tags: ["cn:company"],
+  });
+  const { source } = thread("complete", { main: "main", tags: ["cn:company"] });
+
+  it.each<[string, Partial<Thread>, Partial<Thread>]>([
+    ["permission", { runtimeMode: "full-access" }, { runtimeMode: "approval-required" }],
+    ["plan mode", { interactionMode: "default" }, { interactionMode: "plan" }],
+    ["research tag", { source: thread("bare", { tags: ["cn:company"] }).source }, { source }],
+    ["company tag", { source: thread("bare", { main: "main" }).source }, { source }],
+  ])("opens and drafts only once its %s is in", async (_name, early, late) => {
+    const waiting = world([main], { arrives: [early] });
+    await waiting.actions.create(main, "brief");
+    expect([waiting.opened, waiting.drafts.size]).toEqual([[], 0]);
+    expect(waiting.notices).toMatchObject([{ message: copy.createdUnseen }]);
+
+    const synced = world([main], { arrives: [early, late] });
+    await synced.actions.create(main, "brief");
+    expect(synced.opened).toEqual(["new-1"]);
+    expect(synced.draft("new-1").text).toContain("答复");
+    expect(synced.notices).toEqual([]);
+  });
+
+  it.each([
+    ["the permission is revoked", ({ revoke }: Changes) => revoke(), copy.notPermitted],
+    ["the new thread is hidden", ({ hide }: Changes) => hide("new-1"), copy.listChanged],
+    [
+      "the new thread loses its link",
+      ({ retag }: Changes) => retag("new-1", ["cn:company"]),
+      copy.listChanged,
+    ],
+  ])("drafts no brief when %s while its draft loads", async (_name, change, reason) => {
+    const state = world([main], {
+      during: (step, changes) => step === "draft" && change(changes),
+    });
+    await state.actions.create(main, "brief");
+    expect([state.drafts.size, state.reasons]).toEqual([0, [reason]]);
+  });
+});
+
+describe("a main thread hidden while its menu, sheet or a command was open", () => {
+  const main = thread("main", { latestRun: run });
+  const child = thread("child", { main: "main", latestRun: run });
+
+  it("offers no menu and refuses every action", async () => {
+    const state = world([main, child]);
+    state.hide("main");
+    const roles = researchRoles([main, child], [child]);
+    expect(researchMenu(main, roles.get(keyOf(main)), copy)).toEqual([]);
+    for (const action of ["add", "attach", "summary"] as const) state.actions.run(action, main);
+    state.actions.run("open-main", child);
+    for (const start of ["inherit", "brief", "blank"] as const) {
+      await state.actions.create(main, start);
+    }
+    await state.actions.link([refOf(child)], refOf(main));
+    await state.actions.summarize(refOf(main), new Set([keyOf(child)]));
+    expect([state.picks, state.opened, state.created, state.writes]).toEqual([[], [], [], []]);
+    expect([state.briefs, state.drafts.size]).toEqual([[], 0]);
+    expect(new Set(state.reasons)).toEqual(new Set([copy.listChanged]));
+    expect(state.reasons).toHaveLength(9);
+  });
+
+  it.each(["hide", "revoke"] as const)("creates nothing after %s during the brief", async (how) => {
+    const state = world([main], {
+      during: (step, changes) => step === "brief" && changes[how]("main"),
+    });
+    await state.actions.create(main, "brief");
+    expect([state.created, state.drafts.size, state.opened]).toEqual([[], 0, []]);
+    expect(state.reasons).toEqual([how === "hide" ? copy.listChanged : copy.notPermitted]);
+  });
+
+  it.each(["hide", "mark"] as const)("drafts no brief after %s during create", async (how) => {
+    const state = world([main], {
+      during: (step, { hide, retag }) => {
+        if (step !== "create") return;
+        if (how === "hide") hide("main");
+        else retag("main", ["cn:company"]);
+      },
+    });
+    await state.actions.create(main, "brief");
+    expect(state.created).toHaveLength(1);
+    expect([state.drafts.size, state.reasons]).toEqual([0, [copy.listChanged]]);
+  });
+
+  it.each([
+    ["the main thread is hidden", ({ hide }: Changes) => hide("main"), copy.listChanged],
+    ["the research thread is hidden", ({ hide }: Changes) => hide("child"), copy.listChanged],
+    ["the permission is revoked", ({ revoke }: Changes) => revoke(), copy.notPermitted],
+  ])("drafts no summary when %s before the write", async (_name, change, reason) => {
+    const state = world([main, child], {
+      during: (step, changes) => step === "draft" && change(changes),
+    });
+    await state.actions.summarize(refOf(main), new Set([keyOf(child)]));
+    expect([state.drafts.size, state.opened, state.reasons]).toEqual([0, [], [reason]]);
+  });
+});
+
+describe("permissions picked in the main thread's composer", () => {
+  it.each([
+    // 本地选得更严：新会话照它，分叉另传收紧值。
+    ["full-access", "approval-required", "approval-required", true],
+    // 旧草稿更宽、服务器刚收紧：照服务器的。
+    ["approval-required", "full-access", "approval-required", false],
+    ["auto-accept-edits", undefined, "auto-accept-edits", false],
+  ] as const)("saved %s, picked %s creates with %s", async (saved, picked, expected, override) => {
+    for (const start of ["inherit", "brief", "blank"] as const) {
+      const main = thread("main", { runtimeMode: saved });
+      const state = world([main], picked ? { picked } : {});
+      await state.actions.create(main, start);
+      const [input] = state.created as { runtimeModeOverride?: RuntimeMode; main: Thread }[];
+      expect(input!.main.runtimeMode).toBe(expected);
+      expect(input!.runtimeModeOverride).toBe(override ? expected : undefined);
+      expect("runtimeModeOverride" in input!).toBe(override);
+    }
+  });
+});
+
+describe("company data", () => {
+  const child = thread("child", { main: "main", tags: ["cn:company"], latestRun: run });
+
+  it("keeps protected research out of an unmarked main thread and changes no tags", async () => {
+    const main = thread("main");
+    const state = world([main, child]);
+    const request = { kind: "summary", threadRef: refOf(main) } as const;
+    const listed = state.threads();
+    expect(initialResearchPicks(request, listed, listed).size).toBe(0);
+    const picked = new Set([keyOf(child)]);
+    expect(
+      researchSheet({ request, threads: listed, listed, query: "", picked, copy })!.rows,
+    ).toMatchObject([{ checked: false, disabled: true, note: copy.summaryProtected }]);
+    await state.actions.summarize(refOf(main), picked);
+    expect([state.drafts.size, state.reasons]).toEqual([0, [copy.draftProtected]]);
+    expect([state.writes, state.threads()]).toEqual([[], [main, child]]);
+  });
+
+  it("lets a marked main thread summarize it", async () => {
+    const main = thread("main", { tags: ["cn:company"] });
+    const state = world([main, child]);
+    await state.actions.summarize(refOf(main), new Set([keyOf(child)]));
+    expect(state.draft("main").records).toMatchObject([{ threadId: "child" }]);
+    expect(state.writes).toEqual([]);
+  });
+});
+
+describe("summarize", () => {
+  it("takes only threads picked while the sheet was open that are still visible", async () => {
+    const main = thread("main");
+    const [kept, hidden, unpicked] = ["kept", "hidden", "unpicked"].map((id) =>
+      thread(id, { main: "main" }),
+    );
+    const state = world([main, kept!, hidden!, unpicked!]);
+    const request = { kind: "summary", threadRef: refOf(main) } as const;
+    const picked = new Set(initialResearchPicks(request, state.threads(), state.threads()));
+    picked.delete(keyOf(unpicked!));
+    state.hidden.add("hidden");
+    state.add(thread("late", { main: "main" }));
+    state.drafts.set(`${env}:main`, { text: "  原文 ", records: [] });
+
+    await state.actions.summarize(refOf(main), picked);
+    const drafted = state.draft("main");
+    expect(drafted.text.startsWith("  原文 \n\n")).toBe(true);
+    expect(drafted.records).toMatchObject([{ threadId: "kept" }]);
+
+    await state.actions.summarize(refOf(main), picked);
+    expect(state.draft("main")).toEqual(drafted);
+  });
+
+  it("keeps a reference to another machine's thread that has the same id", async () => {
+    const main = thread("main");
+    const state = world([main, thread("child", { main: "main" })]);
+    const other = threadContextRecord(
+      { environmentId: EnvironmentId.make("other"), threadId: ThreadId.make("child") },
+      "别的机器",
+    );
+    state.drafts.set(`${env}:main`, { text: "", records: [other] });
+    await state.actions.summarize(refOf(main), new Set([`${env}:child`]));
+    const { text, records } = state.draft("main");
+    expect(records).toMatchObject([{ environmentId: "other" }, { environmentId: "env" }]);
+    const sent = projectComposerContextForProvider({
+      text: `${formatComposerContextReference(other)} ${text}`,
+      records,
+    });
+    for (const environmentId of ["other", "env"]) {
+      expect(sent).toContain(
+        `t3_thread_read(${JSON.stringify({ threadId: "child", environmentId })})`,
+      );
+    }
+  });
+});
+
+it("links the picked threads that are still visible, and undo restores what each had", async () => {
+  const [a, b, child, hidden] = [
+    thread("a"),
+    thread("b"),
+    thread("child", { main: "a" }),
+    thread("hidden"),
+  ];
+  const state = world([a!, b!, child!, hidden!]);
+  state.hidden.add("hidden");
+  await state.actions.link([refOf(child!), refOf(hidden!)], refOf(b!));
+  expect(state.links()).toEqual({ b: "main", child: "child", a: undefined, hidden: undefined });
+  state.notices[0]!.undo!();
+  await expect.poll(state.links).toMatchObject({ a: "main", child: "child", b: undefined });
+});
+
+describe("links changed elsewhere", () => {
+  const threads = () => [
+    thread("a"),
+    thread("b"),
+    thread("c"),
+    thread("one", { main: "a" }),
+    thread("two"),
+  ];
+  const tag = (id: string) => researchTagFor(ThreadId.make(id));
+  const tagsOf = (state: ReturnType<typeof world>, id: string) =>
+    researchTagsOf(state.threads().find((shell) => shell.id === id)!);
+
+  it("undo leaves another device's newer link alone and restores the rest", async () => {
+    const all = threads();
+    const state = world(all);
+    await state.actions.link([refOf(all[3]!), refOf(all[4]!)], refOf(all[1]!));
+    state.retag("one", [tag("c")]);
+    state.notices[0]!.undo!();
+    await expect.poll(() => tagsOf(state, "two")).toEqual([]);
+    expect(tagsOf(state, "one")).toEqual([tag("c")]);
+    await expect.poll(() => state.reasons).toEqual([copy.listChanged]);
+  });
+
+  it("undo writes both tags while its own link has not synced back yet", async () => {
+    const all = threads();
+    const state = world(all);
+    await state.actions.link([refOf(all[3]!)], refOf(all[1]!));
+    // 列表还停在关联之前。
+    state.retag("one", [tag("a")]);
+    state.writes.length = 0;
+    state.notices[0]!.undo!();
+    await expect.poll(() => state.writes).toEqual(["one", "one"]);
+    expect(tagsOf(state, "one")).toEqual([tag("a")]);
+    expect(state.reasons).toEqual([]);
+  });
+
+  it("skips a thread another device links elsewhere while an earlier one is written", async () => {
+    const all = threads();
+    const state = world(all, {
+      during: (step, { retag }) => {
+        if (step === "tag") retag("two", [tag("a")]);
+      },
+    });
+    await state.actions.link([refOf(all[2]!), refOf(all[4]!)], refOf(all[1]!));
+    expect([tagsOf(state, "c"), tagsOf(state, "two")]).toEqual([[tag("b")], [tag("a")]]);
+    expect([state.writes, state.reasons]).toEqual([["c"], [copy.listChanged]]);
+  });
+
+  it.each([
+    ["child", ({ hide }: Changes) => hide("two")],
+    ["main thread", ({ hide }: Changes) => hide("b")],
+    ["permission", ({ revoke }: Changes) => revoke()],
+  ])("stops a batch from writing after its %s goes away", async (_name, change) => {
+    const all = threads();
+    const state = world(all, {
+      during: (step, changes) => step === "tag" && change(changes),
+    });
+    await state.actions.link([refOf(all[2]!), refOf(all[4]!)], refOf(all[1]!));
+    expect(tagsOf(state, "c")).toEqual([tag("b")]);
+    expect([tagsOf(state, "two"), state.writes]).toEqual([[], ["c"]]);
+    expect(state.reasons).toHaveLength(1);
+  });
+});
+
+describe("withResearchGroupMembers", () => {
+  const group = (id: string) => ({ id, name: id }) as NonNullable<Thread["group"]>;
+  const now = "2026-06-21T00:00:00.000Z";
+  const main = thread("main", { group: group("g") });
+  const same = thread("same", { main: "main", group: group("g") });
+  const other = thread("other", { main: "main", group: group("h") });
+  const settled = thread("settled", {
+    main: "main",
+    group: group("g"),
+    settledOverride: "settled",
+  });
+  const threads = [main, same, other, settled];
+  const heading = (section: "active" | "settled") => ({
+    key: `group:${section}:g`,
+    group: group("g"),
+    section,
+    count: 1,
+    partial: false,
+    collapsed: false,
+    active: false,
+    dot: null,
+    pullRequestCount: 0,
+    sharedWakeAt: null,
+    environmentIds: [env],
+    threadKeys: ["env:main"],
+  });
+  const children = new Map([["env:main", [same, other, settled]]]);
+
+  it("counts and settles the group's own research threads, not another group's", () => {
+    const [placement] = withResearchGroupMembers(
+      [{ index: 0, heading: heading("active") }],
+      children,
+      threads,
+    );
+    expect(placement!.heading).toMatchObject({ count: 2, threadKeys: ["env:main", "env:same"] });
+    const plan = resolveThreadGroupHeadingAction({
+      heading: placement!.heading,
+      action: "settle",
+      threads,
+      now,
+    });
+    expect(plan).toMatchObject({ kind: "settle", threads: [{ id: "main" }, { id: "same" }] });
+  });
+
+  it("reopens settled research with its group though its main thread is still active", () => {
+    const g = group("g");
+    const done = { group: g, settledOverride: "settled" } as const;
+    const elsewhere = { environmentId: EnvironmentId.make("other") };
+    const all = [
+      main,
+      same,
+      other,
+      settled,
+      thread("plain", done),
+      // 同名分组在别的机器上，标题下没有那台机器的会话。
+      thread("remote-main", elsewhere),
+      { ...thread("remote", { main: "remote-main", ...done }), ...elsewhere },
+      // 主会话在别的组，研究线自己在这一组。
+      thread("outside", { group: group("h") }),
+      thread("visitor", { main: "outside", group: g }),
+      thread("visitor-done", { main: "outside", ...done }),
+    ];
+    const research = createResearchListNester()({
+      threads: all,
+      projectRefs: null,
+      searching: false,
+      openThreadKey: null,
+      now,
+    });
+    const layout = buildThreadListItems({
+      threads: all,
+      environmentId: null,
+      searchQuery: "",
+      now,
+      delegatedUnderParent: research.delegatedUnderParent,
+    });
+    const headings = (placements: typeof layout.groupHeadings) =>
+      Object.fromEntries(placements!.map(({ heading }) => [heading.key, heading.threadKeys]));
+    expect(headings(layout.groupHeadings)["group:settled:g"]).toEqual(["env:plain"]);
+    const placements = withResearchGroupMembers(layout.groupHeadings, research.childrenByMain, all);
+    expect(headings(placements)).toEqual({
+      "group:active:g": ["env:main", "env:same", "env:visitor"],
+      "group:active:h": ["env:outside", "env:other"],
+      "group:settled:g": ["env:plain", "env:settled", "env:visitor-done"],
+    });
+    const { heading: shelf } = placements.find(({ heading }) => heading.section === "settled")!;
+    expect(shelf.count).toBe(3);
+    expect(
+      resolveThreadGroupHeadingAction({ heading: shelf, action: "settle", threads: all, now }),
+    ).toMatchObject({
+      kind: "unsettle",
+      threads: [{ id: "plain" }, { id: "settled" }, { id: "visitor-done" }],
+    });
+  });
+});
+
+it("nests nothing under or from a thread this client hides, though the list still shows it", () => {
+  const main = thread("main", { tags: ["secret"] });
+  const child = thread("child", { main: "main", tags: ["private"] });
+  const nest = (linkable: readonly Thread[]) =>
+    createResearchListNester()({
+      threads: [main, child],
+      linkable,
+      projectRefs: null,
+      searching: false,
+      openThreadKey: null,
+      now: "2026-06-21T00:00:00.000Z",
+    }).childrenByMain.size;
+  const without = (...hiddenTags: string[]) =>
+    withoutResearchHidden(
+      [main, child],
+      hiddenThreadKeys([{ environmentId: env, hiddenTags, threads: [main.source, child.source] }]),
+    );
+  expect(without("secret").map(({ id }) => id)).toEqual(["child"]);
+  expect([nest(without()), nest(without("secret")), nest(without("private"))]).toEqual([1, 0, 0]);
+});
+
+it("keeps plan mode only for research threads and the main threads they report to", () => {
+  const plan = { interactionMode: "plan" } as const;
+  const main = thread("main", plan);
+  const child = thread("child", { main: "main", ...plan });
+  const ordinary = thread("ordinary", plan);
+  const all = [main, child, ordinary, thread("built", { main: "main" })];
+  expect(all.filter((shell) => keepsResearchPlanMode(shell, all)).map(({ id }) => id)).toEqual([
+    "main",
+    "child",
+  ]);
+});
+
+it("offers a research thread no way back to a main thread this client hides", () => {
+  const main = thread("main", { latestRun: run });
+  const child = thread("child", { main: "main" });
+  const menu = (shell: Thread, listed: Thread[]) =>
+    researchMenu(shell, researchRoles([main, child], listed).get(keyOf(shell)), copy).map(
+      ({ action }) => action,
+    );
+  expect(menu(main, [main, child])).toEqual(["inherit", "brief", "blank", "add", "summary"]);
+  expect(menu(main, [main])).toEqual(["inherit", "brief", "blank", "add", "attach"]);
+  expect(menu(child, [main, child])).toEqual(["open-main", "attach", "unlink"]);
+  expect(menu(child, [child])).toEqual(["attach", "unlink"]);
+});
+
+describe("withResearchRows", () => {
+  const main = thread("main");
+  const threads = [main, thread("one", { main: "main" }), thread("two", { main: "main" })];
+  const list = (openThreadKey: string | null, toggledGroupKeys: ReadonlySet<string>) => {
+    const now = "2026-06-21T00:00:00.000Z";
+    const resolve = ((message: string) => message) as never;
+    const research = createResearchListNester()({
+      threads,
+      projectRefs: null,
+      searching: false,
+      openThreadKey,
+      now,
+    });
+    const { items } = buildThreadListItems({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      settledLimit: 10,
+      now,
+      selectedThreadKey: research.openRowKey,
+      delegatedUnderParent: research.delegatedUnderParent,
+    });
+    const rows = withResearchRows(buildThreadListRowItems({ items, pendingTasks: [], resolve }), {
+      childrenByMain: research.childrenByMain,
+      toggledGroupKeys,
+      openThreadKey,
+      now,
+      resolve,
+    });
+    return rows.map((row) => row.key);
+  };
+
+  it("lists research under its main thread, and keeps the open one when collapsed", () => {
+    const heading = [`list-thread:env:main`, `list-research:env:main`];
+    expect(list(null, new Set())).toEqual([
+      ...heading,
+      "list-thread:env:one",
+      "list-thread:env:two",
+    ]);
+    const collapsed = new Set([researchCollapseId("env:main")]);
+    expect(list(null, collapsed)).toEqual(heading);
+    expect(list("env:two", collapsed)).toEqual([...heading, "list-thread:env:two"]);
+  });
+});

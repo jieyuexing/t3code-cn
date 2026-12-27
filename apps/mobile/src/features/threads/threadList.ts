@@ -13,13 +13,15 @@ import { mSource, msg, part as gtPart, plural } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
+import type { WithResearchRows } from "@t3tools/client-runtime/mobile-research/threads";
 
-export type ThreadListRowItem = SharedThreadListRowItem<PendingNewTask>;
+export type ThreadListRowItem = WithResearchRows<SharedThreadListRowItem<PendingNewTask>>;
 
 export function isThreadListRowItem(value: { readonly type: string }): value is ThreadListRowItem {
   return (
     value.type === "list-thread" ||
     value.type === "list-group" ||
+    value.type === "list-research" ||
     value.type === "list-pending" ||
     value.type === "list-project-folder" ||
     value.type === "list-project-folder-more" ||

@@ -20,6 +20,7 @@ import { NewChatEnvironmentScreen } from "../features/newChat/NewChatEnvironment
 import { NewChatProjectScreen } from "../features/newChat/NewChatProjectScreen.tsx";
 import { NewChatRepositoriesScreen } from "../features/newChat/NewChatRepositoriesScreen.tsx";
 import { NewChatScreen } from "../features/newChat/NewChatScreen.tsx";
+import { ResearchSheet } from "../features/research/ResearchSheet.cn";
 import { ThreadWorkspaceFolderScreen } from "../features/projects/AddProjectScreens.tsx";
 import { addProjectScreens } from "../features/projects/addProjectStack.tsx";
 import { PullRequestDiffScreen } from "../features/pull-requests/PullRequestDiffScreen.tsx";
@@ -56,7 +57,8 @@ import { WorkflowsScreen } from "../features/workflows/WorkflowsScreen.tsx";
 import { WorkflowRunScreen } from "../features/workflows/WorkflowRunScreen.tsx";
 import { WorkflowStepScreen } from "../features/workflows/WorkflowStepScreen.tsx";
 import { WrappedScreen } from "../features/wrapped/WrappedScreen.tsx";
-import type { MessageResolver } from "../i18n/messages.ts";
+import { researchCopy } from "@t3tools/client-runtime/mobile-research/copy";
+import { currentLocale, type MessageResolver } from "../i18n/messages.ts";
 import type { DetailRoutes } from "../routes.ts";
 import { sideSafe } from "../ui/sideSafe.tsx";
 
@@ -344,6 +346,21 @@ export function detailScreens(m: MessageResolver) {
         name="ThreadGroupEdit"
         component={ThreadGroupEditSheet}
         options={{ title: m(msg("Edit group")) }}
+      />
+      <DetailStack.Screen
+        name="ResearchThreads"
+        component={ResearchSheet}
+        options={({ route }) => {
+          const copy = researchCopy(currentLocale());
+          return {
+            title:
+              route.params.kind === "add"
+                ? copy.pickChildrenTitle
+                : route.params.kind === "attach"
+                  ? copy.pickMainTitle
+                  : copy.summaryTitle,
+          };
+        }}
       />
       <DetailStack.Screen
         name="ThreadArrangement"

@@ -294,6 +294,26 @@ it.effect("rejects in-progress and rolled-back fork sources", () =>
   }),
 );
 
+it.effect("leaves the source's research link behind and keeps its other tags and settings", () =>
+  Effect.gen(function* () {
+    const sourceRun = makeSourceRun("completed");
+    const source = makeSourceProjection(sourceRun);
+    const toolOverrides = { mcpServers: { jira: false } };
+    const thread = {
+      ...source.thread,
+      toolOverrides,
+      tags: ["release", "cn:research:0123456789abcdef", "cn:company"],
+    };
+    for (const sideChat of [false, true]) {
+      const { targetThread } = yield* planFork(sourceRun, { ...source, thread }, { sideChat });
+      assert.deepEqual(targetThread.tags, ["release", "cn:company"]);
+      assert.equal(targetThread.interactionMode, "plan");
+      assert.equal(targetThread.runtimeMode, "full-access");
+      assert.deepEqual(targetThread.toolOverrides, toolOverrides);
+    }
+  }),
+);
+
 it.effect("marks only requested forks as side chats and inherits parent permissions", () =>
   Effect.gen(function* () {
     const sourceRun = makeSourceRun("completed");

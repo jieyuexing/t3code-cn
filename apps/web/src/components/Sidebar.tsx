@@ -251,6 +251,13 @@ import {
   type SidebarRouteReveal,
   useActiveRowReveal,
 } from "./sidebar/routeReveal";
+import { isResearchAction } from "~/cn/researchThreads/researchMenu.cn";
+import { useResearchActions } from "~/cn/researchThreads/useResearchActions.cn";
+import {
+  nestedInProjectScope,
+  useResearchDrag,
+  useResearchNesting,
+} from "~/cn/researchThreads/useSidebarResearch.cn";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { titleRegenerationToast } from "./threadTitleRegenerationToast";
 import { copyThreadReference } from "../lib/copyThreadReference";
@@ -587,6 +594,8 @@ function useSidebarThreads(input: {
   readonly optimisticDrop: SidebarOptimisticDrop | null;
   readonly threads: readonly EnvironmentThreadShell[];
   readonly delegatedUnderParent: ReadonlySet<string>;
+  /** fork: threads drawn inside another row; found by search and menus, but listed nowhere. */
+  readonly nestedThreads: readonly EnvironmentThreadShell[];
   readonly routeRowThreadKey: string | null;
   readonly departingThreadKey: string | null;
   // Set in boring mode: the project groups to fold active threads into, in order.
@@ -608,6 +617,7 @@ function useSidebarThreads(input: {
     folderGroups,
     keepEmptyFolders: keepEmpty,
   } = input;
+  const nestedThreads = nestedInProjectScope(input.nestedThreads, scopedProjectKeys);
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
   // fork: allow the Working shelf in boring mode unless the sidebar row panel turns it off.
   const listOff = useSidebarListOptionsOffKey();
@@ -755,8 +765,8 @@ function useSidebarThreads(input: {
     ...partition,
     workingShelfEnabled,
     threads,
-    searchableThreads:
-      optimisticDrop === null
+    searchableThreads: [
+      ...(optimisticDrop === null
         ? partition.searchableThreads
         : [
             ...pinnedThreads,
@@ -764,7 +774,9 @@ function useSidebarThreads(input: {
             ...workingThreads,
             ...snoozedThreads,
             ...settledThreads,
-          ],
+          ]),
+      ...nestedThreads,
+    ],
     settledVisibleCount,
     settledCount,
     olderSettledShelf,
@@ -798,8 +810,17 @@ function useSidebarThreads(input: {
     visibleSnoozedThreads,
     visibleWorkingThreads,
     orderedThreadKeys: orderedThreads.map(threadShellKey),
-    threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
-    settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
+    threadByKey: new Map(
+      [...orderedThreads, ...nestedThreads].map(
+        (thread) => [threadShellKey(thread), thread] as const,
+      ),
+    ),
+    settledThreadKeys: new Set(
+      [
+        ...settledThreads,
+        ...nestedThreads.filter((thread) => thread.settledOverride === "settled"),
+      ].map(threadShellKey),
+    ),
     snoozedThreadKeys: new Set(snoozedThreads.map(threadShellKey)),
     sectionByThreadKey,
     pinnedKeys: pinnedThreads.map(threadShellKey),
@@ -1335,7 +1356,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeDraftId: routeDraftIdForRows,
     delegatedUnderParent,
   });
-  const { routeRowThreadKey } = sidebarBuckets;
+  const research = useResearchNesting({
+    threads,
+    filteredThreads: sidebarBuckets.filteredThreads,
+    delegatedUnderParent,
+    scopedProjectKeys: chosenProjectScope.scopedProjectKeys,
+    routeRowThreadKey: sidebarBuckets.routeRowThreadKey,
+    findRouteRevealThread: sidebarBuckets.findRouteRevealThread,
+  });
+  const { routeRowThreadKey } = research;
   const isTagView = sidebarBuckets.activeView !== "all";
   // The open draft's first send names its thread in place; a finalized draft reached by
   // navigation resolves through its redirect instead, and still reveals.
@@ -1362,7 +1391,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     isSearching: !showThreadList,
     scopedProjectKeys: chosenProjectScope.scopedProjectKeys,
     delegatedUnderParent,
-    findThread: sidebarBuckets.findRouteRevealThread,
+    findThread: research.findRouteRevealThread,
   });
   const revealProjectGroup =
     revealHiddenThread === null
@@ -1602,7 +1631,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     connectedEnvironmentIds,
     optimisticDrop,
     threads: sidebarBuckets.filteredThreads,
-    delegatedUnderParent,
+    delegatedUnderParent: research.underParent,
+    nestedThreads: research.nestedThreads,
     routeRowThreadKey,
     departingThreadKey,
     folderGroups: boringSidebarEnabled
@@ -1616,6 +1646,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
 
   const setThreadGroups = useSetThreadGroups();
+  const researchActions = useResearchActions();
   const groupActions = useThreadGroupActions({
     save: setThreadGroups,
     checkWritable: (targets) => checkThreadOperations(targets, undefined, messages),
@@ -2206,8 +2237,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectFolders !== null ||
     dragState?.contextDrag === true ||
     dragState?.activeSection === "working";
-  const dragTargetSection = isContextDrag ? null : (dragState?.targetSection ?? null);
+  const researchDrag = useResearchDrag(threadListRef);
+  const { move: moveResearchDrag, drop: dropResearchDrag, end: endResearchDrag } = researchDrag;
+  const rowsStayPut = isContextDrag || researchDrag.linking;
+  const dragTargetSection = rowsStayPut ? null : (dragState?.targetSection ?? null);
   const finishThreadDrag = (started: boolean) => {
+    endResearchDrag();
     dragSensorRef.current = null;
     contextDragKeyRef.current = null;
     const scroll = dragScrollRef.current;
@@ -2316,15 +2351,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         scroll.viewport.scrollTop = scroll.top + scroll.labelHeight;
       }
       if (folderMove === null) {
+        if (moveResearchDrag(point, contextDragKeyRef.current, contextDragThreads)) return true;
         endThreadContextDrag();
         return false;
       }
+      moveResearchDrag(null, null, contextDragThreads);
       moveThreadContextDragGhost(point, {
         title: folderMove.thread.title.trim() || gt`Thread`,
         count: 1,
       });
       return true;
     }
+    moveResearchDrag(null, null, contextDragThreads);
     restoreDragScroll();
     const threads = contextDragThreads();
     const dragKey = contextDragKeyRef.current ?? "";
@@ -2347,7 +2385,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       );
       return true;
     }
-    if (!pointerOutsideThreadList(point)) return false;
+    if (!pointerOutsideThreadList(point)) return dropResearchDrag(point);
     restoreDragScroll();
     dropThreadContext(point, contextDragThreads());
     return true;
@@ -2498,6 +2536,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const handleThreadDragStart = (event: DragStartEvent) => {
     const activeKey = String(event.active.id);
     contextDragKeyRef.current = activeKey;
+    researchDrag.start(event.activatorEvent);
     // A group moves within its section only, so its drag shows no section labels.
     const draggedGroup = groupOutlines.has(activeKey);
     const activeSection =
@@ -3569,6 +3608,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   titleRegeneration: configLoaded,
                 },
                 snoozePresets,
+                research: researchActions.menuItems(thread),
                 confirmsDelete: confirmThreadDelete,
               },
               messages,
@@ -3584,6 +3624,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           !checkThreadOperations([thread], isThreadTriageAction(clicked.value), messages)
         )
           return;
+        if (isResearchAction(clicked.value)) {
+          researchActions.run(clicked.value, thread);
+          return;
+        }
         if (clicked.value?.startsWith("snooze:")) {
           const preset =
             clicked.value === "snooze:custom"
@@ -4229,7 +4273,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         <MemoSortableThreadRow
                           key={threadKey}
                           sortableId={threadKey}
-                          contextDrag={isContextDrag}
+                          contextDrag={rowsStayPut}
+                          researchThreads={research.childrenByMain.get(threadKey)}
                           sortableDisabled={
                             renamingThreadKey === threadKey ||
                             !draggableThreadKeys.has(threadKey) ||
@@ -4241,7 +4286,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           // A dragged row sits at the depth of the group a drop would give it.
                           groupDepth={sidebarGroupDepth(
                             section,
-                            dragState?.activeKey === threadKey && !isContextDrag
+                            dragState?.activeKey === threadKey && !rowsStayPut
                               ? groupOutlinesByGroup.get(dragState.targetGroup ?? "")
                               : outline,
                           )}
@@ -4249,7 +4294,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             outline !== undefined && outline.root === draggedOutline
                           }
                           dragInGroup={
-                            dragState?.activeKey === threadKey && !isContextDrag
+                            dragState?.activeKey === threadKey && !rowsStayPut
                               ? dragState.targetSection !== "settled" &&
                                 dragState.targetGroup !== null
                               : null

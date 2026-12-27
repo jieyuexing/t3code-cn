@@ -63,6 +63,8 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import { buildPhysicalToLogicalProjectKeyMap } from "../sidebarProjectGrouping";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import { isResearchAction } from "../cn/researchThreads/researchMenu.cn";
+import { useResearchActions } from "../cn/researchThreads/useResearchActions.cn";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
@@ -108,6 +110,7 @@ export function useThreadActionMenu(input: {
     turnThreadIntoProject,
   } = useThreadActions();
   const setThreadGroups = useSetThreadGroups();
+  const research = useResearchActions();
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
@@ -162,6 +165,7 @@ export function useThreadActionMenu(input: {
         ...(groups
           ? { grouped: !!thread.group, groups, subgroup: subgroupParent([thread]) !== null }
           : {}),
+        research: research.menuItems(thread),
         branch: thread.branch ?? null,
         isPinned: thread.pinnedAt != null,
         isSettled: supports.settlement && thread.settledOverride === "settled",
@@ -216,6 +220,7 @@ export function useThreadActionMenu(input: {
         }
         return;
       }
+      if (isResearchAction(action)) return research.run(action, thread);
       if (action.startsWith("group:")) {
         // Read again: a group can be renamed or removed while the menu is open.
         const group = joinableGroups([thread])?.find((g) => g.id === action.slice("group:".length));

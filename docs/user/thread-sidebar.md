@@ -78,6 +78,15 @@ While the setting is off for a machine, its threads list as normal threads on ev
 
 Mobile cannot drag threads or add several selected threads to a group; use web or desktop for those. Threads on a machine with an older server cannot join a group until you update it. Rename and ungroup do not reach archived threads, or older settled threads this device has not loaded.
 
+### Research threads
+
+Keep side questions next to the thread they came from. Right-click a thread and choose **Research threads** to start one with the thread's context, with a short brief, or blank. Each is a normal thread that lists under its main thread, with its own model.
+
+- **Link an existing thread**: Drag it sideways, then drop it on the main thread's row, or choose **Add existing threads…**. **Remove from main thread** in its menu takes it out again. Its history does not change.
+- **Summarize**: Choose **Summarize** above the research threads and pick the ones to cover. The request is added after your current draft. Nothing is sent until you send it.
+
+On mobile, long-press a thread and look under **More**, or open the thread title menu. Both threads must be on the same machine. A new research thread starts in the main thread's workspace. Linking an existing thread keeps its workspace unchanged.
+
 ### Group threads by project (beta)
 
 Enable **Settings → Labs → Boring sidebar (group by project)** on web, desktop, or mobile (per device) to group active threads into collapsible project folders. Pinned threads stay above; Snoozed and Settled stay below. In this mode, the Working section and active thread reordering are disabled (dragging a thread onto the composer on web/desktop still works). On web and desktop, drop a thread on another project's folder to open **Move to project…** with that project first.

@@ -23,6 +23,8 @@ import type { DraftComposerImageAttachment } from "../lib/composerImages";
 import type { QueuedRunEdit } from "./queued-run-edit";
 import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { sendApprovalFeedback } from "@t3tools/client-runtime/state/thread-requests";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { researchTagFor } from "@t3tools/client-runtime/state/research-threads";
 import * as DateTime from "effect/DateTime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
@@ -68,6 +70,7 @@ const state = vi.hoisted(() => ({
     options: [{ label: "TypeScript", description: "Use the existing code" }],
     multiSelect: false,
   },
+  shells: null as unknown as Atom.Writable<ReadonlyArray<EnvironmentThreadShell>>,
   thread: {
     id: "thread",
     environmentId: "secondary",
@@ -154,7 +157,12 @@ vi.mock("./preferences", async () => {
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
 vi.mock("@effect/atom-react", async () => {
   const { appAtomRegistry } = await import("./atom-registry");
-  return { useAtomValue: <A>(atom: Atom.Atom<A>) => appAtomRegistry.get(atom) };
+  return {
+    useAtomValue: <A, B>(atom: Atom.Atom<A>, select?: (value: A) => B) => {
+      const value = appAtomRegistry.get(atom);
+      return select ? select(value) : value;
+    },
+  };
 });
 vi.mock("./entities", () => ({ useEnvironmentServerConfig: () => null }));
 vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
@@ -188,6 +196,7 @@ vi.mock("./use-thread-detail", () => ({
 vi.mock("./use-atom-command", () => ({ useAtomCommand: <A>(command: A) => command }));
 vi.mock("./threads", async () => {
   const { Atom } = await import("effect/reactivity");
+  state.shells = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]).pipe(Atom.keepAlive);
   return {
     environmentThreadDetails: {
       queueWorkflowAtom: () => Atom.make(null),
@@ -195,6 +204,7 @@ vi.mock("./threads", async () => {
       sequenceAtom: () => Atom.make(0),
       pendingRequestsAtom: () => Atom.make(state.pendingRequests),
     },
+    environmentThreadShells: { threadShellsAtom: state.shells },
     threadEnvironment: {
       respondToApproval: state.approve,
       respondToUserInput: state.answer,
@@ -266,6 +276,12 @@ import { useThreadComposerState } from "./use-thread-composer-state";
 import { useSelectedThreadRequests } from "./use-selected-thread-requests";
 import { appAtomRegistry } from "./atom-registry";
 import {
+  decodeQueuedThreadMessage,
+  encodeQueuedThreadMessage,
+  type QueuedThreadMessage,
+  resolveQueuedThreadSettings,
+} from "./thread-outbox-model";
+import {
   questionAttachmentDraftKey,
   questionAttachmentPreparationAtom,
 } from "./question-attachments";
@@ -290,6 +306,7 @@ beforeEach(() => {
   state.compactModel = null;
   state.compactDueAt = "";
   state.thread.latestRun = null;
+  appAtomRegistry.set(state.shells, []);
   state.projection = null;
   state.serverConfig = {
     providers: [{ instanceId: "codex", driver: "codex", enabled: true }],
@@ -610,6 +627,46 @@ describe("mobile task permissions", () => {
     );
     expect(state.clearDraft).not.toHaveBeenCalled();
     expect(state.draft.text).toBe("Keep my draft");
+  });
+
+  it.each([
+    ["a research thread", ["main", "thread"], undefined],
+    ["a main thread with research", ["thread", "child"], undefined],
+    ["an ordinary thread", ["thread"], "default"],
+  ] as const)("leaves plan mode to delivery only for research: %s", async (_name, ids, queued) => {
+    state.grantedEnvironments.add("secondary");
+    const [mainId, childId] = ids;
+    const shells = ids.map(
+      (id) =>
+        ({
+          ...state.thread,
+          id,
+          interactionMode: "plan",
+          archivedAt: null,
+          source: { tags: id === childId ? [researchTagFor(ThreadId.make(mainId))] : [] },
+        }) as unknown as EnvironmentThreadShell,
+    );
+    appAtomRegistry.set(state.shells, shells);
+    const selected = shells.find(({ id }) => id === "thread")!;
+    const original = state.thread;
+    state.thread = selected as never;
+    try {
+      const composer = useThreadComposerState(NO_SIDE_CHATS);
+      expect(composer.interactionMode).toBe(queued ?? "plan");
+      await composer.onSendMessage();
+      await composer.onSendCommand("/goal clear");
+      expect(state.enqueue.mock.calls).toHaveLength(2);
+      for (const [message] of state.enqueue.mock.calls as unknown as [QueuedThreadMessage][]) {
+        expect(message.interactionMode).toBe(queued);
+        // What delivery reads back after a relaunch.
+        const stored = JSON.parse(JSON.stringify(encodeQueuedThreadMessage(message)));
+        expect(
+          resolveQueuedThreadSettings(decodeQueuedThreadMessage(stored), selected).interactionMode,
+        ).toBe(queued ?? "plan");
+      }
+    } finally {
+      state.thread = original;
+    }
   });
 
   it("rechecks the operate grant before queueing a command", async () => {

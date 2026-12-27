@@ -1,4 +1,4 @@
-import { useGT, useMessages } from "gt-react-native";
+import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import { View } from "react-native";
@@ -23,6 +23,13 @@ import {
 } from "../../state/session";
 import { useNowAfter } from "../../lib/clock";
 import { useThreadListActions } from "../home/useThreadListActions";
+import { researchActions, researchRolesAtom } from "../research/mobileResearch.cn";
+import { researchCopy } from "@t3tools/client-runtime/mobile-research/copy";
+import {
+  keyOf,
+  RESEARCH_MENU_IMAGE,
+  researchMenu,
+} from "@t3tools/client-runtime/mobile-research/threads";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { useThreadListNow } from "./use-thread-list-now";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -75,6 +82,10 @@ export function ThreadHeader(props: {
   const menu = thread && threadTitleActions(thread, now);
   const snoozeKey = thread && menu?.snooze ? `${environmentId}:${thread.id}` : null;
   if (customFor !== null && customFor !== snoozeKey) setCustomFor(null);
+  const research = researchCopy(useLocale());
+  const researchRole = useAtomValue(researchRolesAtom, (roles) =>
+    thread ? roles.get(keyOf(thread)) : undefined,
+  );
   const titleMenu: AppBarMenuItem[] = [];
   if (thread && menu && serverConfig) {
     const pin = menu.pin;
@@ -124,6 +135,19 @@ export function ThreadHeader(props: {
             }
           : { title: gt({ context: "verb, thread action" })`Settle`, icon: "checkmark" };
     titleMenu.push({ id, ...action, onPress: () => void triage[id](thread) });
+    const researchItems = researchMenu(thread, researchRole, research);
+    if (researchItems.length > 0) {
+      titleMenu.push({
+        id: "research-menu",
+        title: research.menu,
+        icon: RESEARCH_MENU_IMAGE,
+        items: researchItems.map(({ action, image, ...item }) => ({
+          ...item,
+          icon: image,
+          onPress: () => researchActions.run(action, thread),
+        })),
+      });
+    }
   }
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });

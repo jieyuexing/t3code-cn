@@ -16,18 +16,21 @@ import {
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
-import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import { threadContextRecordForDraft } from "@t3tools/shared/composerContextReferences";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { T, useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, ArrowUpRightIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
+import { useResearchCopy } from "../../cn/researchThreads/copy.cn";
+import { threadContextsFit } from "../../cn/researchThreads/threadReferences.cn";
 import { useClosedViewStore } from "../../closedViewStore";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { ComposerHandleContext } from "../../composerHandleContext";
 import { useClientSettings } from "../../hooks/useSettings";
 import { releaseComposerDraftUploads } from "../../lib/composerDraftUploads";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
+import { randomUUID } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
 import {
   hostRightPanel,
@@ -227,14 +230,27 @@ export default function SideThreadPane(props: {
   const [deleting, setDeleting] = useState(false);
   const [stopping, setStopping] = useState(false);
   // Closing an unused side chat deletes it, which would leave the link unreadable.
+  const researchCopy = useResearchCopy();
   const canAddToChat = shell !== null && shell.latestUserMessageAt !== null;
   const addToChat = () => {
     if (!canAddToChat) return;
-    useComposerDraftStore
-      .getState()
-      .addThreadContexts(parentRef, [threadContextRecord(threadRef, shell.title)], {
-        insertAtCaret: false,
+    const drafts = useComposerDraftStore.getState();
+    const draft = drafts.getComposerDraft(parentRef);
+    const record = threadContextRecordForDraft(
+      threadRef,
+      shell.title,
+      draft?.threadContexts ?? [],
+      randomUUID,
+    );
+    if (!threadContextsFit(draft, [record])) {
+      toastManager.add({
+        type: "error",
+        title: researchCopy.draftFailed,
+        description: researchCopy.draftFull,
       });
+      return;
+    }
+    drafts.addThreadContexts(parentRef, [record], { insertAtCaret: false });
   };
 
   const deleteSideChat = async () => {

@@ -7,7 +7,6 @@ import {
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
   threadGroupHeadingPermissions,
-  threadListRowsAreEqual,
 } from "@t3tools/client-runtime/state/thread-list";
 import { useGT, useMessages } from "gt-react-native";
 
@@ -112,6 +111,8 @@ import { useThreadRowProviderInstanceResolver } from "../threads/thread-provider
 import { useOpenThreadPullRequests } from "../threads/use-open-thread-pull-requests";
 import type { ThreadPrPresentation } from "../../state/thread-pr-presentation";
 import { isThreadListRowItem, type ThreadListRowItem } from "../threads/threadList";
+import { researchRowsAreEqual } from "@t3tools/client-runtime/mobile-research/threads";
+import { RESEARCH_INDENT, ThreadListResearchHeader } from "../research/ThreadListResearchHeader.cn";
 import {
   insertThreadListShelfSpacer,
   ThreadListShelfSpacer,
@@ -696,7 +697,7 @@ export function HomeScreen(props: HomeScreenProps) {
       return true;
     }
     if (isThreadListRowItem(previous) && isThreadListRowItem(item)) {
-      return threadListRowsAreEqual(previous, item);
+      return researchRowsAreEqual(previous, item);
     }
     return false;
   };
@@ -781,6 +782,9 @@ export function HomeScreen(props: HomeScreenProps) {
         />
       );
     }
+    if (item.type === "list-research") {
+      return <ThreadListResearchHeader row={item} pane={sidebarSurface ? "sidebar" : "screen"} />;
+    }
     if (item.type === "list-project-folder" || item.type === "list-project-folder-more") {
       return renderThreadListProjectFolderRow({
         item,
@@ -841,7 +845,7 @@ export function HomeScreen(props: HomeScreenProps) {
       : undefined;
     const rowPermissions =
       rowPermissionsByEnvironmentId.get(thread.environmentId) ?? DEFAULT_THREAD_ROW_PERMISSIONS;
-    return (
+    const row = (
       <ThreadListRow
         threadSwipes={threadSwipes}
         rowLayout={rowLayout}
@@ -922,6 +926,7 @@ export function HomeScreen(props: HomeScreenProps) {
         activationKey={item.key}
       />
     );
+    return item.nested ? <View style={{ paddingLeft: RESEARCH_INDENT }}>{row}</View> : row;
   };
   const keyExtractor = (item: HomeListItem) => item.key;
 
@@ -1177,7 +1182,9 @@ export function HomeScreen(props: HomeScreenProps) {
                 renderItem={renderItem}
                 keyExtractor={keyExtractor}
                 getItemType={(item) =>
-                  item.type === "list-thread" ? `list-thread:${item.item.variant}` : item.type
+                  item.type === "list-thread"
+                    ? `list-thread:${item.nested ? "nested:" : ""}${item.item.variant}`
+                    : item.type
                 }
                 itemsAreEqual={homeItemsAreEqual}
                 estimatedItemSize={ESTIMATED_THREAD_LIST_ROW_HEIGHT}

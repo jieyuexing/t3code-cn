@@ -5,6 +5,7 @@ import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { mSource, msg } from "gt-react";
 
+import type { ResearchMenuId, ResearchMenuItems } from "../cn/researchThreads/researchMenu.cn";
 import type { MessageResolver } from "../i18n/messages";
 
 export type ThreadActionMenuId =
@@ -25,6 +26,7 @@ export type ThreadActionMenuId =
   | `snooze:${string}`
   | "unsnooze"
   | GroupMenuId
+  | ResearchMenuId
   | "rename"
   | "regenerate-title"
   | "mark-unread"
@@ -120,6 +122,8 @@ export interface ThreadActionMenuState {
   readonly groups?: ReadonlyArray<ThreadGroup>;
   /** fork：可以在当前分组里新建子组。 */
   readonly subgroup?: boolean;
+  /** fork：研究子会话菜单，已按会话算好。 */
+  readonly research?: ResearchMenuItems;
   readonly branch: string | null;
   readonly isPinned: boolean;
   readonly isArchived?: boolean;
@@ -174,6 +178,8 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "find",
     "organize",
     "hand-off",
+    "research",
+    "research:open-main",
     "popout",
     "new-thread-on-branch",
     "project-settings",
@@ -503,6 +509,7 @@ export function buildSidebarThreadMenuItems(
         },
         organize,
       ),
+      ...(state.research ?? []).map(({ icon: _icon, ...item }) => item),
     ],
     [
       ...(state.canPopout
@@ -631,6 +638,7 @@ export function buildThreadActionMenuItems(
           resolve,
         )
       : []),
+    ...(state.research ?? []),
     {
       id: "rename",
       label: resolve(msg("Rename thread")),

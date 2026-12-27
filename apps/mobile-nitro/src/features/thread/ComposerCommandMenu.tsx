@@ -55,7 +55,7 @@ import {
 } from "@t3tools/shared/composerPullRequestMatches";
 import {
   formatComposerContextReference,
-  threadContextRecord,
+  threadContextRecordForDraft,
 } from "@t3tools/shared/composerContextReferences";
 import {
   type ComposerTrigger,
@@ -962,7 +962,10 @@ function MenuPopover(props: {
             candidate.environmentId === item.thread.environmentId &&
             candidate.id === item.thread.threadId,
         );
-        if (shell) attach(threadContextRecord(item.thread, shell.title));
+        if (shell) {
+          const { records } = readComposerDraft(props.draftKey);
+          attach(threadContextRecordForDraft(item.thread, shell.title, records, randomUUID));
+        }
         return;
       }
       case "environment":

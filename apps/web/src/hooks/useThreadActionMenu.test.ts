@@ -46,6 +46,9 @@ vi.mock("../components/ThreadGroupDialog", () => ({
   ungrouped: vi.fn(),
   useSetThreadGroups: () => vi.fn(),
 }));
+vi.mock("~/cn/researchThreads/useResearchActions.cn", () => ({
+  useResearchActions: () => ({ menuItems: () => [], run: vi.fn() }),
+}));
 vi.mock("react", () => ({
   useCallback: (callback: unknown) => callback,
   useMemo: (factory: () => unknown) => factory(),

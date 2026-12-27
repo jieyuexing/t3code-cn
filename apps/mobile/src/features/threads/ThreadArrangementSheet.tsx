@@ -49,6 +49,7 @@ import {
 } from "../../state/thread-order";
 import { queuedThreadKeysAtom } from "../../state/use-thread-outbox";
 import { useThreadListActions } from "../home/useThreadListActions";
+import { nestedResearch } from "@t3tools/client-runtime/mobile-research/threads";
 import {
   createThreadMovePlanner,
   threadDragAction,
@@ -217,11 +218,15 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     visibleCount: settledVisibleCount,
   });
   const sections = useMemo(() => {
+    // 研究线跟着主会话走，不单独排。
+    const { nestedThreads, underParent } = nestedResearch(threads, now);
+    const nested = new Set(nestedThreads.map(keyOf));
     const shared = {
       threads,
       now,
       queuedThreadKeys,
       pendingOrder,
+      delegatedUnderParent: underParent,
     };
     const pinned = getThreadListOrderedSection({ ...shared, section: "pinned" });
     const active = getThreadListOrderedSection({ ...shared, section: "active" });
@@ -231,7 +236,8 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     );
     const visible = new Set([...pinned, ...active, ...followers].map(keyOf));
     const parked = threads.filter(
-      (thread) => thread.archivedAt === null && !visible.has(keyOf(thread)),
+      (thread) =>
+        thread.archivedAt === null && !visible.has(keyOf(thread)) && !nested.has(keyOf(thread)),
     );
     return {
       pinned: adjacentGroupMembers([...pinned, ...followers]),

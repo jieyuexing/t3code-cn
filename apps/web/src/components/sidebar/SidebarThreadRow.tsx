@@ -24,6 +24,8 @@ import {
   resolveSettledThreadTimestamp,
   resolveThreadActivityTimestamp,
 } from "@t3tools/client-runtime/state/thread-sort";
+import { RESEARCH_DROP_CLASS_NAME } from "../../cn/researchThreads/researchDropClassName.cn";
+import { ResearchThreadRows } from "../../cn/researchThreads/ResearchThreadRows.cn";
 import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import {
   formatWorkingDurationLabel,
@@ -898,6 +900,8 @@ type SidebarThreadRowProps = {
   activeGroup?: boolean | undefined;
   /** Outline rows: the group's color, drawn behind the row. */
   groupTint?: ProjectIconColor | undefined;
+  /** fork：画在这一行下面的研究子会话。 */
+  researchThreads?: readonly SidebarThreadSummary[] | undefined;
   layout: SidebarRowLayout;
   navigationParent?: string | undefined;
   /** Read by the list motion, which fades a row that moves into or out of Working. */
@@ -943,6 +947,7 @@ type SidebarThreadRowProps = {
     threadRef: ScopedThreadRef,
     position: { x: number; y: number },
     source: ContextMenuSource,
+    fromSearch?: boolean,
   ) => void;
   onSettle: (threadRef: ScopedThreadRef) => void;
   onActionSweepStart: (
@@ -1360,6 +1365,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         ...sortable.listeners,
       }
     : { style: undefined };
+  const researchRows = props.researchThreads ? (
+    <ResearchThreadRows
+      main={thread}
+      threads={props.researchThreads}
+      onOpen={onThreadActivate}
+      onContextMenu={onContextMenu}
+    />
+  ) : null;
   const destinationVerb = sortable?.isDragging
     ? props.dropVerb
     : props.sweepAction === "unsnooze"
@@ -1962,6 +1975,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         style={{ ...sortableRootProps.style, paddingInlineStart: groupIndent }}
         className={cn(
           "list-none",
+          RESEARCH_DROP_CLASS_NAME,
           skipOffscreenClassName,
           sortable?.isDragging && "relative z-20",
           props.followsGroupDrag && "z-20 bg-sidebar",
@@ -2224,6 +2238,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             <SidebarThreadTagLine>{renderLine("bottom", tagLineTokens)}</SidebarThreadTagLine>
           ) : null}
         </ThreadHoverCardTrigger>
+        {researchRows}
       </li>
     );
   }
@@ -2238,6 +2253,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
       className={cn(
         "list-none py-0.5 [content-visibility:auto]",
+        RESEARCH_DROP_CLASS_NAME,
         sortable?.isDragging && "relative z-20",
         props.dragInGroup && "ps-4",
       )}
@@ -2418,6 +2434,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           {metaLine}
         </div>
       </ThreadHoverCardTrigger>
+      {researchRows}
     </li>
   );
 });

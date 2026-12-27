@@ -36,6 +36,10 @@ import {
 } from "nitro-ui-renderer";
 import type { ScrollViewContent as ScrollViewContentRef } from "nitro-ui-renderer/hybrids";
 
+import {
+  nestedResearch,
+  withoutResearchHidden,
+} from "@t3tools/client-runtime/mobile-research/threads";
 import { useMessages } from "../../i18n/messages.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import {
@@ -48,6 +52,7 @@ import {
   useOlderSettledShelf,
   useOlderSettledShelfGrowth,
 } from "../../state/olderSettledShelf.ts";
+import { researchHiddenKeysAtom } from "../../state/researchVisibility.cn.ts";
 import { pendingThreadOrderAtom, threadDropBusyAtom } from "../../state/threadOrder.ts";
 import {
   steadyNavigationThreadShellsAtom,
@@ -214,6 +219,7 @@ export function ThreadArrangementSheet() {
   const insets = useSafeArea("top", "left", "right");
   const bottomInset = useBottomInset();
   const threads = useAtomValue(steadyNavigationThreadShellsAtom);
+  const researchHidden = useAtomValue(researchHiddenKeysAtom);
   // Moves plan from the server's rows, so the sheet lists them as they come.
   useLiveThreadRows();
   const holdingEnvironmentIds = useAtomValue(steadyShellsHoldingEnvironmentIdsAtom);
@@ -238,10 +244,18 @@ export function ThreadArrangementSheet() {
   });
 
   const sections = useMemo(() => {
+    // 研究线跟着主会话走，不单独排。
+    const { nestedThreads, underParent } = nestedResearch(
+      threads,
+      now,
+      withoutResearchHidden(threads, researchHidden),
+    );
+    const nested = new Set(nestedThreads.map(keyOf));
     const shared = {
       threads,
       now,
       pendingOrder,
+      delegatedUnderParent: underParent,
     };
     const pinned = getThreadListOrderedSection({ ...shared, section: "pinned" });
     const active = getThreadListOrderedSection({ ...shared, section: "active" });
@@ -251,7 +265,8 @@ export function ThreadArrangementSheet() {
     );
     const visible = new Set([...pinned, ...active, ...followers].map(keyOf));
     const parked = threads.filter(
-      (thread) => thread.archivedAt === null && !visible.has(keyOf(thread)),
+      (thread) =>
+        thread.archivedAt === null && !visible.has(keyOf(thread)) && !nested.has(keyOf(thread)),
     );
     return {
       pinned: adjacentGroupMembers([...pinned, ...followers]),
@@ -265,7 +280,7 @@ export function ThreadArrangementSheet() {
       snoozed: parked.filter((thread) => effectiveSnoozed(thread, { now })),
       settled: sortSettledThreads(parked.filter((thread) => !effectiveSnoozed(thread, { now }))),
     };
-  }, [threads, now, pendingOrder, workingShelfEnabled, boringSidebarEnabled]);
+  }, [threads, researchHidden, now, pendingOrder, workingShelfEnabled, boringSidebarEnabled]);
 
   const { isListed: isListedSettled, unloadedCount: countUnloadedSettled } = olderSettledShelf;
   const listedSettled = useMemo(

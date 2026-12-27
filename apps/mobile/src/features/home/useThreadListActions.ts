@@ -42,6 +42,7 @@ import {
   threadDropLifecycle,
 } from "../threads/threadOrder";
 import { threadCanArchive } from "./threadArchive";
+import { nestedResearch } from "@t3tools/client-runtime/mobile-research/threads";
 import { resolveThreadTitleRename } from "../threads/thread-title-rename";
 import { useStableCallback } from "../../lib/useStableCallback";
 
@@ -882,11 +883,13 @@ export function useThreadListActions(): {
       );
       return false;
     }
+    const now = new Date().toISOString();
     const ordered = getThreadListOrderedSection({
       threads: shells,
       section,
-      now: new Date().toISOString(),
+      now,
       queuedThreadKeys: appAtomRegistry.get(queuedThreadKeysAtom),
+      delegatedUnderParent: nestedResearch(shells, now).underParent,
     });
     const assignments = createThreadMovePlanner({
       allThreads: shells,

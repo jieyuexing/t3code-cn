@@ -64,6 +64,7 @@ import {
   msg,
   T,
   useGT,
+  useLocale,
   useMessages,
   plural,
   part,
@@ -140,6 +141,13 @@ import {
   openMobileTagEditor,
 } from "../home/tags/MobileThreadTagsSheet.cn";
 import { useCanMoveThreadWorkspace } from "./useThreadWorkspace";
+import { researchActions, researchRolesAtom } from "../research/mobileResearch.cn";
+import { researchCopy } from "@t3tools/client-runtime/mobile-research/copy";
+import {
+  RESEARCH_MENU_IMAGE,
+  researchActionOf,
+  researchMenu,
+} from "@t3tools/client-runtime/mobile-research/threads";
 import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadIntoProject";
 import {
   addThreadToNewGroup,
@@ -603,7 +611,7 @@ export const ThreadListSettledShelfHeader = memo(function ThreadListSettledShelf
   return <ThreadListShelfHeader {...props} kind="settled" />;
 });
 
-const FOLDER_DOT_CLASS_NAME: Record<ProjectFolderDot, string> = {
+export const FOLDER_DOT_CLASS_NAME: Record<ProjectFolderDot, string> = {
   attention: "bg-warning-foreground",
   failed: "bg-danger-foreground",
   unread: "bg-adaptive-emerald-600-400",
@@ -2037,6 +2045,26 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       ...(grouped ? [{ id: "group:remove", title: gt`Remove from group`, image: "minus" }] : []),
     ];
   }, [gt, props.canGroupThreads, props.canNestThreadGroups, props.threadGroups, thread.group]);
+  const researchRole = useAtomValue(researchRolesAtom, (roles) => roles.get(rowIdentity));
+  const locale = useLocale();
+  const researchMenuItems = useMemo<MenuAction[]>(() => {
+    const copy = researchCopy(locale);
+    const items = researchMenu(thread, researchRole, copy);
+    if (items.length === 0) return [];
+    return [
+      {
+        id: "research-menu",
+        title: copy.menu,
+        image: RESEARCH_MENU_IMAGE,
+        subactions: items.map(({ id, title, image, disabled }) => ({
+          id,
+          title,
+          image,
+          attributes: { disabled },
+        })),
+      },
+    ];
+  }, [locale, researchRole, thread]);
   const canMarkUnread = canMarkThreadUnread(thread);
   const secondaryMetaItems = useMemo<MenuAction[]>(
     () => [
@@ -2132,7 +2160,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     ];
     const archiveAction = localized(LEGACY_MENU_ACTIONS[0]!);
     const shared = {
-      secondary: groupsUnderMore ? [...secondaryMetaItems, ...groupMenuItems] : secondaryMetaItems,
+      secondary: [
+        ...secondaryMetaItems,
+        ...researchMenuItems,
+        ...(groupsUnderMore ? groupMenuItems : []),
+      ],
       handOff: handOffActions,
     };
     const trailingWithArchive = [...copyActions, ...autoSettleMenuItems, archiveAction];
@@ -2214,6 +2246,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     pinMenuItems,
     props.settlementSupported,
     reorderMenuItems,
+    researchMenuItems,
     secondaryMetaItems,
     snoozePresetActions,
     snoozedRow,
@@ -2229,6 +2262,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     ) => {
       if (nativeEvent.event === "select") {
         onStartMultiSelect?.(thread);
+        return;
+      }
+      const research = researchActionOf(nativeEvent.event);
+      if (research) {
+        researchActions.run(research, thread);
         return;
       }
       if (nativeEvent.event === "new-thread-on-branch") onNewThreadOnBranch(thread);

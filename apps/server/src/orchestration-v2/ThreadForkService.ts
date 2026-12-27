@@ -18,6 +18,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+// 与 client-runtime 的 RESEARCH_TAG_PREFIX 一致。
+const RESEARCH_TAG_PREFIX = "cn:research:";
+
 export interface ThreadForkPlanV2 {
   readonly targetThread: OrchestrationV2AppThread;
   readonly transfer: OrchestrationV2ContextTransfer;
@@ -124,6 +127,10 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         pullRequests: input.sourceProjection.thread.pullRequests?.map(
           ({ watch: _watch, endedWatch: _endedWatch, reviewTarget: _reviewTarget, ...link }) =>
             link,
+        ),
+        // fork: 研究线的关联属于来源会话，分叉要由人另行挂到主会话下。
+        tags: input.sourceProjection.thread.tags?.filter(
+          (tag) => !tag.startsWith(RESEARCH_TAG_PREFIX),
         ),
         createdBy: input.createdBy,
         creationSource: input.creationSource,

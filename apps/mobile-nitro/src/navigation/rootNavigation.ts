@@ -129,6 +129,9 @@ function hasTab(tab: keyof TabRoutes): boolean {
   return tabsState()?.routes.some((route) => route.name === tab) === true;
 }
 
+/** Chats, or Settings, which lists Chats when the tab bar has no room for it. */
+export const chatsTab = (): keyof TabRoutes => (hasTab("Chats") ? "Chats" : "SettingsTab");
+
 function stackOf(tab: keyof TabRoutes): NavState | undefined {
   const stack = tabsState()?.routes.find((route) => route.name === tab)?.state;
   // A partial state (no key) belongs to a tab that has not mounted yet.
@@ -236,8 +239,7 @@ export function toggleActiveInspector(): boolean {
 /** Navigates to NewChat using the already-prepared `newChatDraftAtom`. */
 export function openNewChatWithDraft(): void {
   if (container === null || !container.isReady()) return;
-  const targetTab: keyof TabRoutes = hasTab("Chats") ? "Chats" : "SettingsTab";
-  showDetailInTab(targetTab, { name: "NewChat" }, [], (route) => route.name === "NewChat");
+  showDetailInTab(chatsTab(), { name: "NewChat" }, [], (route) => route.name === "NewChat");
 }
 
 /** Opens a scheduled task in Settings, with the ScheduledTasks list underneath it. */
@@ -519,7 +521,7 @@ export function openAppLink(link: AppLink): void {
         routeParams(route).environmentId === link.environmentId &&
         routeParams(route).threadId === link.threadId;
       // An unmounted tab gets its stack on a later state change, which resolves the prompt then.
-      const tab = hasTab("Chats") ? "Chats" : "SettingsTab";
+      const tab = chatsTab();
       const tabMounted = stackOf(tab) !== undefined;
       showDetailInTab(
         tab,

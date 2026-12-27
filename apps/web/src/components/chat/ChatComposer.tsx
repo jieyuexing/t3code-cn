@@ -227,7 +227,7 @@ import {
 import {
   environmentContextRecord,
   formatComposerContextReference,
-  threadContextRecord,
+  threadContextRecordForDraft,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 import {
@@ -269,6 +269,8 @@ import {
 import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
 import { useThreadContextDrop, threadContextDropTargetProps } from "./threadContextDrag";
 import { droppedThreadContextRecord } from "./threadContextDrop.logic";
+import { useResearchCopy } from "~/cn/researchThreads/copy.cn";
+import { threadContextsFit } from "~/cn/researchThreads/threadReferences.cn";
 import { readThreadShell } from "~/state/entities";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
@@ -1237,6 +1239,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (store) => store.syncPersistedAttachments,
   );
   const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
+  const researchCopy = useResearchCopy();
+  const warnDraftFull = () => {
+    toastManager.add({
+      type: "error",
+      title: researchCopy.draftFailed,
+      description: researchCopy.draftFull,
+    });
+  };
   const setComposerDraftReplyTo = useComposerDraftStore((store) => store.setReplyTo);
   const navigate = useNavigate();
 
@@ -2890,7 +2900,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (trigger.kind !== "path") return;
       const shell = readThreadShell(item.thread);
       if (!shell) return;
-      const record = threadContextRecord(item.thread, shell.title);
+      const draft = getComposerDraft(attachmentDraftTarget);
+      const record = threadContextRecordForDraft(
+        item.thread,
+        shell.title,
+        draft?.threadContexts ?? [],
+        randomUUID,
+      );
+      if (!threadContextsFit(draft, [record])) return warnDraftFull();
       const replacement = `${formatInlineContextReference(threadContextReference(record))} `;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
@@ -4524,6 +4541,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   useThreadContextDrop(composerFormRef, environmentId, attachmentTargetKey, (refs, isActive) => {
     if (speechInput.freezesEditor) return;
+    const draft = getComposerDraft(attachmentDraftTarget);
+    const known = [...(draft?.threadContexts ?? [])];
     const records = refs.flatMap((ref) => {
       // The agent reads a linked machine's thread itself, like the `@` picker's; any other
       // machine's comes in as its transcript.
@@ -4534,10 +4553,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         );
         return [];
       }
-      const record = droppedThreadContextRecord(ref, readThreadShell(ref));
-      return record ? [record] : [];
+      const record = droppedThreadContextRecord(ref, readThreadShell(ref), known);
+      if (!record) return [];
+      known.push(record);
+      return [record];
     });
     if (records.length === 0) return;
+    if (!threadContextsFit(draft, records)) return warnDraftFull();
     if (questionAttachmentTarget !== null) {
       const canAnswer =
         canOperateThread &&

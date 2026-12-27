@@ -8,6 +8,7 @@ import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
   formatComposerContextHref,
+  formatComposerContextReference,
   isImageReferencesOnly,
   parseComposerContextHref,
   projectComposerContextForProvider,
@@ -15,6 +16,7 @@ import {
   sanitizeComposerContextLabel,
   stripAttachmentOnlyBootstrapPrompt,
   threadContextRecord,
+  threadContextRecordForDraft,
   threadContextsOutsideEnvironment,
   threadLinkContextReferences,
   toComposerContextId,
@@ -563,6 +565,44 @@ describe("threadContextRecord", () => {
     expect(
       threadContextRecord({ environmentId, threadId: ThreadId.make("abc-123") }, "").contextId,
     ).toBe("thread_abc-123");
+  });
+
+  it.each([
+    ["env-1", "env-2"],
+    ["env-2", "env-1"],
+  ])("tells the agent about both threads of one id, %s first", (first, second) => {
+    const refOn = (environmentId: string) => ({
+      environmentId: EnvironmentId.make(environmentId),
+      threadId: ThreadId.make("same"),
+    });
+    const ids = ["taken", "taken", "fresh"];
+    const newId = () => ids.shift()!;
+    const taken = threadContextRecord(
+      { environmentId: EnvironmentId.make("env-3"), threadId: ThreadId.make("taken") },
+      "Taken",
+    );
+    const records: ComposerContextRecord[] = [taken];
+    for (const environmentId of [first, second]) {
+      records.push(threadContextRecordForDraft(refOn(environmentId), "Same", records, newId));
+    }
+    expect(records.map(({ contextId }) => contextId)).toEqual([
+      "thread_taken",
+      "thread_same",
+      "thread_fresh",
+    ]);
+    // Attached again, a thread keeps the id its chip already uses.
+    expect(threadContextRecordForDraft(refOn(second), "Same", records, newId).contextId).toBe(
+      "thread_fresh",
+    );
+    const sent = projectComposerContextForProvider({
+      text: records.map(formatComposerContextReference).join(" "),
+      records,
+    });
+    for (const environmentId of [first, second]) {
+      expect(sent).toContain(
+        `t3_thread_read({"threadId":"same","environmentId":"${environmentId}"})`,
+      );
+    }
   });
 });
 

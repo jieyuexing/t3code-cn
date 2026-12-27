@@ -9,7 +9,6 @@ import {
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
   threadGroupHeadingPermissions,
-  threadListRowsAreEqual,
 } from "@t3tools/client-runtime/state/thread-list";
 import { useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../state/active-new-task";
@@ -112,6 +111,8 @@ import type { ThreadPrPresentation } from "../../state/thread-pr-presentation";
 import { ThreadPrDemandProvider } from "../../state/thread-pr-demand";
 import { showMoreOlderSettled } from "../../state/olderSettledShelf";
 import { isThreadListRowItem, type ThreadListRowItem } from "./threadList";
+import { researchRowsAreEqual } from "@t3tools/client-runtime/mobile-research/threads";
+import { RESEARCH_INDENT, ThreadListResearchHeader } from "../research/ThreadListResearchHeader.cn";
 import {
   insertThreadListShelfSpacer,
   ThreadListShelfSpacer,
@@ -574,7 +575,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       return true;
     }
     if (isThreadListRowItem(previous) && isThreadListRowItem(item)) {
-      return threadListRowsAreEqual(previous, item);
+      return researchRowsAreEqual(previous, item);
     }
     if (previous.type === "list-show-more" && item.type === "list-show-more") {
       return previous.hiddenCount === item.hiddenCount && previous.state === item.state;
@@ -648,7 +649,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         const scopeKey = scopedProjectKey(thread.environmentId, thread.projectId);
         const rowPermissions =
           rowPermissionsByEnvironmentId.get(thread.environmentId) ?? DEFAULT_THREAD_ROW_PERMISSIONS;
-        return (
+        const row = (
           <ThreadListRow
             threadSwipes={threadSwipes}
             rowLayout={rowLayout}
@@ -725,7 +726,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             simultaneousSwipeGesture={sidebarScrollGesture}
           />
         );
+        return item.nested ? <View style={{ paddingLeft: RESEARCH_INDENT }}>{row}</View> : row;
       }
+      case "list-research":
+        return <ThreadListResearchHeader row={item} pane="sidebar" />;
       case "list-group":
         return (
           <ThreadListGroupHeader
@@ -919,7 +923,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 maintainVisibleContentPosition={maintainVisibleContentPosition}
                 extraData={listExtraData}
                 getItemType={(item) =>
-                  item.type === "list-thread" ? `list-thread:${item.item.variant}` : item.type
+                  item.type === "list-thread"
+                    ? `list-thread:${item.nested ? "nested:" : ""}${item.item.variant}`
+                    : item.type
                 }
                 itemsAreEqual={sidebarItemsAreEqual}
                 keyExtractor={(item) => item.key}
@@ -989,7 +995,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 maintainVisibleContentPosition={maintainVisibleContentPosition}
                 extraData={listExtraData}
                 getItemType={(item) =>
-                  item.type === "list-thread" ? `list-thread:${item.item.variant}` : item.type
+                  item.type === "list-thread"
+                    ? `list-thread:${item.nested ? "nested:" : ""}${item.item.variant}`
+                    : item.type
                 }
                 itemsAreEqual={sidebarItemsAreEqual}
                 keyExtractor={(item) => item.key}

@@ -102,6 +102,11 @@ export function useLocale(): string {
   return useSyncExternalStore(subscribe, () => activeLocale);
 }
 
+/** Non-hook snapshot of the catalog locale, for code outside React. */
+export function currentLocale(): string {
+  return activeLocale;
+}
+
 /** The device tag the chosen language matched (such as "de-AT"), for dates and numbers. */
 export function useFormattingLocale(): string {
   return useSyncExternalStore(subscribe, currentFormattingLocale);

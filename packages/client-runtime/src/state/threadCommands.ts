@@ -78,6 +78,7 @@ import {
   withCommandDispatch,
   watchThreadPullRequest,
 } from "../operations/commands.ts";
+import { createResearchThread, readResearchBrief } from "../operations/researchThread.cn.ts";
 import { connectionProjectionPhase } from "../connection/model.ts";
 import type { EnvironmentNotRegisteredError, EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -309,6 +310,8 @@ export function createThreadEnvironmentAtoms<R, E>(
     stopSession: threadCommand("stop-session", stopThreadSession),
     forkFromRun: threadCommand("fork-from-run", forkThreadFromRun, (input) => input.sourceThreadId),
     forkSideChat: threadCommand("fork-side-chat", forkSideChat, (input) => input.sourceThreadId),
+    createResearch: threadCommand("create-research", createResearchThread, (i) => i.main.id),
+    readResearchBrief: threadCommand("read-research-brief", readResearchBrief),
     mergeBack: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:merge-back",
       execute: mergeThreadBack,
