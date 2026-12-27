@@ -15,7 +15,8 @@ import {
   reportAtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
-import { currentThreadGroup } from "@t3tools/client-runtime/state/thread-groups";
+import { threadGroupNestingSupported } from "@t3tools/client-runtime/state/thread-group-tree";
+import { firstSendThreadGroup } from "@t3tools/client-runtime/state/thread-groups";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -1294,12 +1295,13 @@ export function createThreadOutboxDelivery(): {
           appAtomRegistry.get(
             serverEnvironment.threadGroupsEnabledAtom(queuedMessage.environmentId),
           )
-            ? {
-                group: currentThreadGroup(
-                  creation.group,
-                  appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
-                ),
-              }
+            ? firstSendThreadGroup(
+                creation.group,
+                appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+                threadGroupNestingSupported(appAtomRegistry.get(environmentServerConfigsAtom), [
+                  queuedMessage,
+                ]),
+              )
             : {}),
         },
         m,

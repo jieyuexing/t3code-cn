@@ -2701,9 +2701,10 @@ export function partializeComposerDraftStoreState(
     if (!keptSessionKeys.has(threadKey)) {
       continue;
     }
-    const { worktreeRepositories, ...persistedDraftThread } = draftThread;
+    const { worktreeRepositories, group, ...persistedDraftThread } = draftThread;
     persistedDraftThreadsByThreadKey[threadKey] = {
       ...persistedDraftThread,
+      ...(group ? { group: group as Types.DeepMutable<ThreadGroup> } : {}),
       // The turn is dispatched only after its uploads finish, so a reload restores an unsent draft.
       ...(state.sendingDraftsByThreadKey[threadKey] !== undefined && { promotedTo: null }),
       ...(worktreeRepositories ? { worktreeRepositories: [...worktreeRepositories] } : {}),

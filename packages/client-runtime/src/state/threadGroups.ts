@@ -13,6 +13,15 @@ import {
 } from "../threadPullRequests.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import type { ThreadListSection } from "./threadList.ts";
+import {
+  adjacentNestedMembers,
+  threadGroupAncestors,
+  threadGroupPathLabel,
+  threadGroupRootIds,
+  threadGroupSubtrees,
+  threadGroupTree,
+  type ThreadGroupTree,
+} from "./threadGroupTree.cn.ts";
 
 type Grouped = { readonly group?: ThreadGroup | null | undefined };
 
@@ -41,7 +50,11 @@ export function threadGroups<T extends Grouped>(threads: readonly T[]) {
 export function adjacentGroupMembers<T extends Grouped>(
   threads: readonly T[],
   groupsFirst = false,
+  // fork: 嵌套分组。只有画层级的列表传树；平铺标题的列表要让每个叶子组保持相邻。
+  tree?: ThreadGroupTree,
 ): readonly T[] {
+  if (tree && threads.some((thread) => thread.group && tree.get(thread.group.id)?.parents))
+    return adjacentNestedMembers(threads, groupsFirst, tree);
   const groups = threadGroups(threads);
   if (groups.size === 0) return threads;
   if (groupsFirst)
@@ -60,13 +73,18 @@ export function adjacentGroupMembers<T extends Grouped>(
 
 // A pinned member keeps the whole group in Pinned. Snoozed and settled members are not passed in:
 // those decisions stay per thread.
-export function placePinnedGroups<T extends Grouped>(pinned: T[], active: T[]) {
+export function placePinnedGroups<T extends Grouped>(
+  pinned: T[],
+  active: T[],
+  tree?: ThreadGroupTree,
+) {
+  const rootId = threadGroupRootIds(pinned.concat(active), tree);
   const pinnedGroups = new Set<string>();
-  for (const thread of pinned) if (thread.group) pinnedGroups.add(thread.group.id);
+  for (const thread of pinned) if (thread.group) pinnedGroups.add(rootId(thread.group));
   if (pinnedGroups.size === 0) return;
   const stay: T[] = [];
   for (const thread of active.splice(0)) {
-    (thread.group && pinnedGroups.has(thread.group.id) ? pinned : stay).push(thread);
+    (thread.group && pinnedGroups.has(rootId(thread.group)) ? pinned : stay).push(thread);
   }
   active.push(...stay);
 }
@@ -83,8 +101,16 @@ export function threadGroupPinnable(section: ThreadListSection) {
   return section !== "snoozed" && section !== "settled";
 }
 
-/** Every unarchived pinned thread, by group. */
+/** Every unarchived pinned thread, by group and by the groups it is nested in. */
 export function pinnedThreadsByGroup<T extends Pinnable>(threads: readonly T[]) {
+  return threadGroupSubtrees(
+    threads.filter((thread) => thread.archivedAt === null && thread.pinnedAt != null),
+    threadGroupTree(threads),
+  );
+}
+
+/** Every unarchived pinned thread, by its own group only. */
+export function directPinnedThreadsByGroup<T extends Pinnable>(threads: readonly T[]) {
   return threadGroups(
     threads.filter((thread) => thread.archivedAt === null && thread.pinnedAt != null),
   );
@@ -238,6 +264,7 @@ export function threadGroupRows(
   threads: readonly EnvironmentThreadShell[],
   icons: ReturnType<typeof threadGroupIcons>,
   loaded: readonly EnvironmentThreadShell[] = threads,
+  tree = threadGroupTree(loaded),
 ) {
   const rows = new Map<EnvironmentThreadShell, ThreadGroupRow>();
   const loadedGroups = loaded === threads ? null : threadGroups(loaded);
@@ -248,7 +275,9 @@ export function threadGroupRows(
     for (const thread of members) {
       rows.set(thread, {
         heading:
-          thread === members[0] ? `${thread.group!.name}  ·  ${members.length}${more}` : null,
+          thread === members[0]
+            ? `${threadGroupPathLabel(tree.get(id)!)}  ·  ${members.length}${more}`
+            : null,
         differences,
         color: icon && icon.kind !== "emoji" ? icon.color : undefined,
       });
@@ -318,11 +347,13 @@ type Listed = Grouped & {
  * whose members have all settled is left out; reopen it to add threads again.
  */
 function listedThreadGroups(threads: readonly Listed[]): ThreadGroup[] {
-  // A member that joined from an older client may lack the icon.
-  return [...threadGroups(threads.filter((thread) => thread.archivedAt === null)).values()]
-    .filter((members) => members.some((thread) => thread.settledOverride !== "settled"))
-    .map((members) => (members.find((thread) => thread.group?.icon) ?? members[0]!).group!)
-    .sort((a, b) => a.name.localeCompare(b.name));
+  // A member that joined from an older client may lack the icon or the parents.
+  const live = threads.filter((thread) => thread.archivedAt === null);
+  const tree = threadGroupTree(live);
+  return [...threadGroupSubtrees(live, tree)]
+    .filter(([, members]) => members.some((thread) => thread.settledOverride !== "settled"))
+    .map(([id]) => tree.get(id)!)
+    .sort((a, b) => threadGroupPathLabel(a).localeCompare(threadGroupPathLabel(b)));
 }
 
 /**
@@ -335,7 +366,10 @@ export function createListedThreadGroupsCache() {
   return (threads: readonly Listed[]) => {
     const groups = listedThreadGroups(threads);
     const key = groups
-      .map((group) => `${group.id}\u0000${group.name}\u0000${JSON.stringify(group.icon ?? null)}`)
+      .map(
+        (group) =>
+          `${group.id}\u0000${JSON.stringify([group.name, group.icon, group.parents, group.placedAt])}`,
+      )
       .join("\n");
     if (key !== previousKey) {
       previous = groups;
@@ -345,12 +379,13 @@ export function createListedThreadGroupsCache() {
   };
 }
 
-/** A rename or ungroup covers every member, including threads a filter hides. */
+/** A rename or ungroup covers every member, subgroups and threads a filter hides included. */
 export function threadGroupEditTargets<T extends Listed>(
   threads: readonly T[],
   groupId: string,
 ): T[] {
-  return threads.filter((thread) => thread.group?.id === groupId && thread.archivedAt === null);
+  const live = threads.filter((thread) => thread.archivedAt === null);
+  return threadGroupSubtrees(live).get(groupId) ?? [];
 }
 
 /** A typed group name the contract accepts, or null when nothing is left. */
@@ -428,17 +463,28 @@ export function threadGroupDestinations(input: {
 }
 
 /**
- * The group a new thread joins under the group's current name and icon: a member's copy with an
- * icon, else any member's copy, else `group` as the draft stored it.
+ * The group a new thread joins under the group's current name, icon and place: what the unarchived
+ * members say, else any member, else `group` as the draft stored it.
  */
-export function currentThreadGroup(group: ThreadGroup, threads: readonly Grouped[]): ThreadGroup {
-  let copy: ThreadGroup | undefined;
-  for (const thread of threads) {
-    if (thread.group?.id !== group.id) continue;
-    if (thread.group.icon) return thread.group;
-    copy ??= thread.group;
-  }
-  return copy ?? group;
+function currentThreadGroup(group: ThreadGroup, threads: readonly Grouped[]): ThreadGroup {
+  return (
+    threadGroupTree(threads).get(group.id) ??
+    threadGroupTree(threads.map((thread) => ({ group: thread.group }))).get(group.id) ??
+    group
+  );
+}
+
+/**
+ * fork: The `group` field of a new thread's first send. Empty when its machine would save a
+ * subgroup without its parents.
+ */
+export function firstSendThreadGroup(
+  group: ThreadGroup,
+  threads: readonly Grouped[],
+  nests: boolean,
+): { readonly group?: ThreadGroup } {
+  const current = currentThreadGroup(group, threads);
+  return current.parents?.length && !nests ? {} : { group: current };
 }
 
 const NO_DESTINATIONS: readonly ThreadGroupDestination[] = [];
@@ -458,11 +504,18 @@ export function createThreadGroupDestinationsCache() {
     }>;
     readonly projectLabel: (projectRef: ScopedProjectRef) => string | null;
     readonly environmentLabel: (environmentId: EnvironmentId) => string | null;
+    /** fork: Whether a machine can store a subgroup, so a new thread may start in one there. */
+    readonly nests: (environmentId: EnvironmentId) => boolean;
   }) => {
     const next = new Map<string, { key: string; destinations: ThreadGroupDestination[] }>();
     const live = input.threads.filter((thread) => thread.archivedAt === null);
-    for (const [groupId, members] of threadGroups(live)) {
-      const destinations = threadGroupDestinations({ ...input, members });
+    const tree = threadGroupTree(live);
+    for (const [groupId, members] of threadGroupSubtrees(live, tree)) {
+      const subgroup = tree.get(groupId)!.parents !== undefined;
+      const destinations = threadGroupDestinations({
+        ...input,
+        members: subgroup ? members.filter((member) => input.nests(member.environmentId)) : members,
+      });
       const key = destinations
         .map(({ projectRef, projectLabel, environmentLabel }) =>
           [projectRef.environmentId, projectRef.projectId, projectLabel, environmentLabel].join(
@@ -475,5 +528,35 @@ export function createThreadGroupDestinationsCache() {
     }
     previous = next;
     return (groupId: string) => next.get(groupId)?.destinations ?? NO_DESTINATIONS;
+  };
+}
+
+export interface ThreadGroupParentTarget {
+  readonly group: ThreadGroup;
+  readonly destinations: readonly ThreadGroupDestination[];
+}
+
+const NO_PARENTS: readonly ThreadGroupParentTarget[] = [];
+
+/**
+ * fork: 嵌套分组。平铺标题的列表从子组进入父组：各级父组和它们的新会话目标，最近的在前。
+ * 内容不变时返回同一数组，标题行不重复渲染。
+ */
+export function createThreadGroupParentsCache() {
+  const previous = new Map<string, { key: string; parents: readonly ThreadGroupParentTarget[] }>();
+  return (
+    group: ThreadGroup,
+    destinationsOf: (groupId: string) => readonly ThreadGroupDestination[],
+  ) => {
+    if (!group.parents?.length) return NO_PARENTS;
+    const parents = threadGroupAncestors(group).map((parent) => ({
+      group: parent,
+      destinations: destinationsOf(parent.id),
+    }));
+    const key = JSON.stringify(parents);
+    const prior = previous.get(group.id);
+    if (prior?.key === key) return prior.parents;
+    previous.set(group.id, { key, parents });
+    return parents;
   };
 }

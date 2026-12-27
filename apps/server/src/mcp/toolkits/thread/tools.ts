@@ -14,7 +14,7 @@ import {
   OrchestrationV2ThreadForkSourcePoint,
   OrchestrationV2ContextTransfer,
   OrchestrationV2DispatchCommandResult,
-  ThreadGroup,
+  ThreadGroupIdentity,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   OrchestratorMcpEnvironmentTarget,
@@ -99,7 +99,7 @@ const ThreadGroupTool = Tool.make("t3_thread_group", {
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     action: Schema.Literals(["group", "ungroup"]),
-    group: Schema.optional(ThreadGroup),
+    group: Schema.optional(ThreadGroupIdentity),
   }),
 })
   .annotate(Tool.Title, "Group a thread")

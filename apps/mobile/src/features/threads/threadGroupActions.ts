@@ -1,5 +1,22 @@
-import { groupDraft, threadGroupEdits } from "@t3tools/client-runtime/thread-group-editor";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { groupDraft, threadGroupEditsAndMove } from "@t3tools/client-runtime/thread-group-editor";
+import {
+  joinsThreadSubgroup,
+  threadGroupDissolves,
+  threadGroupMoveTargets,
+  threadGroupNamed,
+  threadGroupNestingSupported,
+  threadGroupPathLabel,
+  threadSubgroup,
+  threadSubgroupParent,
+} from "@t3tools/client-runtime/state/thread-group-tree";
+import {
+  threadGroupRetries,
+  threadGroupRetryNotice,
+  threadGroupWrites,
+  type ThreadGroupChange,
+  type ThreadGroupWrite,
+  unsavedThreadGroups,
+} from "@t3tools/client-runtime/state/thread-group-retry";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -13,23 +30,32 @@ import {
 } from "@t3tools/client-runtime/state/thread-list";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
-import * as Cause from "effect/Cause";
 import { getMessages, type M, msg, part, plural } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentServerConfigsAtom } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
-import { environmentThreadShells, threadEnvironment } from "../../state/threads";
+import {
+  confirmedThreadShellsAtom,
+  environmentThreadShells,
+  threadEnvironment,
+} from "../../state/threads";
 import type { BulkThreadListHandlers } from "./ThreadListSelectionBar";
 
 // Native menus and prompts call these outside React, as the web dialog's actions do.
 
 type Thread = EnvironmentThreadShell;
-type GroupChange = { readonly thread: Thread; readonly group: ThreadGroup | null };
+type GroupChange = ThreadGroupChange<Thread>;
 
 function liveThreads(): ReadonlyArray<Thread> {
   return appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
+}
+
+/** What a group save is worked out from: shown changes that are still saving may be undone. */
+function confirmedThreads(): ReadonlyArray<Thread> {
+  return appAtomRegistry.get(confirmedThreadShellsAtom);
 }
 
 function liveThread(thread: Thread): Thread {
@@ -53,29 +79,36 @@ function canChange(threads: ReadonlyArray<Thread>, m: M): boolean {
 
 /**
  * Moves threads into or out of groups, each on its own machine. A thread that changed group
- * since it was read keeps its newer group.
+ * since it was read keeps its newer group. Retry sends only the threads that were not saved.
  */
 async function setThreadGroups(changes: ReadonlyArray<GroupChange>) {
+  await saveThreadGroups(threadGroupWrites(confirmedThreads(), changes, liveThreads()));
+}
+
+async function saveThreadGroups(writes: ReadonlyArray<ThreadGroupWrite<Thread>>): Promise<void> {
   const results = await Promise.all(
-    changes.map(({ thread, group }) =>
-      runAtomCommand(
-        appAtomRegistry,
-        threadEnvironment.setGroup,
-        {
-          environmentId: thread.environmentId,
-          input: { threadId: thread.id, group, expectedGroup: thread.group ?? null },
-        },
-        { reportFailure: false },
-      ),
+    writes.map(({ thread, group }) =>
+      // An older server would save the subgroup and drop its parents.
+      joinsThreadSubgroup(thread, group) && !supportsNesting([thread])
+        ? null
+        : runAtomCommand(
+            appAtomRegistry,
+            threadEnvironment.setGroup,
+            {
+              environmentId: thread.environmentId,
+              input: { threadId: thread.id, group, expectedGroup: thread.group ?? null },
+            },
+            { reportFailure: false },
+          ),
     ),
   );
-  const failures = results.flatMap((result) => (result._tag === "Failure" ? [result] : []));
-  if (failures.length === 0) return;
   const m = await getMessages();
-  const count = failures.length;
-  const error = Cause.squash(failures[0]!.cause);
-  Dialog.alert(
-    count === results.length
+  const outcome = unsavedThreadGroups(writes, results, m);
+  if (!outcome) return showRetryNotice(writes, m);
+  const { unsaved, description } = outcome;
+  const count = unsaved.length;
+  const title =
+    count === writes.length
       ? m(msg("Could not update group"))
       : m(
           msg`${plural(
@@ -85,10 +118,24 @@ async function setThreadGroups(changes: ReadonlyArray<GroupChange>) {
               other: part`${{ count }} threads could not be updated`,
             },
           )}`,
-        ),
-    (error instanceof Error ? errorDisplayMessage(error, m) : null) ??
-      m(msg("Check the connection and try again.")),
-  );
+        );
+  await Dialog.confirm({
+    title,
+    message: description,
+    confirmText: m(msg("Retry")),
+    onConfirm: () => {
+      const retries = threadGroupRetries(confirmedThreads(), unsaved, liveThreads());
+      if (retries.length > 0) return void saveThreadGroups(retries);
+      showRetryNotice(retries, m);
+    },
+  });
+}
+
+function showRetryNotice(retries: ReadonlyArray<ThreadGroupWrite<Thread>>, m: M) {
+  const notice = threadGroupRetryNotice(retries, m);
+  if (!notice) return;
+  const title = retries.length > 0 ? m(msg("Check this group")) : m(msg("Could not update group"));
+  Dialog.alert(title, notice);
 }
 
 export function joinThreadGroup(input: Thread, groupId: string, m: M) {
@@ -122,38 +169,102 @@ export function addThreadToNewGroup(input: Thread, m: M) {
       const name = threadGroupName(value);
       if (name === null) return;
       // Match only offered groups so typing a name cannot silently reopen a settled group.
-      const group = appAtomRegistry
-        .get(environmentThreadShells.listedThreadGroupsAtom)
-        .find((listed) => listed.name.toLowerCase() === name.toLowerCase()) ?? {
-        id: uuidv4(),
+      const group = threadGroupNamed(
+        appAtomRegistry.get(environmentThreadShells.listedThreadGroupsAtom),
         name,
-      };
+      ) ?? { id: uuidv4(), name };
       if (thread.group?.id === group.id) return;
       void setThreadGroups([{ thread, group }]);
     },
   });
 }
 
+function supportsNesting(threads: ReadonlyArray<Thread>) {
+  return threadGroupNestingSupported(appAtomRegistry.get(environmentServerConfigsAtom), threads);
+}
+
+/** Asks for a name and moves the thread into that subgroup of the group it is in. */
+export function addThreadToNewSubgroup(input: Thread, m: M) {
+  const thread = liveThread(input);
+  const groups = appAtomRegistry.get(environmentThreadShells.listedThreadGroupsAtom);
+  const parent = threadSubgroupParent(groups, thread.group);
+  if (!parent || !supportsNesting([thread]) || !canChange([thread], m)) return;
+  Dialog.prompt({
+    title: m(msg("New subgroup")),
+    message: threadGroupPathLabel(parent),
+    placeholder: m(msg("Group name")),
+    initialValue: "",
+    confirmText: m(msg({ context: "verb, creates a thread group" })`Create`),
+    onConfirm: (value) => {
+      const name = threadGroupName(value);
+      if (name === null) return;
+      // The parent may have moved, or grown too deep, while the prompt was open.
+      const latest = appAtomRegistry.get(environmentThreadShells.listedThreadGroupsAtom);
+      const current = threadSubgroupParent(latest, thread.group);
+      if (!current) {
+        Dialog.alert(
+          m(msg("Could not update group")),
+          m(msg("The thread group changed. Review its membership and try again.")),
+        );
+        return;
+      }
+      const group =
+        threadGroupNamed(latest, name, current) ?? threadSubgroup(current, { id: uuidv4(), name });
+      void setThreadGroups([{ thread, group }]);
+    },
+  });
+}
+
+/** Where the edit sheet can move a group, or null when a member's machine cannot nest groups. */
+export function threadGroupMoveChoices(groupId: string) {
+  const threads = liveThreads();
+  return supportsNesting(threadGroupEditTargets(threads, groupId))
+    ? threadGroupMoveTargets(threads, groupId)
+    : null;
+}
+
 export function threadGroupDraft(group: ThreadGroup) {
   return groupDraft(group, liveThreads());
 }
 
-export function editThreadGroup(draft: ReturnType<typeof threadGroupDraft>, m: M) {
-  const changes = threadGroupEdits(draft, liveThreads());
+export function editThreadGroup(
+  draft: ReturnType<typeof threadGroupDraft>,
+  parent: ThreadGroup | null | undefined,
+  m: M,
+) {
+  const changes = threadGroupEditsAndMove(draft, liveThreads(), parent);
+  if (changes === null) {
+    Dialog.alert(
+      m(msg("Could not update group")),
+      m(msg("The thread group changed. Review its membership and try again.")),
+    );
+    return;
+  }
   const targets = changes.map(({ thread }) => thread);
   if (targets.length === 0 || !canChange(targets, m)) return;
+  // The sheet read support before it opened; a member on an older machine may have joined since.
+  if (parent !== undefined && !supportsNesting(targets)) {
+    Dialog.alert(m(msg("Could not update group")), m(msg("Update the server to move this group")));
+    return;
+  }
   void setThreadGroups(changes);
+}
+
+/** Direct threads move to the parent group, or out; subgroups move up one level. */
+function dissolveChanges(groupId: string) {
+  return threadGroupDissolves(liveThreads(), groupId);
 }
 
 export function ungroupThreadGroup(group: ThreadGroup, m: M) {
   if (!canChange(threadGroupEditTargets(liveThreads(), group.id), m)) return;
   Dialog.confirm({
     title: m(msg`Ungroup ${{ name: group.name }}?`),
-    message: m(msg("Threads stay in their current lists.")),
+    message: group.parents?.length
+      ? m(msg("Threads and subgroups move up to the parent group."))
+      : m(msg("Threads stay in their current lists.")),
     confirmText: m(msg("Ungroup threads")),
     onConfirm: () => {
-      const targets = threadGroupEditTargets(liveThreads(), group.id);
-      void setThreadGroups(targets.map((thread) => ({ thread, group: null })));
+      void setThreadGroups(dissolveChanges(group.id));
     },
   });
 }

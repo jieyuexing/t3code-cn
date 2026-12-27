@@ -42,6 +42,7 @@ vi.mock("../components/customSnoozeDialogStore", () => ({
 vi.mock("../components/ThreadGroupDialog", () => ({
   joinableGroups: () => [],
   openThreadGroupDialog: vi.fn(),
+  subgroupParent: () => null,
   ungrouped: vi.fn(),
   useSetThreadGroups: () => vi.fn(),
 }));

@@ -13,6 +13,7 @@ import {
   type OrchestrationV2Command,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadFamily,
+  type ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
@@ -316,6 +317,84 @@ describe("history loading", () => {
       expect(first.command).toMatchObject({ type: "message.dispatch", threadId: THREAD_ID });
       expect(second.command).toMatchObject({ type: "run.interrupt", threadId: controlThreadId });
       expect(results.map((value) => value._tag)).toEqual(["Success", "Success", "Success"]);
+    }),
+  );
+});
+
+describe("set group", () => {
+  // The server refuses a group that was dissolved on the way, but only one it can know about.
+  it.effect("names the joined group only when another thread on the server is in it", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const [thread] = SNAPSHOT.threads;
+      const parent = { id: "parent", name: "Parent" };
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+        ...SNAPSHOT,
+        threads: [
+          thread!,
+          { ...thread!, id: ThreadId.make("member"), group: parent },
+          {
+            ...thread!,
+            id: ThreadId.make("archived"),
+            group: { id: "gone", name: "Gone" },
+            archivedAt: NOW,
+          },
+        ],
+      });
+      const required = Effect.fnUntraced(function* (group: ThreadGroup) {
+        const sent = yield* Effect.forkChild(
+          Effect.exit(
+            h.commands.setGroup.run(h.registry, {
+              environmentId: ENVIRONMENT_ID,
+              input: { threadId: THREAD_ID, group, expectedGroup: null },
+            }),
+          ),
+          { startImmediately: true },
+        );
+        const { command, reply } = yield* Queue.take(h.requests);
+        yield* Deferred.succeed(reply, { sequence: 1 });
+        yield* Fiber.join(sent);
+        return command.type === "thread.group.set" ? command.requiredGroupId : command.type;
+      });
+
+      expect(yield* required(parent)).toBe("parent");
+      expect(yield* required({ id: "new", name: "New", parents: [parent] })).toBe("parent");
+      expect(yield* required({ id: "gone", name: "Gone" })).toBeUndefined();
+      expect(yield* required({ id: "elsewhere", name: "Elsewhere" })).toBeUndefined();
+    }),
+  );
+
+  // A group shown early disappears again when its save fails, so nothing else may be built on it.
+  it.effect("confirms a group once the server takes it, before the list syncs", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const groups = () =>
+        [h.commands.snapshotAtom, h.commands.confirmedSnapshotAtom].map(
+          (atom) => h.registry.get(atom(ENVIRONMENT_ID))?.threads[0]?.group?.name ?? null,
+        );
+      const save = (name: string) =>
+        Effect.forkChild(
+          Effect.exit(
+            h.commands.setGroup.run(h.registry, {
+              environmentId: ENVIRONMENT_ID,
+              input: { threadId: THREAD_ID, group: { id: "a", name }, expectedGroup: null },
+            }),
+          ),
+          { startImmediately: true },
+        );
+
+      const refused = yield* save("Old");
+      const first = yield* Queue.take(h.requests);
+      expect(groups()).toEqual(["Old", null]);
+      yield* Deferred.fail(first.reply, new Error("Offline."));
+      yield* Fiber.join(refused);
+      expect(groups()).toEqual([null, null]);
+
+      const saved = yield* save("New");
+      const second = yield* Queue.take(h.requests);
+      yield* Deferred.succeed(second.reply, { sequence: 5 });
+      yield* Fiber.join(saved);
+      expect(groups()).toEqual(["New", "New"]);
     }),
   );
 });

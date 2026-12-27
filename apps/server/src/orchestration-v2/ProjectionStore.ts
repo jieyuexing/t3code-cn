@@ -26,6 +26,7 @@ import {
   idleCompactionOf,
   isProviderNativeSubagentThread,
   isQueuedProviderThreadPlaceholder,
+  ThreadGroup,
   OrchestrationV2AppThreadJson as OrchestrationV2AppThreadJsonSchema,
   OrchestrationV2DelegatedCompletionTaskDeliveryState as OrchestrationV2DelegatedCompletionTaskDeliveryStateSchema,
   OrchestrationV2Subagent as OrchestrationV2SubagentSchema,
@@ -1109,6 +1110,11 @@ export interface ProjectionStoreV2Shape {
   readonly getThreadTitles: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, string>, ProjectionStoreV2Error>;
+  /** fork: The group of every unarchived thread that has one, settled threads included. */
+  readonly getUnarchivedThreadGroups: () => Effect.Effect<
+    ReadonlyArray<{ readonly threadId: ThreadId; readonly group: ThreadGroup }>,
+    ProjectionStoreV2Error
+  >;
   readonly getThreadWorktreePaths: (options?: {
     readonly includeArchived?: boolean;
   }) => Effect.Effect<
@@ -2012,6 +2018,7 @@ const encodeThreadUpdatedAt = Schema.encodeEffect(
   OrchestrationV2AppThreadJsonSchema.fields.updatedAt,
 );
 const encodeRunPayload = Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2RunJsonSchema));
+const decodeThreadGroup = Schema.decodeUnknownEffect(Schema.fromJsonString(ThreadGroup));
 const encodeRestartCancelledBackgroundWork = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2RunJsonSchema.fields.restartCancelledBackgroundWork),
 );
@@ -15097,6 +15104,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return Object.fromEntries(rows.map((row) => [row.thread_id, row.title]));
     }, Effect.mapError(shellSnapshotReadError));
 
+    const getUnarchivedThreadGroups = Effect.fn("ProjectionStore.getUnarchivedThreadGroups")(
+      function* () {
+        // The index holds only grouped active threads, so no other payload is read.
+        const rows = yield* sql<{ readonly thread_id: string; readonly group_json: string }>`
+          SELECT thread_id, json_extract(payload_json, '$.group') AS group_json
+          FROM orchestration_v2_projection_threads
+            INDEXED BY orchestration_v2_projection_threads_active_group_idx
+          WHERE deleted_at IS NULL AND archived_at IS NULL
+            AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.group.id') END
+              IS NOT NULL
+        `;
+        return yield* Effect.forEach(rows, (row) =>
+          decodeThreadGroup(row.group_json).pipe(
+            Effect.map((group) => ({ threadId: ThreadId.make(row.thread_id), group })),
+          ),
+        );
+      },
+      Effect.mapError(shellSnapshotReadError),
+    );
+
     const findGuestShareThreadId = Effect.fn("ProjectionStore.findGuestShareThreadId")(function* (
       shareId: GuestShareId,
     ) {
@@ -15271,6 +15298,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getSettlementCandidates: readOnReader(getSettlementCandidates),
       getThreadsWithPullRequests: readOnReader(getThreadsWithPullRequests),
       getThreadTitles: readOnReader(getThreadTitles),
+      getUnarchivedThreadGroups: readOnReader(getUnarchivedThreadGroups),
       getThreadLinkMetadata: readOnReader(getThreadLinkMetadata),
       getThreadWorktreePaths: readOnReader(getThreadWorktreePaths),
       getOpenRemoteDelegatedTasks: getOpenRemoteDelegatedTasks.pipe(NodeSqliteClient.readOnly),

@@ -3503,6 +3503,153 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         DateTime.toEpochMillis(groupedShell.updatedAt),
         DateTime.toEpochMillis(taggedShell.updatedAt),
       );
+      // fork: 嵌套分组。旧客户端的写入不带 `parents`，层级保留；空数组移回顶层。
+      const nested = { ...group, placedAt: 5, parents: [{ id: "outer", name: "Outer" }] };
+      const storedGroup = () =>
+        orchestrator.getShellSnapshot().pipe(Effect.map((snapshot) => shellOf(snapshot).group));
+      yield* orchestrator.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make("lifecycle-group-nest"),
+        threadId,
+        group: nested,
+        expectedGroup: group,
+      });
+      assert.deepEqual(yield* storedGroup(), nested);
+      // 分组移动之后，还按移动前位置写的请求（比如失败重试）被拒。
+      const staleMove = yield* orchestrator
+        .dispatch({
+          type: "thread.group.set",
+          commandId: CommandId.make("lifecycle-group-stale-place"),
+          threadId,
+          group: null,
+          expectedGroup: { ...group, placedAt: 0 },
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(staleMove, Orchestrator.OrchestratorDispatchError);
+      assert.deepEqual(yield* storedGroup(), nested);
+      yield* orchestrator.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make("lifecycle-group-old-client"),
+        threadId,
+        group: iconGroup,
+        expectedGroup: group,
+      });
+      assert.deepEqual(yield* storedGroup(), {
+        ...iconGroup,
+        placedAt: 5,
+        parents: nested.parents,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make("lifecycle-group-top"),
+        threadId,
+        group: { ...group, parents: [] },
+        expectedGroup: group,
+      });
+      assert.deepEqual(yield* storedGroup(), group);
+      // A parent renamed since the writer read it refuses the write.
+      yield* orchestrator.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make("lifecycle-group-nest-again"),
+        threadId,
+        group: nested,
+        expectedGroup: { ...group, placedAt: 0 },
+      });
+      const staleParentName = yield* orchestrator
+        .dispatch({
+          type: "thread.group.set",
+          commandId: CommandId.make("lifecycle-group-stale-parent-name"),
+          threadId,
+          group: null,
+          expectedGroup: { ...nested, parents: [{ id: "outer", name: "Earlier" }] },
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(staleParentName, Orchestrator.OrchestratorDispatchError);
+      assert.deepEqual(yield* storedGroup(), nested);
+      // Two groups moved into each other at once: the later write is refused.
+      const left = { id: "left", name: "Left" };
+      const right = { id: "right", name: "Right" };
+      for (const side of [left, right]) {
+        yield* orchestrator.dispatch({
+          ...create,
+          commandId: CommandId.make(`lifecycle-${side.id}-create`),
+          threadId: ThreadId.make(`lifecycle-${side.id}`),
+          group: side,
+        });
+      }
+      const moveInto = (child: typeof left, parent: typeof left) =>
+        orchestrator
+          .dispatch({
+            type: "thread.group.set",
+            commandId: CommandId.make(`lifecycle-${child.id}-move`),
+            threadId: ThreadId.make(`lifecycle-${child.id}`),
+            group: { ...child, placedAt: 1, parents: [parent] },
+            expectedGroup: { ...child, placedAt: 0 },
+          })
+          .pipe(
+            Effect.match({
+              onFailure: (error) => error._tag,
+              onSuccess: () => "moved" as const,
+            }),
+          );
+      const mutual = yield* Effect.all([moveInto(left, right), moveInto(right, left)], {
+        concurrency: "unbounded",
+      });
+      assert.deepEqual(mutual.toSorted(), ["OrchestratorDispatchError", "moved"]);
+      // A settled thread's move counts too: it is still loaded, and may be the group's only one.
+      for (const id of ["early", "late"]) {
+        yield* orchestrator.dispatch({
+          ...create,
+          commandId: CommandId.make(`lifecycle-${id}-create`),
+          threadId: ThreadId.make(`lifecycle-${id}`),
+          group: { id, name: id },
+        });
+      }
+      const early = { id: "early", name: "early" };
+      const late = { id: "late", name: "late" };
+      assert.equal(yield* moveInto(early, late), "moved");
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("lifecycle-early-settle"),
+        threadId: ThreadId.make("lifecycle-early"),
+      });
+      assert.equal(yield* moveInto(late, early), "OrchestratorDispatchError");
+      // The joined group is dissolved before the write arrives: naming it as required refuses.
+      const joinHost = (commandId: string, requiredGroupId?: string) =>
+        orchestrator
+          .dispatch({
+            type: "thread.group.set",
+            commandId: CommandId.make(commandId),
+            threadId: ThreadId.make("lifecycle-late"),
+            group: { id: "guest", name: "Guest", parents: [{ id: "host", name: "Host" }] },
+            expectedGroup: { ...late, placedAt: 0 },
+            ...(requiredGroupId ? { requiredGroupId } : {}),
+          })
+          .pipe(
+            Effect.match({ onFailure: (error) => error._tag, onSuccess: () => "joined" as const }),
+          );
+      const host = ThreadId.make("lifecycle-host");
+      yield* orchestrator.dispatch({
+        ...create,
+        commandId: CommandId.make("lifecycle-host-create"),
+        threadId: host,
+        group: { id: "host", name: "Host" },
+      });
+      const [, joinedDissolved] = yield* Effect.all(
+        [
+          orchestrator.dispatch({
+            type: "thread.group.set",
+            commandId: CommandId.make("lifecycle-host-dissolve"),
+            threadId: host,
+            group: null,
+          }),
+          joinHost("lifecycle-join-dissolved", "host"),
+        ],
+        { concurrency: "unbounded" },
+      );
+      assert.equal(joinedDissolved, "OrchestratorDispatchError");
+      // A group only another machine holds is not named as required, so this machine accepts it.
+      assert.equal(yield* joinHost("lifecycle-join-remote"), "joined");
       // A new thread starts in the group its create names, and ungrouped while the setting is off.
       const createdGroup = (id: string) =>
         orchestrator

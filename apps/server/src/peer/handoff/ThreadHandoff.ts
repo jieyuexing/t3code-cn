@@ -163,6 +163,8 @@ const refusesArgument = (failure: OrchestratorMcpFailure, name: string) =>
     ?.split(", ")
     .includes(`"${name}"`) === true;
 
+const PLACEMENT = ["group", "nestedGroup", "pin"] as const;
+
 // Older peers returned invalid_request for conflicts that prove the thread already landed.
 const ALREADY_IMPORTED_REFUSAL = /^This handoff was already imported /;
 const NOT_PENDING = "The file must be a pending upload from t3_attachment_prepare_upload.";
@@ -871,8 +873,10 @@ const make = Effect.gen(function* () {
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
       };
-      const placement: Pick<OrchestratorMcpThreadImportInput, "group" | "pin"> = {
-        ...(thread.group ? { group: thread.group } : {}),
+      const placement: Pick<OrchestratorMcpThreadImportInput, "group" | "nestedGroup" | "pin"> = {
+        ...(thread.group
+          ? { [thread.group.parents?.length ? "nestedGroup" : "group"]: thread.group }
+          : {}),
         ...(thread.pinnedAt
           ? { pin: { pinnedAt: thread.pinnedAt, orderKey: thread.pinOrderKey ?? null } }
           : {}),
@@ -889,13 +893,14 @@ const make = Effect.gen(function* () {
       const sendImport = importWith({ ...importArgs, ...placement }).pipe(
         Effect.catchIf(
           (error) =>
-            (refusesArgument(error, "group") || refusesArgument(error, "pin")) &&
+            PLACEMENT.some((name) => refusesArgument(error, name)) &&
             !refusesArgument(error, "subagentBranches"),
           (error) => {
-            const { group, pin } = placement;
+            const { group, nestedGroup, pin } = placement;
             return importWith({
               ...importArgs,
               ...(group && !refusesArgument(error, "group") ? { group } : {}),
+              ...(nestedGroup && !refusesArgument(error, "nestedGroup") ? { nestedGroup } : {}),
               ...(pin && !refusesArgument(error, "pin") ? { pin } : {}),
             });
           },

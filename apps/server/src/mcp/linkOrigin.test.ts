@@ -567,10 +567,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.equal(yield* groupOf(ungrouped), null);
       assert.equal(yield* groupOf(parent), null);
       let commands = 0;
-      const setGroup = (
-        threadId: ThreadId,
-        group: { readonly id: string; readonly name: string } | null,
-      ) =>
+      const setGroup = (threadId: ThreadId, group: ThreadGroup | null) =>
         orchestrator.dispatch({
           type: "thread.group.set",
           commandId: CommandId.make(`groups-test:${commands++}`),
@@ -735,11 +732,115 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       yield* Fiber.join(lateClaim);
       assert.isDefined(joinedGroup);
       assert.deepEqual(yield* groupOf(parent), joinedGroup);
+      // A move made while the claim is on its way wins, also from a subgroup with no `placedAt`.
+      yield* setGroup(parent, {
+        id: "sub",
+        name: "Sub",
+        parents: [{ id: "outer", name: "Outer" }],
+      });
+      const movedOut = { id: "sub", name: "Sub", placedAt: 1 };
+      const movesFirst: typeof threads = {
+        ...threads,
+        dispatch: (command) =>
+          setGroup(parent, movedOut).pipe(Effect.orDie, Effect.andThen(threads.dispatch(command))),
+      };
+      let followed: ThreadGroup | undefined;
+      const follow = (group: ThreadGroup) => Effect.sync(() => void (followed = group));
+      const movedFirst = "environment:laptop:thread:moved-first";
+      yield* SpawnGroup.groupSpawnedThread(agent(true), movesFirst, parent, follow, movedFirst);
+      assert.deepEqual(yield* groupOf(parent), movedOut);
+      assert.deepEqual(followed, movedOut);
+      followed = undefined;
+      yield* SpawnGroup.groupSpawnedThread(agent(true), threads, parent, follow, movedFirst);
+      assert.isUndefined(followed);
+      assert.deepEqual(yield* groupOf(parent), movedOut);
       yield* setGroup(parent, shared);
 
       // Off again: the threads keep their group, and no result shows it.
       assert.isFalse("group" in (yield* listed(agent(false))));
       assert.deepEqual(yield* groupOf(parent), shared);
+    }),
+  );
+
+  it.effect("a linked launch brings its launcher's subgroup to the thread it creates, once", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const group: ThreadGroup = {
+        id: "login",
+        name: "Login",
+        icon: { kind: "lucide", name: "rocket", color: "violet" },
+        placedAt: 7,
+        parents: [
+          { id: "release", name: "Release", placedAt: 3 },
+          { id: "auth", name: "Auth" },
+        ],
+      };
+      const bringing = (
+        scope: McpInvocationContext.McpInvocationScope,
+        threadGroups = true,
+      ): McpInvocationContext.McpInvocationScope => ({
+        ...scope,
+        threadGroups,
+        client: { ...scope.client!, launchGroup: group },
+      });
+      const groupOf = (threadId: ThreadId) =>
+        projections.getThreadShell(threadId).pipe(Effect.map((shell) => shell?.group ?? null));
+
+      const earlier = yield* launch(laptop, "Launched before");
+      const others = yield* launch(desk, "Another link's");
+      const launched = yield* launch(bringing(laptop), "Worker", { clientRequestId: "worker" });
+      assert.deepEqual(yield* groupOf(launched), group);
+
+      // The user takes it out. The retry of its launch leaves it there.
+      yield* orchestrator.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make("subgroup:taken-out"),
+        threadId: launched,
+        group: null,
+      });
+      const retried = yield* launch(bringing(laptop), "Worker", { clientRequestId: "worker" });
+      assert.equal(retried, launched);
+      assert.isNull(yield* groupOf(launched));
+
+      // So does a retry sent once the launcher joined a group, for a launch made without one.
+      const alone = yield* launch(laptop, "Alone", { clientRequestId: "alone" });
+      yield* launch(bringing(laptop), "Alone", { clientRequestId: "alone" });
+      assert.isNull(yield* groupOf(alone));
+
+      // A task's thread joins no group, nor does one from a client that is no linked environment.
+      const task = {
+        delegatedFrom: {
+          environmentId: EnvironmentId.make("environment:laptop"),
+          threadId: ThreadId.make("thread:there"),
+          title: "There",
+          taskId: "task",
+        },
+      };
+      assert.isNull(yield* groupOf(yield* launch(bringing(laptop), "A task", task)));
+      assert.isNull(yield* groupOf(yield* launch(bringing(claudeCode), "Outside client")));
+      assert.isNull(yield* groupOf(yield* launch(bringing(laptop, false), "Groups off")));
+
+      // No other call places a thread, whatever access the link has.
+      const { parents: _parents, placedAt: _placedAt, ...flat } = group;
+      yield* call(bringing(trusted), "t3_thread_read", { threadId: earlier });
+      const refused = yield* call(bringing(laptop), "t3_thread_group", {
+        threadId: others,
+        action: "group",
+        group: flat,
+      });
+      assert.isTrue(refused.isError);
+      for (const id of [earlier, others]) assert.isNull(yield* groupOf(id));
+      const nested = yield* Effect.exit(
+        call(bringing(trusted), "t3_thread_group", { threadId: earlier, action: "group", group }),
+      );
+      const placed = yield* groupOf(earlier);
+      assert.isTrue(nested._tag === "Failure" || placed === null || !("parents" in placed));
+      const inherit = yield* call(bringing(trusted), "t3_thread_group_inherit", {
+        threadId: earlier,
+        group,
+      }).pipe(Effect.flip);
+      assert.include(String(inherit), "not found");
     }),
   );
 

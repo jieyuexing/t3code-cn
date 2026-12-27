@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/connections";
 import { arrayElementsEqual } from "@t3tools/client-runtime/state/entities";
 import {
+  createConfirmedThreadShellsAtom,
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
   createEnvironmentThreadStateAtoms,
@@ -93,6 +94,11 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   shellStateAtom: environmentShell.stateValueAtom,
   threadFamilyAtom: threadFamilies.familyAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
+  threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
+});
+export const confirmedThreadShellsAtom = createConfirmedThreadShellsAtom({
+  threadShellsAtom: environmentThreadShells.threadShellsAtom,
+  confirmedSnapshotAtom: threadEnvironment.confirmedSnapshotAtom,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
 });
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({

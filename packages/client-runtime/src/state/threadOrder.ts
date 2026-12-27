@@ -3,6 +3,7 @@ import { mSource, msg, type M } from "gt-i18n";
 
 import type { EnvironmentThreadShell } from "./models.ts";
 import { adjacentGroupMembers, placePinnedGroups } from "./threadGroups.ts";
+import { threadGroupTree } from "./threadGroupTree.cn.ts";
 import { sortInboxThreadsByReturn, sortWorkingThreadsBySend } from "./threadInbox.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 import {
@@ -365,7 +366,7 @@ export function threadArrangementPreviewTops(input: {
   const ordered =
     section === "pinned" ? orderPinsAfterMove(pins, keys) : sortPinnedThreadsByOrderKey(pins);
   const placed = [...ordered];
-  placePinnedGroups(placed, active);
+  placePinnedGroups(placed, active, threadGroupTree(input.threads));
   const followers = sortPinnedThreadsByOrderKey(placed).filter((thread) => thread.pinnedAt == null);
   const pinned = adjacentGroupMembers([...ordered, ...followers]);
   const tops = new Map(pinned.map((thread, i) => [rowId(thread), headerHeight + i * rowHeight]));

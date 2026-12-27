@@ -1,4 +1,5 @@
 import appCss from "../index.css?inline";
+import { useAtomValue } from "@effect/atom-react";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -12,24 +13,30 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
+import { createListedThreadGroupsCache } from "@t3tools/client-runtime/state/thread-groups";
 import { sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import * as shelfHooks from "../state/olderSettledShelf";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
+import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { useState } from "react";
 
 import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
+import { readLocalApi } from "../localApi";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
@@ -38,15 +45,26 @@ import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSett
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { I18nProvider } from "../i18n/I18nProvider";
 import {
+  readConfirmedThreadShells,
   readEnvironmentServerConfigLoaded,
+  readEnvironmentThreadGroupNesting,
+  readEnvironmentThreadGroupsEnabled,
   readThreadShell,
+  readThreadShells,
   useProjects,
   useQuietThreadShells,
   useServerConfigEnvironmentIds,
 } from "../state/entities";
 import { projectFaviconUrlAtom } from "../state/assets";
-import { useEnvironmentIdentities } from "../state/environments";
-import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
+import { appAtomRegistry, AppAtomRegistryProvider } from "../rpc/atomRegistry";
+import {
+  readEnvironmentScope,
+  useEnvironmentScope,
+  useEnvironmentsWithScope,
+} from "../state/session";
+import { environmentThreadShells, threadEnvironment } from "../state/threads";
+import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
@@ -55,6 +73,8 @@ import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
+import { ThreadGroupDialogHost } from "./ThreadGroupDialog";
+import { ToastProvider, toastManager } from "./ui/toast";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
 import { SidebarProvider } from "./ui/sidebar";
 
@@ -1805,5 +1825,1271 @@ describe("sidebar thread project name", () => {
     await expect
       .element(screen.getByRole("button", { name: "Thread 0, storefront" }))
       .toBeInTheDocument();
+  });
+});
+
+// fork: 组中组。
+const decodeThreadGroup = Schema.decodeUnknownSync(ThreadGroup);
+
+describe("sidebar nested thread groups", () => {
+  const proj = project("t3code");
+  const release = { id: "release", name: "Release" };
+  const docs = { id: "docs", name: "Docs" };
+  const member = (title: string, group: ThreadGroup, minute: number) =>
+    makeThreadFixture({
+      environmentId: proj.environmentId,
+      id: ThreadId.make(title),
+      projectId: proj.id,
+      title,
+      group,
+      createdAt: `2026-01-01T00:0${minute}:00.000Z`,
+    });
+
+  // Every read goes through one atom, and each save passes the wire schema, as a reload would.
+  function seed(stack: DisposableStack, initial: EnvironmentThreadShell[], nesting = true) {
+    const threads = Atom.make<ReadonlyArray<EnvironmentThreadShell>>(initial);
+    const read = () => appAtomRegistry.get(threads);
+    /** The server's groups of threads that show a change it has not answered yet. */
+    const saving: Record<string, ThreadGroup | null> = {};
+    stack.defer(appAtomRegistry.mount(threads));
+    const listed = createListedThreadGroupsCache();
+    const previous = environmentThreadShells.listedThreadGroupsAtom;
+    Object.assign(environmentThreadShells, {
+      listedThreadGroupsAtom: Atom.make((get) => listed(get(threads))),
+    });
+    stack.defer(() => Object.assign(environmentThreadShells, { listedThreadGroupsAtom: previous }));
+    const save = vi.fn(async ({ input }: { input: { threadId: string; group: ThreadGroup } }) => {
+      const group = decodeThreadGroup(JSON.parse(JSON.stringify(input.group)));
+      appAtomRegistry.set(
+        threads,
+        read().map((thread) => (thread.id === input.threadId ? { ...thread, group } : thread)),
+      );
+      return AsyncResult.success(undefined);
+    });
+    const mocks = [
+      vi.mocked(useProjects).mockReturnValue([proj]),
+      vi.mocked(useQuietThreadShells).mockImplementation(() => useAtomValue(threads)),
+      vi.mocked(readThreadShells).mockImplementation(read),
+      vi
+        .mocked(readConfirmedThreadShells)
+        .mockImplementation(() =>
+          read().map((thread) =>
+            thread.id in saving ? { ...thread, group: saving[thread.id]! } : thread,
+          ),
+        ),
+      vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId])),
+      vi.mocked(readEnvironmentThreadGroupsEnabled).mockReturnValue(true),
+      vi.mocked(readEnvironmentThreadGroupNesting).mockReturnValue(nesting),
+      vi.mocked(readEnvironmentScope).mockReturnValue(true),
+      vi.mocked(threadTriagePermitted).mockReturnValue(true),
+      vi.mocked(useThreadRouteTarget).mockReturnValue(null),
+      vi.mocked(useHandleNewThread).mockReturnValue({
+        activeDraftThread: null,
+        activeThread: null,
+        defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+        defaultProjectFallbackReady: true,
+        handleNewThread: vi.fn().mockResolvedValue(null),
+        routeDraftId: null,
+        routeThreadRef: null,
+      }),
+      vi
+        .mocked(useOrchestrationCommand)
+        .mockImplementation((command) =>
+          command === threadEnvironment.setGroup
+            ? (save as never)
+            : ((async () => AsyncResult.success(undefined)) as never),
+        ),
+    ];
+    stack.defer(() => mocks.forEach((mock) => mock.mockRestore()));
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    stack.defer(() => toastManager.close());
+    /** Another device's change, already synced to this one. */
+    const sync = (groups: Record<string, ThreadGroup | null>) =>
+      appAtomRegistry.set(
+        threads,
+        read().map((thread) =>
+          thread.id in groups ? { ...thread, group: groups[thread.id]! } : thread,
+        ),
+      );
+    return { read, save, saving, sync };
+  }
+
+  function resetFolds(stack: DisposableStack) {
+    window.localStorage.removeItem("t3code:sidebar:collapsed-groups");
+    stack.defer(() => window.localStorage.removeItem("t3code:sidebar:collapsed-groups"));
+  }
+
+  const ui = () => (
+    <AppAtomRegistryProvider>
+      <SidebarProvider>
+        <div className="flex h-screen w-72 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+        <ThreadGroupDialogHost />
+        <ToastProvider>{null}</ToastProvider>
+      </SidebarProvider>
+    </AppAtomRegistryProvider>
+  );
+
+  const heading = (container: HTMLElement, groupId: string) =>
+    container.querySelector<HTMLButtonElement>(
+      `button[data-sidebar-row="group:active:${groupId}"]`,
+    );
+  const within = (container: HTMLElement, groupId: string) =>
+    heading(container, groupId)
+      ?.closest("[data-group-within]")
+      ?.getAttribute("data-group-within") ?? null;
+  const openMoveMenu = async (element: HTMLElement) => {
+    await userEvent.click(element, { button: "right" });
+    await userEvent.hover(page.getByRole("menuitem", { name: "Move group" }));
+  };
+
+  it("moves a group and adds a subgroup by clicking, and keeps the tree after a remount", async () => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    resetFolds(stack);
+    const { read, save } = seed(stack, [
+      member("Plan release", release, 4),
+      member("Tag build", release, 3),
+      member("Write guide", docs, 2),
+    ]);
+    let tree: ReadonlyArray<EnvironmentThreadShell> = [];
+    let hotfixId = "";
+    {
+      await using screen = await render(ui());
+      const { container } = screen;
+      await expect.poll(() => heading(container, "docs")).not.toBeNull();
+      expect(within(container, "docs")).toBeNull();
+
+      await openMoveMenu(heading(container, "docs")!);
+      await userEvent.click(page.getByRole("menuitem", { name: "Release" }));
+      await expect.poll(() => within(container, "docs")).toBe("release");
+      expect(save).toHaveBeenCalledExactlyOnceWith({
+        environmentId: proj.environmentId,
+        input: {
+          threadId: "Write guide",
+          group: expect.objectContaining({ id: "docs", parents: [release] }),
+          expectedGroup: docs,
+        },
+      });
+
+      await userEvent.click(heading(container, "release")!, { button: "right" });
+      await userEvent.click(page.getByRole("menuitem", { name: "New subgroup…" }));
+      await userEvent.fill(page.getByRole("textbox", { name: "Group name" }), "Hotfix");
+      await userEvent.click(page.getByRole("dialog").getByText("Tag build"));
+      await userEvent.click(page.getByRole("button", { name: "Create group" }));
+      await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+      hotfixId = read().find((thread) => thread.title === "Tag build")!.group!.id;
+      expect(hotfixId).not.toBe("release");
+      await expect.poll(() => within(container, hotfixId)).toBe("release");
+
+      await userEvent.click(heading(container, hotfixId)!);
+      await expect.element(heading(container, hotfixId)!).toHaveAttribute("aria-expanded", "false");
+      await expect
+        .poll(() => container.querySelector('[data-sidebar-row="local:Tag build"]'))
+        .toBeNull();
+      tree = JSON.parse(JSON.stringify(read()));
+    }
+
+    // A fresh mount over freshly parsed rows: only saved groups and the stored folds remain.
+    appAtomRegistry.reset();
+    const again = seed(stack, [...tree]);
+    await using screen = await render(ui());
+    const { container } = screen;
+    await expect.poll(() => heading(container, hotfixId)).not.toBeNull();
+    expect(within(container, "docs")).toBe("release");
+    expect(within(container, hotfixId)).toBe("release");
+    expect(heading(container, hotfixId)!.getAttribute("aria-expanded")).toBe("false");
+
+    // Back out again, then pick a target that was ungrouped while the menu was open.
+    await openMoveMenu(heading(container, "docs")!);
+    await userEvent.click(page.getByRole("menuitem", { name: "Top level" }));
+    await expect.poll(() => within(container, "docs")).toBeNull();
+    expect(again.save).toHaveBeenCalledOnce();
+
+    await openMoveMenu(heading(container, "docs")!);
+    await expect
+      .element(page.getByRole("menuitem", { name: "Release", exact: true }))
+      .toBeVisible();
+    vi.mocked(readThreadShells).mockReturnValue(
+      again.read().filter((thread) => !JSON.stringify(thread.group).includes('"release"')),
+    );
+    const toast = vi.spyOn(toastManager, "add");
+    stack.defer(() => toast.mockRestore());
+    await userEvent.click(page.getByRole("menuitem", { name: "Release", exact: true }));
+    expect(toast).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        title: "The thread group changed. Review its membership and try again.",
+      }),
+    );
+    expect(again.save).toHaveBeenCalledOnce();
+  });
+
+  const fourDeep = [1, 2, 3, 4].map((level) => ({ id: `level-${level}`, name: `Level ${level}` }));
+
+  it("offers no subgroup under a fifth level in Working, which draws no tree", async () => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    resetFolds(stack);
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...previousSettings, sidebarWorkingShelfEnabled: true });
+    const running = {
+      ...member("Deep work", { id: "level-5", name: "Level 5", parents: fourDeep }, 1),
+      runtime: {
+        status: "running" as const,
+        activeRunId: RunId.make("run-deep"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: "codex",
+        lastError: null,
+        updatedAt: "2026-01-01T00:05:00.000Z",
+      },
+      latestRun: {
+        runId: RunId.make("run-deep"),
+        status: "running" as const,
+        requestedAt: "2026-01-01T00:00:00.000Z",
+        startedAt: "2026-01-01T00:00:00.000Z",
+        completedAt: null,
+        assistantMessageId: null,
+      },
+    };
+    seed(stack, [running]);
+    await using screen = await render(ui());
+
+    const toggle = screen.getByRole("button", { name: /^Working\s*1$/ });
+    if (toggle.element().getAttribute("aria-expanded") !== "true") await userEvent.click(toggle);
+    const caption = () =>
+      screen.container.querySelector<HTMLElement>(
+        '[data-sidebar-group-caption="group:working:level-5"]',
+      );
+    await expect.poll(caption).not.toBeNull();
+    // The caption is not a button to click; its group menu opens from the row's trigger.
+    await userEvent.click(screen.getByRole("button", { name: /^Group actions for .* Level 5$/ }));
+    await expect
+      .element(page.getByRole("menuitem", { name: "New subgroup…" }))
+      .toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("keeps subgroups out of the menus of a thread whose server cannot store them", async () => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    resetFolds(stack);
+    const hotfix = { id: "hotfix", name: "Hotfix", parents: [release] };
+    const writer = member("Write guide", docs, 1);
+    seed(
+      stack,
+      [member("Plan release", release, 3), member("Tag build", hotfix, 2), writer],
+      false,
+    );
+    const mocks = [
+      vi.mocked(readThreadShell).mockReturnValue(writer),
+      vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true),
+    ];
+    stack.defer(() => mocks.forEach((mock) => mock.mockRestore()));
+    const api = readLocalApi()!;
+    // The row menu answers "Move to group…", which opens the group dialog.
+    const show = vi.spyOn(api.contextMenu, "show").mockResolvedValue("group");
+    stack.defer(() => show.mockRestore());
+    await using screen = await render(ui());
+
+    await expect.poll(() => heading(screen.container, "docs")).not.toBeNull();
+    await userEvent.click(screen.getByText("Write guide"), { button: "right" });
+    const dialog = page.getByRole("dialog");
+    await expect
+      .element(dialog.getByRole("button", { name: "Release", exact: true }))
+      .toBeVisible();
+    await expect
+      .element(dialog.getByRole("button", { name: "Release / Hotfix" }))
+      .not.toBeInTheDocument();
+    expect(JSON.stringify(show.mock.calls[0]![0])).not.toContain('"subgroup"');
+    await userEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    await expect.element(dialog).not.toBeInTheDocument();
+
+    await userEvent.click(heading(screen.container, "release")!, { button: "right" });
+    await expect.element(page.getByRole("menuitem", { name: "Edit group" })).toBeVisible();
+    await expect
+      .element(page.getByRole("menuitem", { name: "Move group" }))
+      .not.toBeInTheDocument();
+  });
+
+  const changed = "The thread group changed. Review its membership and try again.";
+
+  it("names the threads a partly saved move left behind, and Retry saves only those", async () => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    resetFolds(stack);
+    const guides = { id: "guides", name: "Guides", parents: [docs] };
+    const { read, save, sync } = seed(stack, [
+      member("Plan release", release, 4),
+      member("Write guide", docs, 3),
+      member("Draft guide", guides, 2),
+    ]);
+    const groupOf = (title: string) => read().find((thread) => thread.title === title)!.group;
+    let reloaded: EnvironmentThreadShell[] = [];
+    {
+      await using screen = await render(ui());
+      const { container } = screen;
+      await expect.poll(() => within(container, "guides")).toBe("docs");
+      // Another device renames both groups on the subgroup's member just before it saves.
+      const icon = { kind: "emoji", emoji: "🌻" } as const;
+      const renamed = {
+        ...guides,
+        name: "Handbook",
+        parents: [{ ...docs, name: "Manuals", icon }],
+      };
+      const store = save.getMockImplementation()!;
+      save.mockImplementation(async (call) => {
+        if (call.input.threadId !== "Draft guide") return store(call);
+        sync({ "Draft guide": renamed });
+        return AsyncResult.failure(Cause.fail(new Error(changed))) as never;
+      });
+
+      await openMoveMenu(heading(container, "docs")!);
+      await userEvent.click(page.getByRole("menuitem", { name: "Release" }));
+      const failure = page.getByText(/^Saved 1 of 2\. Not saved: Draft guide\./);
+      await expect.element(failure).toBeVisible();
+      // The sidebar already lists the whole tree in the new place. Only the saved groups tell.
+      expect(within(container, "guides")).toBe("release docs");
+      expect(groupOf("Draft guide")).toEqual(renamed);
+
+      // The first Retry fails too, and the next one still keeps the new names.
+      await userEvent.click(page.getByRole("button", { name: "Retry" }));
+      const again = page.getByText(/^Not saved: Draft guide\./);
+      await expect.element(again).toBeVisible();
+      await expect.element(failure).not.toBeInTheDocument();
+      save.mockClear();
+      save.mockImplementation(store);
+      await userEvent.click(page.getByRole("button", { name: "Retry" }));
+      await expect.element(again).not.toBeInTheDocument();
+      expect(save.mock.calls.map(([{ input }]) => input.threadId)).toEqual(["Draft guide"]);
+      expect(groupOf("Draft guide")).toMatchObject({
+        id: "guides",
+        name: "Handbook",
+        parents: [{ id: "release" }, { id: "docs", name: "Manuals", icon }],
+      });
+
+      sync({ "Write guide": null });
+      reloaded = JSON.parse(JSON.stringify(read()));
+    }
+
+    // With the direct member gone, only the retried thread still says where the group is.
+    appAtomRegistry.reset();
+    seed(stack, reloaded);
+    await using screen = await render(ui());
+    await expect.poll(() => within(screen.container, "guides")).toBe("release docs");
+    expect(within(screen.container, "docs")).toBe("release");
+  });
+
+  it.each([
+    { target: "Release", from: [], to: [release], place: "release" },
+    { target: "Top level", from: [release], to: [], place: null },
+  ])(
+    "catches up a half-saved move to $target from the menu after its notice is gone",
+    async ({ target, from, to, place }) => {
+      await using _viewport = await useDesktopViewport();
+      using stack = new DisposableStack();
+      resetFolds(stack);
+      const at = (parents: readonly ThreadGroup[], group: ThreadGroup) =>
+        parents.length > 0 ? { ...group, parents: [...parents] } : group;
+      const guides = at([...from, docs], { id: "guides", name: "Guides" });
+      const manuals = { ...docs, name: "Manuals" };
+      const renamed = at([...from, manuals], { ...guides, name: "Handbook" });
+      const { read, save, sync } = seed(stack, [
+        member("Plan release", release, 4),
+        member("Write guide", at(from, docs), 3),
+        member("Draft guide", guides, 2),
+      ]);
+      let reloaded: EnvironmentThreadShell[] = [];
+      {
+        await using screen = await render(ui());
+        await expect.poll(() => heading(screen.container, "docs")).not.toBeNull();
+        const store = save.getMockImplementation()!;
+        save.mockImplementation(async (call) => {
+          if (call.input.threadId !== "Draft guide") return store(call);
+          sync({ "Draft guide": renamed });
+          return AsyncResult.failure(Cause.fail(new Error(changed))) as never;
+        });
+        await openMoveMenu(heading(screen.container, "docs")!);
+        await userEvent.click(page.getByRole("menuitem", { name: target, exact: true }));
+        const failure = page.getByText(/^Saved 1 of 2\. Not saved: Draft guide\./);
+        await expect.element(failure).toBeVisible();
+        await userEvent.click(page.getByRole("button", { name: "Dismiss notification" }));
+        await expect.element(failure).not.toBeInTheDocument();
+        reloaded = JSON.parse(JSON.stringify(read()));
+      }
+
+      // The sidebar shows the group in its new place, and the same place in the menu finishes it.
+      appAtomRegistry.reset();
+      const again = seed(stack, reloaded);
+      {
+        await using screen = await render(ui());
+        await expect.poll(() => heading(screen.container, "docs")).not.toBeNull();
+        expect(within(screen.container, "docs")).toBe(place);
+        again.save.mockResolvedValueOnce(
+          AsyncResult.failure(Cause.fail(new Error("Offline."))) as never,
+        );
+        await openMoveMenu(heading(screen.container, "docs")!);
+        await userEvent.click(page.getByRole("menuitem", { name: target, exact: true }));
+        const failure = page.getByText(/^Not saved: Draft guide\./);
+        await expect.element(failure).toBeVisible();
+        await userEvent.click(page.getByRole("button", { name: "Retry" }));
+        await expect.element(failure).not.toBeInTheDocument();
+        expect(again.save).toHaveBeenCalledTimes(2);
+        for (const [{ input }] of again.save.mock.calls) {
+          expect(input).toMatchObject({
+            threadId: "Draft guide",
+            group: { id: "guides", name: "Handbook", parents: [...to, manuals] },
+          });
+        }
+        // Nothing is behind any more, so the menu no longer offers the place it is in.
+        await openMoveMenu(heading(screen.container, "docs")!);
+        const other = place ? "Top level" : "Release";
+        await expect.element(page.getByRole("menuitem", { name: other })).toBeVisible();
+        await expect
+          .element(page.getByRole("menuitem", { name: target, exact: true }))
+          .not.toBeInTheDocument();
+        again.sync({ "Write guide": null });
+      }
+
+      appAtomRegistry.reset();
+      seed(stack, JSON.parse(JSON.stringify(again.read())));
+      await using screen = await render(ui());
+      await expect
+        .poll(() => within(screen.container, "guides"))
+        .toBe([...to, docs].map((group) => group.id).join(" "));
+      expect(within(screen.container, "docs")).toBe(place);
+    },
+  );
+
+  it.each([
+    { change: "renamed", kept: { name: "Manuals", icon: { kind: "emoji", emoji: "🌻" } } },
+    { change: "cleared", kept: { name: "Docs" } },
+  ] as const)(
+    "keeps a parent $change on one thread when Retry ungroups that thread",
+    async ({ kept }) => {
+      await using _viewport = await useDesktopViewport();
+      using stack = new DisposableStack();
+      resetFolds(stack);
+      const parent = { ...docs, icon: { kind: "emoji", emoji: "🚀" } } as const;
+      const guides = { id: "guides", name: "Guides", parents: [parent] };
+      const edited = { id: docs.id, ...kept };
+      const { read, save, sync } = seed(stack, [
+        member("Plan release", release, 4),
+        member("Write guide", guides, 3),
+        // The parent's edit reached only this thread.
+        member("Draft guide", { ...guides, parents: [edited] }, 2),
+      ]);
+      const groupOf = (title: string) => read().find((thread) => thread.title === title)!.group;
+      let reloaded: EnvironmentThreadShell[] = [];
+      {
+        await using screen = await render(ui());
+        const { container } = screen;
+        await expect.poll(() => within(container, "guides")).toBe("docs");
+        const store = save.getMockImplementation()!;
+        save.mockImplementation(async (call) =>
+          call.input.threadId === "Draft guide"
+            ? (AsyncResult.failure(Cause.fail(new Error("Offline."))) as never)
+            : store(call),
+        );
+        await userEvent.click(heading(container, "guides")!, { button: "right" });
+        await userEvent.click(page.getByRole("menuitem", { name: "Ungroup threads" }));
+        await userEvent.click(page.getByRole("button", { name: "Ungroup threads" }));
+        const failure = page.getByText(/^Saved 1 of 2\. Not saved: Draft guide\./);
+        await expect.element(failure).toBeVisible();
+
+        await userEvent.click(page.getByRole("button", { name: "Retry" }));
+        const again = page.getByText(/^Not saved: Draft guide\./);
+        await expect.element(again).toBeVisible();
+        await expect.element(failure).not.toBeInTheDocument();
+        save.mockClear();
+        save.mockImplementation(store);
+        await userEvent.click(page.getByRole("button", { name: "Retry" }));
+        await expect.element(again).not.toBeInTheDocument();
+        expect(save.mock.calls.map(([{ input }]) => input.threadId)).toEqual(["Draft guide"]);
+        expect(groupOf("Draft guide")).toEqual({ ...edited, parents: [] });
+        await expect.poll(() => heading(container, "guides")).toBeNull();
+
+        sync({ "Write guide": null });
+        reloaded = JSON.parse(JSON.stringify(read()));
+      }
+
+      // Alone in the parent, the retried thread is all that says what the group is called.
+      appAtomRegistry.reset();
+      seed(stack, reloaded);
+      await using screen = await render(ui());
+      await expect.poll(() => heading(screen.container, "docs")?.textContent).toContain(kept.name);
+      expect(within(screen.container, "docs")).toBeNull();
+    },
+  );
+
+  // The group's last edit, a new name without the icon, reached only "Write guide".
+  describe("editing a group whose threads hold different names and icons", () => {
+    const apple = { kind: "emoji", emoji: "🍎" } as const;
+    const shown = { ...docs, placedAt: 3, icon: apple } as const;
+    const saved = { id: docs.id, placedAt: 3, name: "Manuals" } as const;
+    const inside = (parent: ThreadGroup): ThreadGroup => ({
+      id: "guides",
+      name: "Guides",
+      placedAt: 5,
+      parents: [parent],
+    });
+    const nameBox = () => page.getByRole("dialog").getByRole("textbox", { name: "Name" });
+    const openEditor = async (container: HTMLElement) => {
+      await userEvent.click(heading(container, "docs")!, { button: "right" });
+      await userEvent.click(page.getByRole("menuitem", { name: "Edit group" }));
+      await expect.element(nameBox()).toHaveValue("Docs");
+      await expect.element(page.getByRole("button", { name: "Remove icon" })).toBeVisible();
+    };
+    // A failure notice is a dialog too, so this looks for the form's own field.
+    const closed = () => expect.element(nameBox()).not.toBeInTheDocument();
+    const pasteCherry = () =>
+      userEvent.fill(page.getByRole("textbox", { name: "Custom emoji" }), "🍒");
+    const cherry = { kind: "emoji", emoji: "🍒" } as const;
+
+    it.each<{
+      edit: string;
+      act: () => Promise<void>;
+      written: readonly string[];
+      write: ThreadGroup;
+      draft: ThreadGroup;
+    }>([
+      { edit: "nothing", act: async () => {}, written: [], write: saved, draft: shown },
+      {
+        edit: "a name typed and typed back",
+        act: async () => {
+          await userEvent.fill(nameBox(), "Other");
+          await userEvent.fill(nameBox(), "Docs");
+        },
+        written: [],
+        write: saved,
+        draft: shown,
+      },
+      {
+        edit: "the name",
+        act: () => userEvent.fill(nameBox(), "Final"),
+        written: ["Write guide", "Draft guide"],
+        write: { ...saved, name: "Final" },
+        draft: { ...shown, name: "Final" },
+      },
+      {
+        edit: "the icon",
+        act: pasteCherry,
+        written: ["Write guide", "Draft guide"],
+        write: { ...saved, icon: cherry },
+        draft: { ...shown, icon: cherry },
+      },
+      {
+        edit: "the icon, removing it",
+        act: () => userEvent.click(page.getByRole("button", { name: "Remove icon" })),
+        written: ["Draft guide"],
+        write: saved,
+        draft: { id: docs.id, placedAt: 3, name: "Docs" },
+      },
+    ])("saves only what was edited: $edit", async ({ act, written, write, draft }) => {
+      await using _viewport = await useDesktopViewport();
+      using stack = new DisposableStack();
+      resetFolds(stack);
+      const { read, save } = seed(stack, [
+        member("Write guide", inside(saved), 3),
+        member("Draft guide", inside(shown), 2),
+      ]);
+      const groups = () => read().map((thread) => thread.group);
+      {
+        await using screen = await render(ui());
+        await expect.poll(() => heading(screen.container, "docs")?.textContent).toContain("Docs");
+        await openEditor(screen.container);
+        await act();
+        await userEvent.click(nameBox());
+        await userEvent.keyboard("{Enter}");
+        await closed();
+        expect(save.mock.calls.map(([{ input }]) => input.threadId)).toEqual(written);
+        expect(groups()).toEqual([inside(write), inside(draft)]);
+      }
+
+      const reloaded: EnvironmentThreadShell[] = JSON.parse(JSON.stringify(read()));
+      // The heading reads the first thread that holds an icon, or else the first one.
+      const label = (write.icon || !draft.icon ? write : draft).name;
+      appAtomRegistry.reset();
+      const again = seed(stack, reloaded);
+      await using screen = await render(ui());
+      await expect.poll(() => heading(screen.container, "docs")?.textContent).toContain(label);
+      expect(again.read().map((thread) => thread.group)).toEqual([inside(write), inside(draft)]);
+    });
+
+    it("leaves a half-saved edit for its Retry when the form is saved unchanged", async () => {
+      await using _viewport = await useDesktopViewport();
+      using stack = new DisposableStack();
+      resetFolds(stack);
+      const { read, save } = seed(stack, [
+        member("Write guide", inside(shown), 3),
+        member("Draft guide", inside(shown), 2),
+      ]);
+      const groups = () => read().map((thread) => thread.group);
+      let reloaded: EnvironmentThreadShell[] = [];
+      {
+        await using screen = await render(ui());
+        await expect.poll(() => heading(screen.container, "docs")).not.toBeNull();
+        const store = save.getMockImplementation()!;
+        save.mockImplementation(async (call) =>
+          call.input.threadId === "Draft guide"
+            ? (AsyncResult.failure(Cause.fail(new Error("Offline."))) as never)
+            : store(call),
+        );
+        await openEditor(screen.container);
+        await userEvent.fill(nameBox(), "Manuals");
+        await userEvent.click(page.getByRole("button", { name: "Remove icon" }));
+        await userEvent.click(page.getByRole("button", { name: "Save", exact: true }));
+        const failure = page.getByText(/^Saved 1 of 2\. Not saved: Draft guide\./);
+        await expect.element(failure).toBeVisible();
+        expect(groups()).toEqual([inside(saved), inside(shown)]);
+        save.mockClear();
+        save.mockImplementation(store);
+
+        // The heading still reads the thread that was not saved.
+        await openEditor(screen.container);
+        await userEvent.click(page.getByRole("button", { name: "Save", exact: true }));
+        await closed();
+        expect(save).not.toHaveBeenCalled();
+        expect(groups()).toEqual([inside(saved), inside(shown)]);
+
+        await userEvent.click(page.getByRole("button", { name: "Retry" }));
+        await expect.element(failure).not.toBeInTheDocument();
+        expect(save.mock.calls.map(([{ input }]) => input.threadId)).toEqual(["Draft guide"]);
+        expect(groups()).toEqual([inside(saved), inside(saved)]);
+        reloaded = JSON.parse(JSON.stringify(read()));
+      }
+
+      appAtomRegistry.reset();
+      seed(stack, reloaded);
+      await using screen = await render(ui());
+      await expect.poll(() => heading(screen.container, "docs")?.textContent).toContain("Manuals");
+    });
+
+    describe("when a save reaches only some threads", () => {
+      const titles = ["Write guide", "Draft guide", "Edit guide"];
+      const rows = (order: readonly string[]) =>
+        order.map((title, index) => member(title, inside(shown), 9 - index));
+      const failure = () => page.getByRole("dialog").filter({ hasText: "Not saved:" });
+      const retryIn = (text: string) =>
+        failure().filter({ hasText: text }).getByRole("button", { name: "Retry" });
+      /** Saves the open form while only `reached` can be written. */
+      const submit = async (
+        save: ReturnType<typeof seed>["save"],
+        reached: string,
+        act: () => Promise<void>,
+      ) => {
+        const store = save.getMockImplementation()!;
+        save.mockImplementation(async (call) =>
+          call.input.threadId === reached
+            ? store(call)
+            : (AsyncResult.failure(Cause.fail(new Error("Offline."))) as never),
+        );
+        await act();
+        await userEvent.click(page.getByRole("button", { name: "Save", exact: true }));
+        await expect.element(failure().first()).toBeVisible();
+        save.mockClear();
+        save.mockImplementation(store);
+      };
+      const renameAndClear = async () => {
+        await userEvent.fill(nameBox(), "Manuals");
+        await userEvent.click(page.getByRole("button", { name: "Remove icon" }));
+      };
+
+      it.each(
+        [titles, titles.toReversed()].flatMap((order) => [
+          {
+            order,
+            edit: "name",
+            act: () => userEvent.fill(nameBox(), "Final"),
+            write: { ...saved, name: "Final" },
+          },
+          { order, edit: "icon", act: pasteCherry, write: { ...saved, icon: cherry } },
+        ]),
+      )(
+        "Retry finishes a second edit of the $edit, listed $order",
+        async ({ order, act, write }) => {
+          await using _viewport = await useDesktopViewport();
+          using stack = new DisposableStack();
+          resetFolds(stack);
+          const { read, save } = seed(stack, rows(order));
+          const labels = () =>
+            Object.fromEntries(read().map(({ id, group }) => [id, group!.parents![0]]));
+          await using screen = await render(ui());
+          await expect.poll(() => heading(screen.container, "docs")).not.toBeNull();
+          await openEditor(screen.container);
+          await submit(save, "Write guide", renameAndClear);
+          await openEditor(screen.container);
+          await submit(save, "Edit guide", act);
+
+          await userEvent.click(retryIn("Write guide"));
+          await expect.poll(() => save.mock.calls.length).toBe(2);
+          expect(labels()["Write guide"]).toEqual(write);
+
+          // The older notice may only add what the newer edit left alone.
+          await userEvent.click(retryIn("Edit guide"));
+          await expect.element(failure()).not.toBeInTheDocument();
+          await expect
+            .poll(labels)
+            .toEqual(Object.fromEntries(titles.map((title) => [title, write])));
+        },
+      );
+
+      it("Retry keeps an icon put back after an earlier one saw it removed", async () => {
+        await using _viewport = await useDesktopViewport();
+        using stack = new DisposableStack();
+        resetFolds(stack);
+        const { read, save, sync } = seed(stack, rows(titles.slice(0, 2)));
+        await using screen = await render(ui());
+        await expect.poll(() => heading(screen.container, "docs")).not.toBeNull();
+        await openEditor(screen.container);
+        await submit(save, "", renameAndClear);
+        const store = save.getMockImplementation()!;
+
+        sync({ "Write guide": inside({ ...docs, placedAt: 3 }) });
+        save.mockImplementation(
+          async () => AsyncResult.failure(Cause.fail(new Error("Still offline."))) as never,
+        );
+        await userEvent.click(retryIn("Not saved:"));
+        await expect.element(retryIn("Still offline.")).toBeVisible();
+
+        sync({ "Write guide": inside(shown) });
+        save.mockImplementation(store);
+        await userEvent.click(retryIn("Still offline."));
+        const renamed = inside({ ...shown, name: "Manuals" });
+        await expect.poll(() => read().map(({ group }) => group)).toEqual([renamed, renamed]);
+        await expect.element(page.getByText(/^Some names or icons changed/)).toBeVisible();
+      });
+
+      it("keeps a name changed on another device, saves the rest and says so", async () => {
+        await using _viewport = await useDesktopViewport();
+        using stack = new DisposableStack();
+        resetFolds(stack);
+        const { read, save, sync } = seed(stack, rows(titles));
+        await using screen = await render(ui());
+        await expect.poll(() => heading(screen.container, "docs")).not.toBeNull();
+        await openEditor(screen.container);
+        await submit(save, "Write guide", renameAndClear);
+        const remote = { ...saved, name: "Remote" };
+        sync({ "Write guide": inside(remote) });
+
+        await userEvent.click(retryIn("Draft guide"));
+        await expect.element(page.getByText(/^Some names or icons changed/)).toBeVisible();
+        const noIcon = { ...saved, name: "Docs" };
+        expect(read().map(({ group }) => group)).toEqual([remote, noIcon, noIcon].map(inside));
+        expect(save.mock.calls.map(([{ input }]) => input.threadId)).toEqual([
+          "Draft guide",
+          "Edit guide",
+        ]);
+      });
+
+      it("writes nothing and says so when only the changed name was left", async () => {
+        await using _viewport = await useDesktopViewport();
+        using stack = new DisposableStack();
+        resetFolds(stack);
+        const { read, save, sync } = seed(stack, rows(titles));
+        await using screen = await render(ui());
+        await expect.poll(() => heading(screen.container, "docs")).not.toBeNull();
+        await openEditor(screen.container);
+        await submit(save, "Write guide", () => userEvent.fill(nameBox(), "Manuals"));
+        const remote = { ...shown, name: "Remote" };
+        sync({ "Write guide": inside(remote) });
+
+        await userEvent.click(retryIn("Draft guide"));
+        await expect.element(page.getByText(/^Nothing was updated\./)).toBeVisible();
+        expect(save).not.toHaveBeenCalled();
+        expect(read().map(({ group }) => group)).toEqual([remote, shown, shown].map(inside));
+      });
+    });
+
+    describe("when a thread could not join a group", () => {
+      const failure = () => page.getByRole("dialog").filter({ hasText: "Not saved:" });
+      const offline = async () => AsyncResult.failure(Cause.fail(new Error("Offline."))) as never;
+      const late = { ...member("Late guide", docs, 1), group: null };
+      const notices = () =>
+        vi
+          .mocked(toastManager.add)
+          .mock.calls.flatMap(([toast]) => (toast.type === "info" ? [toast.title] : []));
+
+      /** Picks `groupId` in the menu of the selected threads while nothing can be saved. */
+      async function failJoin(
+        stack: DisposableStack,
+        save: ReturnType<typeof seed>["save"],
+        titles: string | readonly string[],
+        groupId: string,
+      ) {
+        const toast = vi.spyOn(toastManager, "add");
+        const show = vi
+          .spyOn(readLocalApi()!.contextMenu, "show")
+          .mockResolvedValue(`group:${groupId}`);
+        const mocks = [
+          toast,
+          show,
+          vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true),
+        ];
+        stack.defer(() => mocks.forEach((mock) => mock.mockRestore()));
+        const store = save.getMockImplementation()!;
+        save.mockImplementation(offline);
+        const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+        const rows = [titles].flat().map((title) => page.getByText(title, { exact: true }));
+        for (const row of rows) await userEvent.click(row, { modifiers: [modifier] });
+        await userEvent.click(rows[0]!, { button: "right" });
+        await expect.element(failure()).toBeVisible();
+        expect(save).toHaveBeenCalledTimes(rows.length);
+        save.mockClear();
+        return store;
+      }
+
+      it.each([[["Write guide", "Draft guide"]], [["Draft guide", "Write guide"]]])(
+        "Retry keeps the name and the missing icon it was given since, listed %j",
+        async (order) => {
+          await using _viewport = await useDesktopViewport();
+          using stack = new DisposableStack();
+          resetFolds(stack);
+          const { read, save } = seed(
+            stack,
+            order.map((title, index) =>
+              member(title, title === "Write guide" ? shown : inside(shown), 9 - index),
+            ),
+          );
+          await using screen = await render(ui());
+          await expect.poll(() => heading(screen.container, "guides")).not.toBeNull();
+          const write = await failJoin(stack, save, "Write guide", "guides");
+
+          /** Edits the parent while only `reached` can be saved. */
+          const edit = async (reached: string, act: () => Promise<void>, failures: number) => {
+            save.mockImplementation((call) =>
+              call.input.threadId === reached ? write(call) : offline(),
+            );
+            await userEvent.click(heading(screen.container, "docs")!, { button: "right" });
+            await userEvent.click(page.getByRole("menuitem", { name: "Edit group" }));
+            await act();
+            await userEvent.click(page.getByRole("button", { name: "Save", exact: true }));
+            await closed();
+            await expect.poll(() => failure().elements().length).toBe(failures);
+          };
+          await edit(
+            "Write guide",
+            async () => {
+              await userEvent.fill(nameBox(), "Manuals");
+              await userEvent.click(page.getByRole("button", { name: "Remove icon" }));
+            },
+            2,
+          );
+          await edit("Draft guide", () => userEvent.fill(nameBox(), "Final"), 3);
+
+          save.mockClear();
+          save.mockImplementation(write);
+          // The notices lie on top of each other until the pointer is over them.
+          await userEvent.hover(failure().first());
+          await userEvent.click(
+            failure().filter({ hasNotText: "Saved 1 of" }).getByRole("button", { name: "Retry" }),
+          );
+          await expect.element(page.getByText(/^Some names or icons changed/)).toBeVisible();
+          expect(save).toHaveBeenCalledOnce();
+          expect(Object.fromEntries(read().map(({ id, group }) => [id, group]))).toEqual({
+            "Write guide": inside(saved),
+            "Draft guide": inside({ ...shown, name: "Final" }),
+          });
+        },
+      );
+
+      it("Retry uses the name still in use once the thread that showed the old one left", async () => {
+        await using _viewport = await useDesktopViewport();
+        using stack = new DisposableStack();
+        resetFolds(stack);
+        const { read, save, sync } = seed(stack, [
+          member("Write guide", shown, 3),
+          member("Draft guide", saved, 2),
+          late,
+        ]);
+        await using screen = await render(ui());
+        await expect.poll(() => heading(screen.container, "docs")?.textContent).toContain("Docs");
+        const write = await failJoin(stack, save, "Late guide", "docs");
+        sync({ "Write guide": null });
+        await expect
+          .poll(() => heading(screen.container, "docs")?.textContent)
+          .toContain("Manuals");
+
+        save.mockImplementation(write);
+        await userEvent.click(failure().getByRole("button", { name: "Retry" }));
+        await expect.poll(() => read()[2]!.group).toEqual(saved);
+        await expect.element(failure()).not.toBeInTheDocument();
+        expect(notices()).toEqual([]);
+      });
+
+      it("Retry joins with the saved name while a new one is still saving", async () => {
+        await using _viewport = await useDesktopViewport();
+        using stack = new DisposableStack();
+        resetFolds(stack);
+        const { read, save, saving } = seed(stack, [member("Write guide", saved, 2), late]);
+        saving["Write guide"] = shown;
+        await using screen = await render(ui());
+        await expect
+          .poll(() => heading(screen.container, "docs")?.textContent)
+          .toContain("Manuals");
+        const write = await failJoin(stack, save, "Late guide", "docs");
+        save.mockImplementation(write);
+        await userEvent.click(failure().getByRole("button", { name: "Retry" }));
+        await expect.poll(() => read()[1]!.group).toEqual(shown);
+        expect(notices()).toEqual([]);
+      });
+
+      it("Retry says so when the threads left in the group disagree about its name", async () => {
+        await using _viewport = await useDesktopViewport();
+        using stack = new DisposableStack();
+        resetFolds(stack);
+        const { read, save, sync } = seed(stack, [
+          member("Write guide", shown, 4),
+          member("Draft guide", saved, 3),
+          member("Edit guide", { ...saved, name: "Papers" }, 2),
+          late,
+        ]);
+        await using screen = await render(ui());
+        await expect.poll(() => heading(screen.container, "docs")).not.toBeNull();
+        const write = await failJoin(stack, save, "Late guide", "docs");
+        sync({ "Write guide": null });
+
+        save.mockImplementation(write);
+        await userEvent.click(failure().getByRole("button", { name: "Retry" }));
+        await expect
+          .element(page.getByText(/^Threads in this group have different names or icons/))
+          .toBeVisible();
+        expect(notices()).toHaveLength(1);
+        expect(["Manuals", "Papers"]).toContain(read()[3]!.group!.name);
+        expect(read()[3]!.group).not.toHaveProperty("icon");
+      });
+
+      it("a second Retry keeps the icon a thread still has after another one's was removed", async () => {
+        await using _viewport = await useDesktopViewport();
+        using stack = new DisposableStack();
+        resetFolds(stack);
+        const plain = { ...docs, placedAt: 3 };
+        const { read, save, sync } = seed(stack, [
+          member("Write guide", inside(shown), 4),
+          member("Draft guide", inside(shown), 3),
+          member("Edit guide", plain, 2),
+        ]);
+        await using screen = await render(ui());
+        await expect.poll(() => heading(screen.container, "docs")).not.toBeNull();
+        const write = await failJoin(stack, save, ["Write guide", "Draft guide"], "docs");
+        sync({ "Write guide": inside(plain), "Edit guide": { ...plain, icon: cherry } });
+
+        save.mockImplementation((call) =>
+          call.input.threadId === "Write guide" ? write(call) : offline(),
+        );
+        await userEvent.click(failure().getByRole("button", { name: "Retry" }));
+        const second = failure().filter({ hasText: "Saved 1 of 2. Not saved: Draft guide." });
+        await expect.element(second).toBeVisible();
+        save.mockImplementation(write);
+        await userEvent.click(second.getByRole("button", { name: "Retry" }));
+        await expect.poll(() => read()[1]!.group).toEqual(shown);
+        expect(read()[0]!.group).toEqual(plain);
+        expect(notices()).toEqual([
+          expect.stringMatching(/^Threads in this group have different names or icons/),
+        ]);
+      });
+
+      const stillOffline = async () =>
+        AsyncResult.failure(Cause.fail(new Error("Still offline."))) as never;
+      const again = () =>
+        failure().filter({ hasText: "Still offline." }).getByRole("button", { name: "Retry" });
+
+      it("Retry keeps an icon an earlier one saw removed while the group was moved away", async () => {
+        await using _viewport = await useDesktopViewport();
+        using stack = new DisposableStack();
+        resetFolds(stack);
+        const plain = { ...docs, placedAt: 3 };
+        const notes = (parent: ThreadGroup) => ({ id: "notes", name: "Notes", parents: [parent] });
+        const { read, save, sync } = seed(stack, [
+          member("Write guide", inside(plain), 3),
+          member("Draft guide", notes(shown), 2),
+        ]);
+        await using screen = await render(ui());
+        await expect.poll(() => heading(screen.container, "guides")).not.toBeNull();
+        const write = await failJoin(stack, save, "Draft guide", "guides");
+        const { parents: _, ...top } = inside(plain);
+        sync({ "Write guide": { ...top, placedAt: 6 }, "Draft guide": notes(plain) });
+        save.mockImplementation(stillOffline);
+        await userEvent.click(failure().getByRole("button", { name: "Retry" }));
+        await expect.element(again()).toBeVisible();
+
+        const back = { ...inside(plain), placedAt: 7 };
+        sync({ "Write guide": back, "Draft guide": notes(shown) });
+        save.mockImplementation(write);
+        await userEvent.click(again());
+        await expect.poll(() => read()[1]!.group).toEqual({ ...back, parents: [shown] });
+        expect(notices()).toEqual([]);
+      });
+
+      it("Retry keeps an icon once an earlier one saw a saved thread change", async () => {
+        await using _viewport = await useDesktopViewport();
+        using stack = new DisposableStack();
+        resetFolds(stack);
+        const plain = { ...docs, placedAt: 3 };
+        const { read, save, sync } = seed(stack, [
+          member("Write guide", inside(shown), 4),
+          member("Draft guide", inside(shown), 3),
+          member("Edit guide", plain, 2),
+        ]);
+        await using screen = await render(ui());
+        await expect.poll(() => heading(screen.container, "docs")).not.toBeNull();
+        const write = await failJoin(stack, save, ["Write guide", "Draft guide"], "docs");
+        save.mockImplementation((call) =>
+          call.input.threadId === "Write guide" ? write(call) : stillOffline(),
+        );
+        await userEvent.click(failure().getByRole("button", { name: "Retry" }));
+        await expect.element(again()).toBeVisible();
+
+        sync({ "Write guide": shown, "Edit guide": { ...plain, icon: cherry } });
+        save.mockImplementation(offline);
+        await userEvent.click(again());
+        const last = failure().filter({ hasText: /different names or icons.* Offline\./ });
+        await expect.element(last).toBeVisible();
+
+        sync({ "Write guide": plain });
+        save.mockImplementation(write);
+        await userEvent.click(last.getByRole("button", { name: "Retry" }));
+        await expect.poll(() => read()[1]!.group).toEqual(shown);
+        await expect
+          .poll(notices)
+          .toEqual([expect.stringMatching(/^Threads in this group have different names or icons/)]);
+      });
+
+      it.each([{ also: null }, { also: "Old guide" }])(
+        "Retry skips and names a thread when the parent added since is unclear, saving $also",
+        async ({ also }) => {
+          await using _viewport = await useDesktopViewport();
+          using stack = new DisposableStack();
+          resetFolds(stack);
+          const { parents: _, ...top } = inside(shown);
+          const { read, save, sync } = seed(stack, [
+            member("Write guide", top, 5),
+            member("Draft guide", shown, 4),
+            member("Edit guide", { ...shown, name: "Papers" }, 3),
+            member("Old guide", saved, 2),
+            late,
+          ]);
+          await using screen = await render(ui());
+          await expect.poll(() => heading(screen.container, "guides")).not.toBeNull();
+          const titles = also ? ["Late guide", also] : ["Late guide"];
+          const write = await failJoin(stack, save, titles, "guides");
+          sync({ "Write guide": { ...inside(shown), placedAt: 9 } });
+
+          await userEvent.click(failure().getByRole("button", { name: "Retry" }));
+          const skipped = page.getByText(/Skipped: Late guide\. .*Choose their group again\./);
+          await expect.element(skipped).toBeVisible();
+          if (also) {
+            const again = failure().filter({ hasText: /Not saved: Old guide\. Threads in/ });
+            await expect.element(again).toBeVisible();
+            expect(save).toHaveBeenCalledOnce();
+            save.mockClear();
+            save.mockImplementation(write);
+            await userEvent.click(again.getByRole("button", { name: "Retry" }));
+            await expect.poll(() => read()[3]!.group).toEqual({ ...inside(saved), placedAt: 9 });
+            expect(save).toHaveBeenCalledOnce();
+            expect(notices()).toEqual([
+              expect.stringMatching(/^Threads in this group have [^:]*$/),
+            ]);
+          } else {
+            expect(save).not.toHaveBeenCalled();
+            expect(notices()).toEqual([expect.stringMatching(/^Skipped: Late guide\./)]);
+          }
+          expect(read()[4]!.group).toBeNull();
+        },
+      );
+    });
+
+    it("adds a new icon to the name another device saved while the form was open", async () => {
+      await using _viewport = await useDesktopViewport();
+      using stack = new DisposableStack();
+      resetFolds(stack);
+      const { read, save, sync } = seed(stack, [
+        member("Write guide", inside(shown), 3),
+        member("Draft guide", inside(shown), 2),
+        { ...member("Late guide", docs, 1), group: null },
+      ]);
+      await using screen = await render(ui());
+      await expect.poll(() => heading(screen.container, "docs")).not.toBeNull();
+      await openEditor(screen.container);
+      sync({ "Write guide": inside(saved), "Draft guide": inside(saved), "Late guide": saved });
+      await pasteCherry();
+      await userEvent.click(page.getByRole("button", { name: "Save", exact: true }));
+      await closed();
+      expect(save).toHaveBeenCalledTimes(3);
+      const edited = { ...saved, icon: cherry };
+      expect(read().map((thread) => thread.group)).toEqual([
+        inside(edited),
+        inside(edited),
+        edited,
+      ]);
+    });
+
+    it.each([
+      { edit: "a new name", act: () => userEvent.fill(nameBox(), "Final"), name: "Final" },
+      {
+        edit: "a removed icon",
+        act: () => userEvent.click(page.getByRole("button", { name: "Remove icon" })),
+        name: "Docs",
+      },
+    ])("starts from the icon a hidden thread holds and saves $edit", async ({ act, name }) => {
+      await using _viewport = await useDesktopViewport();
+      using stack = new DisposableStack();
+      resetFolds(stack);
+      const writer = member("Write guide", docs, 2);
+      const archived = {
+        ...member("Old guide", { ...docs, icon: apple }, 1),
+        archivedAt: "2026-01-02T00:00:00.000Z",
+      };
+      const { read, save } = seed(stack, [writer, archived]);
+      vi.mocked(useQuietThreadShells).mockReturnValue([writer]);
+      await using screen = await render(ui());
+      await expect.poll(() => heading(screen.container, "docs")).not.toBeNull();
+      await openEditor(screen.container);
+      await act();
+      await userEvent.click(page.getByRole("button", { name: "Save", exact: true }));
+      await closed();
+      const renamed = name !== "Docs";
+      expect(read().map((thread) => thread.group)).toEqual([
+        { ...docs, name },
+        { ...docs, name, ...(renamed ? { icon: apple } : {}) },
+      ]);
+      expect(save).toHaveBeenCalledTimes(renamed ? 2 : 1);
+    });
+  });
+
+  it("does not bring back a listed group that is gone when it is clicked", async () => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    resetFolds(stack);
+    const writer = member("Write guide", docs, 1);
+    const { read, save } = seed(stack, [member("Plan release", release, 3), writer]);
+    const mocks = [
+      vi.mocked(readThreadShell).mockReturnValue(writer),
+      vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true),
+    ];
+    stack.defer(() => mocks.forEach((mock) => mock.mockRestore()));
+    const show = vi.spyOn(readLocalApi()!.contextMenu, "show").mockResolvedValue("group");
+    stack.defer(() => show.mockRestore());
+    await using screen = await render(ui());
+    await expect.poll(() => heading(screen.container, "docs")).not.toBeNull();
+    await userEvent.click(screen.getByText("Write guide"), { button: "right" });
+    const listed = page.getByRole("dialog").getByRole("button", { name: "Release", exact: true });
+    await expect.element(listed).toBeVisible();
+
+    // The name box is empty, so nothing here asks for a new group.
+    vi.mocked(readThreadShells).mockReturnValue(
+      read().filter((thread) => thread.group?.id !== "release"),
+    );
+    await userEvent.click(listed);
+    await expect.element(page.getByText(changed)).toBeVisible();
+    expect(save).not.toHaveBeenCalled();
+    await userEvent.click(page.getByRole("button", { name: "Cancel" }));
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("does not bring back a parent that was ungrouped while its subgroup was being named", async () => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    resetFolds(stack);
+    const { save, sync } = seed(stack, [
+      member("Plan release", release, 4),
+      member("Tag build", release, 3),
+    ]);
+    await using screen = await render(ui());
+    await expect.poll(() => heading(screen.container, "release")).not.toBeNull();
+    await userEvent.click(heading(screen.container, "release")!, { button: "right" });
+    await userEvent.click(page.getByRole("menuitem", { name: "New subgroup…" }));
+    await userEvent.fill(page.getByRole("textbox", { name: "Group name" }), "Hotfix");
+    await userEvent.click(page.getByRole("dialog").getByText("Tag build"));
+    sync({ "Plan release": null, "Tag build": null });
+
+    await userEvent.click(page.getByRole("button", { name: "Create group" }));
+    await expect.element(page.getByText(changed)).toBeVisible();
+    expect(save).not.toHaveBeenCalled();
+    await userEvent.click(page.getByRole("button", { name: "Cancel" }));
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("does not drop a thread into a group that was ungrouped while its order saved", async () => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    resetFolds(stack);
+    const { save, sync } = seed(stack, [
+      member("Plan release", release, 4),
+      member("Tag build", release, 3),
+      { ...member("Write guide", docs, 2), group: null },
+    ]);
+    const online = [
+      vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true),
+      vi.mocked(useConnectedEnvironmentIds).mockReturnValue([proj.environmentId]),
+      vi.mocked(useEnvironmentScope).mockReturnValue(true),
+      vi.mocked(useEnvironmentsWithScope).mockReturnValue(new Set([proj.environmentId])),
+    ];
+    stack.defer(() => online.forEach((mock) => mock.mockRestore()));
+    const reorder = vi.fn(async () => {
+      sync({ "Plan release": null, "Tag build": null });
+      return AsyncResult.success(undefined);
+    });
+    vi.mocked(useOrchestrationCommand).mockImplementation(
+      (command) => (command === threadEnvironment.setGroup ? save : reorder) as never,
+    );
+    await using screen = await render(ui());
+    const row = (title: string) =>
+      screen.container.querySelector<HTMLElement>(`[data-sidebar-row="local:${title}"]`);
+    await expect.poll(() => row("Write guide")).not.toBeNull();
+    await userEvent.dragAndDrop(row("Write guide")!, row("Tag build")!, { steps: 8 });
+
+    await expect.element(page.getByText(changed)).toBeVisible();
+    expect(reorder).toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("drops a thread into a group under its saved name while a new one is still saving", async () => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    resetFolds(stack);
+    const { read, saving } = seed(stack, [
+      member("Plan release", { ...release, name: "Launch" }, 4),
+      member("Tag build", release, 3),
+      { ...member("Write guide", docs, 2), group: null },
+    ]);
+    saving["Plan release"] = release;
+    const online = [
+      vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true),
+      vi.mocked(useConnectedEnvironmentIds).mockReturnValue([proj.environmentId]),
+      vi.mocked(useEnvironmentScope).mockReturnValue(true),
+      vi.mocked(useEnvironmentsWithScope).mockReturnValue(new Set([proj.environmentId])),
+    ];
+    stack.defer(() => online.forEach((mock) => mock.mockRestore()));
+    await using screen = await render(ui());
+    const row = (title: string) =>
+      screen.container.querySelector<HTMLElement>(`[data-sidebar-row="local:${title}"]`);
+    await expect.poll(() => row("Write guide")).not.toBeNull();
+    await userEvent.dragAndDrop(row("Write guide")!, row("Tag build")!, { steps: 8 });
+    await expect.poll(() => read()[2]!.group).toEqual(release);
+  });
+
+  it("marks groups two devices moved into each other, and moving one again clears it", async () => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    resetFolds(stack);
+    seed(stack, [
+      member("Plan release", { ...release, placedAt: 5, parents: [docs] }, 4),
+      member("Write guide", { ...docs, placedAt: 5, parents: [release] }, 3),
+    ]);
+    await using screen = await render(ui());
+    const marks = screen.getByRole("img", { name: /^Two devices moved these groups/ });
+    await expect.element(marks.first()).toBeVisible();
+    // Either one can be moved to settle it, so both say so.
+    expect(marks.elements()).toHaveLength(2);
+    const top = ["release", "docs"].find((id) => within(screen.container, id) === null)!;
+    const nested = top === "docs" ? "release" : "docs";
+
+    await openMoveMenu(heading(screen.container, nested)!);
+    await userEvent.click(page.getByRole("menuitem", { name: "Top level" }));
+    await expect.element(marks).not.toBeInTheDocument();
   });
 });

@@ -1,6 +1,7 @@
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 
 import { placePinnedGroups, threadGroups } from "./threadGroups.ts";
+import type { ThreadGroupTree } from "./threadGroupTree.cn.ts";
 
 type Grouped = { readonly group?: ThreadGroup | null | undefined };
 
@@ -13,14 +14,15 @@ export function placeWorkingGroups<T extends Grouped>(
   active: T[],
   working: T[],
   joinWorking = true,
+  tree?: ThreadGroupTree,
 ) {
   if (!joinWorking) {
     const grouped = working.filter((thread) => thread.group);
     working.splice(0, working.length, ...working.filter((thread) => !thread.group));
     active.push(...grouped);
   }
-  placePinnedGroups(pinned, active);
-  placePinnedGroups(pinned, working);
+  placePinnedGroups(pinned, active, tree);
+  placePinnedGroups(pinned, working, tree);
 }
 
 // Working 里同一组的成员挨在一起，顺序与它们在 Active 里的一致（首条在前、新成员排尾），组位置取发送序里最靠前的成员。

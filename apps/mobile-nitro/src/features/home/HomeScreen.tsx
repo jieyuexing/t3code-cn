@@ -24,6 +24,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-list";
 import {
   createThreadGroupDestinationsCache,
+  createThreadGroupParentsCache,
   toggleThreadGroupCollapse,
 } from "@t3tools/client-runtime/state/thread-groups";
 import { threadJumpHintLabels } from "@t3tools/client-runtime/thread-jump-hints";
@@ -409,6 +410,7 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.canSnooze === right.data.canSnooze &&
     left.data.snoozePresetSettings === right.data.snoozePresetSettings &&
     left.data.newThreadDestinations === right.data.newThreadDestinations &&
+    left.data.parents === right.data.parents &&
     left.data.sidebarPane === right.data.sidebarPane,
   thread: sameThreadRow,
   threadGroup: sameThreadRow,
@@ -821,6 +823,7 @@ function ChatsContent() {
     [environments],
   );
   const [readGroupDestinations] = useState(createThreadGroupDestinationsCache);
+  const [groupParentsOf] = useState(createThreadGroupParentsCache);
   const groupDestinationsOf = useMemo(
     () =>
       readGroupDestinations({
@@ -836,6 +839,8 @@ function ChatsContent() {
             : null;
         },
         environmentLabel: (environmentId) => labelByEnvironmentId.get(environmentId) ?? null,
+        nests: (environmentId) =>
+          serverConfigs.get(environmentId)?.environment.capabilities.threadGroupNesting === true,
       }),
     [
       readGroupDestinations,
@@ -1549,6 +1554,7 @@ function ChatsContent() {
               entry.heading.environmentIds[0]!,
             ),
             newThreadDestinations: groupDestinationsOf(entry.heading.group.id),
+            parents: groupParentsOf(entry.heading.group, groupDestinationsOf),
             sidebarPane: inSidebar,
             onToggle: () => toggleThreadGroup(entry.heading),
           },
@@ -1696,6 +1702,7 @@ function ChatsContent() {
     toggleProjectFolder,
     toggleThreadGroup,
     groupDestinationsOf,
+    groupParentsOf,
     toggleProjectFolderShowAll,
     startNewThreadInProject,
     toggleShelf,

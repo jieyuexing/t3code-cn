@@ -1,9 +1,11 @@
 import {
   joinableGroups,
   openThreadGroupDialog,
+  subgroupParent,
   ungrouped,
   useSetThreadGroups,
 } from "../components/ThreadGroupDialog";
+import { openSubgroupDialog } from "../components/sidebar/threadGroupActions.cn";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { requestCustomSnooze } from "../components/customSnoozeDialogStore";
@@ -157,7 +159,9 @@ export function useThreadActionMenu(input: {
         canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
         isPoppedOut: wasPoppedOut,
         canRename: onStartRename !== undefined,
-        ...(groups ? { grouped: !!thread.group, groups } : {}),
+        ...(groups
+          ? { grouped: !!thread.group, groups, subgroup: subgroupParent([thread]) !== null }
+          : {}),
         branch: thread.branch ?? null,
         isPinned: thread.pinnedAt != null,
         isSettled: supports.settlement && thread.settledOverride === "settled",
@@ -230,6 +234,9 @@ export function useThreadActionMenu(input: {
       switch (action) {
         case "group":
           openThreadGroupDialog({ kind: "add", threads: [thread] });
+          return;
+        case "subgroup":
+          openSubgroupDialog([thread]);
           return;
         case "ungroup":
           void setThreadGroups(ungrouped([thread]));

@@ -3,6 +3,7 @@ import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
   createListedThreadGroupsCache,
   createThreadGroupDestinationsCache,
+  createThreadGroupParentsCache,
 } from "@t3tools/client-runtime/state/thread-groups";
 import {
   THREAD_LIST_SETTLED_INITIAL_COUNT,
@@ -367,6 +368,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   } = listEnvironments;
   const rowPermissionsByEnvironmentId = useAtomValue(threadRowPermissionsAtom);
   const [readGroupDestinations] = useState(createThreadGroupDestinationsCache);
+  const [groupParentsOf] = useState(createThreadGroupParentsCache);
   const groupDestinationsOf = readGroupDestinations({
     threads: threads,
     projectLabel: (projectRef) => {
@@ -384,6 +386,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         : null;
     },
     environmentLabel: (environmentId) => environmentLabelsById.get(environmentId) ?? null,
+    nests: (environmentId) =>
+      rowPermissionsByEnvironmentId.get(environmentId)?.canNestThreadGroups === true,
   });
   const {
     locale: snoozeMenuLocale,
@@ -659,6 +663,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             groupEnd={item.item.groupEnd}
             groupActive={item.item.groupActive}
             canGroupThreads={rowPermissions.canGroupThreads}
+            canNestThreadGroups={rowPermissions.canNestThreadGroups}
             threadGroups={listedThreadGroups}
             hasQueuedMessages={item.hasQueuedMessages}
             snoozed={item.item.snoozed}
@@ -741,6 +746,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             snoozePresetSettings={snoozePresetsByEnvironmentId.get(item.heading.environmentIds[0]!)}
             actions={threadListActions}
             newThreadDestinations={groupDestinationsOf(item.heading.group.id)}
+            parents={groupParentsOf(item.heading.group, groupDestinationsOf)}
             onNewThreadInGroup={props.onNewThreadInGroup}
             onToggle={toggleThreadGroup}
             pane="sidebar"

@@ -1,6 +1,10 @@
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import { toServerClock } from "@t3tools/client-runtime/clock";
+import {
+  threadGroupPathLabel,
+  threadSubgroupParent,
+} from "@t3tools/client-runtime/state/thread-group-tree";
 import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
@@ -98,6 +102,7 @@ import {
 import * as Actions from "./threadListActions.ts";
 import {
   addThreadToNewGroup,
+  addThreadToNewSubgroup,
   joinThreadGroup,
   removeThreadFromGroup,
 } from "./threadGroupActions.ts";
@@ -1421,6 +1426,9 @@ function ThreadListRowView(props: ThreadRowData) {
       case "group:remove":
         removeThreadFromGroup(thread);
         return;
+      case "group:subgroup":
+        void addThreadToNewSubgroup(thread);
+        return;
       case "snooze": {
         const menu = resolveSnoozeMenu(resolveSwipeActions());
         if (!menu) return;
@@ -1514,6 +1522,7 @@ function ThreadListRowView(props: ThreadRowData) {
         project?.isScratch === true &&
         config?.environment.capabilities.threadProjectFromScratch === true,
       canGroupThreads,
+      canNestThreadGroups: config?.environment.capabilities.threadGroupNesting === true,
       threadGroups,
       resolve: m,
     });
@@ -2003,6 +2012,8 @@ function threadRowMenu(input: {
   readonly canContinueElsewhere: boolean;
   readonly canTurnIntoProject: boolean;
   readonly canGroupThreads: boolean;
+  /** fork: the thread's machine can also store groups inside groups. */
+  readonly canNestThreadGroups: boolean;
   readonly threadGroups: ReadonlyArray<ThreadGroup>;
   readonly resolve: MessageResolver;
 }): MenuEntry[] {
@@ -2098,8 +2109,15 @@ function threadRowMenu(input: {
   ];
   const groupMenuItems: RowMenuAction[] = (() => {
     if (!input.canGroupThreads) return [];
-    const joinable = input.threadGroups.filter((group) => group.id !== thread.group?.id);
+    const joinable = input.threadGroups.filter(
+      (group) =>
+        group.id !== thread.group?.id && (input.canNestThreadGroups || !group.parents?.length),
+    );
     const grouped = thread.group != null;
+    const subgroup: RowMenuAction[] =
+      input.canNestThreadGroups && threadSubgroupParent(input.threadGroups, thread.group)
+        ? [{ id: "group:subgroup", title: m(msg("New subgroup…")), image: "folder.badge.plus" }]
+        : [];
     if (grouped && Platform.OS === "ios") {
       return [
         {
@@ -2107,8 +2125,12 @@ function threadRowMenu(input: {
           title: m(msg({ context: "submenu, a thread's group actions" })`Group`),
           image: "list.bullet.indent",
           subactions: [
-            ...joinable.map((group) => ({ id: `group:join:${group.id}`, title: group.name })),
+            ...joinable.map((group) => ({
+              id: `group:join:${group.id}`,
+              title: threadGroupPathLabel(group),
+            })),
             { id: "group:new", title: m(msg("New group…")), image: "plus" },
+            ...subgroup,
             { id: "group:remove", title: m(msg("Remove from group")), image: "minus" },
           ],
         },
@@ -2125,10 +2147,14 @@ function threadRowMenu(input: {
             title,
             image: "list.bullet.indent",
             subactions: [
-              ...joinable.map((group) => ({ id: `group:join:${group.id}`, title: group.name })),
+              ...joinable.map((group) => ({
+                id: `group:join:${group.id}`,
+                title: threadGroupPathLabel(group),
+              })),
               { id: "group:new", title: m(msg("New group…")), image: "plus" },
             ],
           },
+      ...subgroup,
       ...(grouped
         ? [{ id: "group:remove", title: m(msg("Remove from group")), image: "minus" }]
         : []),

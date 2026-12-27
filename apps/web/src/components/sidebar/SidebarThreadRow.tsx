@@ -889,6 +889,8 @@ type SidebarThreadRowProps = {
   variant: "card" | "slim" | "folder" | "folder-multiline" | "outline";
   /** The heading of this row's group is being dragged, and the row moves with it. */
   lastInGroup?: boolean | undefined;
+  /** fork：所在分组的嵌套层数，顶层组和未分组为 0。 */
+  groupDepth?: number | undefined;
   followsGroupDrag?: boolean | undefined;
   /** While this row is dragged: whether the drop puts it in a group. Null when it is not dragged. */
   dragInGroup?: boolean | null | undefined;
@@ -1335,6 +1337,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     props.sortable?.isDragging &&
       "bg-sidebar bg-linear-to-b from-sidebar-row-active to-sidebar-row-active text-sidebar-foreground opacity-100 shadow-lg",
   );
+  // Indents rows of nested groups. A dragged row also keeps the member indent (`ps-4`).
+  const groupIndent = props.groupDepth
+    ? `calc(var(--spacing) * ${(props.dragInGroup ? 4 : 0) + 3 * props.groupDepth})`
+    : undefined;
   const sortable = props.sortable;
   const sortableRootProps = sortable
     ? {
@@ -1953,6 +1959,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         data-sidebar-section={props.section}
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
+        style={{ ...sortableRootProps.style, paddingInlineStart: groupIndent }}
         className={cn(
           "list-none",
           skipOffscreenClassName,
@@ -2234,7 +2241,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         sortable?.isDragging && "relative z-20",
         props.dragInGroup && "ps-4",
       )}
-      style={{ ...sortableRootProps.style, containIntrinsicSize: `auto ${cardHeight}` }}
+      style={{
+        ...sortableRootProps.style,
+        containIntrinsicSize: `auto ${cardHeight}`,
+        paddingInlineStart: groupIndent,
+      }}
     >
       <ThreadHoverCardTrigger
         card={detailsTooltip}

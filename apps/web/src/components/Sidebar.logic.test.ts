@@ -45,6 +45,7 @@ import {
   adjacentGroupMembers,
   placePinnedGroups,
 } from "@t3tools/client-runtime/state/thread-groups";
+import { threadGroupTree } from "@t3tools/client-runtime/state/thread-group-tree";
 import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
@@ -684,6 +685,105 @@ describe("Working shelf (beta)", () => {
           true,
         );
         expect(listed.map(({ key }) => key)).toEqual(target.activeOrder);
+      });
+
+      // fork: B is nested in A, which also holds threads of its own above and below B.
+      describe("nested", () => {
+        const inside = (item: SidebarListItem) => ({ ...item, within: ["A"] }) as SidebarListItem;
+        const nested: readonly SidebarListItem[] = [
+          marker("pinned-header"),
+          marker("pinned-divider"),
+          heading("E"),
+          member("e1", "E"),
+          heading("A"),
+          member("a1", "A"),
+          inside(heading("B")),
+          inside(member("b1", "B")),
+          inside(member("b2", "B")),
+          member("a2", "A"),
+          row("x", "active"),
+          marker("settled-header"),
+        ];
+        const paths = new Map([
+          ["e1", ["E"]],
+          ["a1", ["A"]],
+          ["b1", ["A", "B"]],
+          ["b2", ["A", "B"]],
+          ["a2", ["A"]],
+        ]);
+        const start = ["e1", "a1", "b1", "b2", "a2", "x"];
+        const nestedKeys = new Map(start.map((key, index) => [key, "bdhmpt"[index]!]));
+        const listed = (keys: ReadonlyMap<string, string>, moved: string, into: string | null) => {
+          const threads = [...keys.keys()]
+            .sort((x, y) => (keys.get(x)! < keys.get(y)! ? -1 : 1))
+            .map((key) => {
+              const path =
+                key !== moved
+                  ? paths.get(key)
+                  : into === null
+                    ? undefined
+                    : into === "B"
+                      ? ["A", "B"]
+                      : [into];
+              const chain = path?.map((id) => ({ id, name: id }));
+              const self = chain?.pop();
+              return { key, group: self ? { ...self, parents: chain! } : null };
+            });
+          return adjacentGroupMembers(threads, true, threadGroupTree(threads)).map(
+            ({ key }) => key,
+          );
+        };
+
+        it.each([
+          { name: "under a subgroup heading", drag: "x", over: "b1", group: "B" },
+          { name: "between subgroup members", drag: "x", over: "b2", group: "B" },
+          { name: "above a subgroup", drag: "x", over: "heading:B", group: "A" },
+          { name: "below a subgroup", drag: "x", over: "a2", group: "A" },
+          {
+            name: "from the subgroup to the end of its parent",
+            drag: "b1",
+            over: "a2",
+            group: "A",
+          },
+          {
+            name: "from the subgroup above its heading",
+            drag: "b2",
+            over: "heading:B",
+            group: "A",
+          },
+          { name: "from the parent into the subgroup", drag: "a1", over: "b1", group: "B" },
+          { name: "past the tree", drag: "a2", over: "x", group: null },
+        ])("a thread dropped $name ends in group $group", ({ drag, over, group }) => {
+          const target = resolveSidebarDropTarget(nested, drag, over)!;
+          expect(target.group).toBe(group);
+          const plan = planSidebarThreadDrop({
+            activeKey: drag,
+            activeSection: "active",
+            target,
+            pinnedOrder: [],
+            activeOrder: start,
+            pinnedKeysById: new Map(),
+            activeKeysById: nestedKeys,
+            reorderableKeys: new Set(start),
+          });
+          const keys = new Map(nestedKeys);
+          for (const { id, orderKey } of plan.kind === "move-active" ? plan.assignments : [])
+            keys.set(id, orderKey);
+          expect(listed(keys, drag, group)).toEqual(target.activeOrder);
+        });
+
+        it("moves another group past the whole tree", () => {
+          const target = resolveSidebarDropTarget(nested, "heading:E", "b1")!;
+          expect(target.activeOrder).toEqual(["a1", "b1", "b2", "a2", "e1", "x"]);
+          expect(target.bounds).toEqual({ before: "a1", after: null });
+        });
+
+        it("keeps a thread atop a leading subgroup below the group above", () => {
+          const leading = nested.filter((item) => item.kind !== "thread" || item.key !== "a1");
+          const target = resolveSidebarDropTarget(leading, "x", "b1")!;
+          expect(target.group).toBe("B");
+          expect(target.bounds).toEqual({ before: "e1", after: "b1" });
+        });
       });
 
       it("drops at the visible edges of a collapsed group that shows only the open thread", () => {

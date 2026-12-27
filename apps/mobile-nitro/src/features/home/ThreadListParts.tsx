@@ -1,4 +1,5 @@
 import type { HomeProjectScope } from "@t3tools/client-runtime/state/home-project-scopes";
+import { threadGroupPathLabel } from "@t3tools/client-runtime/state/thread-group-tree";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
@@ -11,7 +12,9 @@ import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import {
   threadGroupPinnable,
   type ThreadGroupDestination,
+  type ThreadGroupParentTarget,
 } from "@t3tools/client-runtime/state/thread-groups";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { flattenThemeColor, themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg, plural, part } from "gt-i18n";
@@ -35,6 +38,7 @@ import { alert } from "../../ui/uikit.ts";
 import { ThreadGroupIcon, ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import {
   chooseNewThreadInGroup,
+  chooseParentGroupAction,
   runThreadGroupHeadingAction,
   startNewThreadInGroup,
   ungroupThreadGroup,
@@ -150,6 +154,8 @@ export function ThreadGroupHeader(props: {
   readonly snoozePresetSettings: ReadonlyArray<SnoozePresetSetting> | undefined;
   /** The projects and machines a new thread in the group can start in. */
   readonly newThreadDestinations: ReadonlyArray<ThreadGroupDestination>;
+  /** fork: the groups this one is nested in, nearest first, with where their new threads start. */
+  readonly parents: ReadonlyArray<ThreadGroupParentTarget>;
   readonly onToggle: () => void;
   readonly sidebarPane?: boolean;
 }) {
@@ -210,28 +216,58 @@ export function ThreadGroupHeader(props: {
     systemImage: "clock",
     disabled: !props.canSnooze,
   };
+  const newThreadMenuEntry = (
+    id: string,
+    destinations: ReadonlyArray<ThreadGroupDestination>,
+  ): MenuEntry =>
+    destinations.length > 1
+      ? {
+          id,
+          title: newThreadTitle,
+          systemImage: "square.and.pencil",
+          children: destinations.map(({ projectRef, projectLabel, environmentLabel }) => ({
+            id: `${id}:${scopedProjectKey(projectRef)}`,
+            title: projectLabel,
+            ...(environmentLabel === null ? {} : { subtitle: environmentLabel }),
+          })),
+        }
+      : {
+          id: `${id}:${destinations[0] ? scopedProjectKey(destinations[0].projectRef) : ""}`,
+          title: newThreadTitle,
+          systemImage: "square.and.pencil",
+          disabled: destinations.length === 0,
+        };
   // The long-press menu lists the snooze presets in a submenu.
   const contextMenuItems = (): ReadonlyArray<MenuEntry> => {
-    const destinations = props.newThreadDestinations;
-    const newThreadEntry: MenuEntry =
-      destinations.length > 1
-        ? {
-            id: GROUP_MENU_ACTION_IDS.newThread,
-            title: newThreadTitle,
-            systemImage: "square.and.pencil",
-            children: destinations.map(({ projectRef, projectLabel, environmentLabel }) => ({
-              id: `${GROUP_MENU_ACTION_IDS.newThread}:${scopedProjectKey(projectRef)}`,
-              title: projectLabel,
-              ...(environmentLabel === null ? {} : { subtitle: environmentLabel }),
-            })),
-          }
-        : {
-            id: `${GROUP_MENU_ACTION_IDS.newThread}:${destinations[0] ? scopedProjectKey(destinations[0].projectRef) : ""}`,
-            title: newThreadTitle,
-            systemImage: "square.and.pencil",
-            disabled: destinations.length === 0,
-          };
-    if (snoozed) return [newThreadEntry, ...leadingEntries, wakeEntry, ...editEntries];
+    const newThreadEntry = newThreadMenuEntry(
+      GROUP_MENU_ACTION_IDS.newThread,
+      props.newThreadDestinations,
+    );
+    const parentEntries: ReadonlyArray<MenuEntry> = props.parents.map(
+      ({ group, destinations }) => ({
+        id: `group:parent:${group.id}`,
+        title: threadGroupPathLabel(group),
+        systemImage: "folder",
+        children: [
+          newThreadMenuEntry(`group:parent:${group.id}:new`, destinations),
+          {
+            id: `group:parent:${group.id}:edit`,
+            title: m(msg("Edit group")),
+            systemImage: "pencil",
+            disabled: !props.canEdit,
+          },
+          {
+            id: `group:parent:${group.id}:ungroup`,
+            title: m(msg("Ungroup threads")),
+            systemImage: "list.bullet.indent",
+            disabled: !props.canEdit,
+            destructive: true,
+          },
+        ],
+      }),
+    );
+    if (snoozed)
+      return [newThreadEntry, ...leadingEntries, wakeEntry, ...editEntries, ...parentEntries];
     const presets = resolveThreadListSnoozePresets(
       { secondary: "snooze", now: new Date().toISOString(), presets: props.snoozePresetSettings },
       m,
@@ -261,6 +297,7 @@ export function ThreadGroupHeader(props: {
         ],
       },
       ...editEntries,
+      ...parentEntries,
     ];
   };
   // The ⋯ menu has no submenus, so its Snooze group asks for a custom time, as the selection bar's More menu does.
@@ -281,6 +318,13 @@ export function ThreadGroupHeader(props: {
           disabled: !props.canSnooze,
         },
     ...editEntries,
+    ...props.parents.map(({ group }) => ({
+      id: `group:parent:${group.id}`,
+      title: `${threadGroupPathLabel(group)}…`,
+      systemImage: "folder",
+      disabled: undefined,
+      destructive: undefined,
+    })),
   ].map((entry) => ({
     id: entry.id,
     title: entry.title,
@@ -295,13 +339,30 @@ export function ThreadGroupHeader(props: {
       void chooseNewThreadInGroup(heading.group, props.newThreadDestinations);
       return;
     }
-    if (id.startsWith(`${GROUP_MENU_ACTION_IDS.newThread}:`)) {
-      // An open menu keeps its items while the destinations change: look the project up, not a row.
-      const key = id.slice(GROUP_MENU_ACTION_IDS.newThread.length + 1);
-      const destination = props.newThreadDestinations.find(
-        (entry) => scopedProjectKey(entry.projectRef) === key,
+    // An open menu keeps its items while the destinations change: look the project up, not a row.
+    const startThread = (
+      prefix: string,
+      group: ThreadGroup,
+      destinations: ReadonlyArray<ThreadGroupDestination>,
+    ) => {
+      const destination = destinations.find(
+        (entry) => `${prefix}:${scopedProjectKey(entry.projectRef)}` === id,
       );
-      if (destination) startNewThreadInGroup(heading.group, destination);
+      if (destination) startNewThreadInGroup(group, destination);
+    };
+    if (id.startsWith(`${GROUP_MENU_ACTION_IDS.newThread}:`)) {
+      startThread(GROUP_MENU_ACTION_IDS.newThread, heading.group, props.newThreadDestinations);
+      return;
+    }
+    if (id.startsWith("group:parent:")) {
+      const editGroup = (group: ThreadGroup) => navigation.push("ThreadGroupEdit", group);
+      for (const parent of props.parents) {
+        const prefix = `group:parent:${parent.group.id}`;
+        if (id === prefix) void chooseParentGroupAction(parent, props.canEdit, editGroup);
+        if (id === `${prefix}:edit`) editGroup(parent.group);
+        if (id === `${prefix}:ungroup`) void ungroupThreadGroup(parent.group);
+        startThread(`${prefix}:new`, parent.group, parent.destinations);
+      }
       return;
     }
     if (id === GROUP_MENU_ACTION_IDS.edit) navigation.push("ThreadGroupEdit", heading.group);
@@ -374,8 +435,11 @@ export function ThreadGroupHeader(props: {
             iosRenderer="core-text"
             layout={GROUP_TITLE_LAYOUT}
           >
-            {heading.group.name}
+            {threadGroupPathLabel(heading.group)}
           </Text>
+          {heading.nestingConflict ? (
+            <Icon name="exclamationmark.triangle" size={13} color={theme.warningForeground} />
+          ) : null}
           {heading.dot !== null ? (
             <View
               layout={GROUP_DOT_LAYOUT}
@@ -415,7 +479,9 @@ export function ThreadGroupHeader(props: {
         <MenuOverlay
           items={overflowMenuItems}
           onSelect={handleMenuAction}
-          accessibilityTitle={m(msg`Group actions for ${{ name: heading.group.name }}`)}
+          accessibilityTitle={m(
+            msg`Group actions for ${{ name: threadGroupPathLabel(heading.group) }}`,
+          )}
         />
       </View>
     </View>

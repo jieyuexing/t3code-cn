@@ -137,6 +137,17 @@ export function createOptimisticThreadLifecycle<R, E>(
     });
   });
 
+  // Leaves out updates still waiting for a reply, which disappear again if they fail.
+  const confirmedSnapshotAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const snapshot = get(sourceSnapshotAtom(environmentId));
+      const accepted = get(pendingAtom(environmentId)).filter(
+        ({ sequence }) => sequence !== undefined,
+      );
+      return snapshot && applyPendingThreadUpdates(snapshot, accepted);
+    }),
+  );
+
   // Until the durable snapshot catches up, an older pending update can still replace what shows.
   const pendingThreadIdsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): ReadonlySet<ThreadId> =>
@@ -204,6 +215,7 @@ export function createOptimisticThreadLifecycle<R, E>(
 
   return {
     snapshotAtom,
+    confirmedSnapshotAtom,
     pendingThreadIdsAtom,
     pendingSyncAtom,
     wrap,

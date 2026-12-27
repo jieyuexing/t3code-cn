@@ -590,12 +590,31 @@ export function missingWorkspacePath(message: string | null | undefined): string
     : cwd;
 }
 
-// A group is joined across environments by id. A name alone can collide on unrelated machines.
-export const ThreadGroup = Schema.Struct({
+/** 模型能填的分组字段；父级链和移动时间由客户端与服务端维护。 */
+export const ThreadGroupIdentity = Schema.Struct({
   id: TrimmedNonEmptyString.check(Schema.isMaxLength(64), Schema.isPattern(/^[a-zA-Z0-9_-]+$/)),
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(80), Schema.isPattern(/^[^\p{Cc}]+$/u)),
   icon: Schema.optional(ProjectIconOverride),
 });
+
+const ThreadGroupEntry = Schema.Struct({
+  ...ThreadGroupIdentity.fields,
+  // fork: 嵌套分组。这个组最近一次换父级（含移到顶层）的时间；没移动过则没有。
+  placedAt: Schema.optional(NonNegativeInt),
+});
+
+// A group is joined across environments by id. A name alone can collide on unrelated machines.
+export const ThreadGroup = Schema.Struct({
+  ...ThreadGroupEntry.fields,
+  // fork: 嵌套分组的外层链，最外层在前。分组没有独立记录，所以每个成员都带着它；最多五层。
+  parents: Schema.optional(Schema.Array(ThreadGroupEntry).check(Schema.isMaxLength(4))),
+}).check(
+  Schema.makeFilter(
+    ({ id, parents = [] }) =>
+      new Set([id, ...parents.map((parent) => parent.id)]).size === parents.length + 1 ||
+      "A thread group cannot nest inside itself.",
+  ),
+);
 export type ThreadGroup = typeof ThreadGroup.Type;
 
 const iconKey = (icon: ProjectIconOverride | undefined) =>
@@ -605,10 +624,31 @@ const iconKey = (icon: ProjectIconOverride | undefined) =>
       ? `emoji:${icon.emoji}`
       : `${icon.kind}:${icon.kind === "lucide" ? icon.name : icon.text}:${icon.color}`;
 
+const parentsKey = (group: ThreadGroup | null | undefined) =>
+  (group?.parents ?? [])
+    .map((parent) => `${parent.id}\u0000${parent.name}\u0000${iconKey(parent.icon)}`)
+    .join("\n");
+
+const placementKey = (group: ThreadGroup | null | undefined) =>
+  (group ? [...(group.parents ?? []), group] : [])
+    .map(({ id, placedAt }) => `${id}:${placedAt ?? 0}`)
+    .join("/");
+
+/** 分组和各级父组的位置一致；改名、换图标不算移动。 */
+export const sameThreadGroupPlacement = (
+  a: ThreadGroup | null | undefined,
+  b: ThreadGroup | null | undefined,
+) => placementKey(a) === placementKey(b);
+
 export const sameThreadGroup = (
   a: ThreadGroup | null | undefined,
   b: ThreadGroup | null | undefined,
-) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
+) =>
+  a?.id === b?.id &&
+  a?.name === b?.name &&
+  iconKey(a?.icon) === iconKey(b?.icon) &&
+  parentsKey(a) === parentsKey(b) &&
+  sameThreadGroupPlacement(a, b);
 
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
@@ -3832,6 +3872,8 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     group: Schema.NullOr(ThreadGroup),
     expectedGroup: Schema.optional(Schema.NullOr(ThreadGroup)),
+    /** fork: Rejected once no other unarchived thread on this machine is in this group. */
+    requiredGroupId: Schema.optional(ThreadGroupIdentity.fields.id),
   }),
   Schema.Struct({
     /** Replaces the thread's tool switches; the next turn starts a session with them. */

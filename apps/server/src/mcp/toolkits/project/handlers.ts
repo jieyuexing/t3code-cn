@@ -69,7 +69,6 @@ import {
   resolveProjectId,
   unavailable,
 } from "../../threadAccess.ts";
-import { ThreadToolkit } from "../thread/tools.ts";
 import { type ProjectListRow, ProjectToolkit } from "./tools.ts";
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
@@ -773,6 +772,22 @@ const launchesThread = McpToolAccess.startsThreads(
         yield* SpawnGroup.groupSpawnedThread(scope, context.threads, caller.id, (group) =>
           SpawnGroup.joinSpawnGroup(context.threads, thread.id, group),
         );
+      // fork: A linked launch brings its launcher's nested group. A tool that took one afterwards
+      // could not tell this new thread from an earlier one the user took out of its group.
+      const launchGroup = scope.client?.launchGroup;
+      if (
+        launchGroup !== undefined &&
+        linkOrigin !== undefined &&
+        caller === undefined &&
+        scope.threadGroups === true &&
+        input.delegatedFrom === undefined &&
+        input.workflowRun === undefined &&
+        !replaying &&
+        !result.resumed
+      )
+        yield* SpawnGroup.joinSpawnGroup(context.threads, thread.id, launchGroup).pipe(
+          Effect.ignore,
+        );
       const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
       if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)
         yield* notifyWhenLaunchEnds({
@@ -827,11 +842,13 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           threads,
           caller.id,
           (group) =>
-            forwarding.value.call(scope, ThreadToolkit.tools.t3_thread_group, environmentId, {
-              threadId: launched.threadId,
-              action: "group",
+            SpawnGroup.joinLinkedSpawnGroup(
+              forwarding.value,
+              scope,
+              environmentId,
+              launched.threadId,
               group,
-            }),
+            ),
           `${environmentId}:${launched.threadId}`,
         );
         return launched;
@@ -920,7 +937,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                   uploadOwner,
                 });
         // A moved thread keeps its group only where Thread groups is on.
-        const { group, ...moved } = input;
+        const { group: flatGroup, nestedGroup, ...moved } = input;
+        const group = nestedGroup ?? flatGroup;
         return yield* imports
           .importThread({
             ...moved,

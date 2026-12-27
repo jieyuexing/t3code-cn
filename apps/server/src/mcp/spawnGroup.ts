@@ -1,15 +1,17 @@
 // oxlint-disable effecttsgo/node-builtin-import -- randomUUID only makes dispatch command ids unique; nothing replays or seeds them
 import * as NodeCrypto from "node:crypto";
 
-import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { sameThreadGroup, type ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 
-import { canShareGroup, newGroupFor } from "../orchestration-v2/threadGroups.ts";
+import { canShareGroup, isNestedGroup, newGroupFor } from "../orchestration-v2/threadGroups.ts";
 import type * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import type { PeerForwarding } from "../peer/PeerForwarding.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
+import { ThreadToolkit } from "./toolkits/thread/tools.ts";
 
 type Threads = ThreadManagement.ThreadManagementService["Service"];
 
@@ -25,6 +27,28 @@ export const joinSpawnGroup = (threads: Threads, threadId: ThreadId, group: Thre
     group,
     expectedGroup: null,
   });
+
+/**
+ * fork: Puts a thread launched on a linked machine in `group`. A nested group already went with the
+ * launch, and a machine that knows subgroups placed the thread while creating it. Only one known to
+ * be older gets the group alone; its members here still say where it belongs. A machine that cannot
+ * be reached to say is left alone.
+ */
+export const joinLinkedSpawnGroup = Effect.fnUntraced(function* (
+  forwarding: PeerForwarding["Service"],
+  scope: McpInvocationScope,
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  group: ThreadGroup,
+) {
+  if (isNestedGroup(group) && (yield* forwarding.storesSubgroups(environmentId))) return;
+  const { id, name, icon } = group;
+  yield* forwarding.call(scope, ThreadToolkit.tools.t3_thread_group, environmentId, {
+    threadId,
+    action: "group",
+    group: { id, name, ...(icon ? { icon } : {}) },
+  });
+});
 
 /**
  * The launches in flight for one parent. A launch enters before it reads the parent, so one that
@@ -77,7 +101,8 @@ const leaveBatch = (threads: Threads, parentId: ThreadId, batch: Batch) =>
             commandId: CommandId.make(`spawn-group:undo:${NodeCrypto.randomUUID()}`),
             threadId: parentId,
             group: null,
-            expectedGroup: group,
+            // fork: also refuses once the group was moved into another group.
+            expectedGroup: { ...group, placedAt: 0 },
           })
           .pipe(Effect.ignore),
       { discard: true },
@@ -139,7 +164,10 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
         commandId: CommandId.make(`spawn-group:launch:${once ?? NodeCrypto.randomUUID()}`),
         threadId: parentId,
         group,
-        expectedGroup: parent.group ?? null,
+        // fork: `placedAt` also refuses once the parent's group was moved or its path renamed.
+        expectedGroup: parent.group
+          ? { ...parent.group, placedAt: parent.group.placedAt ?? 0 }
+          : null,
       })
       .pipe(
         Effect.match({

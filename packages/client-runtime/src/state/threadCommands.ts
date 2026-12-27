@@ -27,6 +27,7 @@ import {
   environmentConnectionAtom,
   provideAtomRuntime,
 } from "./runtime.ts";
+import { requiredThreadGroupId } from "./threadGroupTree.cn.ts";
 import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
 import {
   type InterruptThreadTurnInput,
@@ -390,6 +391,21 @@ export function createThreadEnvironmentAtoms<R, E>(
     setTag: rowAction(sent.setTag),
     setGroup: rowAction(sent.setGroup),
   };
+  // fork: the synced rows, not the shown ones, decide which group the server can vouch for.
+  const setGroup: typeof commands.setGroup = {
+    label: commands.setGroup.label,
+    run: (registry, target) => {
+      const { threadId, group } = target.input;
+      const threads = registry.get(snapshotAtom(target.environmentId))?.threads ?? [];
+      const requiredGroupId = requiredThreadGroupId(threads, threadId, group);
+      return commands.setGroup.run(
+        registry,
+        requiredGroupId === undefined
+          ? target
+          : { ...target, input: { ...target.input, requiredGroupId } },
+      );
+    },
+  };
   const optimistic = createOptimisticThreadLifecycle(runtime, snapshotAtom);
   /**
    * Shows `update` before the reply. A dropped connection interrupts the request, and callers say
@@ -466,6 +482,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     rowActionsAtom,
     mcpSignedInAtom,
     snapshotAtom: optimistic.snapshotAtom,
+    confirmedSnapshotAtom: optimistic.confirmedSnapshotAtom,
     pendingThreadIdsAtom: optimistic.pendingThreadIdsAtom,
     pendingSyncAtom: optimistic.pendingSyncAtom,
     // Queued inside the optimistic update, so it stays shown until the queued entry replaces it.
@@ -524,7 +541,7 @@ export function createThreadEnvironmentAtoms<R, E>(
       ThreadShellUpdates.setModelSelection,
     ),
     markUnread: early(commands.markUnread, () => ThreadShellUpdates.markUnread),
-    setGroup: early(commands.setGroup, ThreadShellUpdates.setGroup),
+    setGroup: early(setGroup, ThreadShellUpdates.setGroup),
     archive: early(commands.archive, () => ThreadShellUpdates.archive),
     delete: early(commands.delete, ThreadShellUpdates.remove),
   };

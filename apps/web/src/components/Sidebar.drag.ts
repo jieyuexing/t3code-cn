@@ -4,6 +4,7 @@ import {
   resolveSidebarDropTarget,
   sidebarListItemId,
   sidebarMarkerId,
+  sidebarRowInGroup,
   type SidebarListItem,
   type SidebarListMarker,
   type SidebarSection,
@@ -50,7 +51,8 @@ function groupDragOver(
   const start = items.indexOf(heading);
   let end = start + 1;
   let height = home.height;
-  for (let item = items[end]; item?.kind === "thread" && item.group === heading.group;) {
+  for (let item = items[end]; item && sidebarRowInGroup(item, heading.group);) {
+    if (item.kind === "marker") break;
     height = Math.max(height, (rects.get(item.key)?.bottom ?? home.bottom) - home.top);
     item = items[++end];
   }
@@ -220,10 +222,16 @@ export function createSidebarSortingStrategy(input: {
     const block: Row[] = [active];
     if (active.kind === "group") {
       for (const item of items.slice(activeIndex + 1)) {
-        if (item.kind !== "thread" || item.group !== active.group) break;
+        if (item.kind === "marker" || !sidebarRowInGroup(item, active.group)) break;
         block.push(item);
       }
     }
+    // The groups a drop into `target.group` lands inside: itself and its ancestors.
+    const targetHeading = items.find(
+      (item) => item.kind === "group" && item.group === target.group,
+    ) as Extract<Row, { kind: "group" }> | undefined;
+    const targetChain =
+      target.group === null ? [] : [...(targetHeading?.within ?? []), target.group];
     const groups: Record<SidebarSection, Row[]> = {
       pinned: [],
       active: [],
@@ -253,14 +261,14 @@ export function createSidebarSortingStrategy(input: {
       const emptied =
         item.kind === "group" &&
         active.kind === "thread" &&
-        active.group === item.group &&
+        sidebarRowInGroup(active, item.group) &&
         active.section === item.section &&
-        (target.section !== item.section || target.group !== item.group) &&
+        (target.section !== item.section || !targetChain.includes(item.group)) &&
         !items.some(
           (other) =>
             other.kind === "thread" &&
             other !== active &&
-            other.group === item.group &&
+            sidebarRowInGroup(other, item.group) &&
             other.section === item.section,
         );
       if (!block.includes(item) && !emptied) groups[item.section].push(item);
@@ -278,9 +286,11 @@ export function createSidebarSortingStrategy(input: {
       (item) =>
         (ranks.get(item.key) ?? (item.kind === "group" ? -1 : Number.POSITIVE_INFINITY)) > rank,
     );
-    const heading = group[index - 1];
-    if (target.section === "settled" && heading?.kind === "group" && heading.group !== target.group)
+    while (target.section === "settled") {
+      const heading = group[index - 1];
+      if (heading?.kind !== "group" || targetChain.includes(heading.group)) break;
       index -= 1;
+    }
     group.splice(
       index < 0 ? group.length : index,
       0,

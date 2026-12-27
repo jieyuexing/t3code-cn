@@ -59,6 +59,7 @@ import {
   type OrchestrationV2TurnItem,
   isListedThreadLineage,
   sameThreadGroup,
+  sameThreadGroupPlacement,
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   idleCompactionOf,
@@ -172,6 +173,7 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as ProjectStore from "./ProjectStore.ts";
@@ -299,7 +301,13 @@ import {
   isForkableSourceRunStatus,
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
-import { canShareGroup, newGroupFor } from "./threadGroups.ts";
+import {
+  canShareGroup,
+  inThreadGroup,
+  newGroupFor,
+  parentMovedSince,
+  storedThreadGroup,
+} from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
@@ -2147,6 +2155,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     NonNullable<OrchestrationV2ProviderTurn["runAttemptId"]>
   >();
   const messageIntake = yield* KeyedLock.make<ThreadId>();
+  // fork: held by every group write, so each check of the other members sees the last one.
+  const groupNesting = yield* Semaphore.make(1);
   const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
   // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
   const { managedPolicy } = serverSettings;
@@ -5754,9 +5764,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     if (command.type === "thread.group.set") {
-      // Older clients drop the icon, so the membership check reads only id and name.
+      // Older clients drop the icon, so their membership check reads only id and name.
+      // fork: a client that knows nesting sends `placedAt` and reads the whole group, so a move,
+      // rename or new icon anywhere in its path since it read also refuses.
       const sameGroup = (group: ThreadGroup | null | undefined) =>
-        group?.id === thread.group?.id && group?.name === thread.group?.name;
+        group?.placedAt === undefined
+          ? group?.id === thread.group?.id && group?.name === thread.group?.name
+          : sameThreadGroup(group, thread.group);
       // Clients hide groups while the setting is off. This refuses one that still writes.
       if (!(yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled) {
         return yield* new OrchestratorDispatchError({
@@ -5766,6 +5780,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       if (command.expectedGroup !== undefined && !sameGroup(command.expectedGroup)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The thread group changed. Review its membership and try again.",
+        });
+      }
+      // fork: two clients can each make a legal move that together nests two groups in each
+      // other. Nesting writes run one at a time, so the later one sees the earlier and is refused.
+      // The group a write joins can also be dissolved or archived away before the write lands.
+      const { requiredGroupId } = command;
+      const movedParents =
+        command.group?.id === thread.group?.id &&
+        !sameThreadGroupPlacement(command.group, thread.group)
+          ? (command.group?.parents ?? [])
+          : [];
+      const held =
+        movedParents.length > 0 || requiredGroupId !== undefined
+          ? yield* projectionStore.getUnarchivedThreadGroups().pipe(mapDispatchError(command))
+          : [];
+      if (
+        parentMovedSince(
+          movedParents,
+          held.map(({ group }) => group),
+        ) ||
+        (requiredGroupId !== undefined &&
+          !held.some(
+            ({ threadId, group }) =>
+              threadId !== command.threadId && inThreadGroup(group, requiredGroupId),
+          ))
+      ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -5782,7 +5826,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "Group monograms must contain at most two characters.",
         });
       }
-      if (sameThreadGroup(command.group, thread.group)) return;
+      if (sameThreadGroup(storedThreadGroup(command.group, thread.group), thread.group)) return;
     }
     if (
       command.type === "thread.metadata.update" &&
@@ -6550,12 +6594,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         case "thread.tool-overrides.set":
           return { ...thread, toolOverrides: command.toolOverrides };
-        case "thread.group.set":
+        case "thread.group.set": {
+          const group = storedThreadGroup(command.group, thread.group);
           return groupSnoozedUntil === null
-            ? { ...thread, group: command.group }
+            ? { ...thread, group }
             : {
                 ...thread,
-                group: command.group,
+                group,
                 snoozedUntil: groupSnoozedUntil,
                 limitRecovery: thread.limitRecovery
                   ? { ...thread.limitRecovery, snooze: false }
@@ -6563,6 +6608,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 snoozedAt: now,
                 updatedAt: now,
               };
+        }
         case "thread.tag.set":
           return {
             ...thread,
@@ -20695,6 +20741,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       commandThreadId(command),
       dispatchWithReceiptEffect(command),
     );
+    if (command.type === "thread.group.set") {
+      return yield* groupNesting.withPermit(dispatch);
+    }
     if (command.type === "thread.create" && command.importedNativeThread !== undefined) {
       // Separate app thread locks cannot serialize the check and write of a shared provider ID.
       return yield* nativeImportLocks.withLock(

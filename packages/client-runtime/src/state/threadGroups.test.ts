@@ -1,7 +1,11 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
-import { createThreadGroupDestinationsCache, threadGroupDestinations } from "./threadGroups.ts";
+import {
+  createThreadGroupDestinationsCache,
+  firstSendThreadGroup,
+  threadGroupDestinations,
+} from "./threadGroups.ts";
 
 describe("threadGroupDestinations", () => {
   it("offers a new thread only where one can start, and names machines when they differ", () => {
@@ -56,6 +60,7 @@ describe("threadGroupDestinations", () => {
     const options = {
       projectLabel: ({ projectId }: { projectId: string }) => `Project ${projectId}`,
       environmentLabel: () => null,
+      nests: () => true,
     };
     const first = read({ ...options, threads: [member("A", "web"), member("B", "api")] });
     // A new member in an existing project, and a change to another group, keep A's array.
@@ -65,7 +70,32 @@ describe("threadGroupDestinations", () => {
     });
     expect(second("A")).toBe(first("A"));
     expect(second("B").map((destination) => destination.projectLabel)).toEqual(["Project docs"]);
+    // fork: 只剩子组的外层组，从子组成员的项目里开新会话。
+    const nested = member("child", "web");
+    const parentOnly = read({
+      ...options,
+      threads: [{ ...nested, group: { ...nested.group, parents: [{ id: "P", name: "P" }] } }],
+    });
+    expect(parentOnly("P").map((destination) => destination.projectLabel)).toEqual(["Project web"]);
+    // fork: 旧服务器存不下父级，不能当子组的目的地；顶层的外层组仍可用。
+    const olderServer = read({
+      ...options,
+      nests: () => false,
+      threads: [{ ...nested, group: { ...nested.group, parents: [{ id: "P", name: "P" }] } }],
+    });
+    expect(olderServer("child")).toEqual([]);
+    expect(olderServer("P")).toHaveLength(1);
     // Archived members offer no destination.
     expect(read({ ...options, threads: [member("A", "web", "2026-01-01")] })("A")).toEqual([]);
   });
+});
+
+// fork: 草稿打开后组被移进了别的组；旧服务器会存下子组却丢掉父级。
+it("starts a thread ungrouped where the group's new parents would be dropped", () => {
+  const drafted = { id: "sub", name: "Sub" };
+  const nested = { ...drafted, placedAt: 1, parents: [{ id: "outer", name: "Outer" }] };
+  const threads = [{ group: nested }];
+  expect(firstSendThreadGroup(drafted, threads, false)).toEqual({});
+  expect(firstSendThreadGroup(drafted, threads, true)).toEqual({ group: nested });
+  expect(firstSendThreadGroup(drafted, [], false)).toEqual({ group: drafted });
 });

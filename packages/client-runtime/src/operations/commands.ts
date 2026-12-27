@@ -181,6 +181,8 @@ export interface SetThreadGroupInput extends ThreadCommandInput {
   readonly group: ThreadGroup | null;
   /** The group the caller saw. A thread that changed group since then rejects the edit. */
   readonly expectedGroup?: ThreadGroup | null;
+  /** fork: A group another thread on this server must still be in. */
+  readonly requiredGroupId?: string;
 }
 
 interface StartThreadBootstrap {
@@ -900,7 +902,16 @@ export const setThreadGroup = Effect.fn("EnvironmentCommands.setThreadGroup")(fu
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
     group: input.group,
-    ...(input.expectedGroup === undefined ? {} : { expectedGroup: input.expectedGroup }),
+    ...(input.expectedGroup === undefined
+      ? {}
+      : {
+          // fork: `placedAt` 让服务端连嵌套位置一起核对，没移动过记 0。
+          expectedGroup: input.expectedGroup && {
+            ...input.expectedGroup,
+            placedAt: input.expectedGroup.placedAt ?? 0,
+          },
+        }),
+    ...(input.requiredGroupId === undefined ? {} : { requiredGroupId: input.requiredGroupId }),
   });
 });
 

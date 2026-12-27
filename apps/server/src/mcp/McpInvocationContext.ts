@@ -3,6 +3,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2LinkedSender,
   OrchestrationV2ThreadReference,
+  ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
@@ -56,6 +57,8 @@ export interface McpClientCaller {
   readonly narrowedTo?: ClientModes | undefined;
   /** A linked environment's thread this request is made for (`T3-Sender-Thread`). */
   readonly senderThread?: OrchestrationV2LinkedSender | undefined;
+  /** fork: The group a linked environment's launch joins, with its parents (`T3-Launch-Group`). */
+  readonly launchGroup?: ThreadGroup | undefined;
   /** An outside client's thread links go through this hosted app, as Copy thread's do. */
   readonly hostedAppUrl?: string | undefined;
 }
@@ -90,6 +93,13 @@ export const QUESTION_CURSOR_HEADER = "t3-question-cursor";
  * Read only from a linked client.
  */
 export const LINK_LABEL_HEADER = "t3-link-label";
+
+/**
+ * fork: `T3-Launch-Group: <URI-encoded JSON>`: the group, with its parents, of the thread another
+ * environment launches one here for. Only a launch reads it, for the thread it creates, and only
+ * from a linked client. A header because models see every tool argument.
+ */
+export const LAUNCH_GROUP_HEADER = "t3-launch-group";
 
 export interface ClientModes {
   readonly runtimeMode: RuntimeMode;

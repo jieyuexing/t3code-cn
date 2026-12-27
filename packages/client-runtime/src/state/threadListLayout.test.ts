@@ -17,6 +17,7 @@ import {
   partitionThreadList,
   resolveThreadGroupHeadingAction,
   resolveThreadSwipeButtons,
+  threadGroupHeadingPermissions,
   threadGroupHeadingsEqual,
   threadListRowsAreEqual,
   threadTitleActions,
@@ -348,6 +349,95 @@ it("runs a group heading's Pin and Snooze on the group's current threads", () =>
     kind: "cannot-snooze",
     reason: "A guest sent this thread a message. Review it before snoozing the thread.",
   });
+});
+
+it("reads one path per subgroup and unpins only a heading's own threads", () => {
+  const outer = { id: "outer", name: "Outer" };
+  const inner = { id: "inner", name: "Inner", placedAt: 1, parents: [outer] };
+  const pinnedAt = "2026-06-01T00:00:00.000Z";
+  const threads = [
+    { ...active!, group: outer },
+    { ...pinned!, pinnedAt, group: inner },
+    // Saved before the subgroup moved into Outer.
+    { ...settledOpen!, settledOverride: "settled" as const, group: { id: "inner", name: "Inner" } },
+  ];
+  const headings = buildThreadListItems({
+    threads,
+    environmentId: null,
+    searchQuery: "",
+    now: NOW,
+  }).groupHeadings!.map((entry) => entry.heading);
+  const every = new Set([active!.environmentId]);
+  expect(
+    headings.map((heading) => [
+      heading.section,
+      [...(heading.group.parents ?? []), heading.group].map((entry) => entry.name).join(" / "),
+      threadGroupHeadingPermissions({
+        heading,
+        canOperate: () => true,
+        canTriage: () => true,
+        pinningEnvironmentIds: every,
+        settlementEnvironmentIds: every,
+        snoozeEnvironmentIds: every,
+      }).canPin,
+    ]),
+  ).toEqual([
+    ["pinned", "Outer / Inner", true],
+    ["pinned", "Outer", false],
+    ["settled", "Outer / Inner", true],
+  ]);
+  const plan = resolveThreadGroupHeadingAction({
+    heading: headings.find((heading) => heading.group.id === "outer")!,
+    action: "pin",
+    threads,
+    now: NOW,
+  });
+  expect(plan).toMatchObject({ kind: "unpin", threads: [] });
+});
+
+it("marks every heading whose path was cut because two groups were moved into each other", () => {
+  const outer = { id: "outer", name: "Outer", placedAt: 5 };
+  const inner = { id: "inner", name: "Inner", placedAt: 5 };
+  const headings = buildThreadListItems({
+    threads: [
+      { ...active!, group: { ...outer, parents: [{ id: "inner", name: "Inner" }] } },
+      { ...pinned!, group: { ...inner, parents: [{ id: "outer", name: "Outer" }] } },
+      { ...settledOpen!, group: { id: "plain", name: "Plain" } },
+    ],
+    environmentId: null,
+    searchQuery: "",
+    now: NOW,
+  }).groupHeadings!.map(({ heading }) => [heading.group.id, heading.nestingConflict === true]);
+  expect(Object.fromEntries(headings)).toEqual({ outer: true, inner: true, plain: false });
+});
+
+it("pins by the newest placement, also when only a settled thread holds it", () => {
+  const outer = { id: "outer", name: "Outer" };
+  const inner = { id: "inner", name: "Inner" };
+  const threads = [
+    { ...active!, group: outer },
+    // An offline machine still has Inner at the top level.
+    { ...pinned!, pinnedAt: "2026-06-01T00:00:00.000Z", group: inner },
+    {
+      ...settledOpen!,
+      settledOverride: "settled" as const,
+      group: { ...inner, placedAt: 1, parents: [outer] },
+    },
+  ];
+  const headings = buildThreadListItems({
+    threads,
+    environmentId: null,
+    searchQuery: "",
+    now: NOW,
+  }).groupHeadings!.map(({ heading }) => [heading.section, heading.group.id]);
+  expect(headings).toEqual([
+    ["pinned", "inner"],
+    ["pinned", "outer"],
+    ["settled", "inner"],
+  ]);
+  const ordered = (section: "pinned" | "active") =>
+    getThreadListOrderedSection({ threads, section, now: NOW }).map(({ id }) => id);
+  expect(ordered("active")).not.toContain(active!.id);
 });
 
 describe("buildThreadListRowItems time labels", () => {

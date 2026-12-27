@@ -11,6 +11,7 @@ import {
 } from "@t3tools/client-runtime/state/shell";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import {
+  createConfirmedThreadShellsAtom,
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
   createEnvironmentThreadStateAtoms,
@@ -124,6 +125,11 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   shellStateAtom: environmentShell.stateValueAtom,
   threadFamilyAtom: threadFamilies.familyAtom,
   hiddenThreadTagsAtom: () => NO_HIDDEN_TAGS,
+  threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
+});
+export const confirmedThreadShellsAtom = createConfirmedThreadShellsAtom({
+  threadShellsAtom: environmentThreadShells.threadShellsAtom,
+  confirmedSnapshotAtom: threadEnvironment.confirmedSnapshotAtom,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
 });
 

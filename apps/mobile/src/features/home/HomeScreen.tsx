@@ -1,6 +1,7 @@
 import {
   createListedThreadGroupsCache,
   createThreadGroupDestinationsCache,
+  createThreadGroupParentsCache,
 } from "@t3tools/client-runtime/state/thread-groups";
 import {
   THREAD_LIST_SETTLED_INITIAL_COUNT,
@@ -524,6 +525,7 @@ export function HomeScreen(props: HomeScreenProps) {
   } = listEnvironments;
   const rowPermissionsByEnvironmentId = useAtomValue(threadRowPermissionsAtom);
   const [readGroupDestinations] = useState(createThreadGroupDestinationsCache);
+  const [groupParentsOf] = useState(createThreadGroupParentsCache);
   const groupDestinationsOf = readGroupDestinations({
     threads: props.threads,
     projectLabel: (projectRef) => {
@@ -541,6 +543,8 @@ export function HomeScreen(props: HomeScreenProps) {
         : null;
     },
     environmentLabel: (environmentId) => environmentLabelsById.get(environmentId) ?? null,
+    nests: (environmentId) =>
+      rowPermissionsByEnvironmentId.get(environmentId)?.canNestThreadGroups === true,
   });
   const {
     locale: snoozeMenuLocale,
@@ -770,6 +774,7 @@ export function HomeScreen(props: HomeScreenProps) {
           snoozePresetSettings={snoozePresetsByEnvironmentId.get(item.heading.environmentIds[0]!)}
           actions={props.bulkActions}
           newThreadDestinations={groupDestinationsOf(item.heading.group.id)}
+          parents={groupParentsOf(item.heading.group, groupDestinationsOf)}
           onNewThreadInGroup={props.onNewThreadInGroup}
           onToggle={toggleThreadGroup}
           pane={sidebarSurface ? "sidebar" : "screen"}
@@ -854,6 +859,7 @@ export function HomeScreen(props: HomeScreenProps) {
         groupEnd={item.item.groupEnd}
         groupActive={item.item.groupActive}
         canGroupThreads={rowPermissions.canGroupThreads}
+        canNestThreadGroups={rowPermissions.canNestThreadGroups}
         threadGroups={listedThreadGroups}
         hasQueuedMessages={item.hasQueuedMessages}
         snoozed={item.item.snoozed}

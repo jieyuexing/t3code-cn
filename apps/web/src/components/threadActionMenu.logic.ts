@@ -1,3 +1,4 @@
+import { threadGroupPathLabel } from "@t3tools/client-runtime/state/thread-group-tree";
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
@@ -41,7 +42,7 @@ export type ThreadActionMenuId =
   | "delete";
 
 /** `group` opens the dialog. `group:<id>` joins that group. `groups` is the submenu itself. */
-export type GroupMenuId = "groups" | "group" | `group:${string}` | "ungroup";
+export type GroupMenuId = "groups" | "group" | `group:${string}` | "ungroup" | "subgroup";
 
 export type DraftActionMenuId =
   | "copy"
@@ -117,6 +118,8 @@ export interface ThreadActionMenuState {
   readonly grouped?: boolean;
   /** The groups this thread can join. */
   readonly groups?: ReadonlyArray<ThreadGroup>;
+  /** fork：可以在当前分组里新建子组。 */
+  readonly subgroup?: boolean;
   readonly branch: string | null;
   readonly isPinned: boolean;
   readonly isArchived?: boolean;
@@ -215,11 +218,12 @@ export function buildGroupMenuItems(
   state: {
     readonly grouped: boolean;
     readonly groups: ReadonlyArray<ThreadGroup>;
+    readonly subgroup?: boolean;
     readonly disabled?: boolean;
   },
   resolve: MessageResolver = mSource,
 ): ReadonlyArray<ContextMenuItem<GroupMenuId>> {
-  const { grouped, groups } = state;
+  const { grouped, groups, subgroup } = state;
   const lock = state.disabled ? { disabled: true } : {};
   return [
     groups.length === 0
@@ -237,12 +241,15 @@ export function buildGroupMenuItems(
           children: [
             ...groups.map((group) => ({
               id: `group:${group.id}` as const,
-              label: group.name,
+              label: threadGroupPathLabel(group),
               ...lock,
             })),
             { id: "group", label: resolve(msg("New group…")), separatorBefore: true, ...lock },
           ],
         },
+    ...(subgroup
+      ? [{ id: "subgroup" as const, label: resolve(msg("New subgroup…")), ...lock }]
+      : []),
     ...(grouped
       ? [
           {
@@ -428,6 +435,9 @@ export function buildSidebarThreadMenuItems(
             id: "group" as const,
             label: state.grouped ? resolve(msg("Move to group…")) : resolve(msg("Add to group…")),
           },
+          ...(state.subgroup
+            ? [{ id: "subgroup" as const, label: resolve(msg("New subgroup…")) }]
+            : []),
           ...(state.grouped
             ? [{ id: "ungroup" as const, label: resolve(msg("Remove from group")) }]
             : []),
@@ -616,7 +626,10 @@ export function buildThreadActionMenuItems(
         ]
       : []),
     ...(state.grouped !== undefined
-      ? buildGroupMenuItems({ grouped: state.grouped, groups: state.groups ?? [] }, resolve)
+      ? buildGroupMenuItems(
+          { grouped: state.grouped, groups: state.groups ?? [], subgroup: state.subgroup === true },
+          resolve,
+        )
       : []),
     {
       id: "rename",

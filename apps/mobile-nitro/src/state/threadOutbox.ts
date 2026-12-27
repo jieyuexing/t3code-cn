@@ -1,7 +1,8 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { currentThreadGroup } from "@t3tools/client-runtime/state/thread-groups";
+import { threadGroupNestingSupported } from "@t3tools/client-runtime/state/thread-group-tree";
+import { firstSendThreadGroup } from "@t3tools/client-runtime/state/thread-groups";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { provideAtomRuntime, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -41,6 +42,7 @@ import { environmentShell } from "./environments.ts";
 import { alert } from "../ui/uikit.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession, serverEnvironment, sessionHasScope } from "./server.ts";
+import { environmentServerConfigsAtom } from "./threadList.ts";
 import { workspaceConnections } from "./threadList.ts";
 import {
   environmentThreadShells,
@@ -400,12 +402,13 @@ async function deliver(chat: QueuedNewChat) {
               createdAt: chat.createdAt,
               ...(chat.group &&
               appAtomRegistry.get(serverEnvironment.threadGroupsEnabledAtom(chat.environmentId))
-                ? {
-                    group: currentThreadGroup(
-                      chat.group,
-                      appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
-                    ),
-                  }
+                ? firstSendThreadGroup(
+                    chat.group,
+                    appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+                    threadGroupNestingSupported(appAtomRegistry.get(environmentServerConfigsAtom), [
+                      chat,
+                    ]),
+                  )
                 : {}),
             },
             ...(isWorktree

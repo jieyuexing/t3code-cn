@@ -6,6 +6,7 @@ import {
   groupIconSvg,
   groupIconColorLabels,
 } from "@t3tools/client-runtime/thread-group-editor";
+import { threadGroupPathLabel } from "@t3tools/client-runtime/state/thread-group-tree";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { ProjectIconColor, type ProjectIconOverride } from "@t3tools/contracts/project";
 import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
@@ -24,7 +25,7 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useControlTheme } from "../../components/ui/useControlTheme";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { THREAD_LIST_GROUP_INSETS } from "./thread-list-row-appearance";
-import { editThreadGroup, threadGroupDraft } from "./threadGroupActions";
+import { editThreadGroup, threadGroupDraft, threadGroupMoveChoices } from "./threadGroupActions";
 
 export function ThreadGroupTint(props: {
   readonly color: ProjectIconColor;
@@ -69,6 +70,10 @@ export function ThreadGroupEditSheet({ route }: StaticScreenProps<ThreadGroup>) 
   const m = useMessages();
   const [draft, setDraft] = useState(() => threadGroupDraft(group));
   const [search, setSearch] = useState("");
+  const [moveChoices] = useState(() => threadGroupMoveChoices(group.id));
+  // Undefined keeps the group where it is; null moves it to the top level.
+  const [parent, setParent] = useState<ThreadGroup | null>();
+  const destinations = [...(moveChoices?.topLevel ? [null] : []), ...(moveChoices?.groups ?? [])];
   const next = editedThreadGroup(draft);
   const modes = [
     { value: "lucide", label: gt`Icon` },
@@ -94,7 +99,7 @@ export function ThreadGroupEditSheet({ route }: StaticScreenProps<ThreadGroup>) 
             disabled: !next,
             onPress: () => {
               if (!next) return;
-              editThreadGroup(draft, m);
+              editThreadGroup(draft, parent, m);
               navigation.goBack();
             },
           }}
@@ -189,6 +194,36 @@ export function ThreadGroupEditSheet({ route }: StaticScreenProps<ThreadGroup>) 
               <ThreadGroupIcon icon={{ kind: "lucide", name, color: draft.color }} size={22} />
             </Pressable>
           ))}
+        </View>
+      ) : null}
+      {destinations.length > 0 ? (
+        <View>
+          <AppText className="text-sm text-foreground-muted">{gt`Move group`}</AppText>
+          {moveChoices?.conflict ? (
+            <AppText className="text-sm text-warning-foreground">
+              {gt`Two devices moved these groups into each other. To fix it, move one of them again.`}
+            </AppText>
+          ) : null}
+          {destinations.map((destination) => {
+            const selected = parent !== undefined && parent?.id === destination?.id;
+            return (
+              <Pressable
+                key={destination?.id ?? ""}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                className={
+                  selected
+                    ? "min-h-[44px] justify-center rounded-xl bg-subtle px-4"
+                    : "min-h-[44px] justify-center px-4"
+                }
+                onPress={() => setParent(selected ? undefined : destination)}
+              >
+                <AppText className="text-base" numberOfLines={1}>
+                  {destination ? threadGroupPathLabel(destination) : gt`Top level`}
+                </AppText>
+              </Pressable>
+            );
+          })}
         </View>
       ) : null}
     </FitSheet>

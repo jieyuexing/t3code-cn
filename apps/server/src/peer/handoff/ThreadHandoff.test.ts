@@ -14,6 +14,7 @@ import {
   linkOriginIsFenced,
   OrchestrationV2TurnItem,
   type OrchestrationV2ThreadProjection,
+  type ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { Project } from "@t3tools/contracts/project";
@@ -32,6 +33,8 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "../../assets/AttachmentUpload.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
@@ -40,6 +43,9 @@ import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../../http.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
+import { LAUNCH_GROUP_HEADER, type McpInvocationScope } from "../../mcp/McpInvocationContext.ts";
+import { joinLinkedSpawnGroup } from "../../mcp/spawnGroup.ts";
+import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
@@ -230,11 +236,13 @@ const layerOrchestration = (
         ...(holdTurn === undefined ? {} : { holdTurn }),
       }),
     ),
-    { databaseLayer: layerDatabase },
+    { databaseLayer: layerDatabase, threadGroupsEnabled: true },
   );
   return ThreadManagement.layer.pipe(
     Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-    Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
+    Layer.provideMerge(
+      Layer.merge(layerOrchestrator, ServerSettings.layerTest({ threadGroupsEnabled: true })),
+    ),
     Layer.provideMerge(EventSink.layer.pipe(Layer.provide(layerStores))),
     Layer.provideMerge(layerStores),
   );
@@ -296,6 +304,7 @@ const serveBox = (
     const tools = Layer.mergeAll(
       McpHttpServer.layerOrchestratorToolkit,
       McpHttpServer.layerProjectRegistration,
+      McpHttpServer.layerThreadToolkit,
       McpHttpServer.layerAttachmentToolkit,
     ).pipe(
       Layer.provide(HandoffImport.layer.pipe(Layer.provide(HandoffGit.layer))),
@@ -324,6 +333,8 @@ const makeLaptop = (
   taskFolder?: TaskFolder,
   // Runs after each settle reads a thread's turns, before it acts on them.
   afterSettleReadsTurns?: Effect.Effect<void>,
+  // Tool arguments the box does not know, as on an older version.
+  unknownToBox: ReadonlyArray<string> = [],
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
@@ -342,8 +353,15 @@ const makeLaptop = (
       Layer.provideMerge(NodeServices.layer),
       Layer.build,
     );
+    const refusal = (tool: string, input: unknown) => {
+      if (unknownToBox.includes(tool)) return `Tool '${tool}' not found`;
+      const unknown = Object.keys(input as object).find((key) => unknownToBox.includes(key));
+      return unknown === undefined
+        ? undefined
+        : `Invalid parameters for tool '${tool}': Unknown argument "${unknown}". Accepted arguments: "source".`;
+    };
     const forwarding =
-      lostImportReplies === undefined
+      lostImportReplies === undefined && unknownToBox.length === 0
         ? PeerForwarding.layer
         : Layer.effect(
             PeerForwarding.PeerForwarding,
@@ -351,10 +369,15 @@ const makeLaptop = (
               const peer = yield* PeerForwarding.PeerForwarding;
               return PeerForwarding.PeerForwarding.of({
                 ...peer,
-                call: (scope, tool, environmentId, input) =>
-                  peer.call(scope, tool, environmentId, input).pipe(
+                call: (scope, tool, environmentId, input) => {
+                  const message = refusal(tool.name, input);
+                  if (message !== undefined)
+                    return Effect.fail(
+                      new OrchestratorMcpFailure({ code: "invalid_request", message }),
+                    );
+                  return peer.call(scope, tool, environmentId, input).pipe(
                     Effect.tap(() =>
-                      tool.name === "t3_thread_import"
+                      tool.name === "t3_thread_import" && lostImportReplies !== undefined
                         ? Ref.getAndUpdate(lostImportReplies, (count) =>
                             Math.max(0, count - 1),
                           ).pipe(
@@ -371,7 +394,8 @@ const makeLaptop = (
                           )
                         : Effect.void,
                     ),
-                  ),
+                  );
+                },
               });
             }),
           ).pipe(Layer.provide(PeerForwarding.layer));
@@ -459,6 +483,7 @@ const makeLaptop = (
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
       threads: Context.get(core, ThreadManagement.ThreadManagementService),
       handoff: Context.get(here, ThreadHandoff.ThreadHandoff),
+      forwarding: Context.get(here, PeerForwarding.PeerForwarding),
     };
   });
 
@@ -1899,6 +1924,176 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
       expect(
         woken.messages.find((message) => message.notification?.outcome === "failed")?.text,
       ).toContain(lastError);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live.each([
+  { peer: "current", unknownToBox: [] },
+  { peer: "older", unknownToBox: ["nestedGroup"] },
+])("a subgroup reaches a $peer box with its thread, and never an earlier one", ({ unknownToBox }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const older = unknownToBox.length > 0;
+      const b = yield* serveBox(
+        boxRepo,
+        path.join(root, "box-state"),
+        turns,
+        undefined,
+        descriptorOf(box.environmentId, box.label, older ? {} : { threadGroupNesting: true }),
+      );
+      yield* b.settings.updateSettings({ threadGroupsEnabled: true });
+      const a = yield* makeLaptop(
+        laptopRepo,
+        turns,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        unknownToBox,
+      );
+      yield* linkTo(a.links, b, "full-access");
+      const group: ThreadGroup = {
+        id: "login",
+        name: "Login",
+        icon: { kind: "lucide", name: "rocket", color: "violet" },
+        placedAt: 7,
+        parents: [
+          { id: "release", name: "Release", placedAt: 3 },
+          { id: "auth", name: "Auth" },
+        ],
+      };
+      const move = Effect.fnUntraced(function* (id: ThreadId) {
+        const moved = yield* a.handoff.start({ threadId: id, environmentId: box.environmentId });
+        return moved.state === "departed" ? moved.threadId : yield* Effect.die("not departed");
+      });
+      const groupOnBox = (id: ThreadId) =>
+        b.orchestrator
+          .getThreadProjection(id)
+          .pipe(Effect.map(({ thread }) => thread.group ?? null));
+      yield* seedThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make("command:group:laptop-login"),
+        threadId,
+        group,
+      });
+      const { parents: _parents, placedAt: _placedAt, ...flat } = group;
+
+      // An older box would store the subgroup at the top level, so a moved thread leaves it behind.
+      const moved = yield* move(threadId);
+      expect(yield* groupOnBox(moved)).toEqual(older ? null : group);
+      yield* b.orchestrator.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make("command:ungroup:moved"),
+        threadId: moved,
+        group: null,
+      });
+
+      const launcher = ThreadId.make("thread:laptop-launcher");
+      yield* createThread(a, laptopRepo, launcher);
+      yield* a.orchestrator.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make("command:group:laptop-launcher"),
+        threadId: launcher,
+        group,
+      });
+      const scope: McpInvocationScope = {
+        environmentId: laptop.environmentId,
+        requestNamespace: "session:launcher",
+        thread: {
+          threadId: launcher,
+          providerSessionId: "session",
+          providerInstanceId: modelSelection.instanceId,
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 0,
+        threadGroups: true,
+      };
+      const launch = (title: string, clientRequestId: string) =>
+        a.forwarding
+          .call(
+            // An older box reads no launch group; leaving it unsent has the same effect.
+            { ...scope, threadGroups: !older },
+            ProjectToolkit.tools.t3_thread_launch,
+            box.environmentId,
+            { projectId: ProjectId.make("project:box"), title, modelSelection, clientRequestId },
+          )
+          .pipe(Effect.map((launched) => launched.threadId));
+      const join = (id: ThreadId, forwarding = a.forwarding) =>
+        joinLinkedSpawnGroup(forwarding, scope, box.environmentId, id, group);
+
+      const launched = yield* launch("Fix the login test", "login");
+      yield* join(launched);
+      expect(yield* groupOnBox(launched)).toEqual(older ? flat : group);
+
+      // The user takes it out. Neither a retry nor another launch puts it back.
+      yield* b.orchestrator.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make("command:ungroup:launched"),
+        threadId: launched,
+        group: null,
+      });
+      expect(yield* launch("Fix the login test", "login")).toBe(launched);
+      const beside = yield* launch("Fix the logout test", "logout");
+      expect(yield* groupOnBox(beside)).toEqual(older ? null : group);
+      expect(yield* groupOnBox(launched)).toBeNull();
+      expect(yield* groupOnBox(moved)).toBeNull();
+
+      // A launch group the box cannot read groups nothing, and the launch still goes through.
+      const bearer = (yield* Ref.get(b.bearers)).at(-1)!;
+      const post = (method: string, params: object, headers: Record<string, string> = {}) =>
+        HttpClientRequest.post(`${b.url}/mcp`).pipe(
+          HttpClientRequest.setHeaders({
+            authorization: bearer,
+            accept: "application/json, text/event-stream",
+            "mcp-protocol-version": "2025-06-18",
+            ...headers,
+          }),
+          HttpClientRequest.bodyJsonUnsafe({ jsonrpc: "2.0", id: 1, method, params }),
+          HttpClient.execute,
+          Effect.tap((response) => response.text),
+          Effect.provide(FetchHttpClient.layer),
+        );
+      const opened = yield* post("initialize", {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "raw", version: "1" },
+      });
+      const looped = { ...group, parents: [{ id: group.id, name: "Itself" }] };
+      for (const header of ["%", encodeURIComponent(JSON.stringify(looped))]) {
+        const title = `Launched with ${header.length} characters`;
+        yield* post(
+          "tools/call",
+          {
+            name: "t3_thread_launch",
+            arguments: { projectId: "project:box", title, modelSelection },
+          },
+          {
+            "mcp-session-id": opened.headers["mcp-session-id"]!,
+            [LAUNCH_GROUP_HEADER]: header,
+          },
+        );
+        const shells = yield* b.orchestrator.getShellSnapshot();
+        const thread = shells.threads.find((shell) => shell.title === title);
+        expect(thread).toBeDefined();
+        expect(thread?.group ?? null).toBeNull();
+      }
+
+      // A box that cannot say what it stores is not taken for an older one.
+      const unanswered = yield* join(launched, {
+        ...a.forwarding,
+        storesSubgroups: () =>
+          a.forwarding.storesSubgroups(EnvironmentId.make("environment-elsewhere")),
+      }).pipe(Effect.flip);
+      expect(unanswered).toMatchObject({ reason: "unknown_link" });
+      expect(yield* groupOnBox(launched)).toBeNull();
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

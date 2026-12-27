@@ -31,6 +31,7 @@ import {
   unavailable,
   validateThreadWaitTimeoutMs,
 } from "../mcp/threadAccess.ts";
+import { canShareGroup, isNestedGroup } from "../orchestration-v2/threadGroups.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
@@ -75,6 +76,10 @@ export class PeerForwarding extends Context.Service<
       input: OrchestratorMcpThreadWaitInput,
       questionCursor?: string,
     ) => Effect.Effect<OrchestratorMcpThreadWaitResult, OrchestratorMcpFailure>;
+    /** fork: Whether threads there can store subgroups. Fails when it cannot be reached to say. */
+    readonly storesSubgroups: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<boolean, PeerLinkError>;
     /** The environments this one links to, as an agent sees them. */
     readonly links: (
       scope: Scope,
@@ -202,6 +207,19 @@ const make = Effect.gen(function* () {
             threadId: caller.id,
             title: caller.title,
           };
+    // fork: The peer groups only the thread this launch creates. Work for a run joins no group.
+    const group = caller?.group;
+    const launchGroup =
+      toolName === "t3_thread_launch" &&
+      scope.threadGroups === true &&
+      args.delegatedFrom === undefined &&
+      args.workflowRun === undefined &&
+      caller !== undefined &&
+      canShareGroup(caller) &&
+      group &&
+      isNestedGroup(group)
+        ? group
+        : undefined;
     return yield* peers.call({
       environmentId,
       tool: toolName,
@@ -209,6 +227,7 @@ const make = Effect.gen(function* () {
       arguments: args,
       limits,
       ...(sender === undefined ? {} : { sender }),
+      launchGroup,
       success: success as Schema.Decoder<A>,
     });
   });
@@ -324,11 +343,19 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const storesSubgroups: PeerForwarding["Service"]["storesSubgroups"] = Effect.fn(
+    "PeerForwarding.storesSubgroups",
+  )(function* (environmentId) {
+    const { capabilities } = yield* links.resolve(environmentId);
+    return capabilities.threadGroupNesting === true;
+  });
+
   return PeerForwarding.of({
     call,
     readThread,
     interruptThread,
     waitForThread,
+    storesSubgroups,
     links: listLinks,
   });
 });

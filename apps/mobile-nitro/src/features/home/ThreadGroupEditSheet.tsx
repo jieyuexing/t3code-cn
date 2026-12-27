@@ -1,10 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
+import { threadGroupPathLabel } from "@t3tools/client-runtime/state/thread-group-tree";
 import {
   editedThreadGroup,
   groupIconColorLabels,
   groupIconNames,
   groupIconSvg,
 } from "@t3tools/client-runtime/thread-group-editor";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { ProjectIconColor, type ProjectIconOverride } from "@t3tools/contracts/project";
 import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
 import { msg } from "gt-i18n";
@@ -22,7 +24,7 @@ import { svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { editThreadGroup, threadGroupDraft } from "./threadGroupActions.ts";
+import { editThreadGroup, threadGroupDraft, threadGroupMoveChoices } from "./threadGroupActions.ts";
 
 export function ThreadGroupTint(props: {
   readonly color: ProjectIconColor;
@@ -65,6 +67,10 @@ export function ThreadGroupEditSheet() {
   const m = useMessages();
   const [draft, setDraft] = useState(() => threadGroupDraft(group));
   const [search, setSearch] = useState("");
+  const [moveChoices] = useState(() => threadGroupMoveChoices(group.id));
+  // Undefined keeps the group where it is; null moves it to the top level.
+  const [parent, setParent] = useState<ThreadGroup | null>();
+  const destinations = [...(moveChoices?.topLevel ? [null] : []), ...(moveChoices?.groups ?? [])];
   const next = editedThreadGroup(draft);
   const modes = [
     { value: "lucide", label: m(msg("Icon")) },
@@ -171,13 +177,45 @@ export function ThreadGroupEditSheet() {
           onPress={() => setDraft({ ...draft, mode: "lucide", iconName: undefined })}
         />
       ) : null}
+      {destinations.length > 0 ? (
+        <View layout={{ gap: 4 }}>
+          <Text color={theme.muted} fontSize={14}>
+            {m(msg("Move group"))}
+          </Text>
+          {moveChoices?.conflict ? (
+            <Text color={theme.warningForeground} fontSize={14}>
+              {m(
+                msg(
+                  "Two devices moved these groups into each other. To fix it, move one of them again.",
+                ),
+              )}
+            </Text>
+          ) : null}
+          {destinations.map((destination) => {
+            const selected = parent !== undefined && parent?.id === destination?.id;
+            const title = destination ? threadGroupPathLabel(destination) : m(msg("Top level"));
+            return (
+              <View
+                key={destination?.id ?? ""}
+                layout={{ height: 44, justifyContent: "center", paddingHorizontal: 12 }}
+                style={selected ? inputStyle : {}}
+              >
+                <Text color={theme.foreground} fontSize={16} numberOfLines={1}>
+                  {title}
+                </Text>
+                {tileButton(title, selected, () => setParent(selected ? undefined : destination))}
+              </View>
+            );
+          })}
+        </View>
+      ) : null}
       <Button
         label={m(msg("Save"))}
         fullWidth
         disabled={!next}
         onPress={() => {
           if (!next) return;
-          editThreadGroup(draft);
+          editThreadGroup(draft, parent);
           navigation.goBack();
         }}
       />

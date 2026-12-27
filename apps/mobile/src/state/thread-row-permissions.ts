@@ -19,6 +19,8 @@ export interface ThreadRowPermissions {
   readonly canMoveThreads: boolean;
   /** The machine has Thread groups on and this connection may change its threads. */
   readonly canGroupThreads: boolean;
+  /** fork: the machine can also store groups inside groups. */
+  readonly canNestThreadGroups: boolean;
 }
 
 export const DEFAULT_THREAD_ROW_PERMISSIONS: ThreadRowPermissions = {
@@ -27,6 +29,7 @@ export const DEFAULT_THREAD_ROW_PERMISSIONS: ThreadRowPermissions = {
   canShareWithGuest: false,
   canMoveThreads: false,
   canGroupThreads: false,
+  canNestThreadGroups: false,
 };
 
 function samePermissions(left: ThreadRowPermissions, right: ThreadRowPermissions): boolean {
@@ -35,7 +38,8 @@ function samePermissions(left: ThreadRowPermissions, right: ThreadRowPermissions
     left.triageOnly === right.triageOnly &&
     left.canShareWithGuest === right.canShareWithGuest &&
     left.canMoveThreads === right.canMoveThreads &&
-    left.canGroupThreads === right.canGroupThreads
+    left.canGroupThreads === right.canGroupThreads &&
+    left.canNestThreadGroups === right.canNestThreadGroups
   );
 }
 
@@ -79,6 +83,7 @@ export function createThreadRowPermissionsAtom(input: {
         canMoveThreads:
           get(input.moveThreadPermissionAtom(environmentId)) && offersLinkedEnvironments(config),
         canGroupThreads: canOperateThread && config?.settings.threadGroupsEnabled === true,
+        canNestThreadGroups: config?.environment.capabilities.threadGroupNesting === true,
       };
       const prior = previous.get(environmentId);
       if (prior !== undefined && samePermissions(prior, computed)) {

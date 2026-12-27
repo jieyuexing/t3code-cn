@@ -1,6 +1,11 @@
 import {
+  threadGroupPathLabel,
+  threadSubgroupParent,
+} from "@t3tools/client-runtime/state/thread-group-tree";
+import {
   threadGroupRowLayout,
   type ThreadGroupDestination,
+  type ThreadGroupParentTarget,
   type ThreadGroupRow,
 } from "@t3tools/client-runtime/state/thread-groups";
 import { useAtomValue } from "@effect/atom-react";
@@ -138,6 +143,7 @@ import { useCanMoveThreadWorkspace } from "./useThreadWorkspace";
 import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadIntoProject";
 import {
   addThreadToNewGroup,
+  addThreadToNewSubgroup,
   joinThreadGroup,
   removeThreadFromGroup,
   runThreadGroupHeadingAction,
@@ -805,6 +811,8 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
   readonly actions: ThreadGroupHeadingActions;
   /** The projects and machines a new thread in the group can start in. */
   readonly newThreadDestinations: ReadonlyArray<ThreadGroupDestination>;
+  /** fork: the groups this one is nested in, nearest first, with where their new threads start. */
+  readonly parents: ReadonlyArray<ThreadGroupParentTarget>;
   readonly onNewThreadInGroup: (group: ThreadGroup, projectRef: ScopedProjectRef) => void;
   readonly pane?: "screen" | "sidebar";
   readonly onToggle: (heading: ThreadListGroupHeading) => void;
@@ -833,24 +841,29 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
   const pinned = heading.section === "pinned";
   const destinations = props.newThreadDestinations;
   const newThreadTitle = gt`New thread in group`;
-  const menuActions: MenuAction[] = [
-    destinations.length > 1
+  const newThreadAction = (
+    id: string,
+    targets: ReadonlyArray<ThreadGroupDestination>,
+  ): MenuAction =>
+    targets.length > 1
       ? {
-          id: GROUP_MENU_ACTION_IDS.newThread,
+          id,
           title: newThreadTitle,
           image: "square.and.pencil",
-          subactions: destinations.map(({ projectRef, projectLabel, environmentLabel }) => ({
-            id: `${GROUP_MENU_ACTION_IDS.newThread}:${scopedProjectKey(projectRef)}`,
+          subactions: targets.map(({ projectRef, projectLabel, environmentLabel }) => ({
+            id: `${id}:${scopedProjectKey(projectRef)}`,
             title: projectLabel,
             ...(environmentLabel ? { subtitle: environmentLabel } : {}),
           })),
         }
       : {
-          id: `${GROUP_MENU_ACTION_IDS.newThread}:${destinations[0] ? scopedProjectKey(destinations[0].projectRef) : ""}`,
+          id: `${id}:${targets[0] ? scopedProjectKey(targets[0].projectRef) : ""}`,
           title: newThreadTitle,
           image: "square.and.pencil",
-          attributes: { disabled: destinations.length === 0 },
-        },
+          attributes: { disabled: targets.length === 0 },
+        };
+  const menuActions: MenuAction[] = [
+    newThreadAction(GROUP_MENU_ACTION_IDS.newThread, destinations),
     ...(threadGroupPinnable(heading.section)
       ? [
           {
@@ -906,16 +919,53 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
       image: "list.bullet.indent",
       attributes: { disabled: !props.canEdit, destructive: true },
     },
+    ...props.parents.map((parent): MenuAction => ({
+      id: `group:parent:${parent.group.id}`,
+      title: threadGroupPathLabel(parent.group),
+      image: "folder",
+      subactions: [
+        newThreadAction(`group:parent:${parent.group.id}:new`, parent.destinations),
+        {
+          id: `group:parent:${parent.group.id}:edit`,
+          title: gt`Edit group`,
+          image: "pencil",
+          attributes: { disabled: !props.canEdit },
+        },
+        {
+          id: `group:parent:${parent.group.id}:ungroup`,
+          title: gt`Ungroup threads`,
+          image: "list.bullet.indent",
+          attributes: { disabled: !props.canEdit, destructive: true },
+        },
+      ],
+    })),
   ];
   const run = (choice: ThreadGroupHeadingChoice) =>
     runThreadGroupHeadingAction(heading, choice, props.actions, m);
   const onMenuAction = ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
     const { event } = nativeEvent;
+    // A queued selection can arrive after the destinations change: look the project up, not a row.
+    const startThread = (
+      prefix: string,
+      group: ThreadGroup,
+      targets: ReadonlyArray<ThreadGroupDestination>,
+    ) => {
+      const destination = targets.find(
+        (entry) => `${prefix}:${scopedProjectKey(entry.projectRef)}` === event,
+      );
+      if (destination) props.onNewThreadInGroup(group, destination.projectRef);
+    };
     if (event.startsWith(`${GROUP_MENU_ACTION_IDS.newThread}:`)) {
-      // A queued selection can arrive after the destinations change: look the project up, not a row.
-      const key = event.slice(GROUP_MENU_ACTION_IDS.newThread.length + 1);
-      const destination = destinations.find((entry) => scopedProjectKey(entry.projectRef) === key);
-      if (destination) props.onNewThreadInGroup(heading.group, destination.projectRef);
+      startThread(GROUP_MENU_ACTION_IDS.newThread, heading.group, destinations);
+      return;
+    }
+    if (event.startsWith("group:parent:")) {
+      for (const { group, destinations: targets } of props.parents) {
+        const prefix = `group:parent:${group.id}`;
+        if (event === `${prefix}:edit`) navigation.navigate("ThreadGroupEdit", group);
+        if (event === `${prefix}:ungroup`) ungroupThreadGroup(group, m);
+        startThread(`${prefix}:new`, group, targets);
+      }
       return;
     }
     if (event === GROUP_MENU_ACTION_IDS.edit) navigation.navigate("ThreadGroupEdit", heading.group);
@@ -944,7 +994,10 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
     }
   };
   const accessibilityLabel = [
-    heading.group.name,
+    threadGroupPathLabel(heading.group),
+    ...(heading.nestingConflict
+      ? [gt`Two devices moved these groups into each other. To fix it, move one of them again.`]
+      : []),
     gt`${plural(
       { count: heading.count },
       {
@@ -1010,8 +1063,16 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
             style={heading.active ? undefined : { color: inactiveNameColor }}
             numberOfLines={1}
           >
-            {heading.group.name}
+            {threadGroupPathLabel(heading.group)}
           </Text>
+          {heading.nestingConflict ? (
+            <SymbolView
+              name="exclamationmark.triangle"
+              size={13}
+              tintColorClassName="accent-warning-foreground"
+              type="monochrome"
+            />
+          ) : null}
           {heading.dot ? (
             <View className={cn("h-1.5 w-1.5 rounded-full", FOLDER_DOT_CLASS_NAME[heading.dot])} />
           ) : null}
@@ -1045,7 +1106,7 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
       </Menu>
       <Menu
         accessible
-        accessibilityLabel={gt`Group actions for ${{ name: heading.group.name }}`}
+        accessibilityLabel={gt`Group actions for ${{ name: threadGroupPathLabel(heading.group) }}`}
         accessibilityRole="button"
         actions={menuActions}
         onPressAction={onMenuAction}
@@ -1544,6 +1605,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   readonly canMoveThreads: boolean;
   /** The thread's machine has Thread groups on and this connection may change its threads. */
   readonly canGroupThreads?: boolean;
+  /** fork: the thread's machine can also store groups inside groups. */
+  readonly canNestThreadGroups?: boolean;
   /** The listed groups by name, for Add to group. */
   readonly threadGroups?: ReadonlyArray<ThreadGroup>;
   readonly reorderSupported?: boolean;
@@ -1922,8 +1985,17 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const canTurnIntoProject = canTurnThreadIntoProject(thread);
   const groupMenuItems = useMemo<MenuAction[]>(() => {
     if (props.canGroupThreads !== true) return [];
-    const joinable = (props.threadGroups ?? []).filter((group) => group.id !== thread.group?.id);
+    const joinable = (props.threadGroups ?? []).filter(
+      (group) =>
+        group.id !== thread.group?.id &&
+        (props.canNestThreadGroups === true || !group.parents?.length),
+    );
     const grouped = thread.group != null;
+    const subgroup: MenuAction[] =
+      props.canNestThreadGroups === true &&
+      threadSubgroupParent(props.threadGroups ?? [], thread.group)
+        ? [{ id: "group:subgroup", title: gt`New subgroup…`, image: "folder.badge.plus" }]
+        : [];
     // iOS menus hold three levels, so a grouped thread's moves and removal share one submenu.
     if (grouped && Platform.OS === "ios") {
       return [
@@ -1932,8 +2004,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           title: gt({ context: "submenu, a thread's group actions" })`Group`,
           image: "list.bullet.indent",
           subactions: [
-            ...joinable.map((group) => ({ id: `group:join:${group.id}`, title: group.name })),
+            ...joinable.map((group) => ({
+              id: `group:join:${group.id}`,
+              title: threadGroupPathLabel(group),
+            })),
             { id: "group:new", title: gt`New group…`, image: "plus" },
+            ...subgroup,
             { id: "group:remove", title: gt`Remove from group`, image: "minus" },
           ],
         },
@@ -1950,13 +2026,17 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             title,
             image: "list.bullet.indent",
             subactions: [
-              ...joinable.map((group) => ({ id: `group:join:${group.id}`, title: group.name })),
+              ...joinable.map((group) => ({
+                id: `group:join:${group.id}`,
+                title: threadGroupPathLabel(group),
+              })),
               { id: "group:new", title: gt`New group…`, image: "plus" },
             ],
           },
+      ...subgroup,
       ...(grouped ? [{ id: "group:remove", title: gt`Remove from group`, image: "minus" }] : []),
     ];
-  }, [gt, props.canGroupThreads, props.threadGroups, thread.group]);
+  }, [gt, props.canGroupThreads, props.canNestThreadGroups, props.threadGroups, thread.group]);
   const canMarkUnread = canMarkThreadUnread(thread);
   const secondaryMetaItems = useMemo<MenuAction[]>(
     () => [
@@ -2154,6 +2234,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "new-thread-on-branch") onNewThreadOnBranch(thread);
       if (nativeEvent.event === "group:new") addThreadToNewGroup(thread, m);
       if (nativeEvent.event === "group:remove") removeThreadFromGroup(thread, m);
+      if (nativeEvent.event === "group:subgroup") addThreadToNewSubgroup(thread, m);
       if (nativeEvent.event.startsWith("group:join:")) {
         const id = nativeEvent.event.slice("group:join:".length);
         joinThreadGroup(thread, id, m);

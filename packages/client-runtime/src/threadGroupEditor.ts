@@ -1,4 +1,4 @@
-import { sameThreadGroup, type ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
   ProjectMonogramText,
   type ProjectIconColor,
@@ -12,6 +12,11 @@ import { msg } from "gt-i18n";
 import { icons, type Icons } from "lucide";
 import { searchIconNames } from "./iconSearch.ts";
 import type { EnvironmentThreadShell } from "./state/models.ts";
+import {
+  threadGroupLabelEdits,
+  threadGroupMoves,
+  threadGroupTree,
+} from "./state/threadGroupTree.cn.ts";
 import { threadGroupEditTargets, threadGroupIcons, threadGroupName } from "./state/threadGroups.ts";
 
 export const groupIconColorLabels = {
@@ -129,12 +134,42 @@ export function groupDraft(group: ThreadGroup, threads: readonly EnvironmentThre
 export function threadGroupEdits(draft: Draft, threads: readonly EnvironmentThreadShell[]) {
   const next = editedThreadGroup(draft);
   if (!next) return [];
-  const keepIcon = sameThreadGroup(next, { ...next, icon: draft.originalIcon });
-  return threadGroupEditTargets(threads, draft.id).flatMap((thread) => {
-    const live = thread.group!;
-    const name = next.name === draft.originalName ? live.name : next.name;
-    const group = { ...(keepIcon ? live : next), name };
-    return sameThreadGroup(live, group) ? [] : [{ thread, group }];
+  return threadGroupLabelEdits(
+    threadGroupEditTargets(threads, draft.id),
+    draft.id,
+    { name: draft.originalName, icon: draft.originalIcon },
+    next,
+  );
+}
+
+/**
+ * fork: 嵌套分组。保存表单时一起移动整组；`parent` 为 undefined 表示位置不变。移动不再成立时
+ * 返回 null，改名也不写；组已经在 `parent` 下时只写改名。
+ */
+export function threadGroupEditsAndMove(
+  draft: Draft,
+  threads: readonly EnvironmentThreadShell[],
+  parent: ThreadGroup | null | undefined,
+) {
+  const edits = threadGroupEdits(draft, threads);
+  if (parent === undefined) return edits;
+  const edited = new Map(edits.map(({ thread, group }) => [thread, group]));
+  const originals = new Map(
+    threads.map((thread) => {
+      const group = edited.get(thread);
+      return [group ? { ...thread, group } : thread, thread];
+    }),
+  );
+  const moves = threadGroupMoves([...originals.keys()], draft.id, parent);
+  if (!moves) {
+    const placed = threadGroupTree(threads).get(draft.id);
+    return placed && placed.parents?.at(-1)?.id === parent?.id ? edits : null;
+  }
+  // 移动通常覆盖整棵子树；补齐当前位置时只含没跟上的会话，其余会话的改名照写。写回以改动前的会话为准。
+  const moved = new Map(moves.map(({ thread, group }) => [originals.get(thread)!, group]));
+  return threads.flatMap((thread) => {
+    const group = moved.get(thread) ?? edited.get(thread);
+    return group ? [{ thread, group }] : [];
   });
 }
 

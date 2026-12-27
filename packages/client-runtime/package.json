@@ -206,6 +206,8 @@
     "./icon-search": "./src/iconSearch.ts",
     "./thread-group-editor": "./src/threadGroupEditor.ts",
     "./state/thread-groups": "./src/state/threadGroups.ts",
+    "./state/thread-group-tree": "./src/state/threadGroupTree.cn.ts",
+    "./state/thread-group-retry": "./src/state/threadGroupRetry.cn.ts",
     "./state/thread-list": "./src/state/threadList.ts",
     "./state/thread-selection": "./src/state/threadSelection.ts",
     "./state/thread-status": "./src/state/threadStatus.ts",

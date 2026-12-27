@@ -44,7 +44,12 @@ import {
   allEnvironmentProjectSnapshotsReadyAtom,
   allEnvironmentShellsBootstrappedAtom,
 } from "./shell";
-import { environmentThreadDetails, environmentThreadShells, threadFamilies } from "./threads";
+import {
+  confirmedThreadShellsAtom,
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadFamilies,
+} from "./threads";
 import { waitForAtomValue } from "./waitForAtomValue";
 import { translatableError } from "@t3tools/client-runtime/errors";
 import {
@@ -624,6 +629,14 @@ export function useEnvironmentSupportsReviewFileGroups(environmentId: Environmen
   );
 }
 
+/** fork：环境的服务端能保存嵌套分组。 */
+export function readEnvironmentThreadGroupNesting(environmentId: EnvironmentId): boolean {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .threadGroupNesting === true
+  );
+}
+
 /** Whether the environment's Labs → Thread groups setting is on. */
 export function readEnvironmentThreadGroupsEnabled(environmentId: EnvironmentId): boolean {
   return (
@@ -640,6 +653,11 @@ export function readEnvironmentThreadRefs(
 
 export function readThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
   return appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
+}
+
+/** What a group save is worked out from: shown changes that are still saving may be undone. */
+export function readConfirmedThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
+  return appAtomRegistry.get(confirmedThreadShellsAtom);
 }
 
 export function readVisibleThreadShells(): ReadonlyArray<EnvironmentThreadShell> {

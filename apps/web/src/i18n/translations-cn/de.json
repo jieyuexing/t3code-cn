@@ -700,5 +700,35 @@
   "4eab9f7431c6a3b4": ["Learn | ", ["title"]],
   "a8efb04cf270b99c": "Around this reply at the fork point, first ask me to predict one concrete outcome. After I answer, verify it with code or a counterexample. Do not implement it for me yet.",
   "bad247e8d1c514dd": "Learn from here",
-  "8716fa34df28c660": "Mediathek"
+  "8716fa34df28c660": "Mediathek",
+  "bdc77302e5e87932": "Update the server to move this group",
+  "b1d6487f8c70e70b": "New subgroup",
+  "a41e9d67c65cfc0c": ["In ", ["group"]],
+  "54762f274b9d1953": "New subgroup…",
+  "891af57204c1932a": "Threads and subgroups move up to the parent group.",
+  "66a3d908c640c4d8": "Threads to move into the subgroup",
+  "4f57982247f4b498": "New subgroup…",
+  "7d868b8e4dde2eec": "Move group",
+  "2c0d725bdf1939b7": "Top level",
+  "f670be0f8d8ef18b": "The thread group changed. Review its membership and try again.",
+  "29448cc680ed0e96": "Update the server to use subgroups",
+  "1897dbfba7b13393": ["Saved ", ["saved"], " of ", ["total"], "."],
+  "2d49c1824522f514": ["Not saved: ", ["threads"], " and ", ["count"], " more."],
+  "040473fbe6a2f000": ["Not saved: ", ["threads"], "."],
+  "8c8b6b649f065778": "Two devices moved these groups into each other. To fix it, move one of them again.",
+  "c1ce726dbdaf2c6b": "Nothing was updated. These threads or their groups may have changed, so check them first.",
+  "3b0cd1800427fb0e": "Some names or icons changed in the meantime and were kept. Check them, and edit the group again if needed.",
+  "01fe3871ab1904b1": "Threads in this group have different names or icons, so Retry uses one of them. Check them, and edit the group again if needed.",
+  "16a0b56f66a78824": [
+    "Skipped: ",
+    ["threads"],
+    " and ",
+    ["count"],
+    " more. The group is now under a parent group with more than one name or icon. Choose their group again."
+  ],
+  "89b619046334f4e7": [
+    "Skipped: ",
+    ["threads"],
+    ". The group is now under a parent group with more than one name or icon. Choose their group again."
+  ]
 }

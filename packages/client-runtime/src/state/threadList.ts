@@ -24,6 +24,7 @@ import {
   type EnvironmentThreadSearchMatch,
 } from "./threadSearch.ts";
 import { adjacentGroupMembers } from "./threadGroups.ts";
+import { threadGroupTree, type ThreadGroupTree } from "./threadGroupTree.cn.ts";
 import { adjacentWorkingGroups, placeWorkingGroups } from "./threadGroupWorking.cn.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 import { isShownUnderParent, movedThreadCopyKeys } from "./threadShell.ts";
@@ -212,6 +213,8 @@ export interface PartitionThreadListInput<T extends PartitionableThread> {
   readonly workingShelfEnabled?: boolean | undefined;
   /** fork：分组整组一起进出 Working，缺省为是；false 时回到上游的整组留在原位。 */
   readonly groupsJoinWorking?: boolean | undefined;
+  /** fork：列表画分组层级时开，子组与父组的会话排在一起。 */
+  readonly nestGroups?: boolean | undefined;
   /** Boring mode: sort active threads by user's latest message instead of order key. */
   readonly sortActiveBySend?: boolean | undefined;
   readonly isWorking?: ((thread: T) => boolean) | undefined;
@@ -235,6 +238,7 @@ export interface ThreadListPartition<T> {
   readonly settledThreads: readonly T[];
   readonly searchableThreads: readonly T[];
   readonly nextSnoozeWakeAt: string | null;
+  readonly groupTree: ThreadGroupTree;
 }
 
 export function partitionThreadList<T extends PartitionableThread>(
@@ -281,9 +285,14 @@ export function partitionThreadList<T extends PartitionableThread>(
     pushToSection(section, thread, pinned, active, working, snoozed, settled);
   }
 
-  placeWorkingGroups(pinned, active, working, input.groupsJoinWorking);
+  // fork: 平铺列表也按全部会话的位置决定整组是否置顶，只有相邻排序不同。
+  const groupTree = threadGroupTree(input.threads);
+  const nesting = input.nestGroups ? groupTree : undefined;
+  placeWorkingGroups(pinned, active, working, input.groupsJoinWorking, groupTree);
   const pinnedThreads = adjacentGroupMembers(
     input.sortSections?.pinned(pinned) ?? sortPinnedThreadsByOrderKey(pinned),
+    false,
+    nesting,
   );
   // Project folders show flat rows, so hidden groups must not change send order.
   const activeThreads = input.sortActiveBySend
@@ -294,6 +303,7 @@ export function partitionThreadList<T extends PartitionableThread>(
           : (input.sortSections?.active(active, visibleThreads) ??
               sortActiveThreadsByOrderKey(active, undefined, visibleThreads)),
         true,
+        nesting,
       );
   // fork(cn): running group members join Working one by one; upstream still lists groups first.
   const workingThreads = adjacentGroupMembers(
@@ -303,7 +313,7 @@ export function partitionThreadList<T extends PartitionableThread>(
     true,
   );
   const snoozedByWake = sortSnoozedThreads(snoozed);
-  const snoozedThreads = adjacentGroupMembers(snoozedByWake, true);
+  const snoozedThreads = adjacentGroupMembers(snoozedByWake, true, nesting);
   // Settled stays in settled order: the shelf pages by thread, then gathers each page's groups.
   const settledThreads = (input.sortSettled ?? sortSettledThreads)(settled);
   // Read before grouping: listing groups first can put a later wake on the first row.
@@ -325,6 +335,7 @@ export function partitionThreadList<T extends PartitionableThread>(
       ...settledThreads,
     ],
     nextSnoozeWakeAt,
+    groupTree,
   };
 }
 
@@ -381,6 +392,7 @@ export interface DeriveThreadListShelvesInput<
   readonly settledLimit: number;
   readonly isListedSettled?: ((thread: T) => boolean) | undefined;
   readonly unloadedSettledCount?: number | undefined;
+  readonly groupTree?: ThreadGroupTree | undefined;
 }
 
 export interface DerivedThreadListShelves<T> {
@@ -426,6 +438,8 @@ export function deriveThreadListShelves<
   // A group's shown members list together under one heading, at its newest member's place.
   const visibleSettledThreads = adjacentGroupMembers(
     pagedSettled.length === input.settledThreads.length ? input.settledThreads : pagedSettled,
+    false,
+    input.groupTree,
   );
   const renderedSettledThreads = input.settledShelfExpanded
     ? visibleSettledThreads

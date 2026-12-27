@@ -9,11 +9,12 @@ import {
   threadGroupCollapsed,
   threadGroups,
   threadGroupPullRequestCount,
-  pinnedThreadsByGroup,
+  directPinnedThreadsByGroup,
   threadGroupPinTargets,
 } from "./threadGroups.ts";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import { threadGroupChain, threadGroupTree } from "./threadGroupTree.cn.ts";
 import {
   type ThreadGroup,
   sameThreadGroup,
@@ -455,7 +456,7 @@ export function getThreadListOrderedSection(input: {
     else if (section === "active") active.push(thread);
   }
   // Unpinned members of a pinned group list under Pinned and hold no place of their own.
-  placePinnedGroups([...pinned], active);
+  placePinnedGroups([...pinned], active, threadGroupTree(input.threads));
   const threads = input.section === "pinned" ? pinned : active;
   sortSectionsReusingLast ??= createMemoizedSectionThreadSorters<EnvironmentThreadShell>();
   const ordered =
@@ -598,6 +599,10 @@ export interface ThreadListGroupHeading {
   readonly environmentIds: ReadonlyArray<EnvironmentId>;
   /** `<environment id>:<thread id>` of the threads under the heading, also while collapsed. */
   readonly threadKeys: ReadonlyArray<string>;
+  /** Under Pinned by a subgroup's pin only, so there is no pin of its own to remove. */
+  readonly noOwnPins?: boolean;
+  /** Two devices moved this group, or one it is in, into each other, so a parent was dropped. */
+  readonly nestingConflict?: boolean;
 }
 
 export type ThreadGroupHeadingAction = "pin" | "settle" | "snooze" | "wake";
@@ -633,7 +638,7 @@ function snoozeBlockedReason(thread: EnvironmentThreadShell) {
 
 /** Which of a group heading's menu items this connection may use on every machine under it. */
 export function threadGroupHeadingPermissions(input: {
-  readonly heading: Pick<ThreadListGroupHeading, "environmentIds">;
+  readonly heading: Pick<ThreadListGroupHeading, "environmentIds" | "noOwnPins">;
   readonly canOperate: (environmentId: EnvironmentId) => boolean;
   /** Settle, snooze and their undo, which a triage-only connection may also do. */
   readonly canTriage: (environmentId: EnvironmentId) => boolean;
@@ -645,7 +650,9 @@ export function threadGroupHeadingPermissions(input: {
     input.heading.environmentIds.every(allowed);
   return {
     canEdit: every(input.canOperate),
-    canPin: every((id) => input.canOperate(id) && input.pinningEnvironmentIds.has(id)),
+    canPin:
+      !input.heading.noOwnPins &&
+      every((id) => input.canOperate(id) && input.pinningEnvironmentIds.has(id)),
     canSettle: every((id) => input.canTriage(id) && input.settlementEnvironmentIds.has(id)),
     canSnooze: every((id) => input.canTriage(id) && input.snoozeEnvironmentIds.has(id)),
   };
@@ -653,7 +660,8 @@ export function threadGroupHeadingPermissions(input: {
 
 /**
  * What a group heading's menu item does to the current threads under it, as the web sidebar's
- * group menu does: Pin and Settle turn into Unpin and Reopen in their own sections.
+ * group menu does: Pin and Settle turn into Unpin and Reopen in their own sections. Headings here
+ * are flat, so Unpin leaves a subgroup's own pins alone.
  */
 export function resolveThreadGroupHeadingAction(input: {
   readonly heading: Pick<ThreadListGroupHeading, "section" | "group" | "threadKeys">;
@@ -679,7 +687,7 @@ export function resolveThreadGroupHeadingAction(input: {
         threads: threadGroupPinTargets(
           { section: heading.section, groupId: heading.group.id },
           members,
-          pinnedThreadsByGroup(input.threads),
+          directPinnedThreadsByGroup(input.threads),
         ),
       };
     case "settle":
@@ -704,6 +712,8 @@ export interface ThreadListGroupHeadingPlacement {
 export function threadGroupHeadingsEqual(a: ThreadListGroupHeading, b: ThreadListGroupHeading) {
   return (
     a.key === b.key &&
+    a.noOwnPins === b.noOwnPins &&
+    a.nestingConflict === b.nestingConflict &&
     sameThreadGroup(a.group, b.group) &&
     a.count === b.count &&
     a.partial === b.partial &&
@@ -726,6 +736,10 @@ function layoutThreadGroupSection(input: {
   readonly groupIcons: ReturnType<typeof threadGroupIcons>;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly loaded?: ReadonlyArray<EnvironmentThreadShell>;
+  /** Of every loaded thread, so a group reads the same path in each section. */
+  readonly tree: ReturnType<typeof threadGroupTree>;
+  /** Groups with a pinned thread of their own. */
+  readonly pinnedGroupIds: { has(groupId: string): boolean };
   readonly section: ThreadListSection;
   /** The list index of the section's first row. */
   readonly startIndex: number;
@@ -740,7 +754,8 @@ function layoutThreadGroupSection(input: {
   if (groups.size === 0) return { threads, outlines: null, headings, ends, activeIds };
   const loadedGroups =
     input.loaded === undefined || input.loaded === threads ? null : threadGroups(input.loaded);
-  const outlines = threadGroupRows(threads, input.groupIcons);
+  const { tree } = input;
+  const outlines = threadGroupRows(threads, input.groupIcons, threads, tree);
   const shown: EnvironmentThreadShell[] = [];
   const collapsedIds = new Set<string>();
   for (const thread of threads) {
@@ -763,11 +778,12 @@ function layoutThreadGroupSection(input: {
       if (last) ends.add(last);
       if (selected) activeIds.add(group.id);
       const icon = input.groupIcons.get(group.id);
+      const node = tree.get(group.id) ?? group;
       headings.push({
         index: input.startIndex + shown.length,
         heading: {
           key: `group:${section}:${group.id}`,
-          group: icon ? { ...group, icon } : group,
+          group: icon ? { ...node, icon } : node,
           section,
           count: members.length,
           partial: (loadedGroups?.get(group.id)?.length ?? 0) > members.length,
@@ -781,6 +797,12 @@ function layoutThreadGroupSection(input: {
               : null,
           environmentIds: [...new Set(members.map((member) => member.environmentId))].sort(),
           threadKeys: members.map((member) => `${member.environmentId}:${member.id}`),
+          ...(section === "pinned" && !input.pinnedGroupIds.has(group.id)
+            ? { noOwnPins: true }
+            : {}),
+          ...(threadGroupChain(tree, group).some(({ id }) => tree.conflictIds.has(id))
+            ? { nestingConflict: true }
+            : {}),
         },
       });
     }
@@ -1409,6 +1431,8 @@ export function buildThreadListItems(input: {
   const items: ThreadListItem[] = [];
   const groupHeadings: ThreadListGroupHeadingPlacement[] = [];
   const groupIcons = threadGroupIcons(input.threads);
+  const tree = partition.groupTree;
+  const pinnedGroupIds = directPinnedThreadsByGroup(input.threads);
   const push = (
     section: ThreadListSection,
     listed: ReadonlyArray<EnvironmentThreadShell>,
@@ -1422,6 +1446,8 @@ export function buildThreadListItems(input: {
         : layoutThreadGroupSection({
             threads: listed,
             groupIcons,
+            tree,
+            pinnedGroupIds,
             loaded,
             section,
             startIndex: items.length,

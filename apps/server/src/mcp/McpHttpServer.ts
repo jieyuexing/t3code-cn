@@ -33,7 +33,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { AuthSessionId, ThreadId, type RunId } from "@t3tools/contracts/baseSchemas";
 import { DeviceToolError } from "@t3tools/contracts/device";
 import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
-import { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
+import { OrchestrationV2LinkedSender, ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { PreviewAutomationError } from "@t3tools/contracts/previewAutomation";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -324,6 +324,26 @@ const withLinkLabel = (
     : { ...invocation, client: { ...invocation.client, label } };
 };
 
+const decodeLaunchGroup = Schema.decodeUnknownOption(ThreadGroup);
+
+/** fork: Records the group a linked environment launches for; a malformed header groups nothing. */
+const withLaunchGroup = (
+  invocation: McpInvocationContext.McpInvocationScope,
+  request: HttpServerRequest.HttpServerRequest,
+): McpInvocationContext.McpInvocationScope => {
+  const header = request.headers[McpInvocationContext.LAUNCH_GROUP_HEADER];
+  if (header === undefined || invocation.client?.linked !== true) return invocation;
+  let group: Option.Option<ThreadGroup>;
+  try {
+    group = decodeLaunchGroup(JSON.parse(decodeURIComponent(header)));
+  } catch {
+    return invocation;
+  }
+  return Option.isNone(group)
+    ? invocation
+    : { ...invocation, client: { ...invocation.client, launchGroup: group.value } };
+};
+
 // Unanswered by then, the request goes on with forge tools listed, as when the lookup fails.
 const FORGE_LOOKUP_WAIT = Duration.seconds(1);
 const FORGE_LOOKUP_WAIT_NANOS = Duration.toNanosUnsafe(FORGE_LOOKUP_WAIT);
@@ -468,7 +488,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       });
     }
     const asked = withModeLimit(
-      withLinkLabel(withSenderThread(invocation, request), request),
+      withLaunchGroup(withLinkLabel(withSenderThread(invocation, request), request), request),
       request,
     );
     if (asked === undefined) return invalidModeLimit;

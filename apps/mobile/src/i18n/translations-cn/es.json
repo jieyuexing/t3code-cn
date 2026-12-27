@@ -96,5 +96,33 @@
     },
     "."
   ],
-  "6f0c1b49a43ccf7c": ["Open your ", ["app"], " Wrapped 2026"]
+  "6f0c1b49a43ccf7c": ["Open your ", ["app"], " Wrapped 2026"],
+  "5926d8909bb2d877": "Threads and subgroups move up to the parent group.",
+  "54762f274b9d1953": "New subgroup…",
+  "b1d6487f8c70e70b": "New subgroup",
+  "bdc77302e5e87932": "Update the server to move this group",
+  "931b0d76478d90e8": "Move group",
+  "aba9d2a430a66a06": "Top level",
+  "f670be0f8d8ef18b": "The thread group changed. Review its membership and try again.",
+  "29448cc680ed0e96": "Update the server to use subgroups",
+  "8c8b6b649f065778": "Two devices moved these groups into each other. To fix it, move one of them again.",
+  "1897dbfba7b13393": ["Saved ", ["saved"], " of ", ["total"], "."],
+  "2d49c1824522f514": ["Not saved: ", ["threads"], " and ", ["count"], " more."],
+  "040473fbe6a2f000": ["Not saved: ", ["threads"], "."],
+  "c1ce726dbdaf2c6b": "Nothing was updated. These threads or their groups may have changed, so check them first.",
+  "3b0cd1800427fb0e": "Some names or icons changed in the meantime and were kept. Check them, and edit the group again if needed.",
+  "13c40084371b9206": "Check this group",
+  "01fe3871ab1904b1": "Threads in this group have different names or icons, so Retry uses one of them. Check them, and edit the group again if needed.",
+  "16a0b56f66a78824": [
+    "Skipped: ",
+    ["threads"],
+    " and ",
+    ["count"],
+    " more. The group is now under a parent group with more than one name or icon. Choose their group again."
+  ],
+  "89b619046334f4e7": [
+    "Skipped: ",
+    ["threads"],
+    ". The group is now under a parent group with more than one name or icon. Choose their group again."
+  ]
 }

@@ -34,3 +34,52 @@ export const newGroupFor = (
   canShareGroup(thread)
     ? { id: NodeCrypto.randomUUID(), name: groupName(thread.title) }
     : undefined;
+
+type GroupEntry = NonNullable<ThreadGroup["parents"]>[number];
+
+/** fork: Whether `group` has a place that a machine without subgroups would lose. */
+export const isNestedGroup = (group: ThreadGroup) =>
+  group.parents !== undefined || group.placedAt !== undefined;
+
+/** fork: Whether `group` is this group or nested in it. */
+export const inThreadGroup = (group: ThreadGroup, groupId: string) =>
+  group.id === groupId || (group.parents ?? []).some((parent) => parent.id === groupId);
+
+/**
+ * fork: Whether a thread already holds a later, different parent for one of `parents`, the outer
+ * chain a write asks for. The writer read that group before it moved.
+ */
+export const parentMovedSince = (
+  parents: ReadonlyArray<GroupEntry>,
+  held: ReadonlyArray<ThreadGroup>,
+) =>
+  held.some((group) => {
+    const path = [...(group.parents ?? []), group];
+    return path.some((entry, depth) => {
+      const at = parents.findIndex((sent) => sent.id === entry.id);
+      return (
+        at >= 0 &&
+        (entry.placedAt ?? 0) > (parents[at]!.placedAt ?? 0) &&
+        path[depth - 1]?.id !== parents[at - 1]?.id
+      );
+    });
+  });
+
+/**
+ * fork: The group a `thread.group.set` stores. A client that predates nesting writes neither
+ * `parents` nor `placedAt`, so the thread's own group keeps its place.
+ */
+export const storedThreadGroup = (
+  next: ThreadGroup | null,
+  current: ThreadGroup | null | undefined,
+): ThreadGroup | null => {
+  if (next === null) return null;
+  const legacy = next.parents === undefined && next.placedAt === undefined;
+  const { parents, placedAt } = legacy && next.id === current?.id ? current : next;
+  const { parents: _, placedAt: __, ...group } = next;
+  return {
+    ...group,
+    ...(parents?.length ? { parents } : {}),
+    ...(placedAt === undefined ? {} : { placedAt }),
+  };
+};
