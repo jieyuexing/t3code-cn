@@ -387,6 +387,7 @@ it.layer(layerProjectionTest)("CheckpointCaptureServiceV2 with disableCheckpoint
                           repositoryScopes: prev.repositoryScopes + 1,
                         })).pipe(Effect.as([])),
                       capturesSoFar: () => Effect.succeed(0),
+                      hitSizeLimit: () => Effect.succeed(false),
                       materializeBaselineCheckpoint: (input) =>
                         Ref.update(calls, (prev) => ({
                           ...prev,
