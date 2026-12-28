@@ -70,6 +70,23 @@ export function researchRowArrowKeys(event: KeyboardEvent<HTMLElement>) {
   toggle.click();
 }
 
+/**
+ * 点过箭头后它会换宽度、换位置，同一串连击的后半段会落到行里别的控件上。
+ * 箭头以外的后续按下和点击都拦掉，直到下一次独立的按下或点击。
+ */
+function swallowRestOfClickStreak(toggle: HTMLElement) {
+  const done = new AbortController();
+  const swallow = (event: globalThis.MouseEvent) => {
+    if (event.detail < 2) return done.abort();
+    if (event.target instanceof Node && toggle.contains(event.target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  for (const type of ["mousedown", "click", "dblclick"] as const) {
+    window.addEventListener(type, swallow, { capture: true, signal: done.signal });
+  }
+}
+
 /** 主会话行上的收起箭头。收起时带子会话条数和其中最要紧的状态。 */
 export function ResearchToggle(props: {
   readonly main: Thread;
@@ -97,6 +114,7 @@ export function ResearchToggle(props: {
       }
       onClick={(event) => {
         event.stopPropagation();
+        if (event.detail === 1) swallowRestOfClickStreak(event.currentTarget);
         toggle();
       }}
       // 按在箭头上不能开始拖动主会话行。

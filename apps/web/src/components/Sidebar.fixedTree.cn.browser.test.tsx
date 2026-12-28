@@ -2,6 +2,7 @@
 import appCss from "../index.css?inline";
 import { researchTagFor } from "@t3tools/client-runtime/state/research-threads";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
@@ -15,6 +16,7 @@ import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
+import { useComposerDraftStore } from "../composerDraftStore";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import {
   readEnvironmentServerConfigLoaded,
@@ -697,6 +699,7 @@ const overlaps = (a: DOMRect, b: DOMRect) =>
 const shownControls = (row: HTMLElement) =>
   [...surfaceOf(row).querySelectorAll<HTMLButtonElement>("button")].filter((button) => {
     if (button.hasAttribute("data-research-toggle")) return false;
+    if (getComputedStyle(button).visibility === "hidden") return false;
     for (let at: HTMLElement | null = button; at && at !== row; at = at.parentElement) {
       if (getComputedStyle(at).opacity === "0") return false;
     }
@@ -796,21 +799,22 @@ describe("子会话行", () => {
         // 和状态同在一行时（单行、分组行、首行放标题的卡片），状态在箭头右边，悬停时照常显示。
         const card = surface.dataset.testid === "sidebar-row-card";
         const status = toggle.nextElementSibling as HTMLElement | null;
-        if (!card || layout === "标题在首行的卡片") {
-          expect(status!.querySelector("svg"), `${id} status icon`).not.toBeNull();
+        const inSlot = !card || layout === "标题在首行的卡片";
+        if (inSlot) {
+          // 卡片的时间和状态可以排在标题那一行，状态槽是空的。
+          if (!card) expect(status!.querySelector("svg"), `${id} status icon`).not.toBeNull();
           expect(rect(toggle).right, `${id} status`).toBeLessThanOrEqual(rect(status!).left + 0.5);
         }
         await userEvent.hover(toggle);
         const after = measure();
         expect(after.surface, `${id} height`).toBe(before.surface);
-        // 首行放标题的卡片沿用原有行为：按钮占位，标题让位。
-        if (layout !== "标题在首行的卡片") expect(after, `${id} hover`).toEqual(before);
+        expect(after, `${id} hover`).toEqual(before);
         await vi.waitFor(() => expect(shownControls(row).length, id).toBeGreaterThan(0));
         for (const button of shownControls(row)) {
           expect(overlaps(rect(button), rect(toggle)), `${id} controls`).toBe(false);
         }
         expect(isTopmost(toggle), `${id} covered`).toBe(true);
-        if (!card) expect(getComputedStyle(status!).opacity, `${id} status`).toBe("1");
+        if (inSlot) expect(getComputedStyle(status!).opacity, `${id} status`).toBe("1");
         if (collapsed) await userEvent.click(toggle);
       }
     }
@@ -1020,5 +1024,295 @@ describe("子会话行：其他状态下的行尾", () => {
     for (const button of shownControls(row)) {
       expect(overlaps(rect(button), rect(toggle))).toBe(false);
     }
+  });
+});
+
+/** 视口坐标上的真实鼠标操作。点在不动的外框上，行内控件换了位置也照样打在原处。 */
+const atPoint = (frame: HTMLElement, x: number, y: number) => ({
+  position: { x: x - rect(frame).left, y: y - rect(frame).top },
+});
+const centerOf = (element: Element) => {
+  const box = rect(element);
+  return [box.left + box.width / 2, box.top + box.height / 2] as const;
+};
+const frameOf = (container: HTMLElement) =>
+  container.querySelector<HTMLElement>("[data-testid=frame]")!;
+
+/** 悬停时标题开头还看得清，按钮只压在淡出的那段上。 */
+function expectReadableUnderControls(row: HTMLElement, name: HTMLElement, label: string) {
+  let masked: HTMLElement = name;
+  while (masked !== surfaceOf(row) && getComputedStyle(masked).maskImage === "none") {
+    masked = masked.parentElement!;
+  }
+  const stops = /rgba\(0, 0, 0, 0\) ([\d.]+)px, rgb\(0, 0, 0\) ([\d.]+)px/.exec(
+    getComputedStyle(masked).maskImage,
+  );
+  const [transparent, opaque] = stops ? [Number(stops[1]), Number(stops[2])] : [0, 0];
+  const text = rect(name);
+  const visibleRight = Math.min(text.right, rect(masked).right - transparent);
+  expect(visibleRight - text.left, `${label} readable`).toBeGreaterThanOrEqual(12);
+  for (const button of shownControls(row)) {
+    const box = rect(button);
+    if (!overlaps(box, text)) continue;
+    expect(box.left, `${label} ${button.ariaLabel} on solid text`).toBeGreaterThanOrEqual(
+      rect(masked).right - opaque - 0.5,
+    );
+  }
+}
+
+describe("子会话行：双击、改名与窄栏", () => {
+  it.each(Object.keys(LAYOUTS) as (keyof typeof LAYOUTS)[])(
+    "%s：双击箭头不会打开、改名、搞定或稍后处理，下一次单击照常",
+    async (layout) => {
+      using stack = new DisposableStack();
+      const threads = childThreads({ lead: "input", main: "input", ask: "running" });
+      const write = allowDrag(stack, threads);
+      const shown = await renderSidebar(stack, {
+        threads,
+        settings: LAYOUTS[layout],
+        width: 208,
+      });
+      await using _shown = shown.screen;
+      const navigate = vi.spyOn(shown.screen.router!, "navigate").mockResolvedValue(undefined);
+      const frame = frameOf(shown.screen.container);
+      const leaks: string[] = [];
+      for (const [id, title] of [
+        ["lead", LONG],
+        ["main", `${LONG} 3`],
+      ] as const) {
+        for (const expanded of ["true", "false"]) {
+          for (const at of ["left", "center", "right"]) {
+            const row = shown.row(id);
+            const toggle = toggleOf(row);
+            if (toggle.getAttribute("aria-expanded") !== expanded) await userEvent.click(toggle);
+            await userEvent.hover(toggle);
+            const box = rect(toggle);
+            const x = { left: box.left + 2, center: centerOf(toggle)[0], right: box.right - 2 }[
+              at
+            ]!;
+            navigate.mockClear();
+            write.mockClear();
+            await userEvent.dblClick(frame, atPoint(frame, x, centerOf(toggle)[1]));
+            const found = [
+              navigate.mock.calls.length > 0 && "打开",
+              write.mock.calls.length > 0 && "写操作",
+              row.querySelector("input") !== null && "改名",
+              document.querySelector('[role="menu"]') !== null && "菜单",
+            ].filter(Boolean);
+            const label = `${id} expanded=${expanded} ${at}`;
+            if (found.length > 0) leaks.push(`${label}: ${found.join("、")}`);
+            if (row.querySelector("input") || document.querySelector('[role="menu"]')) {
+              await userEvent.keyboard("{Escape}");
+              await vi.waitFor(() =>
+                expect(document.querySelector('[role="menu"], [data-base-ui-inert]')).toBeNull(),
+              );
+            }
+            // 紧接着的一次独立单击照常生效。
+            navigate.mockClear();
+            const text = rect(titleElement(row, title));
+            await userEvent.click(frame, atPoint(frame, text.left + 4, text.top + text.height / 2));
+            if (navigate.mock.calls.length === 0) leaks.push(`${label}: 下一次单击无效`);
+          }
+        }
+      }
+      expect(leaks).toEqual([]);
+    },
+  );
+
+  it.each([288, 208])(
+    "标题在首行的卡片 %ipx：悬停、聚焦按钮、打开稍后处理菜单时箭头和标题不动",
+    async (width) => {
+      using stack = new DisposableStack();
+      // `solo` 是没有子会话的卡片（分组里的 `kept` 是分组行）。
+      const threads = [...childThreads({ lead: "input" }), shell({ id: "solo", day: 4 })];
+      allowDrag(stack, threads);
+      const shown = await renderSidebar(stack, {
+        threads,
+        width,
+        settings: LAYOUTS.标题在首行的卡片,
+      });
+      await using _shown = shown.screen;
+      const frame = frameOf(shown.screen.container);
+      const row = shown.row("lead");
+      const toggle = toggleOf(row);
+      const name = titleElement(row, LONG);
+      const measure = () => [rect(toggle).left, rect(toggle).top, rect(name).width];
+      await userEvent.hover(frame, { position: { x: 4, y: 850 } });
+      const before = measure();
+      const check = async (label: string) => {
+        await vi.waitFor(() => expect(shownControls(row).length, label).toBeGreaterThan(1));
+        expect(measure(), label).toEqual(before);
+        for (const button of shownControls(row)) {
+          expect(overlaps(rect(button), rect(toggle)), `${label} overlap`).toBe(false);
+        }
+        // 打开菜单时整页盖着菜单的遮罩层，只能看有没有压到按钮。
+        if (label !== "menu") expect(isTopmost(toggle), `${label} covered`).toBe(true);
+        expectReadableUnderControls(row, name, label);
+      };
+
+      await userEvent.hover(frame, atPoint(frame, ...centerOf(name)));
+      await check("hover");
+      await userEvent.hover(frame, { position: { x: 4, y: 850 } });
+      await act(() => toggle.focus());
+      await userEvent.tab();
+      expect(row.contains(document.activeElement) && document.activeElement !== toggle).toBe(true);
+      await check("focus");
+      await userEvent.keyboard("{Enter}");
+      await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull());
+      await check("menu");
+      await userEvent.keyboard("{Escape}");
+      // 没有子会话的卡片保持原样：「搞定」带文字。
+      const solo = shown.row("solo");
+      expect(surfaceOf(solo).dataset.testid).toBe("sidebar-row-card");
+      await userEvent.hover(surfaceOf(solo));
+      expect(solo.querySelector('[aria-label="Settle thread"]')!.textContent).toBe("Settle");
+    },
+  );
+
+  it("标题在首行的卡片带未发送草稿：三个按钮下标题开头仍可读", async () => {
+    using stack = new DisposableStack();
+    const threads = childThreads();
+    allowDrag(stack, threads);
+    const ref = scopeThreadRef(notes.environmentId, ThreadId.make("lead"));
+    useComposerDraftStore.getState().setPrompt(ref, "draft");
+    stack.defer(() => useComposerDraftStore.getState().clearComposerContent(ref));
+    const shown = await renderSidebar(stack, {
+      threads,
+      width: 208,
+      settings: LAYOUTS.标题在首行的卡片,
+    });
+    await using _shown = shown.screen;
+    const row = shown.row("lead");
+    const name = titleElement(row, LONG);
+    await userEvent.hover(surfaceOf(row));
+    await vi.waitFor(() => expect(shownControls(row)).toHaveLength(3));
+    for (const button of shownControls(row)) {
+      expect(overlaps(rect(button), rect(toggleOf(row)))).toBe(false);
+    }
+    expectReadableUnderControls(row, name, "draft");
+  });
+
+  it.each(["单行", "多行", "标题在首行的卡片"] as const)(
+    "%s：改名时悬停按钮不出现，点得到整个输入框",
+    async (layout) => {
+      using stack = new DisposableStack();
+      const threads = childThreads({ lead: "input", main: "input" });
+      allowDrag(stack, threads);
+      const shown = await renderSidebar(stack, { threads, width: 208, settings: LAYOUTS[layout] });
+      await using _shown = shown.screen;
+      for (const id of ["lead", "main"]) {
+        const row = shown.row(id);
+        await userEvent.hover(surfaceOf(row));
+        await act(() => surfaceOf(row).focus());
+        await userEvent.keyboard("{F2}");
+        await vi.waitFor(() => expect(row.querySelector("input")).not.toBeNull());
+        const input = row.querySelector("input")!;
+        await userEvent.hover(toggleOf(row));
+        expect(shownControls(row), id).toHaveLength(0);
+        const box = rect(input);
+        for (const x of [box.left + 3, box.left + box.width / 2, box.right - 3]) {
+          expect(document.elementFromPoint(x, box.top + box.height / 2), id).toBe(input);
+        }
+        await userEvent.keyboard("{Escape}");
+        await vi.waitFor(() => expect(row.querySelector("input")).toBeNull());
+      }
+    },
+  );
+
+  it.each([
+    ["已唤醒", "2026-12-10T10:00:00.000Z"],
+    ["稍后处理", "2099-01-01T00:00:00.000Z"],
+  ] as const)("208px %s的行：标题开头可读", async (kind, snoozedUntil) => {
+    using stack = new DisposableStack();
+    const threads = [
+      shell({
+        id: "lead",
+        day: 8,
+        title: LONG,
+        extra: { snoozedAt: at(5), snoozedUntil, lastVisitedAt: at(2) },
+      }),
+      // 主会话在稍后处理里时，只有已搞定的子会话还跟着它。
+      shell({
+        id: "ask",
+        day: 7,
+        researchOf: "lead",
+        extra: { settledOverride: "settled", settledAt: at(9) },
+      }),
+      shell({ id: "kept", day: 5 }),
+    ];
+    allowDrag(stack, threads);
+    const shown = await renderSidebar(stack, {
+      threads,
+      width: 208,
+      settings: LAYOUTS.单行,
+      collapsedChildren: ["lead"],
+    });
+    await using _shown = shown.screen;
+    const shelf = shown.screen.container.querySelector<HTMLElement>(
+      '[data-sidebar-row="shelf:snoozed"]',
+    );
+    if (shelf?.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
+    const row = shown.row("lead");
+    const toggle = toggleOf(row);
+    const name = titleElement(row, LONG);
+    await userEvent.hover(frameOf(shown.screen.container), { position: { x: 4, y: 850 } });
+    const before = [rect(toggle).left, rect(name).width];
+    await userEvent.hover(surfaceOf(row));
+    await vi.waitFor(() => expect(shownControls(row).length).toBeGreaterThan(0));
+    expect([rect(toggle).left, rect(name).width]).toEqual(before);
+    // 「已唤醒」的按钮本来就占着位置，什么都没盖住。
+    if (kind === "已唤醒") expect(getComputedStyle(name).maskImage).toBe("none");
+    expectReadableUnderControls(row, name, kind);
+  });
+
+  it.each([288, 208])("固定目录关、主会话在工作中分区 %ipx：悬停按钮不压标题", async (width) => {
+    using stack = new DisposableStack();
+    // 跑了十个多小时，时长文字接近实际会见到的最宽。
+    vi.setSystemTime("2026-12-11T20:30:00.000Z");
+    stack.defer(() => void vi.useRealTimers());
+    const started = "2026-12-11T10:00:00.000Z";
+    const threads = CHILD_SPECS.map((spec) =>
+      shell(spec, spec.id === "main" || spec.id === "note" ? "running" : "idle", started),
+    );
+    allowDrag(stack, threads);
+    const shown = await renderSidebar(stack, { threads, width, off: ["fixedTree"] });
+    await using _shown = shown.screen;
+    const folded = '[data-sidebar-row*="working"][aria-expanded=false]';
+    for (const header of shown.screen.container.querySelectorAll<HTMLElement>(folded)) {
+      await act(() => header.click());
+    }
+    const row = shown.row("main");
+    expect(row.dataset.sidebarSection).toBe("working");
+    const toggle = toggleOf(row);
+    const name = titleElement(row, `${LONG} 3`);
+    for (const collapsed of [false, true]) {
+      if (collapsed) await userEvent.click(toggle);
+      await userEvent.hover(frameOf(shown.screen.container), { position: { x: 4, y: 850 } });
+      const before = [rect(toggle).left, rect(name).width];
+      await userEvent.hover(surfaceOf(row));
+      await vi.waitFor(() => expect(shownControls(row).length).toBeGreaterThan(0));
+      expect([rect(toggle).left, rect(name).width]).toEqual(before);
+      expect(rect(name).width).toBeGreaterThan(20);
+      expect(getComputedStyle(name).maskImage).toBe("none");
+      for (const button of shownControls(row)) {
+        expect(rect(button).right, "inside row").toBeLessThanOrEqual(rect(surfaceOf(row)).right);
+        expect(Math.abs(centerOf(button)[1] - centerOf(name)[1]), "on title line").toBeLessThan(3);
+        expect(overlaps(rect(button), rect(name)), "title").toBe(false);
+        expect(overlaps(rect(button), rect(toggle)), "toggle").toBe(false);
+      }
+    }
+  });
+
+  it("时间排在标题前面时，箭头仍在标题右边", async () => {
+    using stack = new DisposableStack();
+    const shown = await renderSidebar(stack, {
+      threads: childThreads(),
+      settings: { sidebarRowLayout: { top: ["projectName"], middle: ["time", "title"] } },
+    });
+    await using _shown = shown.screen;
+    const row = shown.row("lead");
+    expect(rect(toggleOf(row)).left).toBeGreaterThanOrEqual(
+      rect(titleElement(row, LONG)).right - 0.5,
+    );
   });
 });
