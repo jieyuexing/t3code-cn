@@ -679,7 +679,14 @@ function useSidebarThreads(input: {
   const groupFilter = useSidebarGroupFilter(
     partition.groupTree,
     threads,
-    [...partition.visibleThreads, ...nestedThreads],
+    // 已搞定的不算待处理。
+    [
+      ...partition.pinnedThreads,
+      ...partition.activeThreads,
+      ...partition.workingThreads,
+      ...partition.snoozedThreads,
+      ...nestedThreads,
+    ],
     routeRowThreadKey,
     delegatedUnderParent,
   );

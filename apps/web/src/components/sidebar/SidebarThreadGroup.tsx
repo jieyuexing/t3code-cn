@@ -40,8 +40,11 @@ import {
   ChevronDownIcon,
   CircleCheckIcon,
   EllipsisIcon,
+  EyeIcon,
+  EyeOffIcon,
   FolderInputIcon,
   FolderPlusIcon,
+  ListFilterIcon,
   PencilIcon,
   PinIcon,
   PinOffIcon,
@@ -577,9 +580,11 @@ export function SidebarThreadGroup(props: {
           )}
           <MenuSeparator />
           <MenuItem onClick={props.onOnlyShow}>
+            {props.onlyShown ? <EyeIcon /> : <ListFilterIcon />}
             {props.onlyShown ? <T>Show all groups</T> : <T>Only show this group</T>}
           </MenuItem>
           <MenuItem onClick={props.onHide}>
+            <EyeOffIcon />
             <T>Hide this group</T>
           </MenuItem>
           <MenuSeparator />
