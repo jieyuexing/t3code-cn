@@ -63,15 +63,16 @@ const inPage = async (cdp: CDPSession, declaration: string, args: ReadonlyArray<
   return result.value as unknown;
 };
 
-/** 每个网页只等一次两帧，之后马上返回。 */
-const DRAWN = `() => globalThis.t3Drawing ??= new Promise((resolve) => {
+/** 发键之前就画过的页面有绘制记录，藏起来也查得到；整页空白的没有记录，就等两帧。 */
+const PAINTED = `performance.getEntriesByType("paint").length > 0`;
+const DRAWN = `() => ${PAINTED} || (globalThis.t3Drawing ??= new Promise((resolve) => {
   requestAnimationFrame(() => requestAnimationFrame(() => resolve(globalThis.t3Drawn = true)));
-})`;
-const DRAWN_YET = `() => globalThis.t3Drawn === true`;
+}))`;
+const DRAWN_YET = `() => ${PAINTED} || globalThis.t3Drawn === true`;
 
 /**
  * 后台桌面标签刚打开、一帧都没画过时，Chromium 会丢掉按键却照样回应，所以发键前先等它画出来。
- * 确定没画出来就报错；页面正忙问不出来时照旧发，按键会排队。
+ * 确定没画出来就报错；页面正忙问不出来时照旧发，按键会排队。无头标签不丢键，不用等。
  */
 export const untilDrawn = async (cdp: CDPSession, deadlineMs: number) => {
   const until = performance.now() + Math.min(DRAW_LIMIT_MS, (deadlineMs - performance.now()) / 2);

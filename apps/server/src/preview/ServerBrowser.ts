@@ -3443,7 +3443,7 @@ const make = Effect.gen(function* () {
     deadlineMs: number,
     signal: AbortSignal,
   ) => {
-    if (request.operation === "type" || request.operation === "press")
+    if (tab.desktop && (request.operation === "type" || request.operation === "press"))
       await untilDrawn(tab.cdp, deadlineMs);
     // One deadline for the whole action. Time spent queued behind other work, or waiting for a page
     // that wakes up, counts against it.

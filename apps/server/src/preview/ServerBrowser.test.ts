@@ -41,6 +41,8 @@ import * as DesktopChannel from "./DesktopBrowserChannel.ts";
 import * as Manager from "./Manager.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
+import { pagePainting } from "./ServerBrowserContexts.ts";
+import { untilDrawn } from "./PreviewStill.cn.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import { SessionControl } from "./SessionControl.ts";
@@ -4995,27 +4997,77 @@ it.live(
     ).pipe(Effect.provide(layer)),
 );
 
-it.effect("typing and key presses wait until a new page has drawn a frame", () =>
+it.effect("only a desktop tab waits for a frame before typing and key presses", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { broker, tabId } = yield* ready;
-      const { page, sessions } = contexts[0]!;
-      const order: Array<string> = [];
-      for (const session of sessions) {
-        const send = session.send.getMockImplementation()!;
-        session.send.mockImplementation(async (method, input) => {
-          const script = (input as { functionDeclaration?: string } | undefined)
-            ?.functionDeclaration;
-          if (!script?.includes("requestAnimationFrame")) return send(method, input);
-          order.push("drawn");
-          return { result: { value: true } };
+      desktopRendersNext = true;
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { mode: "headed", show: false, reuseExistingTab: false },
+      });
+      const press = (tab: PreviewTabId, { page, sessions }: ReturnType<typeof makeContext>) =>
+        Effect.gen(function* () {
+          const order: Array<string> = [];
+          for (const session of sessions) {
+            const send = session.send.getMockImplementation()!;
+            session.send.mockImplementation(async (method, input) => {
+              const script = (input as { functionDeclaration?: string } | undefined)
+                ?.functionDeclaration;
+              if (!script?.includes("requestAnimationFrame")) return send(method, input);
+              order.push("drawn");
+              return { result: { value: true } };
+            });
+          }
+          const keyboard = { press: async (key: string) => void order.push(key) };
+          Object.assign(page, { keyboard });
+          yield* broker.invoke({ scope, tabId: tab, operation: "press", input: { key: "a" } });
+          return order;
         });
-      }
-      Object.assign(page, { keyboard: { press: async (key: string) => void order.push(key) } });
-      yield* broker.invoke({ scope, tabId, operation: "press", input: { key: "a" } });
-      expect(order).toEqual(["drawn", "a"]);
+      const desktop = desktopConnections.at(-1)!.context;
+      expect({
+        headless: yield* press(tabId, contexts[0]!),
+        desktop: yield* press(PreviewTabId.make(opened.tabId!), desktop),
+      }).toEqual({ headless: ["a"], desktop: ["drawn", "a"] });
     }),
   ).pipe(Effect.provide(layer)),
+);
+
+it.live(
+  "a page that drew before it was hidden still takes keys; one that never drew does not",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { page } = yield* realPage("");
+        const cdp = yield* Effect.promise(() => page.context().newCDPSession(page));
+        const setPainting = (yield* Effect.promise(() => pagePainting(page)))!;
+        const url = "data:text/html,<input><p>text</p>";
+        const hidden = Effect.promise(() =>
+          page.waitForFunction("document.visibilityState === 'hidden'", undefined, { polling: 20 }),
+        );
+        const answer = Effect.promise(() =>
+          untilDrawn(cdp, Number.POSITIVE_INFINITY).then(
+            () => "goes ahead",
+            (cause: Error) => cause.message,
+          ),
+        );
+        yield* Effect.promise(() => page.goto(url));
+        yield* Effect.promise(() =>
+          page.waitForFunction("performance.getEntriesByType('paint').length > 0"),
+        );
+        setPainting(false);
+        yield* hidden;
+        const drew = yield* answer;
+        yield* Effect.promise(() => page.goto(`${url}again`));
+        yield* hidden;
+        expect({ drew, never: yield* answer }).toEqual({
+          drew: "goes ahead",
+          never: expect.stringContaining("nothing was typed"),
+        });
+        setPainting(true);
+      }),
+    ).pipe(Effect.provide(layer)),
 );
 
 it.effect("keeps old opens on the default profile and isolates only an explicit headless tab", () =>
