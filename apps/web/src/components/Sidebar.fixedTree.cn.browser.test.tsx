@@ -1035,6 +1035,31 @@ describe("子会话行", () => {
     expect(navigate).toHaveBeenCalled();
   });
 
+  it("箭头没离开原处时，点完紧挨着它就能拖动主会话", async () => {
+    using stack = new DisposableStack();
+    const threads = [
+      shell({ id: "lead", day: 5 }),
+      shell({ id: "ask", day: 5, researchOf: "lead" }),
+      shell({ id: "s1", day: 4 }),
+      shell({ id: "s2", day: 3 }),
+    ];
+    const write = allowDrag(stack, threads);
+    const shown = await renderSidebar(stack, { threads });
+    await using _shown = shown.screen;
+    const frame = frameOf(shown.screen.container);
+    const toggle = toggleOf(shown.row("lead"));
+    const { right } = rect(toggle);
+    const y = centerOf(toggle)[1];
+    await userEvent.click(frame, atPoint(frame, right - 2, y));
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await userEvent.dragAndDrop(frame, frame, {
+      sourcePosition: atPoint(frame, right + 2, y).position,
+      targetPosition: atPoint(frame, right + 2, y + 90).position,
+      steps: 6,
+    });
+    await vi.waitFor(() => expect(write).toHaveBeenCalled());
+  });
+
   it("收起后条数和最要紧的状态是行尾不可点的内容，悬停和按住 ⌘ 时让位", async () => {
     using stack = new DisposableStack();
     const threads = childThreads({ ask: "input", build: "running" });

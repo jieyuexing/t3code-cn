@@ -73,17 +73,22 @@ export function researchRowArrowKeys(event: KeyboardEvent<HTMLElement>) {
   toggle.click();
 }
 
+// 系统默认的双击间隔。
+const DOUBLE_CLICK_MS = 500;
+
 /**
  * 列表滚到底时收起，内容变短会把箭头顶离指针，双击的第二下落到别的控件上。
  * 同一串连击里箭头以外的按下和点击拦掉，下一次独立的按下或点击即摘除。
- * `pointerdown` 不带连击次数，指针还在原处就算同一串，免得拖走滑到指针下的会话。
+ * `pointerdown` 不带连击次数，箭头已被顶走、又紧接着按在原处，才算第二下，免得拖走滑到指针下的会话。
  */
-function swallowRestOfClickStreak(toggle: HTMLElement, x: number, y: number) {
+function swallowRestOfClickStreak(toggle: HTMLElement, first: globalThis.MouseEvent) {
   const done = new AbortController();
   window.addEventListener(
     "pointerdown",
     (event) => {
-      if (event.target instanceof Node && toggle.contains(event.target)) return;
+      const { clientX: x, clientY: y } = first;
+      if (toggle.contains(document.elementFromPoint(x, y))) return;
+      if (event.timeStamp - first.timeStamp > DOUBLE_CLICK_MS) return;
       if (Math.hypot(event.clientX - x, event.clientY - y) <= 8) event.stopPropagation();
     },
     { capture: true, signal: done.signal },
@@ -145,9 +150,7 @@ export function ResearchToggle(props: {
         // 捕获指针后在箭头外松开仍会收到 click；键盘触发的 detail 为 0。
         const at = document.elementFromPoint(event.clientX, event.clientY);
         if (event.detail > 0 && !event.currentTarget.contains(at)) return;
-        if (event.detail === 1) {
-          swallowRestOfClickStreak(event.currentTarget, event.clientX, event.clientY);
-        }
+        if (event.detail === 1) swallowRestOfClickStreak(event.currentTarget, event.nativeEvent);
         toggle();
       }}
       onDoubleClick={stop}

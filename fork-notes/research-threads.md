@@ -47,7 +47,7 @@
 
 列表去重用 `state/entities.ts` 的 `threadKey`，环境与会话 ID 之间是空字符。侧栏行和子会话关系索引用 `environment/scoped.ts` 的 `scopedThreadKey`，分隔符是冒号。两种键混用会让同一个子会话同时出现在主会话下和普通列表里。接入点见 `packages/client-runtime/src/state/researchThreads.cn.ts` 的 `underParent`。
 
-在 `scripts/` 下运行 `e2e run --target web scenarios/research-*.e2e.ts`，复查新建、关联、折叠、草稿、设备间变更和拖放。主会话行上的箭头、竖线、悬停和键盘在 `components/Sidebar.fixedTree.cn.browser.test.tsx` 的“子会话行”里。箭头的位置类名在 `ResearchThreadRows.cn.tsx` 的 `togglePlacement`，和行的左内边距、子会话缩进（`ms-4.5`，固定目录为 `ms-6`）是一套数：竖线要落在箭头中心。上游改行内边距、项目图标位置或标题淡出时要重新对位。箭头按下后捕获指针，整次手势归它；列表滚到底时收起会让箭头离开指针，所以同一串连击里箭头以外的点击、以及指针没离开原处时的按下都会拦掉，免得打开或拖走滑到指针下的会话。用例通过回放供应商运行，真实模型读取引用和汇总内容需要单独核验。
+在 `scripts/` 下运行 `e2e run --target web scenarios/research-*.e2e.ts`，复查新建、关联、折叠、草稿、设备间变更和拖放。主会话行上的箭头、竖线、悬停和键盘在 `components/Sidebar.fixedTree.cn.browser.test.tsx` 的“子会话行”里。箭头的位置类名在 `ResearchThreadRows.cn.tsx` 的 `togglePlacement`，和行的左内边距、子会话缩进（`ms-4.5`，固定目录为 `ms-6`）是一套数：竖线要落在箭头中心。上游改行内边距、项目图标位置或标题淡出时要重新对位。箭头按下后捕获指针，整次手势归它；列表滚到底时收起会让箭头离开指针，所以同一串连击里箭头以外的点击、以及 500ms 内在原处的第二次按下都会拦掉，免得打开或拖走滑到指针下的会话。用例通过回放供应商运行，真实模型读取引用和汇总内容需要单独核验。
 
 ## 回退
 
