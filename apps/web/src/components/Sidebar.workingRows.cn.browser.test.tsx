@@ -6,6 +6,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import { memoryLocalStorage } from "../../test/memoryLocalStorage.cn";
 import { render } from "../../test/render";
 import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
@@ -24,6 +25,7 @@ vi.mock("../state/assets", { spy: true });
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/environments", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
+vi.mock("../hooks/useLocalStorage", { spy: true });
 vi.mock("../hooks/useNowMinute", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
 vi.mock("../state/session", { spy: true });
@@ -34,6 +36,10 @@ vi.mock("./sidebar/SidebarChrome", () => ({
   SidebarChromeHeader: () => null,
   SidebarChromeFooter: () => null,
 }));
+
+const { useLocalStorage: realUseLocalStorage } = await vi.importActual<
+  typeof import("../hooks/useLocalStorage")
+>("../hooks/useLocalStorage");
 
 function project(id: string): Project {
   return {
@@ -133,6 +139,10 @@ async function renderSidebar(input: {
 
 describe("Working 区的行（用户 12-11：只压 Working，其他区和外观设置不动）", () => {
   async function setup(stack: DisposableStack) {
+    // 这里验的是「工作中」分区和原来的分组行，固定目录（默认开）要关掉。
+    stack.use(
+      memoryLocalStorage(realUseLocalStorage, { "t3code.cn.sidebarListOptionsOff": ["fixedTree"] }),
+    );
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarRowLayout: USER_LAYOUT });

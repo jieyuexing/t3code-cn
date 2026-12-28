@@ -55,6 +55,8 @@ const URGENCY = ["input", "action", "approval", "request", "failed", "working", 
 export function ResearchThreadRows(props: {
   readonly main: Thread;
   readonly threads: readonly Thread[];
+  /** 缩进；分组里的主会话要让研究线比组线再缩一层。 */
+  readonly indentClassName?: string | undefined;
   readonly onOpen: (threadRef: ScopedThreadRef) => void;
   readonly onContextMenu: (
     threadRef: ScopedThreadRef,
@@ -85,7 +87,10 @@ export function ResearchThreadRows(props: {
       role="group"
       aria-label={copy.rowsOf(main.title)}
       data-testid="research-threads"
-      className="ms-4 flex flex-col gap-px border-s border-sidebar-border ps-1.5 pb-1"
+      className={cn(
+        "flex flex-col gap-px border-s border-sidebar-border ps-1.5 pb-1",
+        props.indentClassName ?? "ms-4",
+      )}
       {...isolated}
     >
       <div className="flex h-6 items-center gap-1 text-2xs text-sidebar-muted-foreground/75">

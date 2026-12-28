@@ -72,6 +72,7 @@ import {
   sidebarOutlines,
   type SidebarGroupOutline,
 } from "./sidebarGroupOutlines.cn";
+import { SidebarTreeLines } from "./sidebarFixedTree.cn";
 import { readThreadGroupMoveTargets } from "./threadGroupActions.cn";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -221,6 +222,8 @@ export function SidebarThreadGroup(props: {
   newThreadDestinations: () => readonly ThreadGroupDestination[];
   onNewThread: (projectRef: ScopedProjectRef) => void;
   tint: ProjectIconColor | undefined;
+  /** fork：固定目录里，子组的组头要接上外层组的竖线。 */
+  tree?: boolean | undefined;
 }) {
   const gt = useGT();
   const { group, within, active, collapsed, members, id, section } = props.outline;
@@ -619,6 +622,7 @@ export function SidebarThreadGroup(props: {
           </MenuItem>
         </MenuPopup>
       </Menu>
+      {props.tree && !dragging ? <SidebarTreeLines levels={depth} heading /> : null}
     </li>
   );
 }

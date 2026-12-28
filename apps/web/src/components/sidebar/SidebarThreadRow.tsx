@@ -26,6 +26,13 @@ import {
 } from "@t3tools/client-runtime/state/thread-sort";
 import { RESEARCH_DROP_CLASS_NAME } from "../../cn/researchThreads/researchDropClassName.cn";
 import { ResearchThreadRows } from "../../cn/researchThreads/ResearchThreadRows.cn";
+import {
+  SidebarTreeLines,
+  TREE_ROW_CLASS_NAME,
+  treeResearchIndentClassName,
+  treeRowPaddingClassName,
+  type SidebarTreeRow,
+} from "./sidebarFixedTree.cn";
 import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import {
   formatWorkingDurationLabel,
@@ -893,6 +900,8 @@ type SidebarThreadRowProps = {
   lastInGroup?: boolean | undefined;
   /** fork：所在分组的嵌套层数，顶层组和未分组为 0。 */
   groupDepth?: number | undefined;
+  /** fork：固定目录里的组员行。 */
+  tree?: SidebarTreeRow | undefined;
   followsGroupDrag?: boolean | undefined;
   /** While this row is dragged: whether the drop puts it in a group. Null when it is not dragged. */
   dragInGroup?: boolean | null | undefined;
@@ -1369,6 +1378,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <ResearchThreadRows
       main={thread}
       threads={props.researchThreads}
+      indentClassName={props.tree && treeResearchIndentClassName(props.tree)}
       onOpen={onThreadActivate}
       onContextMenu={onContextMenu}
     />
@@ -1607,7 +1617,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       project={props.project}
       fallbackProjects={projectIconFallbacks}
       className={cn(
-        "size-4 shrink-0",
+        props.tree ? "size-3 shrink-0" : "size-4 shrink-0",
         variant === "outline" &&
           variantAction === "unsettle" &&
           `transition-opacity ${DIMMED_PROJECT_ICON_CLASS_NAME}`,
@@ -1982,6 +1992,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           // A dragged row sits at the depth the drop gives it.
           props.dragInGroup && "ps-4",
           outline && "relative",
+          props.tree && TREE_ROW_CLASS_NAME,
           groupTint &&
             cn(
               "isolate before:absolute before:inset-x-0 before:-top-px before:bottom-0 before:-z-10",
@@ -2016,7 +2027,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   ? "flex flex-col justify-center px-2.5 py-1.5"
                   : "flex h-9 items-center gap-2.5 px-2.5",
                 // Lines titles up with the folder or group name, past its chevron and icon.
-                outline ? (props.dragInGroup === false ? "ps-3" : "ps-6.5") : inFolder && "ps-9",
+                outline
+                  ? props.dragInGroup === false
+                    ? "ps-3"
+                    : props.tree
+                      ? treeRowPaddingClassName(props.tree)
+                      : "ps-6.5"
+                  : inFolder && "ps-9",
               )}
               onClick={handleClick}
               onPointerEnter={intentPrefetch.onPointerEnter}
@@ -2047,9 +2064,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 ) : null}
               </span>
             )}
-            {outline && shows("projectIcon") && projectFavicon ? (
+            {outline &&
+            shows("projectIcon") &&
+            projectFavicon &&
+            (props.tree?.projectIcon ?? true) ? (
               // 项目图标放进缩进留白，组员标题仍与组名左对齐。
-              <span className="-ms-5.5 -me-2.5 flex w-5.5 shrink-0 items-center justify-start">
+              <span
+                data-sidebar-tree-icon={props.tree ? "" : undefined}
+                className={cn(
+                  "-me-2.5 flex shrink-0 items-center justify-start",
+                  props.tree ? "-ms-3.5 w-3.5" : "-ms-5.5 w-5.5",
+                )}
+              >
                 {projectFavicon}
               </span>
             ) : null}
@@ -2239,6 +2265,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           ) : null}
         </ThreadHoverCardTrigger>
         {researchRows}
+        {props.tree && !sortable?.isDragging ? (
+          // 放在行面之后，选中和悬停的底色盖不住竖线。
+          <SidebarTreeLines levels={(props.groupDepth ?? 0) + 1} />
+        ) : null}
       </li>
     );
   }

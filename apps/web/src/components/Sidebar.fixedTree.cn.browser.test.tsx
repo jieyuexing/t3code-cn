@@ -1,0 +1,524 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- fork(cn): written before upstream banned mocks (#53201); not in its legacy allowlist.
+import appCss from "../index.css?inline";
+import { researchTagFor } from "@t3tools/client-runtime/state/research-threads";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import { memoryLocalStorage } from "../../test/memoryLocalStorage.cn";
+import { render } from "../../test/render";
+import { makeThreadFixture } from "../test-fixtures";
+import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { useNowMinute } from "../hooks/useNowMinute";
+import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
+import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
+import {
+  readEnvironmentServerConfigLoaded,
+  readThreadShells,
+  useProjects,
+  useQuietThreadShells,
+  useServerConfigEnvironmentIds,
+} from "../state/entities";
+import { useConnectedEnvironmentIds } from "../state/environments";
+import {
+  readEnvironmentScope,
+  useEnvironmentScope,
+  useEnvironmentsWithScope,
+} from "../state/session";
+import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
+import type { Project } from "../types";
+import { SidebarListOptionsSection } from "./settings/SidebarListOptionsSection.cn";
+import Sidebar from "./Sidebar";
+import { SidebarProvider } from "./ui/sidebar";
+
+vi.mock("../state/assets", { spy: true });
+vi.mock("../state/entities", { spy: true });
+vi.mock("../state/environments", { spy: true });
+vi.mock("../hooks/useHandleNewThread", { spy: true });
+vi.mock("../hooks/useLocalStorage", { spy: true });
+vi.mock("../hooks/useNowMinute", { spy: true });
+vi.mock("../hooks/useThreadRouteTarget", { spy: true });
+vi.mock("../state/session", { spy: true });
+vi.mock("../state/use-orchestration-command", { spy: true });
+vi.mock("../localApi", { spy: true });
+vi.mock("../state/terminalSessions", { spy: true });
+vi.mock("./sidebar/SidebarChrome", () => ({
+  SidebarChromeHeader: () => null,
+  SidebarChromeFooter: () => null,
+}));
+
+// fork：固定目录（用户 12-28）。会话留在原位和原组，组内行缩进并用竖线连到组头。
+const OFF_KEY = "t3code.cn.sidebarListOptionsOff";
+const { useLocalStorage: realUseLocalStorage } = await vi.importActual<
+  typeof import("../hooks/useLocalStorage")
+>("../hooks/useLocalStorage");
+
+const project = (id: string): Project => ({
+  id: ProjectId.make(id),
+  environmentId: EnvironmentId.make("local"),
+  title: id,
+  workspaceRoot: `/projects/${id}`,
+  repositoryIdentity: null,
+  defaultModelSelection: null,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+  scripts: [],
+});
+const notes = project("notes");
+const device = project("device");
+
+type Status = "idle" | "running" | "input" | "approval" | "done" | "failed";
+
+const at = (day: number, minute = 0) =>
+  `2026-12-${String(day).padStart(2, "0")}T10:${String(minute).padStart(2, "0")}:00.000Z`;
+
+/** 一轮会话在某个状态下的 shell 字段；`sent` 是这轮的发送时间。 */
+function statusFields(id: string, status: Status, sent: string) {
+  if (status === "idle") return {};
+  const runId = RunId.make(`${id}-run`);
+  const settled = status === "done" || status === "failed";
+  return {
+    hasPendingUserInput: status === "input",
+    hasPendingApprovals: status === "approval",
+    latestUserAuthoredMessageAt: sent,
+    lastVisitedAt: at(1),
+    runtime: {
+      status: settled ? ("idle" as const) : ("running" as const),
+      activeRunId: settled ? null : runId,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerName: "codex",
+      lastError: status === "failed" ? "boom" : null,
+      updatedAt: sent,
+    },
+    latestRun: {
+      runId,
+      status:
+        status === "done"
+          ? ("completed" as const)
+          : status === "failed"
+            ? ("failed" as const)
+            : ("running" as const),
+      requestedAt: sent,
+      startedAt: sent,
+      completedAt: settled ? sent : null,
+      assistantMessageId: null,
+    },
+  };
+}
+
+interface Spec {
+  id: string;
+  title?: string;
+  project?: Project;
+  group?: ThreadGroup;
+  day: number;
+  /** 研究线的内部标签。 */
+  researchOf?: string;
+  extra?: object;
+}
+
+const shell = (spec: Spec, status: Status = "idle", sent = at(spec.day, 30)) => {
+  const thread = makeThreadFixture({
+    environmentId: notes.environmentId,
+    id: ThreadId.make(spec.id),
+    projectId: (spec.project ?? notes).id,
+    title: spec.title ?? `Thread ${spec.id}`,
+    createdAt: at(spec.day),
+    ...(spec.group ? { group: spec.group } : {}),
+    ...statusFields(spec.id, status, sent),
+    ...spec.extra,
+  });
+  if (!spec.researchOf) return thread;
+  const tags = [researchTagFor(ThreadId.make(spec.researchOf))];
+  return { ...thread, source: { ...thread.source, tags } };
+};
+
+async function renderSidebar(
+  stack: DisposableStack,
+  input: {
+    threads: ReturnType<typeof shell>[];
+    off?: string[];
+    settings?: Partial<typeof DEFAULT_CLIENT_SETTINGS>;
+    collapsedGroups?: string[];
+    width?: number;
+  },
+) {
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, ...input.settings });
+  stack.use(
+    memoryLocalStorage(realUseLocalStorage, {
+      [OFF_KEY]: input.off ?? [],
+      "t3code:sidebar:collapsed-groups": input.collapsedGroups ?? [],
+    }),
+  );
+  await page.viewport(1280, 900);
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  stack.defer(() => style.remove());
+  vi.mocked(useProjects).mockReturnValue([notes, device]);
+  vi.mocked(useQuietThreadShells).mockReturnValue(input.threads);
+  vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([notes.environmentId]));
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+  vi.mocked(useNowMinute).mockReturnValue("2026-12-11T12:00");
+  stack.defer(() => vi.mocked(useNowMinute).mockReset());
+  vi.mocked(useHandleNewThread).mockReturnValue({
+    activeDraftThread: null,
+    activeThread: null,
+    defaultProjectRef: { environmentId: notes.environmentId, projectId: notes.id },
+    defaultProjectFallbackReady: true,
+    handleNewThread: vi.fn().mockResolvedValue(null),
+    routeDraftId: null,
+    routeThreadRef: null,
+  });
+  const routeReveal = { observedKey: null, pendingKey: null };
+  const ui = () => (
+    <SidebarProvider>
+      <div
+        data-testid="frame"
+        className="flex h-[860px] min-w-0 flex-col overflow-hidden"
+        style={{ width: input.width ?? 288 }}
+      >
+        <Sidebar routeReveal={routeReveal} />
+      </div>
+    </SidebarProvider>
+  );
+  const screen = await render(ui());
+  const row = (id: string) =>
+    screen.container.querySelector<HTMLElement>(`[data-thread-item$=":${id}"]`)!;
+  const heading = (groupId: string) =>
+    screen.container.querySelector<HTMLElement>(`[data-sidebar-row="group:active:${groupId}"]`)!;
+  /** 从上到下的组头和会话行，会话带所在分区。 */
+  const listed = () =>
+    [
+      ...screen.container.querySelectorAll<HTMLElement>(
+        "[data-thread-item], [data-sidebar-row^='group:'], [data-sidebar-group-caption], [data-testid='research-thread-row']",
+      ),
+    ].map((element) =>
+      element.dataset.threadItem
+        ? `${element.dataset.sidebarSection}:${element.dataset.threadItem.replace(/^.*:/, "")}`
+        : (element.dataset.sidebarRow ?? element.dataset.sidebarGroupCaption)!.replace(/^.*:/, ""),
+    );
+  const update = async (threads: ReturnType<typeof shell>[]) => {
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    await screen.rerender(ui());
+  };
+  return { screen, row, heading, listed, update };
+}
+
+const mem = { id: "mem", name: "MEM" };
+const handheld = { id: "hand", name: "Handheld devices" };
+
+/** 每一轮把这串状态错开一格派给各会话，发送时间也跟着前进。 */
+const STATUSES: Status[] = ["running", "input", "done", "failed", "approval", "idle"];
+const phase = (specs: Spec[], turn: number) =>
+  specs.map((spec, index) =>
+    shell(spec, STATUSES[(index + turn) % STATUSES.length]!, at(10, turn * 7 + index)),
+  );
+
+const ORDER_SPECS: Spec[] = [
+  { id: "solo-a", day: 9 },
+  { id: "solo-b", day: 8 },
+  { id: "eng", day: 7, group: mem },
+  { id: "math", day: 6, group: mem },
+  { id: "main", day: 5, group: handheld },
+  { id: "planet", day: 4, group: handheld, project: device },
+  { id: "radar", day: 3, group: handheld },
+];
+
+describe("固定目录：状态变化不挪位置", () => {
+  it("在跑、等待、完成、出错轮换时整列顺序和所在的组不变，没有「工作中」分区", async () => {
+    using stack = new DisposableStack();
+    const shown = await renderSidebar(stack, { threads: ORDER_SPECS.map((spec) => shell(spec)) });
+    await using _shown = shown.screen;
+    const before = shown.listed();
+    // 组内沿用原顺序：首条在前，新成员排尾。
+    expect(before).toEqual([
+      "active:solo-a",
+      "active:solo-b",
+      "mem",
+      "active:math",
+      "active:eng",
+      "hand",
+      "active:radar",
+      "active:planet",
+      "active:main",
+    ]);
+    for (let turn = 0; turn < STATUSES.length * 2; turn += 1) {
+      await shown.update(phase(ORDER_SPECS, turn));
+      expect(shown.listed(), `turn ${turn}`).toEqual(before);
+      expect(
+        shown.screen.container.querySelector("[data-testid=sidebar-working-header]"),
+      ).toBeNull();
+    }
+  });
+
+  it("手动拖动排序照旧可用，拖完后状态变化不打回原位", async () => {
+    using stack = new DisposableStack();
+    const write = vi.fn(async () => AsyncResult.success(undefined));
+    const specs = ORDER_SPECS.slice(0, 2);
+    const threads = specs.map((spec) => shell(spec));
+    const online = [
+      vi.mocked(readThreadShells).mockReturnValue(threads),
+      vi.mocked(readEnvironmentScope).mockReturnValue(true),
+      vi.mocked(threadTriagePermitted).mockReturnValue(true),
+      vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true),
+      vi.mocked(useConnectedEnvironmentIds).mockReturnValue([notes.environmentId]),
+      vi.mocked(useEnvironmentScope).mockReturnValue(true),
+      vi.mocked(useEnvironmentsWithScope).mockReturnValue(new Set([notes.environmentId])),
+      vi.mocked(useOrchestrationCommand).mockReturnValue(write as never),
+    ];
+    stack.defer(() => online.forEach((mock) => mock.mockReset()));
+    const shown = await renderSidebar(stack, { threads });
+    await using _shown = shown.screen;
+    expect(shown.listed()).toEqual(["active:solo-a", "active:solo-b"]);
+    const surface = (id: string) => shown.row(id).querySelector<HTMLElement>("[data-sidebar-row]")!;
+    await userEvent.dragAndDrop(surface("solo-b"), surface("solo-a"), { steps: 8 });
+    await expect.poll(() => write.mock.calls.length).toBeGreaterThan(0);
+    expect(shown.listed()).toEqual(["active:solo-b", "active:solo-a"]);
+    await shown.update(specs.map((spec) => shell(spec, "running")));
+    expect(shown.listed()).toEqual(["active:solo-b", "active:solo-a"]);
+  });
+
+  it("项目文件夹视图里发新消息和状态变化也不重排", async () => {
+    using stack = new DisposableStack();
+    const specs = ORDER_SPECS.filter((spec) => !spec.project).map(
+      ({ group: _group, ...spec }) => spec,
+    );
+    const shown = await renderSidebar(stack, {
+      threads: specs.map((spec) => shell(spec)),
+      settings: { boringSidebarEnabled: true },
+    });
+    await using _shown = shown.screen;
+    const before = shown.listed();
+    expect(before.length).toBeGreaterThan(3);
+    for (let turn = 0; turn < STATUSES.length; turn += 1) {
+      await shown.update(phase(specs, turn));
+      expect(shown.listed(), `turn ${turn}`).toEqual(before);
+    }
+  });
+
+  it("关掉开关后回到原来的行为：在跑的进「工作中」，组整组跟着走，没有竖线", async () => {
+    using stack = new DisposableStack();
+    const shown = await renderSidebar(stack, {
+      threads: ORDER_SPECS.map((spec) => shell(spec, spec.id === "eng" ? "running" : "idle")),
+      off: ["fixedTree"],
+    });
+    await using _shown = shown.screen;
+    const toggle = shown.screen.getByRole("button", { name: /^Working/ });
+    await userEvent.click(toggle);
+    expect(shown.row("eng").dataset.sidebarSection).toBe("working");
+    expect(shown.row("math").dataset.sidebarSection).toBe("working");
+    expect(shown.screen.container.querySelector("[data-sidebar-tree-line]")).toBeNull();
+  });
+
+  it("收起的组头显示组内最要紧的状态", async () => {
+    using stack = new DisposableStack();
+    const shown = await renderSidebar(stack, {
+      threads: [
+        shell({ id: "c-run", day: 3, group: mem }, "running"),
+        shell({ id: "c-ask", day: 2, group: mem }, "input"),
+      ],
+      collapsedGroups: ["mem"],
+    });
+    await using _shown = shown.screen;
+    expect(shown.heading("mem").querySelector(".sr-only")?.textContent).toBe("Input");
+    await shown.update([
+      shell({ id: "c-run", day: 3, group: mem }, "running"),
+      shell({ id: "c-ask", day: 2, group: mem }, "idle"),
+    ]);
+    expect(shown.heading("mem").querySelector(".sr-only")?.textContent).toBe("Working");
+  });
+
+  it("面板里固定目录默认开，只对「工作中」起作用的开关写明不生效", async () => {
+    using stack = new DisposableStack();
+    stack.use(memoryLocalStorage(realUseLocalStorage, { [OFF_KEY]: [] }));
+    await using screen = await render(<SidebarListOptionsSection />);
+    const option = (id: string) =>
+      screen.container.querySelector<HTMLElement>(`[data-sidebar-list-option="${id}"]`)!;
+    expect(option("fixedTree").querySelector("[role=switch]")!.getAttribute("aria-checked")).toBe(
+      "true",
+    );
+    for (const id of [
+      "groupsJoinWorking",
+      "workingSoloRow",
+      "folderStatusOrder",
+      "folderWorkingShelf",
+    ]) {
+      expect(option(id).textContent, id).toContain("No effect while Fixed directory is on.");
+    }
+    expect(option("ungroupedFirst").textContent).not.toContain("Fixed directory");
+  });
+});
+
+const rect = (element: Element) => element.getBoundingClientRect();
+const centerX = (element: Element) => rect(element).left + rect(element).width / 2;
+const headingParts = (heading: HTMLElement) => ({
+  chevron: heading.querySelector("svg")!,
+  name: heading.querySelector("span.truncate")!,
+});
+const titleOf = (row: HTMLElement, title: string) =>
+  [...row.querySelectorAll<HTMLElement>("[data-sidebar-row] [dir]")].find(
+    (element) => element.textContent === title,
+  )!;
+
+/** 某一层竖线实际画出来的纵向区间：content-visibility 的行会裁掉越出行框的部分。 */
+function paintedSegments(container: Element, x: number) {
+  return [...container.querySelectorAll<HTMLElement>("[data-sidebar-tree-line]")]
+    .filter((line) => Math.abs(centerX(line) - x) < 1)
+    .map((line) => {
+      const own = rect(line);
+      const item = line.closest("li")!;
+      const clips = getComputedStyle(item).contentVisibility === "auto";
+      return {
+        top: clips ? Math.max(own.top, rect(item).top) : own.top,
+        bottom: clips ? Math.min(own.bottom, rect(item).bottom) : own.bottom,
+        width: own.width,
+      };
+    })
+    .toSorted((left, right) => left.top - right.top);
+}
+
+/** 竖线对准组箭头中心，从组头下沿连到组里最靠下那一行的下沿，中间不断开。 */
+function expectLine(container: Element, heading: HTMLElement, members: HTMLElement[]) {
+  const x = centerX(headingParts(heading).chevron);
+  const headingBottom = rect(heading.closest("li")!).bottom;
+  const end = Math.max(...members.map((member) => rect(member).bottom));
+  // 同一列上别的组也有线，只看本组范围内的几段。
+  const segments = paintedSegments(container, x).filter(
+    (segment) => segment.bottom > headingBottom && segment.top < end - 1,
+  );
+  expect(segments.length, "line segments").toBeGreaterThan(0);
+  for (const segment of segments) {
+    expect(segment.width).toBeGreaterThanOrEqual(1);
+    expect(segment.width).toBeLessThanOrEqual(1.5);
+  }
+  expect(Math.abs(segments[0]!.top - headingBottom)).toBeLessThanOrEqual(1);
+  let reached = segments[0]!.bottom;
+  for (const segment of segments.slice(1)) {
+    expect(segment.top - reached, "gap in the line").toBeLessThanOrEqual(0.5);
+    reached = Math.max(reached, segment.bottom);
+  }
+  expect(Math.abs(reached - end)).toBeLessThanOrEqual(0.5);
+}
+
+const icon = { kind: "lucide", name: "gamepad-2", color: "blue" } as const;
+const sub = { id: "sub", name: "Firmware", parents: [{ id: "hand", name: "Handheld devices" }] };
+const deep = {
+  id: "deep",
+  name: "Boards",
+  parents: [
+    { id: "hand", name: "Handheld devices" },
+    { id: "sub", name: "Firmware" },
+  ],
+};
+const LONG = "A rather long thread title that cannot possibly fit in a narrow sidebar column";
+const TREE_SPECS: Spec[] = [
+  { id: "solo", day: 9 },
+  { id: "eng", day: 8, group: mem },
+  { id: "math", day: 7, group: mem, title: LONG },
+  { id: "main", day: 6, group: handheld },
+  {
+    id: "note",
+    day: 6,
+    title: "Power draw notes",
+    researchOf: "main",
+  },
+  { id: "planet", day: 5, group: handheld, project: device },
+  { id: "boot", day: 4, group: sub },
+  { id: "board", day: 3, group: deep, title: `${LONG} 2` },
+  { id: "badge", day: 2, group: { id: "iconed", name: "Arcade", icon } },
+];
+
+describe("固定目录：缩进加竖线", () => {
+  it.each([
+    ["light", 288],
+    ["light", 208],
+    ["dark", 288],
+    ["dark", 208],
+  ] as const)("%s %ipx：竖线对准箭头、连续，组员标题比组名靠右 0–6px", async (theme, width) => {
+    using stack = new DisposableStack();
+    document.documentElement.classList.toggle("dark", theme === "dark");
+    stack.defer(() => document.documentElement.classList.remove("dark"));
+    const shown = await renderSidebar(stack, {
+      threads: TREE_SPECS.map((spec) => shell(spec, spec.id === "math" ? "running" : "idle")),
+      width,
+    });
+    await using _shown = shown.screen;
+    const container = shown.screen.container;
+    await vi.waitFor(() =>
+      expect(shown.row("board").getBoundingClientRect().height).toBeGreaterThan(20),
+    );
+
+    const rows = (...ids: string[]) => ids.map(shown.row);
+    expectLine(container, shown.heading("mem"), rows("eng", "math"));
+    expectLine(container, shown.heading("hand"), rows("main", "planet", "boot", "board"));
+    expectLine(container, shown.heading("sub"), rows("boot", "board"));
+    expectLine(container, shown.heading("deep"), rows("board"));
+    const line = container.querySelector<HTMLElement>("[data-sidebar-tree-line]")!;
+    expect(getComputedStyle(line).borderInlineStartColor).not.toBe("rgba(0, 0, 0, 0)");
+
+    for (const [groupId, id, title] of [
+      ["mem", "eng", "Thread eng"],
+      ["mem", "math", LONG],
+      ["hand", "main", "Thread main"],
+      ["hand", "planet", "Thread planet"],
+      ["sub", "boot", "Thread boot"],
+      ["deep", "board", `${LONG} 2`],
+      ["iconed", "badge", "Thread badge"],
+    ] as const) {
+      const text = titleOf(shown.row(id), title);
+      const offset = rect(text).left - rect(headingParts(shown.heading(groupId)).name).left;
+      expect(offset, `${id} title offset`).toBeGreaterThanOrEqual(0);
+      expect(offset, `${id} title offset`).toBeLessThanOrEqual(6);
+      expect(rect(text).width, `${id} title width`).toBeGreaterThan(60);
+    }
+
+    // 单项目的组不画项目图标；跨项目的组保留，且不落在组箭头那一列。
+    const projectIcon = (id: string) => shown.row(id).querySelector("[data-sidebar-tree-icon]");
+    expect(projectIcon("eng")).toBeNull();
+    expect(projectIcon("math")).toBeNull();
+    const arrow = rect(headingParts(shown.heading("hand")).chevron);
+    for (const id of ["main", "planet"]) {
+      const box = rect(projectIcon(id)!);
+      expect(box.left, `${id} icon`).toBeGreaterThanOrEqual(arrow.right);
+      const title = titleOf(shown.row(id), `Thread ${id}`);
+      expect(box.right, `${id} icon`).toBeLessThanOrEqual(rect(title).left);
+    }
+
+    // 研究线再缩一层：它的线和标题都比主会话靠右。
+    const research = shown
+      .row("main")
+      .querySelector<HTMLElement>("[data-testid=research-threads]")!;
+    expect(rect(research).left).toBeGreaterThan(rect(line).left + 8);
+    const researchTitle = [...research.querySelectorAll("span")].find(
+      (span) => span.textContent === "Power draw notes",
+    )!;
+    expect(rect(researchTitle).left).toBeGreaterThan(
+      rect(titleOf(shown.row("main"), "Thread main")).left,
+    );
+
+    // 未分组的行不画线。
+    expect(shown.row("solo").querySelector("[data-sidebar-tree-line]")).toBeNull();
+    expect(shown.row("solo").querySelector("[data-sidebar-row]")!.getAttribute("data-testid")).toBe(
+      "sidebar-row-card",
+    );
+  });
+
+  it("悬停前后行高不变", async () => {
+    using stack = new DisposableStack();
+    const shown = await renderSidebar(stack, { threads: TREE_SPECS.map((spec) => shell(spec)) });
+    await using _shown = shown.screen;
+    for (const id of ["eng", "math", "planet", "board"]) {
+      const surface = shown.row(id).querySelector<HTMLElement>("[data-sidebar-row]")!;
+      const before = [rect(shown.row(id)).height, rect(surface).height];
+      await userEvent.hover(surface);
+      expect([rect(shown.row(id)).height, rect(surface).height], id).toEqual(before);
+    }
+  });
+});

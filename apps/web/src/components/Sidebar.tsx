@@ -51,7 +51,11 @@ import {
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
 } from "@t3tools/client-runtime/state/thread-list";
-import { activeSortKeys, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
+import {
+  activeSortKeys,
+  sortActiveThreadsByOrderKey,
+  sortSettledThreads,
+} from "@t3tools/client-runtime/state/thread-sort";
 import {
   pinnedThreadsByGroup,
   threadGroupDestinations,
@@ -292,6 +296,7 @@ import {
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { useHiddenGroupTraits, workingSoloRow } from "./sidebar/groupRowLayout.cn";
+import { logicalProjectKeys, sidebarTreeRow } from "./sidebar/sidebarFixedTree.cn";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -623,6 +628,7 @@ function useSidebarThreads(input: {
   const listOff = useSidebarListOptionsOffKey();
   const workingShelfEnabled =
     useClientSettings((s) => s.sidebarWorkingShelfEnabled) &&
+    !listOptionOn(listOff, "fixedTree") &&
     (folderGroups === null || listOptionOn(listOff, "folderWorkingShelf"));
   const inboxReturnsVersion = useSyncExternalStore(
     inboxReturns.subscribe,
@@ -906,14 +912,17 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     serverConfigs,
     connectedEnvironmentIds: input.connectedEnvironmentIds,
   });
-  // fork：按状态排序只在项目文件夹视图里生效。
-  const statusOrder = sortActiveBySend && listOptionOn(listOff, "folderStatusOrder");
+  // fork：按状态排序只在项目文件夹视图里生效；固定目录下文件夹里也只按手动顺序排。
+  const fixedTree = listOptionOn(listOff, "fixedTree");
+  const statusOrder = !fixedTree && sortActiveBySend && listOptionOn(listOff, "folderStatusOrder");
   const pinnedThreads = statusOrder
     ? sortFolderThreadsByStatus(partition.pinnedThreads)
     : partition.pinnedThreads;
   const activeThreads = statusOrder
     ? sortFolderThreadsByStatus(partition.activeThreads)
-    : partition.activeThreads;
+    : fixedTree && sortActiveBySend
+      ? sortActiveThreadsByOrderKey(partition.activeThreads, undefined, partition.visibleThreads)
+      : partition.activeThreads;
   // fork：未分组排在分组前面，放在乐观拖放排序之后。
   return ungroupedFirstSections(listOptionOn(listOff, "ungroupedFirst"), sortActiveBySend, {
     pinnedThreads:
@@ -1470,6 +1479,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const rowLayout = resolveSidebarRowLayout(storedRowLayout);
   const hiddenGroupTraits = useHiddenGroupTraits();
   const workingSoloRows = useSidebarListOption("workingSoloRow");
+  const fixedTree = useSidebarListOption("fixedTree");
+  const treeProjectKeys = logicalProjectKeys(projectGroups);
   const ungroupedFirst = useSidebarListOption("ungroupedFirst");
   const searchThreadList = useSearchThreadList();
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
@@ -4282,6 +4293,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           thread={thread}
                           variant={rowVariant}
+                          tree={
+                            fixedTree && isOutlineRow && outline
+                              ? sidebarTreeRow(outline, treeProjectKeys)
+                              : undefined
+                          }
                           lastInGroup={outline?.root.lastRow === threadKey}
                           // A dragged row sits at the depth of the group a drop would give it.
                           groupDepth={sidebarGroupDepth(
@@ -4411,6 +4427,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         items.push(
                           <SidebarThreadGroup
                             key={outline.id}
+                            tree={fixedTree}
                             outline={outline}
                             tint={
                               groupTintEnabled ? groupIconColor(outline.root.group.icon) : undefined

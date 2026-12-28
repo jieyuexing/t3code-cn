@@ -7,6 +7,13 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 // 存关掉的 id（缺省为空），以后新加的选项对已有用户也默认开；只存本机网页端，手机端不读，保持现状。
 export const SIDEBAR_LIST_OPTIONS = [
   {
+    id: "fixedTree",
+    label: msg("Fixed directory"),
+    description: msg(
+      "Threads keep their place and group when their status changes, and group rows are indented along a line. There is no Working section, including the one in Settings › General.",
+    ),
+  },
+  {
     id: "ungroupedFirst",
     label: msg("Ungrouped threads above groups"),
     description: msg(
@@ -17,27 +24,29 @@ export const SIDEBAR_LIST_OPTIONS = [
     id: "groupsJoinWorking",
     label: msg("Groups move into Working together"),
     description: msg(
-      "When a thread in a group moves into Working, the whole group moves with it under a small group caption, and returns when none of them is running. Off, groups stay in place while their threads run.",
+      "No effect while Fixed directory is on. When a thread in a group moves into Working, the whole group moves with it under a small group caption, and returns when none of them is running. Off, groups stay in place while their threads run.",
     ),
   },
   {
     id: "workingSoloRow",
     label: msg("Compact rows in Working"),
     description: msg(
-      "Ungrouped threads in Working use one-line rows like group members. Off, they use full cards.",
+      "No effect while Fixed directory is on. Ungrouped threads in Working use one-line rows like group members. Off, they use full cards.",
     ),
   },
   {
     id: "folderStatusOrder",
     label: msg("Simple sidebar: sort folders by status"),
     description: msg(
-      "Needs-you and failed threads first, running threads last; then newest date first.",
+      "No effect while Fixed directory is on. Needs-you and failed threads first, running threads last; then newest date first.",
     ),
   },
   {
     id: "folderWorkingShelf",
     label: msg("Simple sidebar: show Working"),
-    description: msg("Running threads move to the Working section in the simple sidebar too."),
+    description: msg(
+      "No effect while Fixed directory is on. Running threads move to the Working section in the simple sidebar too.",
+    ),
   },
   {
     id: "folderStatusIconOnly",

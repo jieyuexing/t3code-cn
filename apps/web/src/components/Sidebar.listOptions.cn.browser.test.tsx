@@ -41,6 +41,7 @@ vi.mock("./sidebar/SidebarChrome", () => ({
 }));
 
 // fork：「侧边栏线程行」面板里每个新选项，默认等于原来的行为，切换后侧栏跟着变（用户 12-11）。
+// 验「工作中」分区的用例要关掉默认打开的固定目录（用户 12-28）。
 const OFF_KEY = "t3code.cn.sidebarListOptionsOff";
 const { useLocalStorage: realUseLocalStorage } = await vi.importActual<
   typeof import("../hooks/useLocalStorage")
@@ -198,7 +199,10 @@ describe("侧栏行里的「活动日期」「标签」是面板里的布局项"
 describe("「列表与分组」的开关", () => {
   it("「工作中」里的单个会话：默认紧凑行，关掉后是整张卡片", async () => {
     using stack = new DisposableStack();
-    const on = await renderSidebar(stack, { threads: [thread("solo-on", running("solo-on"))] });
+    const on = await renderSidebar(stack, {
+      threads: [thread("solo-on", running("solo-on"))],
+      off: ["fixedTree"],
+    });
     await using _on = on.screen;
     expect(on.row("solo-on").dataset.sidebarSection).toBe("working");
     expect(on.row("solo-on").querySelector<HTMLElement>("[data-sidebar-row]")!.dataset.testid).toBe(
@@ -209,7 +213,7 @@ describe("「列表与分组」的开关", () => {
     using offStack = new DisposableStack();
     const off = await renderSidebar(offStack, {
       threads: [thread("solo-off", running("solo-off"))],
-      off: ["workingSoloRow"],
+      off: ["fixedTree", "workingSoloRow"],
     });
     await using _off = off.screen;
     expect(off.row("solo-off").dataset.sidebarSection).toBe("working");
@@ -226,7 +230,11 @@ describe("「列表与分组」的开关", () => {
       thread(`gj-b-${suffix}`, { group }),
       thread(`gj-solo-${suffix}`),
     ];
-    const on = await renderSidebar(stack, { threads: threads("on"), excludedTags: ["bugfix"] });
+    const on = await renderSidebar(stack, {
+      threads: threads("on"),
+      off: ["fixedTree"],
+      excludedTags: ["bugfix"],
+    });
     await using _on = on.screen;
     expect(on.row("gj-a-on").dataset.sidebarSection).toBe("working");
     expect(on.row("gj-b-on").dataset.sidebarSection).toBe("working");
@@ -245,7 +253,7 @@ describe("「列表与分组」的开关", () => {
     using cardStack = new DisposableStack();
     const cards = await renderSidebar(cardStack, {
       threads: threads("card"),
-      off: ["workingSoloRow"],
+      off: ["fixedTree", "workingSoloRow"],
     });
     await using _cards = cards.screen;
     expect(
@@ -259,7 +267,7 @@ describe("「列表与分组」的开关", () => {
     using offStack = new DisposableStack();
     const off = await renderSidebar(offStack, {
       threads: threads("off"),
-      off: ["groupsJoinWorking"],
+      off: ["fixedTree", "groupsJoinWorking"],
     });
     await using _off = off.screen;
     expect(off.row("gj-a-off").dataset.sidebarSection).not.toBe("working");
@@ -276,6 +284,7 @@ describe("「列表与分组」的开关", () => {
     ];
     const collapsed = await renderSidebar(stack, {
       threads,
+      off: ["fixedTree"],
       excludedTags: ["bugfix"],
       collapsedGroups: ["gc", "group:working:gc"],
     });
@@ -341,7 +350,11 @@ describe("「列表与分组」的开关", () => {
         .replace(/\d{2}-\d{2}/, "")
         .replace(/#\w+/g, "")
         .trim();
-    const on = await renderSidebar(stack, { threads: threads("on"), settings: boring });
+    const on = await renderSidebar(stack, {
+      threads: threads("on"),
+      settings: boring,
+      off: ["fixedTree"],
+    });
     await using _on = on.screen;
     expect(order(on.screen)).toEqual(["asks", "plain"]);
     expect(on.row("fs-run-on").dataset.sidebarSection).toBe("working");
@@ -352,7 +365,7 @@ describe("「列表与分组」的开关", () => {
     const off = await renderSidebar(offStack, {
       threads: threads("off"),
       settings: boring,
-      off: ["folderStatusOrder", "folderWorkingShelf", "folderStatusIconOnly"],
+      off: ["fixedTree", "folderStatusOrder", "folderWorkingShelf", "folderStatusIconOnly"],
     });
     await using _off = off.screen;
     expect(order(off.screen)).toEqual(["plain", "run", "asks"]);
