@@ -5208,8 +5208,25 @@ it.effect("a tab in a minimized T3 window counts as background even while its pa
         expect(yield* status).toMatchObject(unknown);
       }
 
+      // The panel shows the tab only while its title loads, after the first look at the window.
       answer = async () => ({ hidden: true });
-      desktopConnections.at(-1)!.context.page.emit("dialog", {
+      const { page } = desktopConnections.at(-1)!.context;
+      const appears = () =>
+        page.title.mockImplementationOnce(async () => {
+          await Promise.resolve();
+          shownDesktopTabs.add(tabId);
+          return "Title";
+        });
+      shownDesktopTabs.delete(tabId);
+      appears();
+      expect(yield* status).toMatchObject({ visible: true, display: "background" });
+      answer = async () => ({ hidden: false });
+      shownDesktopTabs.delete(tabId);
+      appears();
+      expect(yield* status).toMatchObject({ visible: true, display: "foreground" });
+
+      answer = async () => ({ hidden: true });
+      page.emit("dialog", {
         type: () => "confirm",
         message: () => "Leave?",
         defaultValue: () => "",

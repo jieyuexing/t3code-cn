@@ -2519,7 +2519,11 @@ const make = Effect.gen(function* () {
     }
     const loadError = loadErrorOf(tab);
     const statusUrl = statusUrlOf(tab, loadError);
-    const [viewport, title, hidden] = await Promise.all([
+    const askWindow = () =>
+      tab.desktop && !hasActiveViewer(tab) && isVisible(tab, explicitReveal)
+        ? windowHidden(tab.cdp, STATUS_READ_MS)
+        : undefined;
+    const [viewport, title, asked] = await Promise.all([
       // A late measurement still lands in desktopViewport for the next status.
       tab.desktop
         ? withinStatusDeadline(desktopStatusViewport(tab), () => tab.desktopViewport)
@@ -2530,10 +2534,11 @@ const make = Effect.gen(function* () {
             tab.page.title().catch(() => ""),
             () => "",
           ).then((title) => title || null),
-      tab.desktop && !hasActiveViewer(tab) && isVisible(tab, explicitReveal)
-        ? windowHidden(tab.cdp, STATUS_READ_MS)
-        : false,
+      askWindow(),
     ]);
+    // The tab may have come on screen during those reads, so its window is still unasked.
+    const late = asked === undefined ? askWindow() : undefined;
+    const hidden = late ? await late : asked;
     tab.control.assertOpen();
     // Viewers and desktop reports can change during the title and viewport reads.
     const visible = isVisible(tab, explicitReveal);
@@ -2542,7 +2547,7 @@ const make = Effect.gen(function* () {
       visible,
       ...(visible ? {} : { notVisibleReason: NOT_VISIBLE_REASON }),
       mode: tab.desktop ? "headed" : "headless",
-      display: visible && hidden === false ? "foreground" : "background",
+      display: visible && !hidden && hidden !== null ? "foreground" : "background",
       ...(visible && hidden === null ? { displayReason: WINDOW_UNCONFIRMED } : {}),
       ...(tab.desktop ? {} : { isolated: isIsolated(tab) }),
       ...(tab.desktopMissed ? { profileWarning: DESKTOP_MISSED_WARNING } : {}),
