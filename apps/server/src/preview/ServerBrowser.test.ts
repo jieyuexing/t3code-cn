@@ -5207,12 +5207,31 @@ const realPage = (html: string) =>
       chromiumBrowser.newContext({ deviceScaleFactor: 2 }),
     );
     realContextOverride = context;
+    /** Answers screenshots in place of the browser: a picture, or `null` for a page without frames. */
+    const camera: { answer?: string | null | undefined } = {};
+    const newSession = context.newCDPSession.bind(context);
+    context.newCDPSession = async (target) => {
+      const session = await newSession(target);
+      const send = session.send.bind(session) as (
+        method: string,
+        input?: object,
+      ) => Promise<unknown>;
+      return Object.assign(session, {
+        send: (method: string, input?: object) => {
+          if (method !== "Page.captureScreenshot" || camera.answer === undefined)
+            return send(method, input);
+          return camera.answer === null
+            ? new Promise(() => {})
+            : Promise.resolve({ data: camera.answer });
+        },
+      });
+    };
     const { broker, tabId } = yield* ready;
     const page = context.pages()[0]!;
     yield* Effect.promise(() => page.setContent(html));
     const call = <A>(operation: PreviewAutomationOperation, input: object, agent = scope) =>
       broker.invoke<A>({ scope: agent, tabId, operation, input });
-    return { broker, call, page };
+    return { broker, call, camera, page };
   });
 
 it.live("a point read off the last screenshot lands there at any size, and is never guessed", () =>
@@ -5269,6 +5288,56 @@ it.live("a point read off the last screenshot lands there at any size, and is ne
       // Plain coordinates stay CSS pixels.
       yield* call("click", { x: 50, y: 50 });
       expect(yield* Effect.promise(hits)).toEqual(["near"]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("a snapshot says when its picture is blank, black or missing, and keeps the text", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { call, camera, page } = yield* realPage("");
+      const speckled = (left: number, width: number, shade: number) =>
+        `<style>body{background:black;margin:0}</style><div style="margin-left:${left}px;width:${width}px;height:1px;background:rgb(${shade},${shade},${shade})"></div>`;
+      const content = "<button>Critical action</button>";
+      const seen: Record<string, ReadonlyArray<string | boolean>> = {};
+      const look = (name: string, html: string, picture?: string | null) =>
+        Effect.gen(function* () {
+          camera.answer = undefined;
+          if (picture) {
+            yield* Effect.promise(() => page.setContent(picture));
+            const png = yield* Effect.promise(() => page.screenshot({ scale: "css" }));
+            camera.answer = png.toString("base64");
+          }
+          yield* Effect.promise(() => page.setContent(html));
+          if (picture === null) camera.answer = null;
+          const { screenshot, screenshotNote, visibleText } = yield* call<
+            PreviewAutomationSnapshot | PreviewAutomationSnapshotMetadata
+          >("snapshot", {});
+          expect(visibleText, name).toContain(name.startsWith("empty") ? "" : "Critical action");
+          seen[name] = ["data" in screenshot, screenshotNote?.split(/[:,]/)[0] ?? "no note"];
+        });
+      yield* look("pure black", content, speckled(0, 0, 0));
+      yield* look("one level off", content, speckled(9, 420, 1));
+      yield* look("16 specks", content, speckled(9, 16, 2));
+      yield* look("17 specks", content, speckled(9, 17, 2));
+      yield* look("speck in the corner", content, speckled(0, 1, 2));
+      yield* look("no frame", content, null);
+      yield* look("faint text", `<p style="color:#fafafa">Critical action</p>`);
+      yield* look("dark page", `<body style="background:#0a0a0a;color:#eee">Critical action`);
+      yield* look("empty page", "");
+      yield* look("empty canvas", "<canvas width=300 height=300></canvas>");
+      expect(seen).toEqual({
+        "pure black": [false, "The screenshot was dropped"],
+        "one level off": [false, "The screenshot was dropped"],
+        "16 specks": [false, "The screenshot was dropped"],
+        "17 specks": [true, "WARNING"],
+        "speck in the corner": [false, "The screenshot was dropped"],
+        "no frame": [false, "There is no screenshot"],
+        "faint text": [true, "no note"],
+        "dark page": [true, "no note"],
+        "empty page": [true, "The page itself is blank"],
+        "empty canvas": [true, "WARNING"],
+      });
     }),
   ).pipe(Effect.provide(layer)),
 );

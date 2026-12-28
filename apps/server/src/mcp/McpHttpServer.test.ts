@@ -423,6 +423,39 @@ it.effect.each([
   ).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("answers with the page text when the requested picture was dropped", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const screenshotNote = "The screenshot was dropped.";
+      yield* serveSnapshots("mcp-dropped-client", {
+        ...snapshotResult,
+        screenshot: { width: 0, height: 0 },
+        screenshotNote,
+      });
+      for (const args of [{ includeImage: true }, { save: true }]) {
+        const answer = yield* callSnapshot({ tabId: alternateTabId, ...args });
+        expect(answer.isError).toBe(false);
+        expect(answer.structuredContent).toMatchObject({ visibleText: "Example", screenshotNote });
+        expect(answer.content.map(({ type }) => type)).not.toContain("image");
+      }
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("says so when a saved picture cannot be trusted", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const screenshotNote = "WARNING: the image is almost entirely black.";
+      yield* serveSnapshots("mcp-doubtful-client", { ...snapshotResult, screenshotNote });
+      const saved = yield* callSnapshot({ tabId: alternateTabId, save: true });
+      expect(saved.structuredContent).toMatchObject({
+        screenshotPath: expect.any(String),
+        screenshotNote,
+      });
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("saves the uncapped screenshot while the agent sees the capped one", () =>
   Effect.scoped(
     Effect.gen(function* () {

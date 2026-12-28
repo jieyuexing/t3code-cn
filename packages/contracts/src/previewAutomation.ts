@@ -606,6 +606,8 @@ export const PreviewAutomationSnapshot = Schema.Struct({
     width: Schema.Int,
     height: Schema.Int,
   }),
+  /** Set when the picture is missing, dropped or not to be trusted. A dropped one measures 0x0. */
+  screenshotNote: Schema.optional(Schema.String),
   /** The capture before `screenshot` was capped for the agent, when requested and larger. */
   fullScreenshot: Schema.optional(
     Schema.Struct({ data: Schema.String, width: Schema.Int, height: Schema.Int }),

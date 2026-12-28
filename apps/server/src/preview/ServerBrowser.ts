@@ -56,7 +56,7 @@ import {
   type PreviewAutomationWaitForInput,
 } from "@t3tools/contracts/previewAutomation";
 import { displayReason, makeTabModes, waitUntilHidden, windowHidden } from "./PreviewModes.cn.ts";
-import { rememberPicture, toCssPoint, untilDrawn } from "./PreviewStill.cn.ts";
+import { checkPicture, rememberPicture, toCssPoint, untilDrawn } from "./PreviewStill.cn.ts";
 import { AgentScope, agentScopeLauncherScript } from "@t3tools/shared/AgentScope";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -3550,12 +3550,17 @@ const make = Effect.gen(function* () {
           renderScale: tab.desktop ? "display" : RENDER_SCALE,
           fullScreenshot: snapshotInput?.fullScreenshot,
         } as const;
+        const take = async () =>
+          checkPicture(tab.cdp, await ServerBrowserPage.snapshot(rendering), {
+            full: snapshotInput?.fullScreenshot === true,
+            deadlineMs,
+          });
         const snapshot = await withScreencastsPaused(tab, () =>
           snapshotInput?.pixelsRequired === false
             ? ServerBrowserPage.snapshotMetadata(rendering)
             : snapshotInput?.savedOnly || tab.desktopResizeUndrawn
-              ? ServerBrowserPage.snapshot(rendering)
-              : rememberPicture(tab, agent, () => ServerBrowserPage.snapshot(rendering)),
+              ? take()
+              : rememberPicture(tab, agent, take),
         );
         const loadError = loadErrorOf(tab);
         return loadError ? { ...snapshot, url: loadError.url, loadError } : snapshot;
