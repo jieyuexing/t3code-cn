@@ -1332,4 +1332,28 @@ describe("DesktopBrowserHost", () => {
         expect(debuggee.methods).not.toContain("Page.handleJavaScriptDialog");
       }).pipe(Effect.scoped),
   );
+
+  it.effect("a new backend shows the dialogs the old one never answered", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const host = yield* makeDrawnHost;
+        const { tab } = makeDebuggee();
+        const page = tab.webContents as unknown as NodeEvents.EventEmitter;
+        const native = vi.fn();
+        page.on("-run-dialog", native);
+        host.attach(key, tab);
+        host.setShown(key, true);
+        yield* watchReplies(host);
+        yield* host.handleCommandLine(
+          encodeJson({ type: "turn", threadId: key.threadId, active: true }),
+        );
+        yield* command(host, 1, "Input.dispatchMouseEvent");
+        yield* settle;
+        page.emit("-run-dialog", { message: "Unanswered" }, vi.fn());
+        expect(native).not.toHaveBeenCalled();
+        yield* watchReplies(host);
+        expect(native).toHaveBeenCalledTimes(1);
+      }),
+    ),
+  );
 });
