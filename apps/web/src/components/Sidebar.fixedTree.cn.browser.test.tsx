@@ -981,7 +981,10 @@ describe("子会话行", () => {
     expect(navigate).toHaveBeenCalled();
   });
 
-  it("列表滚到底时双击箭头，第二下不落到别的行上", async () => {
+  it.each([
+    ["原地松开", 0],
+    ["往下拖再松开", 50],
+  ] as const)("列表滚到底时双击箭头，第二下%s，不落到别的行上", async (_name, dy) => {
     using stack = new DisposableStack();
     const specs: Spec[] = [
       ...Array.from({ length: 14 }, (_, index) => ({ id: `s${index}`, day: 20 - index })),
@@ -1011,7 +1014,16 @@ describe("子会话行", () => {
     });
     const top = rect(toggle).top;
     const [x, y] = centerOf(toggle);
-    await userEvent.dblClick(frame, atPoint(frame, x, y));
+    if (dy === 0) {
+      await userEvent.dblClick(frame, atPoint(frame, x, y));
+    } else {
+      await userEvent.click(frame, atPoint(frame, x, y));
+      await userEvent.dragAndDrop(frame, frame, {
+        sourcePosition: atPoint(frame, x, y).position,
+        targetPosition: atPoint(frame, x, y + dy).position,
+        steps: 6,
+      });
+    }
     // 正向对照：收起后箭头确实离开了原处。
     expect(rect(toggle).top - top).toBeGreaterThan(24);
     expect(navigate).not.toHaveBeenCalled();

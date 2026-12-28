@@ -1440,9 +1440,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // as wide as the controls and leaves nothing covered.
   const coveredByControlsClassName =
     variant !== "card" &&
-    // fork: 改名和按住 ⌘ 时按钮不显示，没有盖住什么。
+    // fork: 改名和按住 ⌘ 时按钮不显示，已唤醒的按钮自己占位，都没有盖住条数。
     !isRenaming &&
     !jumpHintLabel &&
+    !(childToggle && isWoke) &&
     !(
       variant === "outline" &&
       props.section === "working" &&
