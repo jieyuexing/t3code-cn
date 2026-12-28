@@ -36,6 +36,8 @@ export class PreviewManager extends Context.Service<
       input: PreviewOpenInput & {
         readonly automationOwner?: string;
         readonly openerTabId?: string;
+        /** Runs headless from the start, so no desktop mounts a page for it. */
+        readonly headless?: boolean;
         /** Runs before the `opened` event publishes, so subscribers find state keyed by the tab. */
         readonly beforePublish?: (snapshot: PreviewSessionSnapshot) => void;
       },
@@ -53,6 +55,10 @@ export class PreviewManager extends Context.Service<
     ) => Effect.Effect<void, PreviewError>;
     readonly requestReveal: (
       input: PreviewCloseInput & { readonly tabId: string; readonly force: boolean },
+    ) => Effect.Effect<void, PreviewError>;
+    /** Withdraws an earlier reveal, so clients take the tab's floating view away. */
+    readonly conceal: (
+      input: PreviewCloseInput & { readonly tabId: string },
     ) => Effect.Effect<void, PreviewError>;
     readonly resize: (
       input: PreviewResizeInput,
@@ -197,6 +203,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
           : {}),
         ...(input.reveal === undefined ? {} : { reveal: input.reveal }),
         ...(input.openerTabId === undefined ? {} : { openerTabId: input.openerTabId }),
+        ...(input.headless ? { headless: true } : {}),
         updatedAt,
       };
       yield* SynchronizedRef.modifyEffect(stateRef, (state) =>
@@ -474,9 +481,34 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     );
   });
 
+  const conceal: PreviewManager["Service"]["conceal"] = Effect.fn("PreviewManager.conceal")(
+    function* (input) {
+      yield* mutateExistingSession(
+        input.threadId,
+        input.tabId,
+        Effect.fn("PreviewManager.concealSession")(function* (session) {
+          const { revealRequest: _revealRequest, ...rest } = session;
+          const snapshot = { ...rest, reveal: false, updatedAt: yield* currentIsoTimestamp };
+          return {
+            next: snapshot,
+            emit: {
+              type: "navigated" as const,
+              threadId: session.threadId,
+              tabId: session.tabId,
+              createdAt: snapshot.updatedAt,
+              snapshot,
+            },
+            result: undefined,
+          };
+        }),
+      );
+    },
+  );
+
   return PreviewManager.of({
     open,
     requestReveal,
+    conceal,
     reportStatus,
     markHeadless,
     announce,

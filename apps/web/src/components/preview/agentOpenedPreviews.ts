@@ -174,6 +174,26 @@ function freshlyRevealedServerTabs(
   });
 }
 
+/** An agent moved its tab to the background: take away the float, but never a panel tab. */
+function closeConcealedFloats(
+  threadRef: ScopedThreadRef,
+  previous: ThreadPreviewState,
+  next: ThreadPreviewState,
+): void {
+  const hostRef = rightPanelHostRef(threadRef);
+  for (const floatRef of hostRef === threadRef ? [threadRef] : [threadRef, hostRef]) {
+    const miniPlayer = usePreviewMiniPlayerStore.getState();
+    const source = miniPlayer.byThreadKey[scopedThreadKey(floatRef)]?.source;
+    if (source?.kind !== "browser") continue;
+    if (previewMiniPlayerSourceThreadRef(floatRef, source).threadId !== threadRef.threadId)
+      continue;
+    const concealed =
+      previous.sessions[source.tabId]?.reveal === true &&
+      next.sessions[source.tabId]?.reveal === false;
+    if (concealed) miniPlayer.close(floatRef);
+  }
+}
+
 function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void {
   const atom = previewStateAtom(threadKey);
   let previous = appAtomRegistry.get(atom);
@@ -187,6 +207,7 @@ function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void
         autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
       });
     }
+    if (before.sessions !== next.sessions) closeConcealedFloats(threadRef, before, next);
     if (
       before.sessions !== next.sessions ||
       before.listLoaded !== next.listLoaded ||

@@ -71,6 +71,15 @@ export const PreviewAutomationProfile = Schema.Struct({
 });
 export type PreviewAutomationProfile = typeof PreviewAutomationProfile.Type;
 
+/** 服务端经标签的 CDP 中继问桌面端：T3 窗口是否最小化或隐藏。 */
+export const PREVIEW_WINDOW_HIDDEN_METHOD = "T3.windowHidden";
+
+/** `headed`: a tab in the desktop app, with the user's browser profile. `headless`: the server's own Chromium. */
+export const PreviewBrowserMode = Schema.Literals(["headed", "headless"]);
+export type PreviewBrowserMode = typeof PreviewBrowserMode.Type;
+export const PreviewDisplay = Schema.Literals(["foreground", "background"]);
+export type PreviewDisplay = typeof PreviewDisplay.Type;
+
 const VISIBLE_DESCRIPTION =
   "True while a client shows this tab: a streamed live view, or the desktop app's own browser panel.";
 
@@ -87,6 +96,13 @@ export const PreviewAutomationStatus = Schema.Struct({
   visible: Schema.Boolean.annotate({ description: VISIBLE_DESCRIPTION }),
   /** Set when `visible` is false for an open tab, so an agent can tell the user where to find it. */
   notVisibleReason: Schema.optional(Schema.String),
+  mode: Schema.optional(PreviewBrowserMode),
+  /** Where the tab really is: a minimized T3 window counts as background even while `visible`. */
+  display: Schema.optional(PreviewDisplay),
+  /** Headless only: the tab has its own cookies, shared with no other tab or profile. */
+  isolated: Schema.optional(Schema.Boolean),
+  /** Why a tab asked to change display is not where the caller wanted it. */
+  displayReason: Schema.optional(Schema.String),
   /** Set when a connected desktop app did not take the tab, so it lacks the user's browser profile. */
   profileWarning: Schema.optional(Schema.String),
   tabId: Schema.NullOr(PreviewTabId),
@@ -139,6 +155,7 @@ export const PreviewAutomationStatus = Schema.Struct({
         ownedByCaller: Schema.optional(Schema.Boolean),
         visible: Schema.optional(Schema.Boolean.annotate({ description: VISIBLE_DESCRIPTION })),
         profileId: Schema.optional(BrowserProfileId),
+        mode: Schema.optional(PreviewBrowserMode),
       }),
     ),
   ),
@@ -179,12 +196,32 @@ export const PreviewAutomationOpenInput = Schema.Struct({
   profileId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).annotate({
     description: PROFILE_GUIDANCE,
   }),
+  mode: Schema.optional(
+    PreviewBrowserMode.annotate({
+      description:
+        "headed: desktop app tab with the user's logins; fails without the app. headless: separate browser, no logins unless profileId. Fixed per tab.",
+    }),
+  ),
+  display: Schema.optional(
+    PreviewDisplay.annotate({
+      description: "Replaces `open`. Also moves an open tab. Never raises the T3 window.",
+    }),
+  ),
 }).check(
   Schema.makeFilter(
     (input) =>
       !(input.tabId !== undefined && input.reuseExistingTab === false) ||
       "tabId cannot be combined with reuseExistingTab=false.",
   ),
+  Schema.makeFilter((input) => {
+    const open = input.open ?? input.show;
+    return (
+      input.display === undefined ||
+      open === undefined ||
+      open === (input.display === "foreground") ||
+      "open and display contradict each other. Pass display only."
+    );
+  }),
 );
 export type PreviewAutomationOpenInput = typeof PreviewAutomationOpenInput.Type;
 

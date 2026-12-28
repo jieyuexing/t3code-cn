@@ -16,7 +16,7 @@ import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { keepPopupsQuiet } from "./BackgroundPopups.cn.ts";
+import { answersWindowHidden, keepPopupsQuiet } from "./BackgroundPopups.cn.ts";
 import { createCdpRelayConnection, type CdpRelayConnection } from "./CdpRelay.ts";
 import {
   type FrameDetachWatch,
@@ -732,6 +732,8 @@ export const make = Effect.gen(function* () {
     const relay: CdpRelayConnection = createCdpRelayConnection(
       {
         send: (method, params, sessionId, owner, received) => {
+          const windowHidden = answersWindowHidden(webContents, method);
+          if (windowHidden) return windowHidden;
           // A child session's screencast is not the page's, such as a late one on a detached session.
           const stream =
             sessionId === undefined && method === "Page.startScreencast"

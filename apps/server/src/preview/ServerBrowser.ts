@@ -55,6 +55,7 @@ import {
   type PreviewAutomationUploadInput,
   type PreviewAutomationWaitForInput,
 } from "@t3tools/contracts/previewAutomation";
+import { displayReason, makeTabModes, waitUntilHidden, windowHidden } from "./PreviewModes.cn.ts";
 import { untilDrawn } from "./PreviewStill.cn.ts";
 import { AgentScope, agentScopeLauncherScript } from "@t3tools/shared/AgentScope";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
@@ -671,6 +672,7 @@ const make = Effect.gen(function* () {
   }>();
 
   const closedPendingTabs = new Set<string>();
+  const tabModes = makeTabModes();
   const adoptedPages = new Map<
     string,
     { readonly page: Page; readonly openerTabId: string; readonly desktopMissed: boolean }
@@ -769,6 +771,12 @@ const make = Effect.gen(function* () {
           ...(tab.dialog.authChallengeId ? { authChallengeId: tab.dialog.authChallengeId } : {}),
         }
       : null;
+
+  /** A popup shares its opener's context, so ask by context rather than by tab. */
+  const isIsolated = (tab: ServerTab) =>
+    [...tabs.values()].some(
+      (owner) => owner.isolatedContext && owner.page.context() === tab.page.context(),
+    );
 
   const updateFileChooserInterception = (tab: ServerTab) => {
     // Only agents and streamed controllers can answer intercepted uploads; native desktop views use the OS picker.
@@ -1316,6 +1324,7 @@ const make = Effect.gen(function* () {
         ? await connectDesktop(snapshot)
         : null;
     if (desktop) opened.push(desktop.close);
+    else tabModes.assertHeadlessAllowed(tabKey(snapshot.threadId, snapshot.tabId));
     if (desktop) deadline?.start();
     const answered = <A>(step: Promise<A>) =>
       deadline?.abandon ? Promise.race([step, deadline.stalled]) : step;
@@ -1382,7 +1391,11 @@ const make = Effect.gen(function* () {
       },
       isolatedContext,
       desktop: desktop === null ? null : { close: desktop.close },
-      desktopMissed: adopted?.desktopMissed ?? (desktopChannel.available && desktop === null),
+      desktopMissed:
+        adopted?.desktopMissed ??
+        (desktopChannel.available &&
+          desktop === null &&
+          !tabModes.choseHeadless(tabKey(snapshot.threadId, snapshot.tabId))),
       profileId: snapshot.profileId,
       openerTabId: adopted?.openerTabId,
       downloads: [],
@@ -2493,7 +2506,7 @@ const make = Effect.gen(function* () {
     }
     const loadError = loadErrorOf(tab);
     const statusUrl = statusUrlOf(tab, loadError);
-    const [viewport, title] = await Promise.all([
+    const [viewport, title, hidden] = await Promise.all([
       // A late measurement still lands in desktopViewport for the next status.
       tab.desktop
         ? withinStatusDeadline(desktopStatusViewport(tab), () => tab.desktopViewport)
@@ -2504,6 +2517,9 @@ const make = Effect.gen(function* () {
             tab.page.title().catch(() => ""),
             () => "",
           ).then((title) => title || null),
+      tab.desktop && !tab.dialog && !hasActiveViewer(tab) && isVisible(tab, explicitReveal)
+        ? windowHidden(tab.cdp, STATUS_READ_MS)
+        : false,
     ]);
     tab.control.assertOpen();
     // Viewers and desktop reports can change during the title and viewport reads.
@@ -2512,6 +2528,9 @@ const make = Effect.gen(function* () {
       available: true,
       visible,
       ...(visible ? {} : { notVisibleReason: NOT_VISIBLE_REASON }),
+      mode: tab.desktop ? "headed" : "headless",
+      display: visible && !hidden ? "foreground" : "background",
+      ...(tab.desktop ? {} : { isolated: isIsolated(tab) }),
       ...(tab.desktopMissed ? { profileWarning: DESKTOP_MISSED_WARNING } : {}),
       tabId: tab.tabId,
       url: statusUrl,
@@ -2539,6 +2558,7 @@ const make = Effect.gen(function* () {
           ownedByCaller: candidate.control.agentId === agentSessionId,
           visible: candidate === tab ? visible : isVisible(candidate),
           ...(candidate.profileId === undefined ? {} : { profileId: candidate.profileId }),
+          mode: candidate.desktop ? ("headed" as const) : ("headless" as const),
         })),
       ...profileStatus(),
       downloads: tab.downloads.map(({ fileName, path, sizeBytes, url, completedAt }) => ({
@@ -3161,7 +3181,20 @@ const make = Effect.gen(function* () {
             ? found
             : undefined;
         const navigationTimeout = Math.min(request.timeoutMs, NAVIGATION_TIMEOUT_MS);
-        const profileId = existing ? undefined : resolveOpenProfile(open.profileId);
+        tabModes.assertCanOpen(open.mode, {
+          current: existing && (existing.desktop ? "headed" : "headless"),
+          desktopAvailable: desktopChannel.available,
+          reused:
+            existing && !request.tabIdExplicit
+              ? { isolated: isIsolated(existing), profileId: existing.profileId }
+              : undefined,
+          profileId: () => open.profileId && resolveOpenProfile(open.profileId),
+        });
+        // An explicit headless tab gets its own context, never the user's default profile.
+        const profileId =
+          existing || (open.mode === "headless" && open.profileId === undefined)
+            ? undefined
+            : resolveOpenProfile(open.profileId);
         if (!existing) closeIdleAgentTabs();
         const tab =
           existing ??
@@ -3174,6 +3207,12 @@ const make = Effect.gen(function* () {
                 runtime: "server",
                 reveal: false,
                 automationOwner: request.agentSessionId,
+                ...(open.mode === "headless" ? { headless: true } : {}),
+                beforePublish: (snapshot) => {
+                  const key = tabKey(snapshot.threadId, snapshot.tabId);
+                  if (open.mode === "headed") tabModes.requireHeaded(key);
+                  if (open.mode === "headless") tabModes.chooseHeadless(key);
+                },
               },
               { reclaimIdleSlot: true },
             ),
@@ -3251,8 +3290,16 @@ const make = Effect.gen(function* () {
                 }
                 tab.onViewerActive = null;
               }
+            } else if (existing && open.display === "background") {
+              await runPromise(manager.conceal({ threadId: tab.threadId, tabId: tab.tabId }));
+              await waitUntilHidden(() => isVisible(tab), deadlineMs);
             }
-            return statusWithTitle(tab, request.agentSessionId, reveal === true);
+            const status = await statusWithTitle(tab, request.agentSessionId, reveal === true);
+            const reason = displayReason(open.display, status, {
+              desktopAvailable: desktopChannel.available,
+              viewers: tab.viewers.size,
+            });
+            return reason === undefined ? status : { ...status, displayReason: reason };
           },
           deadlineMs,
         );
@@ -3622,6 +3669,7 @@ const make = Effect.gen(function* () {
       }
       const key = tabKey(event.threadId, event.tabId);
       const tab = tabs.get(key);
+      if (event.type === "closed") tabModes.forget(key);
       if (event.type === "closed" && !tab && pendingTabs.has(key)) closedPendingTabs.add(key);
       if (!tab) return;
       if (event.type === "closed") {

@@ -42,7 +42,19 @@ const withPreviewScope = Function.flow(
   ),
 );
 
-it.effect("preview_open navigates the opened tab to a dev server in one tool call", () =>
+it.effect.each([
+  { shown: { open: false }, sent: { open: false, show: false }, reveals: false },
+  {
+    shown: { display: "background" as const },
+    sent: { display: "background", open: false, show: false },
+    reveals: false,
+  },
+  {
+    shown: { display: "foreground" as const },
+    sent: { display: "foreground", open: true, show: true },
+    reveals: true,
+  },
+])("preview_open navigates the opened tab to a dev server in one tool call: $shown", (row) =>
   Effect.gen(function* () {
     const scope = yield* McpInvocationContext.McpInvocationContext;
     const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
@@ -85,14 +97,20 @@ it.effect("preview_open navigates the opened tab to a dev server in one tool cal
       .handle("preview_open", {
         url: "http://localhost:3000",
         target,
-        open: false,
+        ...row.shown,
         reuseExistingTab: false,
       })
       .pipe(Stream.unwrap, Stream.runCollect);
     expect(results.at(-1)?.result).toEqual(status);
     expect(requests.map(({ operation, input }) => ({ operation, input }))).toEqual([
-      { operation: "open", input: { open: false, show: false, reuseExistingTab: false } },
-      { operation: "navigate", input: { target } },
+      { operation: "open", input: { ...row.sent, reuseExistingTab: false } },
+      {
+        operation: "navigate",
+        input: {
+          target,
+          ...(row.reveals ? { [PreviewAutomationBroker.explicitReveal]: true } : {}),
+        },
+      },
     ]);
     expect(requests[1]?.tabId).toBe(tabId);
     expect(requests[1]?.tabIdExplicit).toBe(true);

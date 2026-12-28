@@ -429,6 +429,17 @@ describe("startAgentOpenedPreviews", () => {
     expect(readThreadPreviewState(ref).activeTabId).toBe("tab_a");
   });
 
+  it("takes the float away when an agent moves its tab to the background, never a panel tab", () => {
+    using _following = following();
+    reconcilePreviewServerSessions(ref, { sessions: [], serverEpoch, revision: 1 });
+    const tab = serverTab({ tabId: "tab_agent" });
+    navigated(2, tab);
+    expect(floatingTabId()).toBe("tab_agent");
+    navigated(3, { ...tab, reveal: false, updatedAt: "2026-01-01T00:00:01.000Z" });
+    expect(floatingTabId()).toBeNull();
+    expect(browserTabs()).toEqual(["browser:tab_agent"]);
+  });
+
   it("makes the tab the panel falls back to the active preview when the server closes its tab", () => {
     using _following = following();
     // Tab B was touched last, so the latest-tab fallback differs from the panel's first tab.

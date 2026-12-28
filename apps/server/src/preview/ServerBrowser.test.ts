@@ -5016,3 +5016,181 @@ it.effect("typing and key presses wait until a new page has drawn a frame", () =
     }),
   ).pipe(Effect.provide(layer)),
 );
+
+it.effect("keeps old opens on the default profile and isolates only an explicit headless tab", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker } = yield* ready;
+      const report = yield* browser.profileReporter;
+      yield* report({
+        profiles: [{ id: "profile-work", name: "Work", kind: "persistent" }],
+        defaultProfileId: "profile-work",
+      });
+      contextRequests.length = 0;
+      const open = (input: object, agent = scope) =>
+        broker.invoke<PreviewAutomationStatus>({
+          scope: agent,
+          operation: "open",
+          input: { reuseExistingTab: false, show: false, ...input },
+        });
+
+      yield* open({});
+      yield* open({ profileId: "default" });
+      yield* open({ mode: "headless", profileId: "default" });
+      expect(contextRequests).toEqual([
+        { profileId: "profile-work", isolated: false },
+        { profileId: "default", isolated: false },
+        { profileId: "default", isolated: false },
+      ]);
+
+      contextRequests.length = 0;
+      const first = yield* open({ mode: "headless" });
+      yield* open({ mode: "headless" }, asSession("agent-b"));
+      expect(contextRequests.map(({ isolated }) => isolated)).toEqual([true, true]);
+      expect(first).toMatchObject({ mode: "headless", display: "background" });
+
+      const isolated = contexts.at(-2)!;
+      yield* broker.invoke({
+        scope,
+        tabId: PreviewTabId.make(first.tabId!),
+        operation: "close",
+        input: {},
+      });
+      expect(isolated.close).toHaveBeenCalled();
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("an explicit headed open fails instead of falling back to headless", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      const headed = (input: object) =>
+        broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { mode: "headed", show: false, ...input },
+        });
+
+      // The desktop is connected but does not take the tab.
+      const missed = yield* headed({ reuseExistingTab: false }).pipe(Effect.flip);
+      expect(missed.message).toContain("did not take it");
+      const moved = yield* headed({ tabId }).pipe(Effect.flip);
+      expect(moved.message).toContain("cannot become headed");
+      const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
+      expect(sessions.map((session) => session.tabId)).toEqual([tabId]);
+
+      desktopRendersNext = true;
+      expect(yield* headed({ reuseExistingTab: false })).toMatchObject({ mode: "headed" });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("a tab moves between foreground and background without losing its page", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      const { page } = contexts[0]!;
+      page.goto.mockClear();
+      const show = (display: string) =>
+        broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "open",
+          input: { display, ...(display === "foreground" ? { open: true } : { open: false }) },
+        });
+      const reveal = manager
+        .list({ threadId: scope.thread.threadId })
+        .pipe(Effect.map(({ sessions }) => sessions.find((tab) => tab.tabId === tabId)?.reveal));
+
+      const shown = yield* show("foreground");
+      expect(yield* reveal).toBe(true);
+      expect(shown).toMatchObject({
+        display: "background",
+        displayReason: expect.stringContaining("showing this thread"),
+      });
+      const hidden = yield* show("background");
+      expect(yield* reveal).toBe(false);
+      expect(hidden).toMatchObject({ tabId, display: "background" });
+      expect(hidden.displayReason).toBeUndefined();
+      expect(page.goto).not.toHaveBeenCalled();
+      expect(page.reload).not.toHaveBeenCalled();
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "an explicit headless open refuses to reuse a signed-in tab and never blames the app",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { broker } = yield* ready;
+        const report = yield* (yield* ServerBrowser.ServerBrowser).profileReporter;
+        yield* report({
+          profiles: [{ id: "profile-work", name: "Work", kind: "persistent" }],
+          defaultProfileId: "profile-work",
+        });
+        const agent = asSession("agent-headless");
+        const open = (input: object, tabId?: string | null) =>
+          broker.invoke<PreviewAutomationStatus>({
+            scope: agent,
+            operation: "open",
+            input: { show: false, ...input },
+            ...(tabId ? { tabId: PreviewTabId.make(tabId) } : {}),
+          });
+
+        const shared = yield* open({ reuseExistingTab: false });
+        expect(shared).toMatchObject({ mode: "headless", isolated: false });
+        const refused = yield* open({ mode: "headless" }).pipe(Effect.flip);
+        expect(refused.message).toContain("reuseExistingTab=false");
+        // Asking for another profile must not load the page in this one.
+        const page = contexts.at(-1)!.page;
+        page.goto.mockClear();
+        const url = "http://localhost/other";
+        const answers: Record<string, string> = {};
+        for (const profileId of ["default", "incognito", "nonexistent"]) {
+          const answer = yield* open({ mode: "headless", profileId, url }).pipe(
+            Effect.match({ onSuccess: () => "opened", onFailure: ({ message }) => message }),
+          );
+          answers[profileId] = answer;
+        }
+        expect(answers).toEqual({
+          default: expect.stringContaining("reuseExistingTab=false"),
+          incognito: expect.stringContaining("reuseExistingTab=false"),
+          nonexistent: expect.stringContaining('No browser profile is named "nonexistent"'),
+        });
+        expect(page.goto).not.toHaveBeenCalled();
+        // Old calls, the tab's own profile, and moving a named tab all keep the page.
+        for (const [input, tabId] of [
+          [{}, null],
+          [{ profileId: "default" }, null],
+          [{ profileId: "nonexistent" }, null],
+          [{ mode: "headless", profileId: "profile-work" }, null],
+          [{ mode: "headless", profileId: "Work" }, null],
+          [{ mode: "headless", profileId: "default" }, shared.tabId],
+          [{ mode: "headless", display: "background" }, shared.tabId],
+        ] as const)
+          expect((yield* open(input, tabId)).tabId).toBe(shared.tabId);
+
+        const isolated = yield* open({ mode: "headless", reuseExistingTab: false });
+        expect(isolated).toMatchObject({ mode: "headless", isolated: true });
+        expect(isolated.profileWarning).toBeUndefined();
+        expect(shared.profileWarning).toBeDefined();
+
+        // An isolated tab has no profile, so naming one does not reach it either.
+        const other = asSession("agent-isolated");
+        const openOther = (input: object) =>
+          broker.invoke<PreviewAutomationStatus>({
+            scope: other,
+            operation: "open",
+            input: { show: false, mode: "headless", ...input },
+          });
+        const own = yield* openOther({});
+        const named = yield* openOther({ profileId: "profile-work" }).pipe(Effect.flip);
+        expect(named.message).toContain("reuseExistingTab=false");
+        expect((yield* openOther({})).tabId).toBe(own.tabId);
+      }),
+    ).pipe(Effect.provide(layer)),
+);

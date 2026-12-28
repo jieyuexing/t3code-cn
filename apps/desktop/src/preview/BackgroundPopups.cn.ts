@@ -1,3 +1,4 @@
+import { PREVIEW_WINDOW_HIDDEN_METHOD } from "@t3tools/contracts/previewAutomation";
 import type * as Electron from "electron";
 
 /** Electron 内部事件：网页调 alert、confirm、prompt 时弹原生框，弹出会把 T3 激活到系统前台。 */
@@ -103,4 +104,13 @@ export const keepPopupsQuiet = (webContents: Electron.WebContents, tab: Watching
       waiting = null;
     },
   };
+};
+
+/** 服务端问 T3 窗口是否最小化或隐藏；别的方法返回 null，照常转给网页。 */
+export const answersWindowHidden = (webContents: Electron.WebContents, method: string) => {
+  if (method !== PREVIEW_WINDOW_HIDDEN_METHOD) return null;
+  const host = webContents.hostWebContents;
+  return Promise.resolve(host?.executeJavaScript("document.visibilityState")).then((state) => ({
+    hidden: state === "hidden",
+  }));
 };

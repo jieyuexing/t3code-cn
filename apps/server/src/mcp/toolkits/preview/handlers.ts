@@ -42,7 +42,8 @@ import { PreviewSnapshotToolkit, PreviewStandardToolkit, PreviewToolkit } from "
  * `true` would silently override it for every `preview_open`.
  */
 function normalizePreviewOpenInput(input: PreviewAutomationOpenInput): PreviewAutomationOpenInput {
-  const open = input.open ?? input.show;
+  const open =
+    input.display === undefined ? (input.open ?? input.show) : input.display === "foreground";
   return {
     ...input,
     ...(open === undefined ? {} : { open, show: open }),
@@ -209,7 +210,7 @@ const handlers = {
       return yield* invokeTargeted<PreviewAutomationStatus>("navigate", {
         target,
         tabId: opened.tabId,
-        ...((input.open ?? input.show) === true
+        ...(normalizePreviewOpenInput(input).open === true
           ? { [PreviewAutomationBroker.explicitReveal]: true }
           : {}),
       });
