@@ -333,7 +333,7 @@ export type PreviewAutomationSetColorSchemeResult =
 const Locator = TrimmedNonEmptyString;
 const LegacySelector = TrimmedNonEmptyString;
 
-/** Unit of `x` and `y`: CSS pixels, or pixels of the last image `preview_snapshot` returned. */
+/** Unit of `x` and `y`: CSS pixels, or pixels of the last image `preview_snapshot` returned without `save`. */
 const PreviewCoordinateSpace = Schema.Literals(["css", "screenshot"]);
 
 const PointerTargetFields = {
@@ -511,7 +511,8 @@ export const PreviewAutomationActInput = Schema.Struct({
   y: Schema.optional(Schema.Finite),
   coordinateSpace: Schema.optional(
     PreviewCoordinateSpace.annotate({
-      description: "screenshot: x,y are pixels of your last `preview_snapshot` image. Default css.",
+      description:
+        "screenshot: x,y are pixels of your last `preview_snapshot` image (not `save`); fails if the page has since navigated, scrolled, resized or zoomed, but misses inner scrolling and new content. Default css.",
     }),
   ),
   button: Schema.optional(Schema.Literals(["left", "right", "middle"])),
@@ -619,8 +620,6 @@ export type PreviewAutomationSnapshot = typeof PreviewAutomationSnapshot.Type;
 export const PreviewAutomationSnapshotInput = Schema.Struct({
   fullScreenshot: Schema.optional(Schema.Boolean),
   pixelsRequired: Schema.optional(Schema.Boolean),
-  /** The caller gets a file path, not the image, so coordinates cannot refer to it. */
-  savedOnly: Schema.optional(Schema.Boolean),
 });
 export type PreviewAutomationSnapshotInput = typeof PreviewAutomationSnapshotInput.Type;
 

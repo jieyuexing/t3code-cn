@@ -5290,10 +5290,13 @@ it.live("a point read off the last screenshot lands there at any size, and is ne
           };
         })()`);
       const fromScreenshot = { coordinateSpace: "screenshot" };
-      const refused = (input: object) => call<void>("click", input).pipe(Effect.flip);
-      const missing = yield* refused({ x: 5, y: 5, ...fromScreenshot });
-      expect(missing.message).toContain("includeImage=true");
-
+      const answer = (input: object) =>
+        call<void>("click", { ...input, ...fromScreenshot }).pipe(
+          Effect.match({ onSuccess: () => "clicked", onFailure: ({ message }) => message }),
+        );
+      expect(yield* answer({ x: 5, y: 5 })).toContain("includeImage=true");
+      yield* call("snapshot", { fullScreenshot: true });
+      expect(yield* answer({ x: 5, y: 5 })).toContain("includeImage=true");
       for (const size of [
         { width: 1920, height: 1080 },
         { width: 390, height: 700 },
@@ -5307,22 +5310,124 @@ it.live("a point read off the last screenshot lands there at any size, and is ne
           yield* call("click", { ...at, ...fromScreenshot });
         }
         expect(yield* Effect.promise(hits), `${size.width}`).toEqual(["far", "near"]);
+        // The last pixel is one short of the size.
+        expect(yield* answer({ x: screenshot.width, y: 5 })).toContain("outside");
+        expect(yield* answer({ x: 5, y: screenshot.height })).toContain("outside");
         yield* Effect.promise(() => page.evaluate("hits.length = 0"));
       }
-
-      const outside = yield* refused({ x: 9_000, y: 5, ...fromScreenshot });
-      expect(outside.message).toContain("outside");
       yield* call("resize", { mode: "freeform", width: 1000, height: 700 });
-      const stale = yield* refused({ x: 5, y: 5, ...fromScreenshot });
-      expect(stale.message).toContain("1280x800");
-      // Text-only and saved snapshots show the agent no picture.
+      expect(yield* answer({ x: 5, y: 5 })).toContain("resized");
+      // Text-only and saved snapshots are no picture to point at, saved or failed.
       yield* call("snapshot", { pixelsRequired: false });
-      yield* call("snapshot", { fullScreenshot: true, savedOnly: true });
-      expect((yield* refused({ x: 5, y: 5, ...fromScreenshot })).message).toContain("1280x800");
+      yield* call("snapshot", { fullScreenshot: true });
+      expect(yield* answer({ x: 5, y: 5 })).toContain("resized");
       expect(yield* Effect.promise(hits)).toEqual([]);
       // Plain coordinates stay CSS pixels.
       yield* call("click", { x: 50, y: 50 });
       expect(yield* Effect.promise(hits)).toEqual(["near"]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("a point is refused once the page moved on from the last screenshot", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const body = `<body style="margin:0;height:5000px"><button style="width:300px;height:300px"
+        onclick="window.clicks = (window.clicks ?? 0) + 1"></button>`;
+      const { call, page } = yield* realPage(body);
+      const load = Effect.promise(() => page.goto(`data:text/html,${encodeURIComponent(body)}`));
+      const cdp = yield* Effect.promise(() => page.context().newCDPSession(page));
+      const zoom = (pageScaleFactor: number) =>
+        Effect.promise(() => cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor }));
+      const scroll = (y: number) => Effect.promise(() => page.evaluate(`scrollTo(0, ${y})`));
+      const click = call<void>("click", { x: 50, y: 50, coordinateSpace: "screenshot" }).pipe(
+        Effect.match({ onSuccess: () => "clicked", onFailure: ({ message }) => message }),
+      );
+      const seen: Record<string, string> = {};
+      const attempt = (
+        name: string,
+        moves: Effect.Effect<unknown>,
+        after: Effect.Effect<unknown>,
+      ) =>
+        Effect.gen(function* () {
+          yield* load;
+          yield* moves;
+          yield* call("snapshot", {});
+          yield* after;
+          const message = yield* click;
+          seen[name] =
+            /zoomed|navigated|scrolled|resized/.exec(message)?.[0] ??
+            (message === "clicked"
+              ? `clicked ${yield* Effect.promise(() => page.evaluate("window.clicks ?? 0"))}`
+              : message);
+          yield* zoom(1);
+        });
+      yield* attempt("still", scroll(0), Effect.void);
+      yield* attempt("scrolled before the picture", scroll(100), Effect.void);
+      yield* attempt("scrolled after it", scroll(0), scroll(800));
+      yield* attempt("navigated", scroll(0), load);
+      yield* attempt("pinched before the picture", zoom(2), Effect.void);
+      yield* attempt("pinched after it", scroll(0), zoom(2));
+      expect(seen).toEqual({
+        still: "clicked 1",
+        "scrolled before the picture": "clicked 1",
+        "scrolled after it": "scrolled",
+        navigated: "navigated",
+        "pinched before the picture": "zoomed",
+        "pinched after it": "zoomed",
+      });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a desktop picture that missed the new size takes the earlier one with it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker } = yield* ready;
+      desktopRendersNext = true;
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { mode: "headed", show: false, reuseExistingTab: false },
+      });
+      const tabId = PreviewTabId.make(opened.tabId!);
+      const { page, sessions } = desktopConnections.at(-1)!.context;
+      Object.assign(page, { mouse: { move: async () => {}, click: async () => {} } });
+      const painting = Promise.withResolvers<void>();
+      for (const session of sessions) {
+        const send = session.send.getMockImplementation()!;
+        session.send.mockImplementation(async (method, input) => {
+          if (method === "Page.getFrameTree")
+            return { frameTree: { frame: { id: "main", loaderId: "one" } } };
+          // A hidden guest never paints the capture that waits for the new size.
+          if (method === "Page.captureScreenshot" && "clip" in (input as object)) {
+            painting.resolve();
+            return new Promise(() => {});
+          }
+          const script = (input as { functionDeclaration?: string } | undefined)
+            ?.functionDeclaration;
+          return script?.includes("litShare")
+            ? { result: { value: { stray: 1_000, litShare: 1 } } }
+            : send(method, input);
+        });
+      }
+      const call = (operation: PreviewAutomationOperation, input: object) =>
+        broker.invoke<void>({ scope, tabId, operation, input });
+      const click = call("click", { x: 5, y: 5, coordinateSpace: "screenshot" }).pipe(
+        Effect.match({ onSuccess: () => "clicked", onFailure: ({ message }) => message }),
+      );
+      yield* call("snapshot", {});
+      expect(yield* click).toBe("clicked");
+      const resize = yield* call("resize", { mode: "freeform", width: 900, height: 600 }).pipe(
+        Effect.flip,
+        Effect.forkScoped,
+      );
+      yield* Effect.promise(() => painting.promise);
+      yield* TestClock.adjust("2 seconds");
+      const resized = yield* Fiber.join(resize);
+      expect(resized.message).toContain("did not draw the page at the new size");
+      yield* call("snapshot", {});
+      expect(yield* click).toContain("includeImage=true");
     }),
   ).pipe(Effect.provide(layer)),
 );

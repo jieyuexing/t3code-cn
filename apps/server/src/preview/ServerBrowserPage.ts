@@ -595,7 +595,7 @@ const scaledSize = (size: { readonly width: number; readonly height: number }, s
     : size;
 
 /**
- * A page's display ratio and CSS viewport, read in an isolated world since page script can
+ * A page's display ratio, CSS viewport, document and visual viewport, read in an isolated world since page script can
  * reassign `devicePixelRatio`, `innerWidth`, and `innerHeight` in its own, and its page zoom.
  */
 export const readPageMetrics = async (cdp: CDPSession) => {
@@ -620,7 +620,9 @@ export const readPageMetrics = async (cdp: CDPSession) => {
         readonly width: number;
         readonly height: number;
       };
-      return { ratio, width, height, zoom };
+      const { scale, offsetX, offsetY, pageX, pageY } = cssVisualViewport;
+      const document = frameTree.frame.loaderId;
+      return { ratio, width, height, zoom, document, scale, offsetX, offsetY, pageX, pageY };
     }
   }
   throw new Error(

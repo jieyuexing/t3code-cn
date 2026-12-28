@@ -94,29 +94,55 @@ interface Tab {
   readonly cdp: CDPSession;
 }
 
-/** 每个 Agent 在这个标签里最后看到的截图，以及截图时的 CSS 视口。 */
-const pictures = new WeakMap<Page, Map<string, { readonly image: Size; readonly css: Size }>>();
+type View = Awaited<ReturnType<typeof readPageMetrics>>;
 
-const cssSize = (cdp: CDPSession) => within(readPageMetrics(cdp), MEASURE_LIMIT_MS);
-const sameSize = (a: Size, b: Size) => a.width === b.width && a.height === b.height;
+/** 每个 Agent 在这个标签里最后看到的截图多大，以及当时的页面；截图时页面在变就没有 `view`。 */
+const pictures = new WeakMap<
+  Page,
+  Map<string, { readonly image: Size; readonly view: View | null }>
+>();
+
+const viewOf = (cdp: CDPSession) => within(readPageMetrics(cdp), MEASURE_LIMIT_MS);
 const show = (size: Size) => `${size.width}x${size.height}`;
 
-/** 记下 Agent 看到的截图；截图前后视口不一样就不记，免得以后按错的比例换算。 */
+/** 双指放大后，图和 CSS 坐标不再是一个比例。 */
+const pinched = ({ scale, offsetX, offsetY }: View) =>
+  Math.abs(scale - 1) > 0.001 || Math.abs(offsetX) >= 1 || Math.abs(offsetY) >= 1;
+
+/** 截图以后页面变了什么。页面里某个容器自己滚动、内容自己更新，都看不出来。 */
+const whatChanged = (then: View, now: View) => {
+  if (pinched(then) || pinched(now)) return "is pinch-zoomed";
+  if (then.document !== now.document) return "navigated";
+  if (then.width !== now.width || then.height !== now.height || then.ratio !== now.ratio)
+    return `was resized from ${show(then)} to ${show(now)}`;
+  if (Math.abs(then.pageX - now.pageX) >= 1 || Math.abs(then.pageY - now.pageY) >= 1)
+    return "scrolled";
+  return null;
+};
+
+export const forgetPicture = (page: Page, agent: string) => pictures.get(page)?.delete(agent);
+
+/** 记下 Agent 看到的截图有多大，以及截图时的页面。 */
 export const rememberPicture = async <A extends { readonly screenshot: Size }>(
   { page, cdp }: Tab,
   agent: string,
   take: () => Promise<A>,
 ) => {
-  const before = await cssSize(cdp);
+  forgetPicture(page, agent);
+  const before = await viewOf(cdp);
   const snapshot = await take();
-  const css = await cssSize(cdp);
-  const seen = pictures.get(page) ?? new Map();
-  pictures.set(page, seen);
-  seen.delete(agent);
-  if (snapshot.screenshot.width > 0 && before && css && sameSize(before, css))
-    seen.set(agent, { image: snapshot.screenshot, css });
+  const after = await viewOf(cdp);
+  const { width, height } = snapshot.screenshot;
+  if (width > 0) {
+    const seen = pictures.get(page) ?? new Map();
+    pictures.set(page, seen);
+    const still = before && after && (pinched(after) || !whatChanged(before, after));
+    seen.set(agent, { image: { width, height }, view: still ? after : null });
+  }
   return snapshot;
 };
+
+const RETAKE = "Call preview_snapshot with includeImage=true and read the point off the new image.";
 
 export const toCssPoint = async <A extends object>({ page, cdp }: Tab, agent: string, input: A) => {
   const { coordinateSpace, x, y } = input as {
@@ -128,17 +154,22 @@ export const toCssPoint = async <A extends object>({ page, cdp }: Tab, agent: st
   const picture = pictures.get(page)?.get(agent);
   if (!picture)
     throw failed(
-      "You have no screenshot of this page to read coordinates from. Call preview_snapshot with includeImage=true first.",
+      "You have no screenshot of this page to read coordinates from; one taken with save=true does not count. Call preview_snapshot with includeImage=true only.",
     );
-  const { image, css } = picture;
-  if (x < 0 || y < 0 || x > image.width || y > image.height)
+  const { image, view } = picture;
+  if (x < 0 || y < 0 || x >= image.width || y >= image.height)
     throw failed(`(${x}, ${y}) is outside your last screenshot, which is ${show(image)}.`);
-  const now = await cssSize(cdp);
-  if (!now || !sameSize(now, css))
+  const now = await viewOf(cdp);
+  if (!now || !view)
+    throw failed(`The page was changing while its size was read, so nothing was done. ${RETAKE}`);
+  const change = whatChanged(view, now);
+  if (change === "is pinch-zoomed")
     throw failed(
-      `The viewport was ${show(css)} in your last screenshot and is ${now ? show(now) : "unknown"} now. Take a new one with preview_snapshot includeImage=true.`,
+      "The page is pinch-zoomed, where screenshot coordinates do not work, so nothing was done. Use a locator.",
     );
-  return { ...input, x: (x * css.width) / image.width, y: (y * css.height) / image.height };
+  if (change)
+    throw failed(`The page ${change} since your last screenshot, so nothing was done. ${RETAKE}`);
+  return { ...input, x: (x * view.width) / image.width, y: (y * view.height) / image.height };
 };
 
 type Snapshot = PreviewAutomationSnapshot | PreviewAutomationSnapshotMetadata;

@@ -451,8 +451,7 @@ it.effect("says so when a saved picture cannot be trusted", () =>
         screenshotNote,
       });
       const saved = yield* callSnapshot({ tabId: alternateTabId, save: true });
-      // The agent never sees this picture, so it must not become the one coordinates refer to.
-      expect(inputs).toEqual([{ fullScreenshot: true, savedOnly: true }]);
+      expect(inputs).toEqual([{ fullScreenshot: true }]);
       expect(saved.structuredContent).toMatchObject({
         screenshotPath: expect.any(String),
         screenshotNote,
