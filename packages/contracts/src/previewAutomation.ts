@@ -17,7 +17,7 @@ const BoundedUrl = Schema.String.check(Schema.isTrimmed())
   .check(Schema.isMaxLength(2048));
 const URL_GUIDANCE = "Absolute http(s) URL, or a bare host (https; http for loopback).";
 const PROFILE_GUIDANCE =
-  "Profile id or name from preview_status, for a new tab. Default: the user's. A tab keeps its profile.";
+  "Profile id or name from preview_status, for a new tab. Default: the user's, none if mode=headless. A tab keeps its profile.";
 const OptionalTimeoutMs = Schema.optional(
   Schema.Int.check(Schema.isGreaterThan(0)).check(Schema.isLessThanOrEqualTo(60_000)),
 ).annotate({ description: "Default 15000." });
@@ -199,7 +199,7 @@ export const PreviewAutomationOpenInput = Schema.Struct({
   mode: Schema.optional(
     PreviewBrowserMode.annotate({
       description:
-        "headed: desktop app tab with the user's logins; fails without the app. headless: separate browser, no logins unless profileId; fails if the tab it would reuse has another profile. A tab reused without mode, or named by tabId, keeps its profile and logins. Fixed per tab.",
+        "headed: desktop app tab with the user's logins; fails without the app. headless: separate browser; a new tab has no logins unless profileId, a reused one keeps its profile. For a clean private tab: headless, reuseExistingTab=false, no tabId or profileId. Fixed per tab.",
     }),
   ),
   display: Schema.optional(
