@@ -26,6 +26,7 @@ import {
 import type { createThreadEnvironmentAtoms } from "../state/threads.ts";
 import type { ResearchCopy } from "./copy.cn.ts";
 import {
+  canHostResearch,
   keyOf,
   refOf,
   type ResearchAction,
@@ -33,6 +34,7 @@ import {
   researchRecords,
   researchReferences,
   type ResearchRequest,
+  researchRoles,
   type ResearchSource,
   strictestRuntimeMode,
   type Thread,
@@ -48,6 +50,24 @@ interface LinkChange {
   readonly child: ThreadRef;
   readonly before: string | null;
   readonly after: string | null;
+}
+
+/** 调用方要放进新子会话的内容，和它自己的提示口径。 */
+export interface ResearchSeed {
+  /**
+   * 占住主会话之后才取内容，取的时候连点也建不出第二个。返回 null 就不新建，原因由调用方提示；
+   * 返回的函数在会话一建好就写，设置还没同步到也写，内容才不会丢。
+   */
+  readonly prepare: () => Promise<((target: ThreadRef) => Promise<unknown>) | null>;
+  /** 同一主会话的上一个还没建完，这次没建。 */
+  readonly busy: string;
+  /** 会话建好了，内容没写进去。 */
+  readonly unwritten: string;
+  /** 设置没同步到，不给打开按钮。 */
+  readonly unseen: string;
+  /** 建好后不跳转，只弹这条提示，点 `open` 才过去。 */
+  readonly ready: string;
+  readonly open: string;
 }
 
 export interface ResearchHost {
@@ -80,7 +100,12 @@ export interface ResearchHost {
   ) => boolean;
   readonly notify: (
     message: string,
-    undo?: { readonly label: string; readonly run: () => void },
+    action?: {
+      readonly label: string;
+      readonly run: () => void;
+      /** 提示冒出来时用户多半在看别处，要停久一点。 */
+      readonly lingers?: boolean;
+    },
   ) => void;
   readonly alert: (title: string, message: string) => void;
 }
@@ -145,15 +170,22 @@ export function createResearchActions(host: ResearchHost) {
     return false;
   };
 
-  const create = async (listed: Thread, start: "inherit" | "brief" | "blank") => {
+  const create = async (
+    listed: Thread,
+    start: "inherit" | "brief" | "blank",
+    seed?: ResearchSeed,
+  ) => {
     const copy = host.copy();
     const mainRef = refOf(listed);
     const mainKey = keyOf(listed);
-    if (creating.has(mainKey) || !permitted(listed, copy.createFailed)) return;
+    if (creating.has(mainKey)) return seed && host.alert(copy.createFailed, seed.busy);
+    if (!permitted(listed, copy.createFailed)) return;
     if (!visible(mainRef)) return host.alert(copy.createFailed, copy.listChanged);
     creating.add(mainKey);
     const stillHere = host.watchPage();
     try {
+      const write = seed && (await seed.prepare());
+      if (write === null) return;
       const { environmentId } = listed;
       const brief =
         start === "brief"
@@ -174,7 +206,11 @@ export function createResearchActions(host: ResearchHost) {
       }
       // 摘录读的是此刻的内容，权限模式和保护标记也取此刻的。
       const thread = visible(mainRef);
-      if (!thread) return host.alert(copy.createFailed, copy.listChanged);
+      // 菜单或面板拿的是旧列表；这期间它可能被挂到别人下面，再建出的子会话会挂不上。
+      const role = researchRoles(host.threads(), host.listed()).get(mainKey);
+      if (!thread || !canHostResearch(thread, role, copy)) {
+        return host.alert(copy.createFailed, copy.listChanged);
+      }
       if (!permitted(thread, copy.createFailed)) return;
       const target: ThreadRef = { environmentId, threadId: ThreadId.make(host.newId()) };
       const runtimeMode = strictestRuntimeMode(thread.runtimeMode, picked);
@@ -210,8 +246,17 @@ export function createResearchActions(host: ResearchHost) {
         return await fail(copy.createFailed, created, hint);
       }
       host.expand(mainKey);
+      if (write) {
+        try {
+          await write(target);
+        } catch {
+          return host.alert(copy.draftFailed, seed.unwritten);
+        }
+      }
       const ready = (shell: Thread) => isResearchThreadReady(shell, input.main);
-      if (!(await host.waitForThread(target, ready))) return host.notify(copy.createdUnseen);
+      if (!(await host.waitForThread(target, ready))) {
+        return host.notify(seed?.unseen ?? copy.createdUnseen);
+      }
       if (brief) {
         await appendToDraft(target, () => {
           if (!host.canOperate(environmentId)) return copy.notPermitted;
@@ -227,7 +272,9 @@ export function createResearchActions(host: ResearchHost) {
           };
         });
       }
-      if (stillHere()) host.open(target, find(target)?.title ?? "");
+      const open = () => host.open(target, find(target)?.title ?? "");
+      if (seed) host.notify(seed.ready, { label: seed.open, run: open, lingers: true });
+      else if (stillHere()) open();
     } finally {
       creating.delete(mainKey);
     }

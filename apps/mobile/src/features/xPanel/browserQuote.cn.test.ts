@@ -153,6 +153,20 @@ describe("手机浏览器 X 引文", () => {
     const page = parsePageQuote(captureQuote("<article>通用正文</article>", ordinary), ordinary);
     expect(page).toMatchObject({ kind: "page", url: ordinary.url, text: "对话通用正文" });
   });
+
+  it("读正文或选区时已经换页的，只留点击时的链接", () => {
+    const clicked = { url: "https://example.com/a", title: "A" };
+    const url = "https://example.com/b";
+    const onlyLink = { kind: "link", ...clicked, text: clicked.url };
+    expect(parsePageQuote(captureQuote("B 页正文", { url }), clicked)).toEqual(onlyLink);
+    expect(parsePageQuote(captureQuote("", { url, selection: "B 页选区" }), clicked)).toEqual(
+      onlyLink,
+    );
+    // 浏览器记录的地址可能没规范化，仍算同一页。
+    const root = { url: "https://example.com", title: "首页" };
+    const same = captureQuote("首页正文", { url: "https://example.com/" });
+    expect(parsePageQuote(same, root)).toMatchObject({ kind: "page", url: root.url });
+  });
 });
 
 describe("browserQuote 视频引文兼容", () => {
@@ -179,12 +193,13 @@ describe("browserQuote 视频引文兼容", () => {
 
   it("普通网页选区/正文/链接行为不变", () => {
     const page = { url: "https://example.com/a", title: "Example" };
-    expect(parsePageQuote({ kind: "selection", title: "T", text: "hi" }, page)).toEqual({
+    const selection = { kind: "selection", title: "T", text: "hi", pageUrl: page.url };
+    expect(parsePageQuote(selection, page)).toEqual({
       kind: "selection",
       title: "T",
       url: "https://example.com/a",
       text: "hi",
     });
-    expect(parsePageQuote({ kind: "page", text: "" }, page).kind).toBe("link");
+    expect(parsePageQuote({ kind: "page", text: "", pageUrl: page.url }, page).kind).toBe("link");
   });
 });

@@ -40,7 +40,9 @@ import { StudySheet, type StudyRequest } from "./StudySheet.cn";
 import {
   appendVideoQuoteToDiscussion,
   createVideoDiscussionDraft,
+  deliverQuoteToChildThread,
   deliverQuoteToDraft,
+  type ChildQuoteTarget,
 } from "./browserAi.cn";
 import { isDubScript } from "./dubBridge.cn";
 import {
@@ -490,22 +492,32 @@ export function XPanelScreen() {
 
   const runAi = async (
     preset: Parameters<typeof deliverQuoteToDraft>[1],
-    target: Parameters<typeof deliverQuoteToDraft>[2],
+    target: Parameters<typeof deliverQuoteToDraft>[2] | ChildQuoteTarget,
     title: string,
   ) => {
-    setAiBusy(true);
-    const quote: PageQuote = selection
-      ? { kind: "selection", title: current.title, url: current.url, text: selection.text }
-      : await requestQuote();
-    if (preset?.needsSelection && quote.kind !== "selection") {
-      setAiBusy(false);
+    const takeQuote = async () => {
+      const quote: PageQuote = selection
+        ? { kind: "selection", title: current.title, url: current.url, text: selection.text }
+        : await requestQuote();
+      if (!preset?.needsSelection || quote.kind === "selection") return quote;
       Dialog.alert("先划选文字", "「解释选中文字」要先在网页里长按划选一段文字。");
-      return;
-    }
-    const draftKey = await deliverQuoteToDraft(quote, preset, target).catch((cause: unknown) => {
+      return null;
+    };
+    const failed = (cause: unknown) => {
       Dialog.alert("没能写进会话", cause instanceof Error ? cause.message : "稍后再试。");
       return null;
-    });
+    };
+    if (target.kind === "child") {
+      await deliverQuoteToChildThread(preset, target.main, {
+        closePanel: () => setSheet(null),
+        takeQuote,
+      }).catch(failed);
+      return;
+    }
+    setAiBusy(true);
+    const quote = await takeQuote();
+    if (quote === null) return setAiBusy(false);
+    const draftKey = await deliverQuoteToDraft(quote, preset, target).catch(failed);
     setAiBusy(false);
     if (draftKey === null) return;
     setSheet(null);
