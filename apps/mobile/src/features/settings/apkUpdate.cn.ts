@@ -20,7 +20,7 @@ export interface ApkManifest {
 }
 
 export type ApkDownload =
-  | { readonly kind: "ready"; readonly uri: string }
+  | { readonly kind: "ready"; readonly uri: string; readonly manifest: ApkManifest }
   | { readonly kind: "download-failed" }
   | { readonly kind: "corrupt" }
   | { readonly kind: "cancelled" };
@@ -30,7 +30,7 @@ export type ApkUpdateOutcome =
   | { readonly kind: "current"; readonly versionCode: number }
   | { readonly kind: "unreachable" };
 
-interface ApkFile {
+export interface ApkFile {
   readonly uri: string;
   readonly exists: boolean;
   readonly size: number;
@@ -149,56 +149,58 @@ export async function matchesApkIntegrity(
   }
 }
 
-let downloadSequence = 0;
-
-/**
- * 下载并核对一个包。只有下载这一步出错算 `download-failed`；`createFile` 的本地错误照常抛出。
- * `createFile` 先清掉以前留下的，再返回本次要写的文件。
- */
-export async function downloadApkPackage<F extends ApkFile>(input: {
-  readonly url: string;
-  readonly manifest: ApkManifest;
-  readonly signal: AbortSignal;
-  readonly createFile: (name: string) => F;
-  readonly fetchFile: (url: string, file: F) => Promise<unknown>;
-  readonly onVerifying: () => void;
-}): Promise<ApkDownload> {
-  // 调用前要先装载文件模块，期间可能已离开页面，旧请求不能再动缓存。
-  if (input.signal.aborted) return { kind: "cancelled" };
-  // 每次下载用自己的文件名，晚结束的旧请求删不到新请求的包。
-  const file = input.createFile(`${++downloadSequence}-${input.manifest.file}`);
-  let verified = false;
-  try {
-    try {
-      await input.fetchFile(input.url, file);
-    } catch {
-      return { kind: "download-failed" };
-    }
-    input.onVerifying();
-    verified = await matchesApkIntegrity(file, input.manifest.integrity);
-    return verified ? { kind: "ready", uri: file.uri } : { kind: "corrupt" };
-  } finally {
-    // 取消、失败和校验不过的包不留到下次。
-    if (!verified) discard(file);
-  }
+/** 同一版本在各来源是同一个文件，按版本号认领，换来源也能接着下。 */
+export function apkPackageName(versionCode: number): string {
+  return `${versionCode}.apk`;
 }
 
-function discard(file: ApkFile): void {
+/** 下好且核对通过的包直接用；核对不过的删掉，不留到下次。 */
+export async function verifiedApk(file: ApkFile, integrity: ApkIntegrity | null): Promise<boolean> {
+  if (!file.exists) return false;
+  if (await matchesApkIntegrity(file, integrity)) return true;
   try {
-    if (file.exists) file.delete();
+    file.delete();
   } catch {
-    // 删不掉也不能改变本次结论；下次下载前整个目录还会再清一次。
+    // 删不掉也不能改变结论；下次下载前原生侧还会清旧包。
   }
+  return false;
+}
+
+/**
+ * 取得一个版本的包：缓存里核对通过就直接用，否则下载（系统下载器负责续传）再核对。
+ * 只有下载这一步出错算 `download-failed`；读缓存目录的本机错误照常抛出。
+ */
+export async function downloadApkPackage(input: {
+  readonly manifest: ApkManifest;
+  readonly signal: AbortSignal;
+  readonly file: (name: string) => ApkFile;
+  readonly fetchFile: (name: string) => Promise<"done" | "failed" | "cancelled">;
+  readonly onVerifying: () => void;
+}): Promise<ApkDownload> {
+  // 调用前要先装载原生模块，期间可能已取消，旧请求不能再动缓存。
+  if (input.signal.aborted) return { kind: "cancelled" };
+  const name = apkPackageName(input.manifest.versionCode);
+  const file = input.file(name);
+  const ready: ApkDownload = { kind: "ready", uri: file.uri, manifest: input.manifest };
+  if (file.exists) input.onVerifying();
+  if (await verifiedApk(file, input.manifest.integrity)) return ready;
+  let result: "done" | "failed" | "cancelled";
+  try {
+    result = await input.fetchFile(name);
+  } catch {
+    return { kind: "download-failed" };
+  }
+  if (result === "cancelled") return { kind: "cancelled" };
+  if (result === "failed") return { kind: "download-failed" };
+  input.onVerifying();
+  return (await verifiedApk(file, input.manifest.integrity)) ? ready : { kind: "corrupt" };
 }
 
 export async function openApkInstaller(
   uri: string,
-  signal: AbortSignal,
   load: () => Promise<{ openFile(uri: string, mimeType: string): Promise<void> }>,
 ): Promise<void> {
   const controls = await load();
-  // 装载模块要等一拍，期间可能已离开页面。
-  if (signal.aborted) return;
   // 安卓切到安装器会报后台，期间不能拆连接。
   const endHandoff = beginForegroundHandoff();
   try {

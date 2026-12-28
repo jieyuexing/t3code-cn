@@ -3,6 +3,9 @@
 function createLease() {
   let held = false;
   return {
+    get held() {
+      return held;
+    },
     /** 占到就返回释放函数，已被占用返回 null。 */
     acquire(): (() => void) | null {
       if (held) return null;

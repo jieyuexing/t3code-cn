@@ -21,6 +21,9 @@ function enqueue<T>(operation: () => Promise<T>): Promise<T> {
   return result;
 }
 
+/** fork：安卓静默更新只在没有录音和播放时安装。 */
+export const isAudioSessionHeld = () => owner !== null && !owner.released;
+
 export function pauseAudioPlayer(player: { pause(deactivateSession?: boolean): void }): void {
   // Expo Audio otherwise deactivates iOS's shared session 100 ms after pause,
   // even when a video or recorder has already taken ownership.

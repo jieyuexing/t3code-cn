@@ -185,10 +185,10 @@ describe("按来源顺序找更新", () => {
 
   function run(
     sources: { readonly github: number | null; readonly computer: Listed | null },
-    download: (url: string, manifest: ApkManifest) => Promise<ApkDownload> = async (url) => ({
-      kind: "ready",
-      uri: url,
-    }),
+    download: (url: string, manifest: ApkManifest) => Promise<ApkDownload> = async (
+      url,
+      manifest,
+    ) => ({ kind: "ready", uri: url, manifest }),
     request = new AbortController(),
   ) {
     const asked: string[] = [];
@@ -219,10 +219,10 @@ describe("按来源顺序找更新", () => {
 
   const computerApk = "https://host.example.ts.net/apk/yuezhan-101.apk";
   const githubDrops = () =>
-    vi.fn(async (url: string, _manifest: ApkManifest): Promise<ApkDownload> =>
+    vi.fn(async (url: string, manifest: ApkManifest): Promise<ApkDownload> =>
       url.startsWith("https://github.com/")
         ? { kind: "download-failed" }
-        : { kind: "ready", uri: url },
+        : { kind: "ready", uri: url, manifest },
     );
 
   it("GitHub 有清单时只认它，已是最新显示本机版本号，也不再问电脑", async () => {
@@ -235,12 +235,12 @@ describe("按来源顺序找更新", () => {
   });
 
   it("GitHub 清单拿不到时照常用电脑旧清单，都拿不到时报连不上", async () => {
-    const download = vi.fn(async (url: string, _manifest: ApkManifest): Promise<ApkDownload> => {
-      return { kind: "ready", uri: url };
+    const download = vi.fn(async (url: string, manifest: ApkManifest): Promise<ApkDownload> => {
+      return { kind: "ready", uri: url, manifest };
     });
     await expect(
       run({ github: null, computer: { versionCode: 101 } }, download).outcome,
-    ).resolves.toEqual({ kind: "ready", uri: computerApk });
+    ).resolves.toMatchObject({ kind: "ready", uri: computerApk });
     expect(download.mock.calls[0]?.[1].integrity).toBeNull();
     await expect(run({ github: null, computer: null }).outcome).resolves.toEqual({
       kind: "unreachable",
@@ -264,7 +264,7 @@ describe("按来源顺序找更新", () => {
     const other = githubDrops();
     await expect(
       run({ github: 102, computer: { versionCode: 101 } }, other).outcome,
-    ).resolves.toEqual({ kind: "ready", uri: computerApk });
+    ).resolves.toMatchObject({ kind: "ready", uri: computerApk });
     expect(other.mock.calls[1]?.[1].integrity).toBeNull();
   });
 
@@ -295,120 +295,102 @@ describe("下载与交给安装器", () => {
     integrity: { size: 3, sha256: SHA256 },
   };
 
-  /** 内存里的缓存目录，和真实实现一样在建新文件前清空。 */
-  function cache(digest = SHA256, remove: (name: string) => void = () => {}) {
-    const files = new Set<string>();
-    const createFile = vi.fn((name: string) => {
-      files.clear();
-      return {
-        uri: name,
-        size: 3,
-        get exists() {
-          return files.has(name);
-        },
-        digest: async () => digest,
-        delete: () => {
-          remove(name);
-          files.delete(name);
-        },
-      };
-    });
-    return { files, createFile };
+  /** 缓存目录里的一个包：`written` 是下载器写进去的内容摘要，空表示没有文件。 */
+  function cache(written: string | null = null, remove: () => void = () => {}) {
+    const store = { digest: written };
+    const file = vi.fn((name: string) => ({
+      uri: `file:///cache/${name}`,
+      size: 3,
+      get exists() {
+        return store.digest !== null;
+      },
+      digest: async () => store.digest ?? "",
+      delete: () => {
+        remove();
+        store.digest = null;
+      },
+    }));
+    return { store, file };
   }
 
   function download(
-    store: ReturnType<typeof cache>,
-    fetchFile: () => Promise<void> = async () => {},
+    cached: ReturnType<typeof cache>,
+    fetchFile = vi.fn(async (_name: string): Promise<"done" | "failed" | "cancelled"> => {
+      cached.store.digest = SHA256;
+      return "done";
+    }),
     signal = new AbortController().signal,
   ) {
-    return downloadApkPackage({
-      url: apkDownloadUrl(RELEASE_MANIFEST_URL, manifest.file),
-      manifest,
-      signal,
-      createFile: store.createFile,
-      fetchFile: async (_url, file) => {
-        store.files.add(file.uri);
-        await fetchFile();
-      },
-      onVerifying: () => {},
-    });
+    return {
+      fetchFile,
+      result: downloadApkPackage({
+        manifest,
+        signal,
+        file: cached.file,
+        fetchFile,
+        onVerifying: () => {},
+      }),
+    };
   }
 
-  const find = (store: ReturnType<typeof cache>, asked: string[]) =>
-    findApkUpdate({
-      urls: [RELEASE_MANIFEST_URL, COMPUTER_URL],
-      installedBuild: "100",
-      signal: new AbortController().signal,
-      loadManifest: async (url) => {
-        asked.push(url);
-        return manifest;
+  it("下好且核对通过的包直接用，不再下载", async () => {
+    const { fetchFile, result } = download(cache(SHA256));
+    await expect(result).resolves.toEqual({
+      kind: "ready",
+      uri: "file:///cache/101.apk",
+      manifest,
+    });
+    expect(fetchFile).not.toHaveBeenCalled();
+  });
+
+  it("缓存的包核对不过就删掉重下", async () => {
+    const { fetchFile, result } = download(cache("b".repeat(64)));
+    await expect(result).resolves.toMatchObject({ kind: "ready" });
+    expect(fetchFile).toHaveBeenCalledTimes(1);
+  });
+
+  it("下到的内容不对报校验失败并删掉，删不掉也一样", async () => {
+    for (const remove of [
+      () => {},
+      () => {
+        throw new Error("UnableToDeleteException");
       },
-      download: () => download(store),
-    });
-
-  it("校验不过的包删不掉时，仍报校验失败，不换下一个来源", async () => {
-    const store = cache("b".repeat(64), () => {
-      throw new Error("UnableToDeleteException");
-    });
-    const asked: string[] = [];
-    await expect(find(store, asked)).resolves.toEqual({ kind: "corrupt" });
-    expect(asked).toEqual([RELEASE_MANIFEST_URL]);
+    ]) {
+      const cached = cache(null, remove);
+      const fetchFile = vi.fn(async (): Promise<"done"> => {
+        cached.store.digest = "b".repeat(64);
+        return "done";
+      });
+      await expect(download(cached, fetchFile).result).resolves.toEqual({ kind: "corrupt" });
+    }
   });
 
-  it("本地建文件失败直接抛出，不当成下载断了去换来源", async () => {
-    const store = cache();
-    store.createFile.mockImplementation(() => {
-      throw new Error("UnableToDeleteException");
-    });
-    const asked: string[] = [];
-    await expect(find(store, asked)).rejects.toThrow("UnableToDeleteException");
-    expect(asked).toEqual([RELEASE_MANIFEST_URL]);
+  it("下载器失败或抛错算下载失败，取消算取消", async () => {
+    for (const [fetchFile, kind] of [
+      [vi.fn(async () => "failed" as const), "download-failed"],
+      [vi.fn(async () => Promise.reject(new Error("reset"))), "download-failed"],
+      [vi.fn(async () => "cancelled" as const), "cancelled"],
+    ] as const) {
+      await expect(download(cache(), fetchFile).result).resolves.toEqual({ kind });
+    }
   });
 
-  it("晚结束的旧请求只删自己的文件", async () => {
-    const store = cache();
-    const held = Promise.withResolvers<void>();
-    const old = download(store, () => held.promise);
-    const next = await download(store);
-    held.reject(new Error("reset"));
-    await expect(old).resolves.toEqual({ kind: "download-failed" });
-    expect(next.kind).toBe("ready");
-    expect([...store.files]).toEqual([next.kind === "ready" ? next.uri : null]);
-  });
-
-  it("下载断了不留半截文件", async () => {
-    const store = cache();
-    await expect(
-      download(store, async () => {
-        throw new Error("reset");
-      }),
-    ).resolves.toEqual({ kind: "download-failed" });
-    expect(store.files.size).toBe(0);
-  });
-
-  it("装载文件模块期间已取消的请求不动缓存", async () => {
-    const store = cache();
+  it("装载原生模块期间已取消的请求不动缓存", async () => {
+    const cached = cache();
     const request = new AbortController();
     request.abort();
-    await expect(download(store, undefined, request.signal)).resolves.toEqual({
+    await expect(download(cached, undefined, request.signal).result).resolves.toEqual({
       kind: "cancelled",
     });
-    expect(store.createFile).not.toHaveBeenCalled();
+    expect(cached.file).not.toHaveBeenCalled();
   });
 
-  it("装载安装器期间取消就不打开", async () => {
+  it("用安装包类型打开安装器", async () => {
     const openFile = vi.fn(async () => {});
-    const request = new AbortController();
-    await openApkInstaller("file:///a.apk", request.signal, async () => ({ openFile }));
+    await openApkInstaller("file:///a.apk", async () => ({ openFile }));
     expect(openFile).toHaveBeenCalledWith(
       "file:///a.apk",
       "application/vnd.android.package-archive",
     );
-    openFile.mockClear();
-    await openApkInstaller("file:///a.apk", request.signal, async () => {
-      request.abort();
-      return { openFile };
-    });
-    expect(openFile).not.toHaveBeenCalled();
   });
 });

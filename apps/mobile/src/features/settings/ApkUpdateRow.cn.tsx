@@ -1,53 +1,19 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useFocusEffect } from "@react-navigation/native";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import * as Application from "expo-application";
-import * as Option from "effect/Option";
-import * as Atom from "effect/reactivity/Atom";
+import { useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
-import { useCallback, useRef, useState } from "react";
-import { Platform } from "react-native";
+import { useSyncExternalStore } from "react";
+import { AppState, Platform } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { isYuezhanBrand, useAppName } from "../../lib/appBrand.cn";
-import { useEnvironments } from "../../state/environments";
-import { environmentSession } from "../../state/session";
-import {
-  type ApkDownload,
-  type ApkManifest,
-  apkDownloadPercent,
-  apkManifestUrls,
-  downloadApkPackage,
-  fetchApkManifest,
-  findApkUpdate,
-  openApkInstaller,
-} from "./apkUpdate.cn";
+import { type ApkUpdateOutcome, apkDownloadPercent } from "./apkUpdate.cn";
+import type { ApkReady } from "./apkUpdateController.cn";
+import { apkUpdate, manifestUrlsAtom, openReadyApk } from "./apkUpdateRuntime.cn";
 import { SettingsRow } from "./components/SettingsRow";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 
-type UpdateState =
-  | { readonly phase: "idle" }
-  | { readonly phase: "checking" }
-  | { readonly phase: "downloading"; readonly bytes: number; readonly percent: number | null }
-  | { readonly phase: "verifying" }
-  | { readonly phase: "installing" }
-  | { readonly phase: "current"; readonly versionCode: number };
-
-// 流式连接 atom 没有订阅者时只给初始的 none，点按时现读会误报没连上，所以整页挂着订阅。
-const manifestUrlsAtom = Atom.family((connectedKey: string) =>
-  Atom.make((get) =>
-    apkManifestUrls(
-      connectedKey.split("\n").flatMap((id) => {
-        if (!id) return [];
-        const prepared = get(environmentSession.preparedConnectionValueAtom(id as EnvironmentId));
-        return Option.isSome(prepared) ? [prepared.value] : [];
-      }),
-      isYuezhanBrand,
-    ),
-  ),
-);
-
-/** fork 安卓版：下载新包交给系统安装器；品牌版先走 GitHub，其余只走已连接电脑，见 fork-notes/apk-update.md。 */
+/** fork 安卓版：更新入口与自动更新开关；下载状态在控制器里，离开本页不受影响，见 fork-notes/apk-update.md。 */
 export function ApkUpdateRow() {
   return Platform.OS === "android" ? <AndroidApkUpdateRow /> : null;
 }
@@ -55,41 +21,21 @@ export function ApkUpdateRow() {
 function AndroidApkUpdateRow() {
   const gt = useGT();
   const app = useAppName();
-  const { environments } = useEnvironments();
-  const connectedKey = environments
-    .filter((environment) => environment.connection.phase === "connected")
-    .map((environment) => environment.environmentId)
-    .join("\n");
-  const manifestUrls = useAtomValue(manifestUrlsAtom(connectedKey));
-  const [state, setState] = useState<UpdateState>({ phase: "idle" });
-  const requestRef = useRef<AbortController | null>(null);
-  const cancel = useCallback(() => {
-    requestRef.current?.abort();
-    requestRef.current = null;
-    setState((current) => (current.phase === "current" ? current : { phase: "idle" }));
-  }, []);
-  // 进下级页面只是失焦、不卸载，也要停，免得在别的页面上弹安装器。
-  useFocusEffect(useCallback(() => cancel, [cancel]));
+  const navigation = useNavigation();
+  const manifestUrls = useAtomValue(manifestUrlsAtom);
+  const state = useSyncExternalStore(apkUpdate.subscribe, apkUpdate.getState);
+  // 弹窗和安装器只在用户还看着本页时出现。
+  const watching = () => navigation.isFocused() && AppState.currentState === "active";
 
-  async function run(request: AbortController) {
-    // 取消过的请求不再改界面，免得盖掉后一次的状态。
-    const show = (next: UpdateState) => {
-      if (!request.signal.aborted) setState(next);
-    };
-    show({ phase: "checking" });
-    const outcome = await findApkUpdate({
-      urls: manifestUrls,
-      installedBuild: Application.nativeBuildVersion,
-      signal: request.signal,
-      loadManifest: fetchApkManifest,
-      download: (url, manifest) => downloadApk(url, manifest, request.signal, show),
-    });
+  function alertInstallerFailed() {
+    Dialog.alert(
+      gt`Could not open the installer`,
+      gt`Allow ${{ app }} to install unknown apps in Android settings, then try again.`,
+    );
+  }
+
+  function report(outcome: ApkUpdateOutcome) {
     switch (outcome.kind) {
-      case "cancelled":
-        return;
-      case "current":
-        setState({ phase: "current", versionCode: outcome.versionCode });
-        return;
       case "unreachable":
         if (isYuezhanBrand) {
           Dialog.alert(
@@ -119,67 +65,92 @@ function AndroidApkUpdateRow() {
           gt`Verification failed`,
           gt`The downloaded file failed the size and checksum check and will not be installed. Try again.`,
         );
-        return;
-      case "ready":
-        show({ phase: "installing" });
-        await openApkInstaller(outcome.uri, request.signal, loadInstaller).catch(() => {
-          if (request.signal.aborted) return;
-          Dialog.alert(
-            gt`Could not open the installer`,
-            gt`Allow ${{ app }} to install unknown apps in Android settings, then try again.`,
-          );
-        });
     }
+  }
+
+  async function checkAndInstall(start: () => Promise<ApkUpdateOutcome>) {
+    let outcome: ApkUpdateOutcome;
+    try {
+      outcome = await start();
+    } catch {
+      if (watching()) Dialog.alert(gt`Update failed`, gt`Could not check for updates.`);
+      return;
+    }
+    if (!watching()) return;
+    const { ready } = apkUpdate.getState();
+    // 查不到清单时，已经下好的包仍然可以装。
+    if (ready && (outcome.kind === "ready" || outcome.kind === "unreachable")) {
+      const handled = await openReadyApk(ready).catch(() => {
+        alertInstallerFailed();
+        return true;
+      });
+      if (handled) return;
+    }
+    report(outcome);
+  }
+
+  async function install(ready: ApkReady) {
+    if (!(await openReadyApk(ready))) await checkAndInstall(() => apkUpdate.check(true));
   }
 
   function handlePress() {
-    // 检查或下载中再点一次就取消。
-    if (requestRef.current) {
-      cancel();
-      return;
+    if (state.progress?.waiting === "wifi") {
+      void checkAndInstall(apkUpdate.downloadNow);
+    } else if (state.activity !== "idle") {
+      // 检查或下载中再点一次就取消。
+      void apkUpdate.cancel().catch(() => {});
+    } else if (state.ready && state.autoUpdate) {
+      void install(state.ready).catch(alertInstallerFailed);
+    } else {
+      void checkAndInstall(() => apkUpdate.check(true));
     }
-    const request = new AbortController();
-    requestRef.current = request;
-    void run(request)
-      .catch(() => {
-        if (!request.signal.aborted) {
-          Dialog.alert(gt`Update failed`, gt`Could not check for updates.`);
-        }
-      })
-      .finally(() => {
-        // 取消过的请求已经交出界面，后面可能开了新的一次。
-        if (requestRef.current !== request) return;
-        requestRef.current = null;
-        setState((current) => (current.phase === "current" ? current : { phase: "idle" }));
-      });
   }
 
-  const value =
-    state.phase === "checking"
-      ? gt`Checking…`
-      : state.phase === "downloading"
-        ? state.percent === null
-          ? gt`Downloaded ${{ megabytes: Math.round(state.bytes / 1_048_576) }} MB, tap to cancel`
-          : gt`Downloading ${{ percent: state.percent }}%, tap to cancel`
-        : state.phase === "verifying"
-          ? gt`Verifying download…`
-          : state.phase === "installing"
-            ? gt`Opening installer…`
-            : state.phase === "current"
-              ? gt`Up to date (${{ versionCode: state.versionCode }})`
-              : isYuezhanBrand
-                ? gt`Downloads from GitHub, or from your computer when GitHub is unavailable`
-                : gt`Download the newest APK from the connected computer`;
+  function status() {
+    const { activity, progress, ready, current } = state;
+    switch (activity) {
+      case "checking":
+        return gt`Checking…`;
+      case "verifying":
+        return gt`Verifying download…`;
+      case "installing":
+        return gt`Installing…`;
+      case "downloading": {
+        if (progress?.waiting === "wifi") return gt`Waiting for Wi-Fi, tap to download now`;
+        if (progress?.waiting === "network") return gt`Waiting for the network, tap to cancel`;
+        const percent = progress ? apkDownloadPercent(progress.bytes, progress.total) : null;
+        return percent === null
+          ? gt`Downloaded ${{ megabytes: Math.round((progress?.bytes ?? 0) / 1_048_576) }} MB, tap to cancel`
+          : gt`Downloading ${{ percent }}%, tap to cancel`;
+      }
+    }
+    if (ready) {
+      return state.autoUpdate && state.attempted !== ready.versionCode
+        ? gt`Version ${{ versionCode: ready.versionCode }} is downloaded and installs after you leave the app. Tap to install now`
+        : gt`Version ${{ versionCode: ready.versionCode }} is downloaded, tap to install`;
+    }
+    if (current !== null) return gt`Up to date (${{ versionCode: current }})`;
+    return isYuezhanBrand
+      ? gt`Downloads from GitHub, or from your computer when GitHub is unavailable`
+      : gt`Download the newest APK from the connected computer`;
+  }
 
   return (
     <>
       <SettingsRow
         icon="arrow.down.circle"
         label={isYuezhanBrand ? gt`Check for updates` : gt`Update from computer`}
-        value={value}
+        value={status()}
         valuePosition="below"
-        disabled={state.phase === "installing"}
+        disabled={state.activity === "installing"}
         onPress={handlePress}
+      />
+      <SettingsSwitchRow
+        icon="arrow.triangle.2.circlepath"
+        label={gt`Automatic updates`}
+        subtitle={gt`Download new versions on Wi-Fi and install them while you are away from the app`}
+        value={state.autoUpdate}
+        onValueChange={(value) => void apkUpdate.setAutoUpdate(value).catch(() => {})}
       />
       {isYuezhanBrand ? (
         <Text textRole="footnote" className="px-4 pb-3 text-foreground-muted">
@@ -187,46 +158,5 @@ function AndroidApkUpdateRow() {
         </Text>
       ) : null}
     </>
-  );
-}
-
-async function downloadApk(
-  url: string,
-  manifest: ApkManifest,
-  signal: AbortSignal,
-  onState: (state: UpdateState) => void,
-): Promise<ApkDownload> {
-  onState({ phase: "downloading", bytes: 0, percent: null });
-  const { Directory, File, Paths } = await import("expo-file-system");
-  return downloadApkPackage({
-    url,
-    manifest,
-    signal,
-    createFile: (name) => {
-      // 只留本次的包：约 100 MB，附件缓存的清理不管这个目录。
-      const directory = new Directory(Paths.cache, "t3-apk-update");
-      if (directory.exists) directory.delete();
-      directory.create({ intermediates: true });
-      return new File(directory, name);
-    },
-    fetchFile: (source, file) =>
-      File.downloadFileAsync(source, file, {
-        idempotent: true,
-        signal,
-        onProgress: ({ bytesWritten, totalBytes }) =>
-          onState({
-            phase: "downloading",
-            bytes: bytesWritten,
-            percent: apkDownloadPercent(bytesWritten, totalBytes),
-          }),
-      }),
-    onVerifying: () => onState({ phase: "verifying" }),
-  });
-}
-
-async function loadInstaller() {
-  const { requireNativeModule } = await import("expo");
-  return requireNativeModule<{ openFile(uri: string, mimeType: string): Promise<void> }>(
-    "T3NativeControls",
   );
 }

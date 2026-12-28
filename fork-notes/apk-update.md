@@ -1,6 +1,6 @@
 # 自建安卓版 App 内更新
 
-设置 →「关于」的「App」分组末尾有一行更新入口，只在安卓显示：点一下检查有没有更新的自建 APK，有就下载（行内显示百分比，再点一下取消），校验后调起系统安装器，由用户在系统界面确认安装。
+安卓自建包自己检查、下载、安装新版。设置 →「关于」的「App」分组末尾有两行，只在安卓显示：更新入口（点一下检查，行内显示进度）和「自动更新」开关（默认开，关掉后只剩手动检查）。
 
 按构建分两种：
 
@@ -20,16 +20,24 @@
 - **电脑通道的包**：`scripts/build-android-apk-cn.sh` 出包后在 `--out-dir` 写 `latest.json`（`{"file":"<本次 APK 文件名>","versionCode":<versionCode>}`，先写临时文件再改名）。versionCode 取自 APK 本身（`aapt dump badging`），与手机上读到的一致。出包目录照旧留最新两个 APK，`latest.json` 总是指向最新的那个。不在 `main` 分支上出包时（试用分支、分离 HEAD），脚本改出到 `<out-dir>/trial/`，`latest.json` 与留两个都只在 `trial/` 里生效，App 读不到试用包；试用包经同一下载服务的 `/apk/trial/<文件名>` 下载。
 - **电脑通道的地址**：不写死在源码里（fork 是公开仓）。App 枚举当前「已连接」的环境，取各自连接的 `httpBaseUrl` 的 origin。经 T3 Connect relay 连上的环境跳过（relay 不是用户自己的电脑）。这依赖出包目录挂在 T3 服务端同一主机名的 `/apk` 下（M3 上由 `tailscale serve` 转给按需起的静态服务，见总仓 `host/docs/FORKS.md`「手机端自建安卓版」）。服务没开时回 502、HTML 或 404，都当作没有清单。
 - **版本比较**：清单的 `versionCode` 与本机 `Application.nativeBuildVersion`（安卓上即 versionCode）按数值比；本机读不出时当作可更新。相同或更低显示「已是最新（本机已装的 versionCode）」，不会降级。
-- **下载与校验**：`expo-file-system` 的 `File.downloadFileAsync`（带 `onProgress` 与 `signal`）下到缓存目录 `t3-apk-update/`，每次下载前清空目录，只留一个包；文件名为 `<本次序号>-<file>`，取消后晚结束的旧请求只删得到自己的文件，还没开始写的旧请求不再碰目录。大小与 SHA-256 用 `file.size`、`file.digest` 在原生侧核对（分块读，APK 不进 JS 内存；`digest` 返回小写 hex，清单按同一写法比较）。
-- **安装**：现有原生模块 `T3NativeControls.openFile(uri, "application/vnd.android.package-archive")`，期间持有 `beginForegroundHandoff`，防切到安装器时被当成进后台拆连接。交给安装器后包不删（安装器还要读）。安卓要求声明 `android.permission.REQUEST_INSTALL_PACKAGES` 才能调起安装器。离开「关于」页（进下级页面时只失焦、不卸载，也算）和点取消一样：当前请求作废、界面回到初始状态，不再调安装器、不弹提示，回到页面可立刻重试。
+- **状态归属**：下载和安装的状态只在 `apkUpdateController.cn.ts` 里，不随页面卸载。离开「关于」页、切后台、锁屏都不停；只有点取消才停，取消会删掉已下部分，自动更新也不再下这个版本（手动检查会重新下）。
+- **下载交给系统 `DownloadManager`**（原生模块 `T3ApkUpdate`）：应用进程没了也继续，断网、重启手机后按 ETag 和 Range 续传。任务按 `<versionCode>.apk` 认领，清单换了版本就删旧任务和旧包。下完挪进应用缓存 `t3-apk-update/`（系统安装器只能读缓存里的副本），再用 `file.size`、`file.digest` 核对大小和 SHA-256；缓存里已有核对通过的同版本包就直接用，不再下。换源只看一个字节都没下到就连不上的情况和下载失败。
+- **为什么选它**：`WorkManager` 要自己写 Range 续传和前台任务，社区下载库要加依赖和锁文件改动，`expo-file-system` 的下载随进程结束。`DownloadManager` 由系统管后台、续传和「只走不计费网络」，原生代码最少。
+- **自动检查**：应用启动时，以及回到前台且距上次查成超过 30 分钟时。自动下载只用不计费网络，页面显示「正在等待 Wi-Fi」，点一下改用当前网络立即下；手动检查不限网络。自动流程不弹任何提示。开发包和非安卓不参与。
+- **自动安装**：应用离开前台满 30 秒，且没有下列工作时才装（安装会结束进程）：前台移交（切到系统选择器或安装器）、音频录放、相机或麦克风占用、语音对话、语音输入、附件上传、发件箱正在发送。装之前先落盘草稿、再核对一次包。
+- **免确认条件**：`PackageInstaller` 会话设 `USER_ACTION_NOT_REQUIRED`。需要安卓 12 以上、已允许本应用安装未知应用、清单里声明了 `UPDATE_PACKAGES_WITHOUT_USER_ACTION`、应用更新自己、`targetSdk` 达到[官方列出的下限](<https://developer.android.com/reference/android/content/pm/PackageInstaller.SessionParams#setRequireUserAction(int)>)（随安卓版本抬高，现为 36）。应用更新自己不要求它已经是安装来源。
+- **退回手动**：系统要确认、拒绝或不满足条件时，这个版本不再自动尝试，页面显示「已下载好，点一下安装」，点按走 `T3NativeControls.openFile` 调系统安装器（期间持有 `beginForegroundHandoff`）。只有用户还看着发起检查的那个「关于」页时，下完才直接弹安装器或提示。
 
 ## 文件
 
 fork 自有：
 
-- `apps/mobile/src/features/settings/apkUpdate.cn.ts`：来源地址、清单获取与解析、版本比较、进度、校验、换源顺序、单次下载的归属与清理、调安装器（不依赖原生模块）。
-- `apps/mobile/src/features/settings/apkUpdate.cn.test.ts`：上述逻辑单测。
-- `apps/mobile/src/features/settings/ApkUpdateRow.cn.tsx`：设置行、检查/下载/安装流程，非安卓渲染为空。
+- `apps/mobile/src/features/settings/apkUpdate.cn.ts`：来源地址、清单获取与解析、版本比较、进度、校验、换源顺序、取包与复用、调安装器（不依赖原生模块）。
+- `apps/mobile/src/features/settings/apkUpdateController.cn.ts`：下载与安装的状态机，手机能力全部从参数传入。
+- `apps/mobile/src/features/settings/apkUpdateRuntime.cn.ts`：接原生模块和应用状态，启动自动检查。
+- `apps/mobile/src/features/settings/ApkUpdateRow.cn.tsx`：更新行和开关，非安卓渲染为空。
+- `apps/mobile/src/features/settings/apkUpdate.cn.test.ts`、`apkUpdateController.cn.test.ts`：上述逻辑单测。
+- `apps/mobile/modules/t3-apk-update-cn/`：系统下载、免确认安装和三项权限。
 - `scripts/build-android-apk-cn.sh`：多写 `latest.json`，文件名里的 versionCode 改为从 APK 读出（与之前传入的值相同）。
 
 上游接线：
@@ -37,7 +45,9 @@ fork 自有：
 | 文件                                                             | 改动                                                    |
 | ---------------------------------------------------------------- | ------------------------------------------------------- |
 | `apps/mobile/app.config.ts`                                      | android `permissions` 加 `REQUEST_INSTALL_PACKAGES`；+2 |
+| `apps/mobile/src/App.tsx`                                        | 导入并在应用级服务列表里启动 `installApkAutoUpdate`；+2 |
 | `apps/mobile/src/features/settings/SettingsAboutRouteScreen.tsx` | 导入并在「App」分组末尾放 `<ApkUpdateRow />`；+2        |
+| `apps/mobile/src/lib/audioSession.ts`                            | 导出 `isAudioSessionHeld`；+3                           |
 | `apps/mobile/src/i18n/translations-cn/*.json`（fork 自有）       | 本功能与品牌版回顾的键；中文手译，其他语言英文种子      |
 
 ## 品牌版（Yuezhan）
@@ -80,24 +90,29 @@ fork 自有：
 
 ## 原生配置
 
-加了权限，安卓原生清单随之变化，**必须重出包**，OTA 不生效（fork 本来就关了 OTA）。
+加了权限和原生模块，**必须重出包**，OTA 不生效（fork 本来就关了 OTA）。
 
 ## 局限
 
-- 电脑备用通道只在手机已连上该电脑的 T3 时可用；地址取自连接，换成局域网 IP 或其他主机直连时，那台主机也得在同一 origin 的 `/apk` 下提供清单。
+- 电脑备用通道只在手机已连上该电脑的 T3 时可用；地址取自连接，换成局域网 IP 或其他主机直连时，那台主机也得在同一 origin 的 `/apk` 下提供清单。电脑上的静态服务（总仓 `t3-cn-static`）不支持 Range 和 ETag，从电脑下到一半中断后要从头下。
+- 系统下载器只在系统验证过能上网的网络上工作：只有局域网、没有外网时从电脑也下不了，页面显示「正在等待网络」。它以系统下载组件的身份联网，只对本应用生效的 VPN 或代理可能管不到它（推断，未验证）。
+- 只等 Wi-Fi 的任务，在流量下点「立即下载」会丢掉已下部分重新下（系统不允许改已有任务的网络限制）。
+- 没有定时的后台检查：一直不打开应用就不会发现新版。下载完成时应用进程已被结束或冻结的，下次打开后再离开才安装。
+- 播放器暂停但仍占着音频时，不会自动安装。
 - 校验值和 APK 来自同一处，只能挡下载损坏和截断，挡不住发布内容被换；防冒名靠安卓安装器的签名校验。
 - 电脑旧格式清单没有摘要：GitHub 清单拿不到，或电脑给的 versionCode 与 GitHub 的不同时，从电脑下到的包不做大小和摘要核对。
-- 首次安装时安卓会先要求「允许此来源安装未知应用」，授权后可能要回到 App 再点一次。
-- 下载约 100 MB，取消或离开「关于」页后要重新点，不支持断点续传。切到后台、锁屏不会主动取消；这时下载是否被系统中断、下完能否弹出安装器未验证。
-- 下载中写盘失败（如空间不足）在原生侧和断网是同类错误，App 分不开，会按下载失败处理并尝试下一个来源。
+- 首次安装时安卓会先要求「允许此来源安装未知应用」。没给这个权限时不会静默安装。
+- 发版后手机会自动装上。撤回清单只能挡住还没装的手机，已装的要发更高 versionCode；新版如果一启动就崩溃，它也没机会自己更新，只能从浏览器下包手动覆盖安装。
 - 只接了 `apps/mobile`；`apps/mobile-nitro` 与设置搜索没有接入。
 - 若 APK 签名与已装版本不同，系统安装器会拒绝，App 侧无法区分，只能看系统提示。
 - 回退到更旧的包不走这里（versionCode 更低会显示已是最新），仍按 FORKS.md 的卸载重装办法。
-- GitHub 通道还没有对真实 Release 和真机验过；真机流程（检查、进度、校验、调起安装器、覆盖安装）由用户实点验收。
+- 下载、续传、免确认安装和退回手动安装只在安卓 16 模拟器上用测试签名包和本机测试服务验过；小米 HyperOS 是否另外拦截后台安装或限制后台下载、真实 GitHub Release 的表现都还没验。
 
 ## 撤回
 
-- **只藏入口**：删掉 `SettingsAboutRouteScreen.tsx` 里的导入与 `<ApkUpdateRow />` 两行。
+- **手机上临时停掉**：关掉「自动更新」开关，不用出包。
+- **撤回静默更新**：`git revert` 引入它的提交，回到「点一下下载、系统界面确认安装」，再用更高的 versionCode 出包。已装过的手机上残留的状态文件无害。
+- **只藏入口**：删掉 `SettingsAboutRouteScreen.tsx` 里的导入与 `<ApkUpdateRow />` 两行；自动更新仍在，要一起停还得删 `App.tsx` 那两行。
 - **只撤 GitHub 来源**：`git revert` 引入它的提交，回到只从电脑更新。
-- **整个功能撤回**：删掉上面三个 `.cn` 文件、`app.config.ts` 的 `permissions` 两行（去掉 `REQUEST_INSTALL_PACKAGES`）、`SettingsAboutRouteScreen.tsx` 两行、各语言里本功能的键、出包脚本里写 `latest.json` 的三行，然后重出包。出包目录里残留的 `latest.json` 无害，可手动删。
+- **整个功能撤回**：删掉上面的 `.cn` 文件和 `t3-apk-update-cn` 模块、上表各上游接线、各语言里本功能的键、出包脚本里写 `latest.json` 的三行，然后重出包。出包目录里残留的 `latest.json` 无害，可手动删。
 - 同步上游冲突时：上表文件取上游后重插这几行；`permissions` 若上游也新增了字段，合并成一个数组。
