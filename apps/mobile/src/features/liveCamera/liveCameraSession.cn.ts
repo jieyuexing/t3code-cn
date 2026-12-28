@@ -549,8 +549,15 @@ export function createLiveCamera(dependencies: LiveCameraDependencies) {
     }
   };
 
-  /** 照 Agent 的指令做，返回手机上的实际结果。用户正在做的事优先，撞上就拒绝。 */
-  const perform = async (current: Session, command: LiveCameraCommand): Promise<CommandReport> => {
+  /**
+   * 照 Agent 的指令做，返回手机上的实际结果。用户正在做的事优先，撞上就拒绝。
+   * `userActionsSeen` 是带回这条指令的那一帧送出时的 `userActions`。
+   */
+  const perform = async (
+    current: Session,
+    command: LiveCameraCommand,
+    userActionsSeen: number,
+  ): Promise<CommandReport> => {
     if (!device || ready() !== current) return { error: "busy" };
     const { signal } = current.lens.closed;
     const done = async (extra: { recordingId?: string } = {}) => ({
@@ -572,8 +579,10 @@ export function createLiveCamera(dependencies: LiveCameraDependencies) {
       case "start_recording": {
         // 先读镜头状态：录上之后再出错，就会把录成的说成没录成。
         const before = await done();
+        // 用户刚停下录制，路上的旧指令不能又录一段。
+        if (userActionsSeen !== userActions) return { error: "user-acted" };
         if (recording) return { error: "already-recording" };
-        if (current.ended) return { error: "busy" };
+        if (ready() !== current) return { error: "busy" };
         const limits = current.target.limits();
         const maxSeconds = Math.min(limits.maxSeconds, command.maxSeconds ?? limits.maxSeconds);
         const result = await record(current, { ...limits, maxSeconds }, command.id);
@@ -607,11 +616,7 @@ export function createLiveCamera(dependencies: LiveCameraDependencies) {
   ) => {
     const answer = (): Promise<CommandReport> | CommandReport => {
       if (dependencies.now() - sent.at > COMMAND_FRESH_MS) return { error: "late" };
-      // 用户刚停下录制，路上的旧指令不能又录一段。
-      if (command.action === "start_recording" && sent.userActions !== userActions) {
-        return { error: "user-acted" };
-      }
-      return perform(current, command).catch((error) => {
+      return perform(current, command, sent.userActions).catch((error) => {
         const code = codeOf(error);
         return { error: typeof code === "string" ? code : "camera-failed" };
       });

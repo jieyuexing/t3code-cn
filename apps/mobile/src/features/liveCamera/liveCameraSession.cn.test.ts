@@ -824,6 +824,36 @@ describe("the agent's camera commands", () => {
     expect(camera.get()).toMatchObject({ recording: "recording", agentRecording: true });
   });
 
+  it("drops a start when the user stops or switches while the lens state is being read", async () => {
+    const stopping = setup();
+    await stopping.goLive();
+    await stopping.camera.startRecording();
+    const reading = Promise.withResolvers<typeof AT_REST>();
+    stopping.device.controls.mockReturnValueOnce(reading.promise);
+    await stopping.command({ action: "start_recording" });
+    const stopped = stopping.camera.stopRecording();
+    stopping.finishRecording();
+    await stopped;
+    reading.resolve(AT_REST);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(stopping.uplink.reportCommand).toHaveBeenLastCalledWith(expect.anything(), {
+      error: "user-acted",
+    });
+    expect(stopping.device.startRecording).toHaveBeenCalledTimes(1);
+
+    const { camera, device, uplink, goLive, command } = setup();
+    await goLive();
+    const slow = Promise.withResolvers<typeof AT_REST>();
+    device.controls.mockReturnValueOnce(slow.promise);
+    await command({ action: "start_recording" });
+    device.start.mockReturnValueOnce(new Promise(() => {}));
+    void camera.switchCamera();
+    slow.resolve(AT_REST);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(uplink.reportCommand).toHaveBeenLastCalledWith(expect.anything(), { error: "busy" });
+    expect(device.startRecording).not.toHaveBeenCalled();
+  });
+
   it("closes at once while the lens is still zooming or switching", async () => {
     const zooming = setup();
     await zooming.goLive();
