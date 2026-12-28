@@ -218,7 +218,7 @@ describe("「列表与分组」的开关", () => {
     ).toBe("sidebar-row-card");
   });
 
-  it("分组成员只有在跑的进工作中：关掉后分组留在原位", async () => {
+  it("分组跟着在跑的成员整组进工作中：关掉后分组留在原位", async () => {
     using stack = new DisposableStack();
     const group = { id: "gj", name: "Group gj" };
     const threads = (suffix: string) => [
@@ -229,9 +229,13 @@ describe("「列表与分组」的开关", () => {
     const on = await renderSidebar(stack, { threads: threads("on"), excludedTags: ["bugfix"] });
     await using _on = on.screen;
     expect(on.row("gj-a-on").dataset.sidebarSection).toBe("working");
-    expect(on.row("gj-b-on").dataset.sidebarSection).not.toBe("working");
-    const caption = on.screen.container.querySelector("[data-sidebar-group-caption]");
-    expect(caption?.textContent).toBe("Group gj · 1");
+    expect(on.row("gj-b-on").dataset.sidebarSection).toBe("working");
+    expect(on.row("gj-solo-on").dataset.sidebarSection).not.toBe("working");
+    // 整组只有一个组头。
+    const captions = on.screen.container.querySelectorAll(
+      "[data-sidebar-group-caption], [data-sidebar-row^='group:']",
+    );
+    expect([...captions].map((caption) => caption.textContent)).toEqual(["Group gj · 2"]);
     expect(on.row("gj-a-on").querySelector<HTMLElement>("[data-sidebar-row]")!.dataset.testid).toBe(
       "sidebar-row-outline",
     );
@@ -248,7 +252,7 @@ describe("「列表与分组」的开关", () => {
       cards.row("gj-a-card").querySelector<HTMLElement>("[data-sidebar-row]")!.dataset.testid,
     ).toBe("sidebar-row-card");
     expect(cards.screen.container.querySelector("[data-sidebar-group-caption]")?.textContent).toBe(
-      "Group gj · 1",
+      "Group gj · 2",
     );
     await cards.screen[Symbol.asyncDispose]();
 
@@ -263,7 +267,7 @@ describe("「列表与分组」的开关", () => {
     expect(off.screen.container.querySelector("[data-sidebar-group-caption]")).toBeNull();
   });
 
-  it("在 Active 里折起一个组，Working 里在跑的成员仍然可见；旧版留下的 Working 折叠记录不会把它藏起来", async () => {
+  it("在 Active 里折起过的组，整组进 Working 后成员仍然可见；旧版留下的 Working 折叠记录不会把它藏起来", async () => {
     using stack = new DisposableStack();
     const group = { id: "gc", name: "Group gc" };
     const threads = [
@@ -276,11 +280,10 @@ describe("「列表与分组」的开关", () => {
       collapsedGroups: ["gc", "group:working:gc"],
     });
     await using _collapsed = collapsed.screen;
-    const idle = collapsed.row("gc-idle");
-    expect(idle === null || idle.getBoundingClientRect().height === 0).toBe(true);
-    const run = collapsed.row("gc-run");
-    expect(run.dataset.sidebarSection).toBe("working");
-    expect(run.getBoundingClientRect().height).toBeGreaterThan(0);
+    for (const id of ["gc-run", "gc-idle"]) {
+      expect(collapsed.row(id).dataset.sidebarSection).toBe("working");
+      expect(collapsed.row(id).getBoundingClientRect().height).toBeGreaterThan(0);
+    }
   });
 
   it("未分组在前：默认单个会话排在分组前，关掉后按原来的顺序穿插", async () => {

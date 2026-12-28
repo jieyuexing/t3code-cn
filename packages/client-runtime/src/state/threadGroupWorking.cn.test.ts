@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { presentThreadShell, type EnvironmentThreadShell } from "./models.ts";
@@ -46,57 +46,88 @@ function partition(
   };
 }
 
-describe("分组成员只有在跑的进 Working", () => {
-  const crew = (size: number, overrides: Record<number, Partial<EnvironmentThreadShell>>) => [
+describe("分组跟着在跑的成员整组进出 Working", () => {
+  const crew = (size: number, overrides: Record<number, Partial<EnvironmentThreadShell>> = {}) => [
     thread("solo", 1),
     ...Array.from({ length: size }, (_, index) =>
       thread(`m${index}`, 2 + (index % 7), { group, ...overrides[index] }),
     ),
   ];
   const memberIds = (size: number) => Array.from({ length: size }, (_, index) => `m${index}`);
+  const whole = (result: ReturnType<typeof partition>, size: number) => {
+    expect(result.working).toHaveLength(size);
+    expect(result.working).toEqual(expect.arrayContaining(memberIds(size)));
+    expect(result.active).toEqual(["solo"]);
+  };
 
-  it("5 人组里 1 条在跑：只有它进 Working，其余 4 条留在 Active", () => {
-    const result = partition(crew(5, { 2: { runtime: running } }));
-    expect(result.working).toEqual(["m2"]);
-    expect(result.active).toHaveLength(5);
-    expect(result.active).toEqual(expect.arrayContaining(["solo", "m0", "m1", "m3", "m4"]));
+  it("第一条开始、第二条开始、第一条结束：整组一直在 Working；最后一条结束后整组回 Active", () => {
+    whole(partition(crew(5, { 2: { runtime: running } })), 5);
+    whole(partition(crew(5, { 2: { runtime: running }, 4: { runtime: running } })), 5);
+    whole(partition(crew(5, { 4: { runtime: running } })), 5);
+
+    const stopped = partition(crew(5));
+    expect(stopped.working).toEqual([]);
+    expect(stopped.active).toHaveLength(6);
+    expect(stopped.active).toEqual(expect.arrayContaining(["solo", ...memberIds(5)]));
   });
 
-  it("组内 2 条都在跑：两条一起进 Working 且挨在一起", () => {
-    const result = partition(crew(5, { 1: { runtime: running }, 3: { runtime: running } }));
-    expect(result.working).toHaveLength(2);
-    expect(result.working).toEqual(expect.arrayContaining(["m1", "m3"]));
-    expect(result.active).toEqual(expect.arrayContaining(["solo", "m0", "m2", "m4"]));
-    expect(result.active).toHaveLength(4);
+  it("等输入的成员随组走，未分组的等输入会话仍留在 Active，成员状态原样", () => {
+    const threads = [
+      ...crew(2, { 0: { runtime: running }, 1: { runtime: running, hasPendingApprovals: true } }),
+      thread("blocked", 8, { runtime: running, hasPendingApprovals: true }),
+    ];
+    const { workingThreads, activeThreads } = partitionThreadList({
+      threads,
+      now: NOW,
+      workingShelfEnabled: true,
+    });
+    expect(workingThreads).toHaveLength(2);
+    expect(workingThreads).toEqual(expect.arrayContaining([threads[1], threads[2]]));
+    expect(activeThreads.map((entry) => entry.id).sort()).toEqual(["blocked", "solo"]);
   });
 
-  it("1 条在跑、另 1 条等输入：等输入那条和单个会话一样留在 Active", () => {
-    const result = partition(
-      crew(2, { 0: { runtime: running }, 1: { runtime: running, hasPendingApprovals: true } }),
-    );
-    expect(result.working).toEqual(["m0"]);
-    expect(result.active).toEqual(expect.arrayContaining(["solo", "m1"]));
-    const loose = partition([
-      thread("a", 1, { runtime: running }),
-      thread("b", 2, { runtime: running, hasPendingApprovals: true }),
+  it("组内顺序与停下时在 Active 里的一致", () => {
+    const idle = partition(crew(4), () => undefined);
+    const busy = partition(crew(4, { 1: { runtime: running } }), () => undefined);
+    expect(busy.working).toEqual(idle.active.filter((id) => id !== "solo"));
+  });
+
+  it("嵌套分组按最外层整组走，每个组的成员各自相邻", () => {
+    const sub = { id: "sub", name: "Sub", parents: [group] };
+    const other = { id: "other", name: "Other" };
+    const result = partition([
+      thread("solo", 1),
+      thread("p-first", 2, { group, activeOrderKey: "a0" }),
+      thread("sub-run", 3, { group: sub, runtime: running, activeOrderKey: "a1" }),
+      thread("other-run", 4, { group: other, runtime: running }),
+      thread("p-last", 5, { group, activeOrderKey: "a2" }),
+      thread("sub-idle", 6, { group: sub, activeOrderKey: "a3" }),
     ]);
-    expect(loose.working).toEqual(["a"]);
-    expect(loose.active).toEqual(["b"]);
+    expect(result.active).toEqual(["solo"]);
+    const family = result.working.filter((id) => id !== "other-run");
+    expect(family).toHaveLength(4);
+    // 别的组不插进这一家中间。
+    expect([0, result.working.length - 1]).toContain(result.working.indexOf("other-run"));
+    const direct = family.map((id) => id.startsWith("p-"));
+    expect(direct.filter((value, index) => value !== direct[index - 1])).toHaveLength(2);
   });
 
-  it("10 人大组里 1 条在跑：Working 里只有它，其余 9 条仍在 Active", () => {
-    const result = partition(crew(10, { 7: { runtime: running } }));
-    expect(result.working).toEqual(["m7"]);
-    expect(result.active).toHaveLength(10);
-    expect(result.active).toEqual(
-      expect.arrayContaining(["solo", ...memberIds(10).filter((id) => id !== "m7")]),
-    );
-  });
-
-  it("跑完的成员按回位规则回到 Active，组内成员仍挨在一起", () => {
-    const returned = partition(crew(2, {}), (entry) => (entry.group ? Date.parse(NOW) : undefined));
-    expect(returned.working).toEqual([]);
-    expect(returned.active).toEqual(["m0", "m1", "solo"]);
+  it("网页拖放的乐观投影不拆组：投到 Active 的成员跟着在跑的组进 Working", () => {
+    const threads = crew(3, {
+      0: { settledOverride: "settled", settledAt: NOW },
+      1: { runtime: running },
+    });
+    const { workingThreads, activeThreads } = partitionThreadList({
+      threads,
+      now: NOW,
+      workingShelfEnabled: true,
+      overrideThread: (entry) =>
+        entry.id === "m0"
+          ? { section: "active", thread: { ...entry, settledOverride: "active" } }
+          : null,
+    });
+    expect(workingThreads.map((entry) => entry.id).sort()).toEqual(["m0", "m1", "m2"]);
+    expect(activeThreads.map((entry) => entry.id)).toEqual(["solo"]);
   });
 
   it("置顶成员让整组留在 Pinned，包括在跑的成员", () => {
@@ -108,9 +139,40 @@ describe("分组成员只有在跑的进 Working", () => {
     );
     expect(pinned.pinned).toHaveLength(3);
     expect(pinned.working).toEqual([]);
+    expect(pinned.active).toEqual(["solo"]);
   });
 
-  it("面板里关掉「在跑的成员进工作中」后回到上游：分组成员在跑也留在 Active，单个会话照旧进 Working", () => {
+  it("已稍后、已结案、已归档的成员不被带走，它们在跑也不带动整组", () => {
+    const later = "2026-06-21T00:00:00.000Z";
+    const parked: Partial<EnvironmentThreadShell>[] = [
+      { snoozedAt: NOW, snoozedUntil: later },
+      { settledOverride: "settled", settledAt: NOW },
+      { archivedAt: NOW },
+    ];
+    for (const state of parked) {
+      const idle = partition(crew(3, { 0: { runtime: running, ...state } }));
+      expect(idle.working).toEqual([]);
+      expect(idle.active).toEqual(expect.arrayContaining(["solo", "m1", "m2"]));
+
+      const busy = partition(crew(3, { 0: state, 1: { runtime: running } }));
+      expect(busy.working.sort()).toEqual(["m1", "m2"]);
+      expect(busy.active).toEqual(["solo"]);
+    }
+  });
+
+  it("被项目筛选藏起的在跑成员不带动整组", () => {
+    const threads = crew(3, { 0: { runtime: running, projectId: ProjectId.make("elsewhere") } });
+    const { workingThreads, activeThreads } = partitionThreadList({
+      threads,
+      now: NOW,
+      workingShelfEnabled: true,
+      scopedProjectKeys: new Set([`${environmentId}:${v2ThreadShell.projectId}`]),
+    });
+    expect(workingThreads).toEqual([]);
+    expect(activeThreads).toHaveLength(3);
+  });
+
+  it("面板里关掉分组进「工作中」后回到上游：分组成员在跑也留在 Active；抽屉关着时谁都不挪", () => {
     const threads = [
       thread("solo", 1, { runtime: running }),
       thread("first", 2, { group, runtime: running }),
@@ -120,8 +182,8 @@ describe("分组成员只有在跑的进 Working", () => {
     expect(off.working).toEqual(["solo"]);
     expect(off.active).toEqual(expect.arrayContaining(["first", "second"]));
 
-    const on = partition(threads);
-    expect(on.working).toEqual(expect.arrayContaining(["solo", "first"]));
-    expect(on.active).toEqual(["second"]);
+    const shelfOff = partitionThreadList({ threads, now: NOW });
+    expect(shelfOff.workingThreads).toEqual([]);
+    expect(shelfOff.activeThreads).toHaveLength(3);
   });
 });

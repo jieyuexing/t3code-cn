@@ -305,10 +305,12 @@ export function partitionThreadList<T extends PartitionableThread>(
         true,
         nesting,
       );
-  // fork(cn): running group members join Working one by one; upstream still lists groups first.
+  // fork(cn): groups move into Working whole; upstream still lists groups first.
   const workingThreads = adjacentGroupMembers(
-    adjacentWorkingGroups(sortWorkingThreadsBySend(working), (members) =>
-      sortInboxThreadsByReturn(members, input.inboxReturnAt, visibleThreads),
+    adjacentWorkingGroups(
+      sortWorkingThreadsBySend(working),
+      (members) => sortInboxThreadsByReturn(members, input.inboxReturnAt, visibleThreads),
+      groupTree,
     ),
     true,
   );

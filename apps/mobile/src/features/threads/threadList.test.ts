@@ -1305,7 +1305,7 @@ describe("Working section beta", () => {
   const ids = (layout: ReturnType<typeof buildThreadListItems>) =>
     layout.items.map((item) => item.thread.id);
 
-  it("moves only a group's running member to Working and back in place, and new members join", () => {
+  it("moves a whole group to Working and back in place, and new members join", () => {
     const group = { id: "g", name: "Group" };
     const modelSelection = makeRawThreadShell({}).modelSelection;
     const member = (id: string, createdAt: string, input: Partial<EnvironmentThreadShell> = {}) =>
@@ -1334,21 +1334,38 @@ describe("Working section beta", () => {
       completedAt: status === "completed" ? NOW : null,
       assistantMessageId: null,
     });
-    // 用户 12-11：分组规则「只进在跑的」：在跑的成员进 Working，其余留在原位；有人要输入或跑完，它回原位。
+    // 分组跟着在跑的成员走：任一在跑整组进 Working，最后一条停下或等输入，整组回原位。
+    const busy = { runtime: running, latestRun: run("running") };
+    const blocked = { ...busy, hasPendingApprovals: true };
+    const done = { runtime: null, latestRun: run("completed") };
     const phases = [
-      { runtime: running, latestRun: run("running"), working: true },
-      { runtime: running, latestRun: run("running"), hasPendingApprovals: true, working: false },
-      { runtime: running, latestRun: run("running"), working: true },
-      { runtime: null, latestRun: run("completed"), working: false },
+      { child: busy, remote: {}, working: true },
+      { child: busy, remote: busy, working: true },
+      { child: done, remote: busy, working: true },
+      { child: blocked, remote: {}, working: false },
+      { child: blocked, remote: busy, working: true },
+      { child: done, remote: done, working: false },
     ];
-    for (const { working, ...phase } of phases) {
-      const layout = build({ threads: [older, { ...child, ...phase }, newer, remote, origin] });
-      expect(layout.workingCount).toBe(working ? 1 : 0);
+    for (const phase of phases) {
+      const layout = build({
+        threads: [
+          older,
+          { ...child, ...phase.child },
+          newer,
+          { ...remote, ...phase.remote },
+          origin,
+        ],
+        workingShelfExpanded: true,
+      });
+      expect(layout.workingCount).toBe(phase.working ? 3 : 0);
       expect(ids(layout)).toEqual(
-        working
-          ? ["origin", "remote", "newer", "older"]
+        phase.working
+          ? ["newer", "older", "origin", "child", "remote"]
           : ["origin", "child", "remote", "newer", "older"],
       );
+      expect(layout.groupHeadings?.map(({ heading }) => [heading.section, heading.count])).toEqual([
+        [phase.working ? "working" : "active", 3],
+      ]);
     }
     const listed = build({
       threads: [older, child, newer, remote, origin, member("latest", NOW)],
