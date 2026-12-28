@@ -5,7 +5,7 @@ import { SubscriptionUsage } from "./SubscriptionUsage.android";
 import type { SubscriptionUsageText } from "./subscriptionUsageSnapshot";
 
 /**
- * J3 Code 版内置进 APK 的小组件布局：应用首次发布前显示的兜底文案不带上游名称，
+ * Yuezhan 版内置进 APK 的小组件布局：应用首次发布前显示的兜底文案不带上游名称，
  * 发布后由应用按界面语言生成的文案替换。只由构建期的 widget layout registry 打包，应用不引用。
  */
 export default createWidget("SubscriptionUsage", SubscriptionUsage, {

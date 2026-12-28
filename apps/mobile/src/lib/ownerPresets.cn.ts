@@ -1,4 +1,4 @@
-// 自用版预设。J3 Code 公开安卓包在 Metro 解析阶段整文件换成 ownerPresets.public.cn.ts（见
+// 自用版预设。Yuezhan 公开安卓包在 Metro 解析阶段整文件换成 ownerPresets.public.cn.ts（见
 // metro-yuezhan.cn.cjs），这里的内容不会进那个包；引用方只能用相对路径导入。
 
 export interface OwnerPresets {

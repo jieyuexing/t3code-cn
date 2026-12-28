@@ -3,7 +3,7 @@ import { Platform } from "react-native";
 
 import { hasStoreListingFor, YUEZHAN_APP_NAME, YUEZHAN_BRAND } from "./brand.cn";
 
-/** 自建安卓发行版用独立品牌「J3 Code」；其余构建沿用上游名称和素材。 */
+/** 只有自建安卓发行版为真；公开分发不能用上游名称和素材，其余构建照旧沿用。 */
 export const isYuezhanBrand = Constants.expoConfig?.extra?.brand === YUEZHAN_BRAND;
 
 export const hasStoreListing = hasStoreListingFor(Constants.expoConfig?.extra?.brand, Platform.OS);

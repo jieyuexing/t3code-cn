@@ -40,9 +40,9 @@ fork 自有：
 | `apps/mobile/src/features/settings/SettingsAboutRouteScreen.tsx` | 导入并在「App」分组末尾放 `<ApkUpdateRow />`；+2        |
 | `apps/mobile/src/i18n/translations-cn/*.json`（fork 自有）       | 本功能与品牌版回顾的键；中文手译，其他语言英文种子      |
 
-## 品牌版（J3 Code）
+## 品牌版（Yuezhan）
 
-- **名称**：界面内用 `useAppName()`（`apps/mobile/src/lib/appBrand.cn.ts`），桌面名用 `app.config.ts` 的 `appName`，所有语言都是「J3 Code」（用户 12-28 定，此前叫「月栈 / Yuezhan」）。代码标识、开关和安装包名仍用代号 `yuezhan`：已装客户端按 `yuezhan-<versionCode>.apk` 校验更新包名，改了旧版就收不到更新。
+- **名称**：界面内用 `useAppName()`（`apps/mobile/src/lib/appBrand.cn.ts`），桌面名用 `app.config.ts` 的 `appName`，所有语言都是「Yuezhan」（用户 12-28 定，此前中文叫「月栈」）。已装客户端按 `yuezhan-<versionCode>.apk` 校验更新包名，以后再改显示名也不要改这个文件名，否则旧版收不到更新。
 - **自称**：上游把产品名写进原句的地方不改句子和翻译，只在运行时换成应用名：朗读预览、配对时登记的客户端名、连接诊断里指本机的步骤和复制文本首行（`connectionSelfName.cn.ts`）、打开无效链接时的四种弹窗文字。指对端服务器和 T3 Connect 的句子保持原名。上游改了那几条步骤原句、或链接弹窗原句不再含 `T3 Code` 时，`brand.cn.test.ts` 会失败。改名前已配对的设备在服务端可能仍显示 `T3 Code Mobile`。
 - **上游标志图**：`apps/mobile/metro-yuezhan.cn.cjs` 只在品牌版安卓打包时把三张上游图标和两张欢迎页标志解析到 `assets/brand-yuezhan/` 的同尺寸素材，原图不进包，默认、iOS、开发版不变。上游新增或改名标志图时要补映射；出包后仍应解包看图。
 - **本机路径**：`apps/mobile/plugins/withAndroidYuezhanSourcePaths.cjs` 给应用模块的原生编译加 `-ffile-prefix-map`，仓库根写成 `/src`、Gradle 用户目录写成 `/gradle`。只覆盖应用模块编译出的库；出包后用 `unzip -p <apk> 'lib/arm64-v8a/*.so' | strings | grep -c "$HOME"` 应为 0。
@@ -55,7 +55,7 @@ fork 自有：
 
 ## 公开版不带个人预设
 
-- **范围**：J3 Code 安卓包不带维护者自己的标签预设和自动打标规则、总工作区分组规则、专用工具的提示匹配与脚本标识。标签功能本身保留；默认版、iOS、开发版的预设与界面行为不变。
+- **范围**：Yuezhan 安卓包不带维护者自己的标签预设和自动打标规则、总工作区分组规则、专用工具的提示匹配与脚本标识。标签功能本身保留；默认版、iOS、开发版的预设与界面行为不变。
 - **做法**：这些值集中在 `apps/mobile/src/lib/ownerPresets.cn.ts`，品牌版安卓由 `metro-yuezhan.cn.cjs` 换成同目录的 `ownerPresets.public.cn.ts`。映射只认相对路径导入；新增个人数据放进这两个文件，不要散在功能代码里。
 - **公开版的行为差异**：
   - 客户端不再凭标题推断标签；服务端已打的、已保存的、自定义的标签和服务端下发的规则照常。

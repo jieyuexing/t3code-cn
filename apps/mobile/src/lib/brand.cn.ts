@@ -1,10 +1,9 @@
 /**
- * fork 自建安卓发行版的独立品牌「J3 Code」。构建配置、运行时和图标生成脚本共用，不依赖原生模块。
- * 标识符沿用首发时的代号 yuezhan：已装客户端按 `yuezhan-<versionCode>.apk` 校验更新包名，不随显示名改。
+ * fork 自建安卓发行版的独立品牌「Yuezhan」。构建配置、运行时和图标生成脚本共用，不依赖原生模块。
  * 只有 `APP_VARIANT=production` 且 `T3CODE_MOBILE_BRAND=yuezhan` 时启用。
  */
 export const YUEZHAN_BRAND = "yuezhan";
-export const YUEZHAN_APP_NAME = "J3 Code";
+export const YUEZHAN_APP_NAME = "Yuezhan";
 
 /** 构建期判定，app.config 与 Metro 共用；不设 `APP_VARIANT` 按正式版算。 */
 export function isYuezhanBuild(env: Readonly<Record<string, string | undefined>>): boolean {

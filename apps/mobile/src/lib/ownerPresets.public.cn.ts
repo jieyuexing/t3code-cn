@@ -1,6 +1,6 @@
 import type { OwnerPresets } from "./ownerPresets.cn";
 
-// J3 Code 公开安卓包用的预设：不内置任何分类规则或私有工具名，只留通用行为。
+// Yuezhan 公开安卓包用的预设：不内置任何分类规则或私有工具名，只留通用行为。
 export const ownerPresets: OwnerPresets = {
   protectedTag: null,
   suggestedTags: ["紧急"],

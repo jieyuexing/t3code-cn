@@ -99,13 +99,13 @@ describe("takeThreadPromptLink", () => {
 
   it("names this app when it refuses a link", async () => {
     setup();
-    fixture.appName = "J3 Code";
+    fixture.appName = "Yuezhan";
     const message = new Promise<string>((resolve) => {
       fixture.alert = resolve;
     });
     takeThreadPromptLink(linkedState("\u200B"));
     expect(await message).toBe(
-      "This prompt had only hidden characters, so it may be malicious. J3 Code did not open it.",
+      "This prompt had only hidden characters, so it may be malicious. Yuezhan did not open it.",
     );
   });
 });

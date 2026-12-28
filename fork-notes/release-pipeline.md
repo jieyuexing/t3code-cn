@@ -101,7 +101,7 @@ dry-run 无 GitHub 写入。完整本地预检通过后才查远端：HEAD 必�
 
 ## 安卓公开发版
 
-安卓端以非官方独立应用「J3 Code」公开分发。`scripts/publish-android-apk-cn.mjs` 把每日出包、M3 签名的正式 APK 发到发版仓 `jieyuexing/t3code-cn-build` 的 `android-latest` 预发布。预发布不占桌面端下载用的 `releases/latest`，这条线只增改 `android-latest` 里的资产，不碰 `cn-v*` Release。
+安卓端以非官方独立应用「Yuezhan」公开分发。`scripts/publish-android-apk-cn.mjs` 把每日出包、M3 签名的正式 APK 发到发版仓 `jieyuexing/t3code-cn-build` 的 `android-latest` 预发布。预发布不占桌面端下载用的 `releases/latest`，这条线只增改 `android-latest` 里的资产，不碰 `cn-v*` Release。
 
 客户端固定读 `https://github.com/jieyuexing/t3code-cn-build/releases/download/android-latest/latest.json`，内容为 `{"file":"yuezhan-<versionCode>.apk","versionCode":N,"size":字节数,"sha256":"小写 hex"}`，安装包与清单同目录。
 
@@ -110,7 +110,7 @@ dry-run 无 GitHub 写入。完整本地预检通过后才查远端：HEAD 必�
 任一不符即拒绝且不写远端：
 
 - 出包目录顶层 `latest.json` 指向的文件名以 `-<versionCode>-<源码短提交>.apk` 结尾，且不在 `trial/` 下；
-- 包名 `com.t3tools.t3code`，所有语言的应用名称都是「J3 Code」（回滚旧包时也认旧名「月栈」「Yuezhan」；旧的 `T3 Code` 包会被拒），versionCode 与清单一致；
+- 包名 `com.t3tools.t3code`，所有语言的应用名称都是「Yuezhan」（回滚旧包时也认中文旧名「月栈」；旧的 `T3 Code` 包会被拒），versionCode 与清单一致；
 - 非调试包、非测试包，只含 `arm64-v8a`，签名证书是固定的 M3 发版证书（指纹写在脚本里）；
 - 包旁有来源记录 `<包名>.apk.source.json`（`{"commit":"完整提交","sha256":"本包摘要"}`），摘要与包一致，提交与文件名里的短提交一致；
 - 记录里的提交就是远端 `jieyuexing/t3code-cn` 的 `main` 当前提交（GitHub compare 为 `identical`），落后或超前都拒。APK 上传后、换清单前再核一次。
@@ -135,7 +135,7 @@ node scripts/publish-android-apk-cn.mjs --rollback <versionCode> --execute
 
 ### 回滚时同步处理电脑备用来源
 
-`--rollback` 只改 GitHub。旧客户端直接读电脑的 `latest.json`，J3 Code 在 GitHub 不可用时也会尝试电脑。只撤回 GitHub 上的包，手机仍可能从电脑装到问题版本。
+`--rollback` 只改 GitHub。旧客户端直接读电脑的 `latest.json`，Yuezhan 在 GitHub 不可用时也会尝试电脑。只撤回 GitHub 上的包，手机仍可能从电脑装到问题版本。
 
 1. 暂停每日安卓发版，停止电脑端 APK 分发，确认问题包的原链接已不可下载。若与其他资源共用服务，先核对停用范围。
 2. 预演并确认目标版本，再执行回滚。检查 GitHub 上的 `latest.json` 和目标包，确认撤回的版本已改名。

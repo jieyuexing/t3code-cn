@@ -55,7 +55,7 @@ function nativeFallbacks(config: Awaited<ReturnType<typeof loadConfig>>) {
   ];
 }
 
-describe("J3 Code 独立品牌的构建配置", () => {
+describe("Yuezhan 独立品牌的构建配置", () => {
   it("不设品牌开关时沿用上游名称和图标", async () => {
     const config = await loadConfig("production");
     expect(config.name).toBe("T3 Code");
@@ -71,7 +71,7 @@ describe("J3 Code 独立品牌的构建配置", () => {
   it("正式版启用品牌时换名称和安卓图标，保留可覆盖安装的标识", async () => {
     const upstream = await loadConfig("production");
     const config = await loadConfig("production", "yuezhan");
-    expect(config.name).toBe("J3 Code");
+    expect(config.name).toBe("Yuezhan");
     expect(config.locales).toBeUndefined();
     expect(config.extra?.brand).toBe("yuezhan");
     expect(config.android?.package).toBe("com.t3tools.t3code");
@@ -209,7 +209,7 @@ describe("应用内名称", () => {
   it("小组件文案使用传入的应用名，默认仍是 T3", () => {
     const textFor = (app?: string) =>
       buildSubscriptionUsageSnapshot(new Map(), "t3code://usage", 6, mSource, app).text?.openApp;
-    expect([textFor(), textFor("J3 Code")]).toEqual(["Open T3", "Open J3 Code"]);
+    expect([textFor(), textFor("Yuezhan")]).toEqual(["Open T3", "Open Yuezhan"]);
   });
 });
 
@@ -226,7 +226,7 @@ describe("连接诊断里的自称", () => {
         lastFailure: failure as ConnectionAttemptError | null,
       },
     });
-    return withOwnAppName(diagnosis!, mSource, "J3 Code").steps;
+    return withOwnAppName(diagnosis!, mSource, "Yuezhan").steps;
   };
 
   // 上游改了原句时这里会失败，提醒同步 connectionSelfName.cn.ts。
@@ -239,7 +239,7 @@ describe("连接诊断里的自称", () => {
       { hop: "relay", failureCause: "relay_error" },
       { hop: "device" },
     ].flatMap(stepsFor);
-    expect(steps.filter((step) => step.includes("J3 Code"))).toHaveLength(7);
+    expect(steps.filter((step) => step.includes("Yuezhan"))).toHaveLength(7);
     expect(steps.filter((step) => step.includes("T3 Code"))).toEqual([]);
   });
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// J3 Code 安卓公开发版：把每日自动出包、M3 签名的正式 APK 发到发版仓的 android-latest 预发布。
+// Yuezhan 安卓公开发版：把每日自动出包、M3 签名的正式 APK 发到发版仓的 android-latest 预发布。
 // 默认只预演（只读）；--execute 才写 GitHub。做法与回滚见 fork-notes/release-pipeline.md「安卓公开发版」。
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -11,10 +11,10 @@ import { fileIdentity, readJson, sha256 } from "./release-source-cn.mjs";
 const REPO = "jieyuexing/t3code-cn-build";
 const SOURCE_REPO = "jieyuexing/t3code-cn";
 const TAG = "android-latest";
-const TITLE = "J3 Code 安卓版（非官方）";
+const TITLE = "月栈 Yuezhan 安卓版（非官方）";
 const PACKAGE = "com.t3tools.t3code";
-// 后两个是 2026-12-28 前的旧名：回滚要按同一标准重验旧包。
-const APP_LABELS = new Set(["J3 Code", "月栈", "Yuezhan"]);
+// 「月栈」是 2026-12-28 前中文界面的旧名：回滚要按同一标准重验旧包。
+const APP_LABELS = new Set(["Yuezhan", "月栈"]);
 // M3 正式签名证书的公开指纹。换签名会让已装用户无法覆盖安装。
 export const CERT_SHA256 = "fac12e6527370c22b0a8ba820d0f188b8c98d064916d0cf523fa721e5360337a";
 const MANIFEST = "latest.json";
@@ -77,9 +77,7 @@ export function apkProblems({ badging, signature }, versionCode) {
   const problems = [];
   if (field("name") !== PACKAGE) problems.push(`包名是 ${field("name")}，应为 ${PACKAGE}`);
   if (labels.length === 0 || !labels.every((label) => APP_LABELS.has(label)))
-    problems.push(
-      `应用名称是 ${[...new Set(labels)].join("、")}，应为 J3 Code（或旧名月栈、Yuezhan）`,
-    );
+    problems.push(`应用名称是 ${[...new Set(labels)].join("、")}，应为 Yuezhan（或旧名月栈）`);
   if (field("versionCode") !== String(versionCode))
     problems.push(`APK versionCode ${field("versionCode")} 与出包清单 ${versionCode} 不符`);
   if (/^application-debuggable|^testOnly=/m.test(badging)) problems.push("是调试包或测试包");
