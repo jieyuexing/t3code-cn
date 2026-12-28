@@ -32,7 +32,7 @@ import {
 
 const close = () => appAtomRegistry.set(researchRequestAtom, null);
 
-/** 关联、汇总的弹窗和撤销提示。菜单可能来自列表或会话页，所以挂在应用根上。 */
+/** 关联、汇总的弹窗，和带按钮的提示。菜单可能来自列表或会话页，所以挂在应用根上。 */
 export function ResearchHost() {
   const request = useAtomValue(researchRequestAtom);
   return (
@@ -52,7 +52,7 @@ function ResearchNotice() {
   const notice = useAtomValue(researchNoticeAtom);
   const insets = useSafeAreaInsets();
   if (notice === null) return null;
-  const { undo } = notice;
+  const { action } = notice;
   return (
     <View
       className="absolute inset-x-3 z-[100]"
@@ -61,13 +61,13 @@ function ResearchNotice() {
     >
       <Toast
         message={notice.message}
-        {...(undo
+        {...(action
           ? {
               action: {
-                label: undo.label,
+                label: action.label,
                 onPress: () => {
                   dismissResearchNotice();
-                  undo.run();
+                  action.run();
                 },
               },
             }

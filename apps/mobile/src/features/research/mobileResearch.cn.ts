@@ -18,7 +18,10 @@ import {
 } from "../../state/use-composer-drafts";
 import { selectWorkspaceDetail } from "../layout/workspace/workspace-detail-selection";
 import { watchShownPage } from "../threads/threadForkNavigation";
-import { createResearchActions } from "@t3tools/client-runtime/mobile-research/actions";
+import {
+  createResearchActions,
+  type ResearchHost,
+} from "@t3tools/client-runtime/mobile-research/actions";
 import { researchCopy } from "@t3tools/client-runtime/mobile-research/copy";
 import {
   researchCollapseId,
@@ -29,7 +32,7 @@ import {
 
 export interface ResearchNotice {
   readonly message: string;
-  readonly undo?: { readonly label: string; readonly run: () => void } | undefined;
+  readonly action?: Parameters<ResearchHost["notify"]>[1];
 }
 
 export const researchRequestAtom = Atom.make<ResearchRequest | null>(null).pipe(Atom.keepAlive);
@@ -43,6 +46,8 @@ export const researchRolesAtom = Atom.make((get) =>
 );
 
 const NOTICE_MS = 6_000;
+// 弹层是独立的原生窗口，开着时提示在它下面；要停久的提示留到关掉弹层后还能点。
+const LINGERING_NOTICE_MS = 15_000;
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
 export function dismissResearchNotice() {
@@ -112,10 +117,13 @@ export const researchActions = createResearchActions({
       { text: draft, start: draft.length, end: draft.length },
     );
   },
-  notify: (message, undo) => {
+  notify: (message, action) => {
     clearTimeout(noticeTimer);
-    appAtomRegistry.set(researchNoticeAtom, { message, undo });
-    noticeTimer = setTimeout(dismissResearchNotice, NOTICE_MS);
+    appAtomRegistry.set(researchNoticeAtom, { message, action });
+    noticeTimer = setTimeout(
+      dismissResearchNotice,
+      action?.lingers ? LINGERING_NOTICE_MS : NOTICE_MS,
+    );
   },
   alert: (title, message) => Dialog.alert(title, message),
 });

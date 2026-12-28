@@ -110,14 +110,14 @@ export const researchActions = createResearchActions({
     queueComposerDraft(ref, `${draft.text}${addition}`, "append");
     return true;
   },
-  notify: (message, undo) => {
+  notify: (message, action) => {
     let expiry: ReturnType<typeof setTimeout> | undefined;
     const hide = showToast({
       message,
-      actionTitle: undo?.label ?? "",
+      actionTitle: action?.label ?? "",
       onAction: () => {
         clearTimeout(expiry);
-        undo?.run();
+        action?.run();
       },
       onDismiss: () => clearTimeout(expiry),
     });

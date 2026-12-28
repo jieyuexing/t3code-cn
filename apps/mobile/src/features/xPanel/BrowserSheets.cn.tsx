@@ -168,8 +168,6 @@ function videoSubtitleSummary(video: ActiveVideoContext): string {
 export function BrowserAiSheet(props: {
   readonly initialPreset?: BrowserAiPreset["id"] | null;
   readonly busy: boolean;
-  /** 有子会话正在新建；面板照常可关。 */
-  readonly creatingChild?: boolean;
   readonly video?: VideoContextResolution | null;
   readonly videoLoading?: boolean;
   readonly onRun: (
@@ -246,11 +244,6 @@ export function BrowserAiSheet(props: {
 
   return (
     <Sheet title="AI" dismissDisabled={props.busy} onClose={props.onDismiss}>
-      {props.creatingChild ? (
-        <Text accessibilityLiveRegion="polite" className="px-4 pt-2 text-xs text-foreground">
-          正在新建子会话，可以先关掉，建好后引文在它的输入框里。
-        </Text>
-      ) : null}
       <ScrollView contentContainerStyle={listStyle}>
         {props.videoLoading ? (
           <Text className="pb-1 text-xs text-foreground-muted">

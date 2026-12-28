@@ -54,16 +54,20 @@ interface LinkChange {
 
 /** 调用方要放进新子会话的内容，和它自己的提示口径。 */
 export interface ResearchSeed {
-  /** 会话一建好就写，设置还没同步到也写，内容才不会丢。 */
-  readonly write: (target: ThreadRef) => Promise<unknown>;
-  /** 调用方从点击那刻记起的页面判断，代替新建开始时记的那个。 */
-  readonly stillHere: () => boolean;
+  /**
+   * 占住主会话之后才取内容，取的时候连点也建不出第二个。返回 null 就不新建，原因由调用方提示；
+   * 返回的函数在会话一建好就写，设置还没同步到也写，内容才不会丢。
+   */
+  readonly prepare: () => Promise<((target: ThreadRef) => Promise<unknown>) | null>;
   /** 同一主会话的上一个还没建完，这次没建。 */
   readonly busy: string;
   /** 会话建好了，内容没写进去。 */
   readonly unwritten: string;
-  /** 设置没同步到、没法替用户打开。 */
+  /** 设置没同步到，不给打开按钮。 */
   readonly unseen: string;
+  /** 建好后不跳转，只弹这条提示，点 `open` 才过去。 */
+  readonly ready: string;
+  readonly open: string;
 }
 
 export interface ResearchHost {
@@ -96,7 +100,12 @@ export interface ResearchHost {
   ) => boolean;
   readonly notify: (
     message: string,
-    undo?: { readonly label: string; readonly run: () => void },
+    action?: {
+      readonly label: string;
+      readonly run: () => void;
+      /** 提示冒出来时用户多半在看别处，要停久一点。 */
+      readonly lingers?: boolean;
+    },
   ) => void;
   readonly alert: (title: string, message: string) => void;
 }
@@ -161,7 +170,6 @@ export function createResearchActions(host: ResearchHost) {
     return false;
   };
 
-  /** 返回建好且内容已写入的子会话，否则返回空；原因已经提示过。 */
   const create = async (
     listed: Thread,
     start: "inherit" | "brief" | "blank",
@@ -174,8 +182,10 @@ export function createResearchActions(host: ResearchHost) {
     if (!permitted(listed, copy.createFailed)) return;
     if (!visible(mainRef)) return host.alert(copy.createFailed, copy.listChanged);
     creating.add(mainKey);
-    const stillHere = seed?.stillHere ?? host.watchPage();
+    const stillHere = host.watchPage();
     try {
+      const write = seed && (await seed.prepare());
+      if (write === null) return;
       const { environmentId } = listed;
       const brief =
         start === "brief"
@@ -236,17 +246,16 @@ export function createResearchActions(host: ResearchHost) {
         return await fail(copy.createFailed, created, hint);
       }
       host.expand(mainKey);
-      if (seed) {
+      if (write) {
         try {
-          await seed.write(target);
+          await write(target);
         } catch {
           return host.alert(copy.draftFailed, seed.unwritten);
         }
       }
       const ready = (shell: Thread) => isResearchThreadReady(shell, input.main);
       if (!(await host.waitForThread(target, ready))) {
-        host.notify(seed?.unseen ?? copy.createdUnseen);
-        return target;
+        return host.notify(seed?.unseen ?? copy.createdUnseen);
       }
       if (brief) {
         await appendToDraft(target, () => {
@@ -263,8 +272,9 @@ export function createResearchActions(host: ResearchHost) {
           };
         });
       }
-      if (stillHere()) host.open(target, find(target)?.title ?? "");
-      return target;
+      const open = () => host.open(target, find(target)?.title ?? "");
+      if (seed) host.notify(seed.ready, { label: seed.open, run: open, lingers: true });
+      else if (stillHere()) open();
     } finally {
       creating.delete(mainKey);
     }
