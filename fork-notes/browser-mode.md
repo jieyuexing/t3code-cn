@@ -174,3 +174,66 @@
 - 用户另选文件、恢复其他面板或在当前聊天里打开新的浏览器链接时，让所选内容显示出来，必要时解除固定。浏览器工具栏本身的新标签仍在固定组里。
 - 在 `apps/web` 运行 `vp test run src/browser/pin` 检查状态与组件。实测用独立数据目录的 Electron 44.10.1 开发版。A 打开两个本地网页并播放测试视频，B 打开另一网页。固定 A 后切到 B 再切回，核对网页实例、导航时间、滚动位置、视频时间、标签及宽度。再到 B 取消固定，核对原网页和宽度。已覆盖窗口重载、窄屏恢复和关闭最后一页。未在安装版或真实外站验收。
 - 用户可随时取消固定。代码回退用 `git revert` 撤回引入本节的功能提交。旧版忽略这两个本机存储项，不必清理会话数据。
+
+## Agent 浏览器的有头无头与前后台
+
+用户 12-28「我希望在我们的内置浏览器中升级一套内部的 computer use 接口」「支持有头和无头 前台激活和后台非激活状态」。只管内置浏览器，不碰别的应用，也不接管用户的 Chrome/Edge。
+
+### 现行做法
+
+- **四种状态**：`preview_open` 加 `mode`（`headed` / `headless`）和 `display`（`foreground` / `background`），`preview_status` 返回实际值。两个都不传时与以前相同。
+  - `headed` 是桌面版里的标签，带用户的登录；`headless` 是服务端自己的 Chromium。标签开出来就不能换，要换就新开一个。
+  - 明确要 `headed` 而桌面没接上时报错，不会悄悄改成无头。远端环境和只跑服务端的环境没有桌面，一律报错。
+  - 明确要 `headless` 又没给 `profileId` 时，用独立的浏览器上下文，不与别的标签共享 Cookie；给了就用那个配置，没有这个配置就报错。没点名 `tabId`、眼前的无头标签又和要的配置对不上时，在打开网址之前就拒绝，并提示 `reuseExistingTab: false`。状态里的 `isolated` 说明是不是独立的。
+  - `display` 随时可以切，页面不丢。前台只把标签显示到 T3 里，不会把 T3 窗口抢到别的应用前面；做不到时 `displayReason` 说明原因。T3 窗口最小化或隐藏时算后台。
+  - 收到后台时，网页、桌面和两个手机端收起浮窗，面板里顺带登记的标签也撤掉。用户自己在面板里打开的不收。
+- **后台弹窗不抢焦点**：没显示的标签、Agent 正在操作的标签，以及 T3 窗口最小化或隐藏时的所有标签，网页的 `alert` / `confirm` / `prompt` 不弹系统框，Agent 从 `preview_status` 看到并回答。标签显示、窗口恢复、回合结束或换了后端时还没人答，再补弹。Agent 弹出的小窗先藏着，标签显示后才出现且不激活；一直没显示过的随标签一起关掉。用户自己打开的小窗一律显示，切标签、关标签都不藏不关。
+- **按键前先等页面画出一帧**：后台桌面标签刚打开新页面时，Chromium 会丢掉按键却照样回应。`preview_act` 的 `type` 和 `press` 每个网页只等一次，最多 1 秒；确定没画出来就报错并说明什么都没输入。无头里第一次按键多约 28 毫秒，之后不多等。
+- **照图点击**：`preview_act` 的 `click` 和 `hover` 可传 `coordinateSpace: "screenshot"`，坐标就按这个 Agent 在这个标签最近一次看到的 `preview_snapshot` 图换算。没有图、坐标在图外或视口变过都报错，不猜。只存盘的截图不算看到过。不传时坐标仍是 CSS 像素，1920 宽和手机宽度照图点仍会偏。
+- **截图可疑时会说明**：写在 `preview_snapshot` 的 `screenshotNote` 里，页面文字照常返回。
+  - 整张几乎同色（杂点不超过 16 个）算纯色，不黑的像素不到万分之五算近黑。两种都重画再截一次，按第二张判断。
+  - 纯色而页面有内容：丢掉图。页面确实空白：注明。有画布、视频、图片或内嵌页：图照给，附警告。近黑：图照给，附警告。截不到帧：没有图，附说明。
+  - 正常截图的格式和尺寸不变，每张多 17–33 毫秒（1280x800、1920x1080、390x700 各 32 张）。
+  - 纯黑底、整页不到两行小字的页面会误报近黑，只是多一句警告：16 种深色页面 × 4 种尺寸共 64 张，误报 9 张，都是这一类。
+
+### 为什么没有一次连续做多步
+
+试过三轮（`preview_computer`，留在本地分支 `cn/browser-computer`，未合并），每轮独立复验都还有「说停了，页面却没停干净」的情况，用户事先定好再出现就不做了。卡住的都是 Playwright 和 Chromium 内部的状态，在外面拦输入看不到：
+
+- 组合键按到一半停下，会留下一个没松开的修饰键（6 次里 6 次）。
+- 网页自己的拖放停在 `dragstart` 时，会吞掉用户的下一次点击（8 次里 8 次）。
+- 带滚动吸附的页面，报告停下之后还在滚（6 次里 6 次）。
+- 停下之前发出的读取还没回来时，用户接管要等它。
+
+要再做，先看上游 PR #53665（外部浏览器扩展）和 #54979（统一 Browser / Computer / Devices）有没有现成的，不要在外面再加一层拦截。
+
+### 上游挂载点
+
+| 文件                                                           | 改动                                                                                             | 增删     |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | -------- |
+| `packages/contracts/src/previewAutomation.ts`                  | `mode`、`display`、`isolated`、`displayReason`；`coordinateSpace`、`savedOnly`；`screenshotNote` | +52      |
+| `apps/server/src/preview/ServerBrowser.ts`                     | 打开时核对运行方式与配置、无头隔离、收到后台；按键前等首帧；坐标换算；检查截图                   | +68/-6   |
+| `apps/server/src/preview/ServerBrowserPage.ts`                 | 导出测量与缩图；截不到帧时仍返回文字                                                             | +18/-10  |
+| `apps/server/src/preview/Manager.ts`                           | `open` 接受 `headless`；新增 `conceal`                                                           | +32      |
+| `apps/server/src/mcp/McpHttpServer.ts`                         | 有说明时允许没有图；存盘结果带说明                                                               | +7/-1    |
+| `apps/server/src/mcp/toolkits/preview/handlers.ts`             | `display` 换算成 `open`；保留 `displayReason`；标明只存盘；别的动作带 `coordinateSpace` 时拒绝   | +22/-9   |
+| `apps/desktop/src/preview/DesktopBrowserHost.ts`               | 按标签挂 `keepPopupsQuiet`，重连后补弹；回答 T3 窗口是否隐藏                                     | +13      |
+| `apps/desktop/src/preview/Manager.ts`                          | 小窗选项并入 `quietPopupOptions`                                                                 | +5/-1    |
+| `apps/web/src/components/preview/agentOpenedPreviews.ts`       | 收到后台时收起浮窗和它留下的面板标签                                                             | +27      |
+| `apps/mobile`、`apps/mobile-nitro` 的 `ThreadBrowserFloat.tsx` | 后台标签不显示浮窗                                                                               | 各 +1/-1 |
+
+逻辑在 `apps/server/src/preview/Preview{Modes,Still}.cn.ts` 和 `apps/desktop/src/preview/BackgroundPopups.cn.ts`。同名的上游测试文件里各加了对应用例。
+
+### 撤回与同步上游
+
+- **撤回**：`git revert` 引入本节的提交。手工撤就删上面的 `.cn.ts` 和同名测试，挂载点各文件取父版本，`agentContextBudget.cn.json` 改回父版本的数。
+- **同步上游**：冲突取上游再按表重接。上游改了桌面弹窗（Electron 内部事件 `-run-dialog`）或升级 Electron 后，先在 `apps/desktop` 跑 `vp test run src/preview/BackgroundPopups.cn.test.ts`，再在真机上让后台标签弹一次 `alert`，看 T3 会不会跳到前台。
+- **回归测试**：`apps/server` 跑 `vp test run src/preview src/mcp/McpHttpServer.test.ts src/mcp/toolkits/preview src/provider/AgentContextBudget.test.ts`，`apps/desktop` 跑 `vp test run src/preview`，`apps/web` 跑 `vp test run src/components/preview`。
+
+### 未覆盖与局限
+
+- macOS 锁屏时 Electron 不会通知窗口重新显示，暂扣的弹窗要等解锁后才补弹；解锁这一步没有实测。
+- 旧画面识别不了：截图内容不是纯色、不是近黑，但其实没更新时，不会有提醒。
+- 桌面标签里 `window.open` 带尺寸开出的小窗是独立系统窗口，工具操作不了。
+- 桌面标签里点文件框后，`preview_status` 看不到文件选择器，要用 `upload` 加 locator。
+- Windows 和 Linux 的桌面版、远端连接、手机端收起浮窗没有实测；模型实际怎么用这些参数没有跑 evals（要付费模型）。
