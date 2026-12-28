@@ -380,6 +380,11 @@ const T3_MCP_TOOL_DEFINITIONS = {
     "device",
     "device",
   ),
+  camera_control: tool(
+    ["Control", "Controlling", "Controlled", "the phone camera"],
+    "device",
+    "device",
+  ),
   camera_recording: tool(
     ["Watch", "Watching", "Watched", "a camera recording"],
     "device",
