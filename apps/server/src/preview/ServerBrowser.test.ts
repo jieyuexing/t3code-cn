@@ -5145,6 +5145,7 @@ it.effect("a tab in a minimized T3 window counts as background even while its pa
     Effect.gen(function* () {
       const { broker } = yield* ready;
       desktopRendersNext = true;
+      let hidden = true;
       const open = (tabId?: PreviewTabId) =>
         broker.invoke<PreviewAutomationStatus>({
           scope,
@@ -5163,14 +5164,42 @@ it.effect("a tab in a minimized T3 window counts as background even while its pa
       for (const session of desktopConnections.at(-1)!.context.sessions) {
         const send = session.send.getMockImplementation()!;
         session.send.mockImplementation(async (method, input) =>
-          method === "T3.windowHidden" ? { hidden: true } : send(method, input),
+          method === "T3.windowHidden" ? { hidden } : send(method, input),
         );
       }
-      expect(yield* open(tabId)).toMatchObject({
+      const minimized = {
         visible: true,
         display: "background",
         displayReason: expect.stringContaining("minimized or hidden"),
+      };
+      expect(yield* open(tabId)).toMatchObject(minimized);
+
+      // Opening a dev server goes on to load it, and the window can change meanwhile.
+      const load = broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "navigate",
+        input: { url: "http://localhost:3000/", [Broker.wantedDisplay]: "foreground" },
       });
+      expect(yield* load).toMatchObject(minimized);
+      hidden = false;
+      const restored = yield* load;
+      expect(restored).toMatchObject({ display: "foreground" });
+      expect(restored.displayReason).toBeUndefined();
+      hidden = true;
+
+      desktopConnections.at(-1)!.context.page.emit("dialog", {
+        type: () => "confirm",
+        message: () => "Leave?",
+        defaultValue: () => "",
+      });
+      const asking = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      expect(asking).toMatchObject({ dialog: { type: "confirm" }, display: "background" });
     }),
   ).pipe(Effect.provide(layer)),
 );
@@ -5203,6 +5232,13 @@ it.live("a tab moves between foreground and background without losing its page",
       expect(yield* reveal).toBe(false);
       expect(hidden).toMatchObject({ tabId, display: "background" });
       expect(hidden.displayReason).toBeUndefined();
+
+      const browser = yield* ServerBrowser.ServerBrowser;
+      yield* browser.attachViewer(viewerInput(tabId, false));
+      expect(yield* show("background")).toMatchObject({
+        display: "foreground",
+        displayReason: expect.stringContaining("client is watching"),
+      });
       expect(page.goto).not.toHaveBeenCalled();
       expect(page.reload).not.toHaveBeenCalled();
     }),

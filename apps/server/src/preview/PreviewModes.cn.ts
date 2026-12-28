@@ -89,11 +89,17 @@ export const makeTabModes = () => {
 export const displayReason = (
   wanted: PreviewDisplay | undefined,
   status: Pick<PreviewAutomationStatus, "display" | "visible" | "mode">,
-  clients: { readonly desktopAvailable: boolean; readonly viewers: number },
+  clients: {
+    readonly desktopAvailable: boolean;
+    readonly viewers: number;
+    readonly watched: boolean;
+  },
 ): string | undefined => {
   if (wanted === undefined || status.display === wanted) return undefined;
   if (wanted === "background")
-    return "The user has this tab open in the browser panel, so it stays there.";
+    return clients.watched
+      ? "A client is watching this tab, so it stays on screen there."
+      : "This tab is still open in the browser panel, so it stays there.";
   if (status.visible) return "The T3 Code window is minimized or hidden. It was not raised.";
   if (status.mode === "headed")
     return "The user is looking at another thread, or their browser panel shows something else.";

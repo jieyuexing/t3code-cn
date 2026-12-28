@@ -104,13 +104,16 @@ it.effect.each([
         reuseExistingTab: false,
       })
       .pipe(Stream.unwrap, Stream.runCollect);
-    expect(results.at(-1)?.result).toEqual({ ...status, displayReason: "Nobody is looking." });
+    expect(results.at(-1)?.result, "not the reason from before the page loaded").toEqual(status);
     expect(requests.map(({ operation, input }) => ({ operation, input }))).toEqual([
       { operation: "open", input: { ...row.sent, reuseExistingTab: false } },
       {
         operation: "navigate",
         input: {
           target,
+          ...("display" in row.shown
+            ? { [PreviewAutomationBroker.wantedDisplay]: row.shown.display }
+            : {}),
           ...(row.reveals ? { [PreviewAutomationBroker.explicitReveal]: true } : {}),
         },
       },

@@ -200,24 +200,17 @@ const handlers = {
   // Models often pass a dev server as both `url` and `target`; the target knows the environment.
   preview_open: McpToolAccess.actsAsCaller(({ target, url, ...input }) =>
     Effect.gen(function* () {
-      const opened = yield* invokeTargeted<PreviewAutomationStatus>(
-        "open",
-        normalizePreviewOpenInput(
-          target === undefined && url !== undefined ? { ...input, url } : input,
-        ),
+      const open = normalizePreviewOpenInput(
+        target === undefined && url !== undefined ? { ...input, url } : input,
       );
+      const opened = yield* invokeTargeted<PreviewAutomationStatus>("open", open);
       if (target === undefined || opened.tabId === null) return opened;
-      const navigated = yield* invokeTargeted<PreviewAutomationStatus>("navigate", {
+      return yield* invokeTargeted<PreviewAutomationStatus>("navigate", {
         target,
         tabId: opened.tabId,
-        ...(normalizePreviewOpenInput(input).open === true
-          ? { [PreviewAutomationBroker.explicitReveal]: true }
-          : {}),
+        ...(input.display ? { [PreviewAutomationBroker.wantedDisplay]: input.display } : {}),
+        ...(open.open === true ? { [PreviewAutomationBroker.explicitReveal]: true } : {}),
       });
-      return {
-        ...navigated,
-        ...(opened.displayReason ? { displayReason: opened.displayReason } : {}),
-      };
     }),
   ),
   preview_navigate: McpToolAccess.actsAsCaller((input) =>

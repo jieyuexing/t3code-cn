@@ -46,6 +46,8 @@ const HOST_RESPONSE_GRACE_MS = 1_000;
 
 // Carry an explicit preview_open reveal through navigation only on the in-process host.
 export const explicitReveal = Symbol("explicitReveal");
+// fork: likewise the display it asked for, since only the loaded tab shows where it ended up.
+export const wantedDisplay = Symbol("wantedDisplay");
 
 export interface PreviewAutomationInvokeInput {
   readonly scope: McpInvocationContext.McpThreadInvocationScope;

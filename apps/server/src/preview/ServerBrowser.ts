@@ -51,6 +51,7 @@ import {
   type PreviewAutomationSetColorSchemeInput,
   type PreviewAutomationSnapshotInput,
   type PreviewAutomationStatus,
+  type PreviewDisplay,
   type PreviewAutomationTypeInput,
   type PreviewAutomationUploadInput,
   type PreviewAutomationWaitForInput,
@@ -2523,7 +2524,7 @@ const make = Effect.gen(function* () {
             tab.page.title().catch(() => ""),
             () => "",
           ).then((title) => title || null),
-      tab.desktop && !tab.dialog && !hasActiveViewer(tab) && isVisible(tab, explicitReveal)
+      tab.desktop && !hasActiveViewer(tab) && isVisible(tab, explicitReveal)
         ? windowHidden(tab.cdp, STATUS_READ_MS)
         : false,
     ]);
@@ -2575,6 +2576,21 @@ const make = Effect.gen(function* () {
         completedAt,
       })),
     };
+  };
+
+  const statusAfterDisplay = async (
+    tab: ServerTab,
+    request: PreviewAutomationRequest,
+    explicitReveal: boolean,
+    wanted: PreviewDisplay | undefined,
+  ): Promise<PreviewAutomationStatus> => {
+    const status = await statusWithTitle(tab, request.agentSessionId, explicitReveal);
+    const reason = displayReason(wanted, status, {
+      desktopAvailable: desktopChannel.available,
+      viewers: tab.viewers.size,
+      watched: hasActiveViewer(tab),
+    });
+    return reason === undefined ? status : { ...status, displayReason: reason };
   };
 
   const resolveNavigationUrl = (input: PreviewAutomationNavigateInput) => {
@@ -3301,12 +3317,7 @@ const make = Effect.gen(function* () {
               await runPromise(manager.conceal({ threadId: tab.threadId, tabId: tab.tabId }));
               await waitUntilHidden(() => isVisible(tab), deadlineMs);
             }
-            const status = await statusWithTitle(tab, request.agentSessionId, reveal === true);
-            const reason = displayReason(open.display, status, {
-              desktopAvailable: desktopChannel.available,
-              viewers: tab.viewers.size,
-            });
-            return reason === undefined ? status : { ...status, displayReason: reason };
+            return statusAfterDisplay(tab, request, reveal === true, open.display);
           },
           deadlineMs,
         );
@@ -3455,7 +3466,9 @@ const make = Effect.gen(function* () {
     });
     switch (request.operation) {
       case "navigate": {
-        const navigateInput = request.input as PreviewAutomationNavigateInput;
+        const navigateInput = request.input as PreviewAutomationNavigateInput & {
+          readonly [PreviewAutomationBroker.wantedDisplay]?: PreviewDisplay;
+        };
         await recordAction(tab, "navigate", () =>
           navigate(
             tab,
@@ -3466,10 +3479,11 @@ const make = Effect.gen(function* () {
             deadlineMs - request.timeoutMs,
           ),
         );
-        return statusWithTitle(
+        return statusAfterDisplay(
           tab,
-          request.agentSessionId,
+          request,
           PreviewAutomationBroker.explicitReveal in navigateInput,
+          navigateInput[PreviewAutomationBroker.wantedDisplay],
         );
       }
       case "resize": {
