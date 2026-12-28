@@ -1,6 +1,6 @@
 import * as McpSchema from "effect/ai/McpSchema";
 
-import type { CameraLookTool, CameraRecordingTool } from "./tools.cn.ts";
+import type { CameraControlTool, CameraLookTool, CameraRecordingTool } from "./tools.cn.ts";
 
 const text = (value: string) => ({ type: "text" as const, text: value });
 
@@ -11,11 +11,21 @@ const image = (base64: string) => ({
 });
 
 export const cameraLookResult = (encodedResult: unknown) => {
-  const { data, ...metadata } = encodedResult as (typeof CameraLookTool.successSchema)["Encoded"];
+  const { frames } = encodedResult as (typeof CameraLookTool.successSchema)["Encoded"];
+  const metadata = { frames: frames.map(({ data: _, ...frame }) => frame) };
   return new McpSchema.CallToolResult({
     isError: false,
     structuredContent: metadata,
-    content: [text(JSON.stringify(metadata)), image(data)],
+    content: [text(JSON.stringify(metadata)), ...frames.map(({ data }) => image(data))],
+  });
+};
+
+export const cameraControlResult = (encodedResult: unknown) => {
+  const metadata = encodedResult as (typeof CameraControlTool.successSchema)["Encoded"];
+  return new McpSchema.CallToolResult({
+    isError: false,
+    structuredContent: metadata,
+    content: [text(JSON.stringify(metadata))],
   });
 };
 

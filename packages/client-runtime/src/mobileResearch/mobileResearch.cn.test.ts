@@ -72,6 +72,8 @@ function world(
   initial: readonly Thread[],
   options: {
     createFails?: boolean;
+    /** 新建期间用户离开了发起的页面。 */
+    left?: boolean;
     picked?: RuntimeMode;
     /** 新会话刚到这台设备时还缺的，以及随后陆续到的；都没到齐就算超时。 */
     arrives?: readonly Partial<Thread>[];
@@ -84,7 +86,7 @@ function world(
   const drafts = new Map<string, Awaited<ReturnType<ResearchHost["readDraft"]>>>();
   const created: unknown[] = [];
   const opened: string[] = [];
-  const notices: { message: string; undo?: (() => void) | undefined }[] = [];
+  const notices: { message: string; action?: Parameters<ResearchHost["notify"]>[1] }[] = [];
   const alerts: string[] = [];
   const picks: unknown[] = [];
   const draftKey = (ref: ThreadRef) => `${ref.environmentId}:${ref.threadId}`;
@@ -170,7 +172,7 @@ function world(
       return ready(arrived());
     },
     pickedRuntimeMode: async () => options.picked,
-    watchPage: () => () => true,
+    watchPage: () => () => !options.left,
     open: (ref) => opened.push(ref.threadId),
     pick: (request) => picks.push(request),
     expand: () => {},
@@ -185,7 +187,7 @@ function world(
       drafts.set(draftKey(ref), { text: current.text + text, records: [...byId.values()] });
       return true;
     },
-    notify: (message, undo) => notices.push({ message, undo: undo?.run }),
+    notify: (message, action) => notices.push({ message, action }),
     alert: (title, message) => {
       alerts.push(title);
       reasons.push(message);
@@ -236,6 +238,166 @@ describe("create", () => {
     const state = world([main], { createFails: true });
     await state.actions.create(main, "brief");
     expect([state.drafts.size, state.opened, state.alerts]).toEqual([0, [], [copy.createFailed]]);
+  });
+});
+
+describe("a blank child that takes the caller's own content", () => {
+  const main = thread("main", {
+    environmentId: EnvironmentId.make("desktop"),
+    projectId: ProjectId.make("main-project"),
+  });
+  const seed = (state: ReturnType<typeof world>) => ({
+    prepare: async () => async (target: ThreadRef) => {
+      state.drafts.set(`${target.environmentId}:${target.threadId}`, { text: "引文", records: [] });
+    },
+    busy: "上一个还没建完",
+    unwritten: "建好了但没写进去",
+    unseen: "引文已经放好",
+    ready: "子会话已建好",
+    open: "打开",
+  });
+
+  it("goes under the chosen main thread, and is opened only from its notice", async () => {
+    const state = world([thread("recent"), main]);
+    await state.actions.create(main, "blank", seed(state));
+    expect(state.created).toMatchObject([
+      { start: "blank", main: { id: "main", projectId: "main-project" } },
+    ]);
+    expect([...state.drafts.keys()]).toEqual(["desktop:new-1"]);
+    expect(state.opened).toEqual([]);
+    expect(state.notices).toMatchObject([
+      { message: "子会话已建好", action: { label: "打开", lingers: true } },
+    ]);
+    state.notices[0]!.action!.run();
+    expect(state.opened).toEqual(["new-1"]);
+  });
+
+  it("is not created when there turned out to be nothing to put in it", async () => {
+    const state = world([main]);
+    await state.actions.create(main, "blank", { ...seed(state), prepare: async () => null });
+    expect([state.created, state.notices, state.alerts]).toEqual([[], [], []]);
+    await state.actions.create(main, "blank", seed(state));
+    expect(state.created).toHaveLength(1);
+  });
+
+  it("is neither written nor announced when the child was not created", async () => {
+    const state = world([main], { createFails: true });
+    await state.actions.create(main, "blank", seed(state));
+    expect([state.drafts.size, state.notices, state.alerts]).toEqual([0, [], [copy.createFailed]]);
+  });
+
+  it("is announced only after the content is in", async () => {
+    const other = thread("other");
+    const state = world([main, other]);
+    const gate = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const creating = state.actions.create(main, "blank", {
+      ...seed(state),
+      ready: "第一条",
+      prepare: async () => () => {
+        started.resolve();
+        return gate.promise;
+      },
+    });
+    await started.promise;
+    // 另一条会话完整走完同样的流程；第一条若没在等写入，这时早已弹出提示。
+    await state.actions.create(other, "blank", { ...seed(state), ready: "第二条" });
+    expect(state.notices.map((notice) => notice.message)).toEqual(["第二条"]);
+    gate.resolve();
+    await creating;
+    expect(state.notices.map((notice) => notice.message)).toEqual(["第二条", "第一条"]);
+  });
+
+  it("is reported as created but unwritten when writing fails", async () => {
+    const state = world([main]);
+    await state.actions.create(main, "blank", {
+      ...seed(state),
+      prepare: async () => () => Promise.reject(new Error("disk")),
+    });
+    expect([state.created.length, state.opened, state.notices]).toEqual([1, [], []]);
+    expect([state.alerts, state.reasons]).toEqual([[copy.draftFailed], ["建好了但没写进去"]]);
+  });
+
+  it("is kept in a child whose settings are late, with no way to open it yet", async () => {
+    const marked = thread("marked", { tags: ["cn:company"] });
+    const bare = thread("bare", { main: "marked" }).source;
+    const state = world([marked], { arrives: [{ source: bare }] });
+    await state.actions.create(marked, "blank", seed(state));
+    expect([state.drafts.size, state.opened]).toEqual([1, []]);
+    expect(state.notices).toEqual([{ message: "引文已经放好", action: undefined }]);
+  });
+
+  it("creates one child for repeated taps, from before the content was taken", async () => {
+    const state = world([main]);
+    const quote = Promise.withResolvers<() => Promise<void>>();
+    let asked = 0;
+    const slow = { ...seed(state), prepare: () => ((asked += 1), quote.promise) };
+    const first = state.actions.create(main, "blank", slow);
+    await state.actions.create(main, "blank", slow);
+    expect([asked, state.reasons]).toEqual([1, ["上一个还没建完"]]);
+    quote.resolve(async () => {});
+    await first;
+    expect(state.created).toHaveLength(1);
+  });
+
+  it.each(["inherit", "brief", "blank"] as const)(
+    "leaves a %s child from the menu opening by itself, with no notice",
+    async (start) => {
+      const state = world([thread("main")]);
+      await state.actions.create(thread("main"), start);
+      expect([state.opened, state.notices]).toEqual([["new-1"], []]);
+    },
+  );
+
+  it("stays closed from the menu once the user moved on", async () => {
+    const state = world([main], { left: true });
+    await state.actions.create(main, "blank");
+    expect([state.created.length, state.opened]).toEqual([1, []]);
+  });
+});
+
+describe("a main thread that stopped qualifying after it was chosen", () => {
+  const main = thread("main");
+
+  it.each(["inherit", "brief", "blank"] as const)(
+    "gets no %s child once it was put under another thread",
+    async (start) => {
+      const state = world([main, thread("other")]);
+      state.retag("main", [researchTagFor(ThreadId.make("other"))]);
+      await state.actions.create(main, start);
+      expect([state.created, state.reasons]).toEqual([[], [copy.listChanged]]);
+    },
+  );
+
+  it("is checked again after the caller's content was taken", async () => {
+    const state = world([main, thread("other")]);
+    await state.actions.create(main, "blank", {
+      prepare: async () => {
+        state.retag("main", [researchTagFor(ThreadId.make("other"))]);
+        return async () => {};
+      },
+      busy: "",
+      unwritten: "",
+      unseen: "",
+      ready: "",
+      open: "",
+    });
+    expect([state.created, state.reasons]).toEqual([[], [copy.listChanged]]);
+  });
+
+  it("is checked again after the brief was read", async () => {
+    const state = world([main, thread("other")], {
+      during: (step, changes) =>
+        step === "brief" && changes.retag("main", [researchTagFor(ThreadId.make("other"))]),
+    });
+    await state.actions.create(main, "brief");
+    expect([state.created, state.reasons]).toEqual([[], [copy.listChanged]]);
+  });
+
+  it("still takes a new child while it already heads others", async () => {
+    const state = world([main, thread("child", { main: "main" })]);
+    await state.actions.create(main, "blank");
+    expect(state.created).toHaveLength(1);
   });
 });
 
@@ -443,7 +605,7 @@ it("links the picked threads that are still visible, and undo restores what each
   state.hidden.add("hidden");
   await state.actions.link([refOf(child!), refOf(hidden!)], refOf(b!));
   expect(state.links()).toEqual({ b: "main", child: "child", a: undefined, hidden: undefined });
-  state.notices[0]!.undo!();
+  state.notices[0]!.action!.run();
   await expect.poll(state.links).toMatchObject({ a: "main", child: "child", b: undefined });
 });
 
@@ -464,7 +626,7 @@ describe("links changed elsewhere", () => {
     const state = world(all);
     await state.actions.link([refOf(all[3]!), refOf(all[4]!)], refOf(all[1]!));
     state.retag("one", [tag("c")]);
-    state.notices[0]!.undo!();
+    state.notices[0]!.action!.run();
     await expect.poll(() => tagsOf(state, "two")).toEqual([]);
     expect(tagsOf(state, "one")).toEqual([tag("c")]);
     await expect.poll(() => state.reasons).toEqual([copy.listChanged]);
@@ -477,7 +639,7 @@ describe("links changed elsewhere", () => {
     // 列表还停在关联之前。
     state.retag("one", [tag("a")]);
     state.writes.length = 0;
-    state.notices[0]!.undo!();
+    state.notices[0]!.action!.run();
     await expect.poll(() => state.writes).toEqual(["one", "one"]);
     expect(tagsOf(state, "one")).toEqual([tag("a")]);
     expect(state.reasons).toEqual([]);

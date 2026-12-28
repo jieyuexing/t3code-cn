@@ -131,8 +131,13 @@ import {
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import * as LiveCamera from "../liveCamera/LiveCamera.cn.ts";
 import * as LiveCameraHandlers from "./toolkits/liveCamera/handlers.cn.ts";
-import { cameraLookResult, cameraRecordingResult } from "./toolkits/liveCamera/results.cn.ts";
 import {
+  cameraControlResult,
+  cameraLookResult,
+  cameraRecordingResult,
+} from "./toolkits/liveCamera/results.cn.ts";
+import {
+  CameraControlTool,
   CameraLookTool,
   CameraRecordingTool,
   LiveCameraToolkit,
@@ -1187,9 +1192,11 @@ const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(funct
 
 const registerLiveCameraTools = Effect.fn("McpHttpServer.registerLiveCameraTools")(function* () {
   const camera = yield* LiveCamera.LiveCamera;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
   const built = yield* decodeAsAdvertised(LiveCameraToolkit);
   for (const [tool, toResult] of [
     [CameraLookTool, cameraLookResult],
+    [CameraControlTool, cameraControlResult],
     [CameraRecordingTool, cameraRecordingResult],
   ] as const) {
     yield* registerImageTool(
@@ -1198,7 +1205,11 @@ const registerLiveCameraTools = Effect.fn("McpHttpServer.registerLiveCameraTools
         built
           .handle(tool.name, payload as never)
           .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
-      (effect) => effect.pipe(Effect.provideService(LiveCamera.LiveCamera, camera)),
+      (effect) =>
+        effect.pipe(
+          Effect.provideService(LiveCamera.LiveCamera, camera),
+          Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+        ),
       "camera",
       (error) =>
         parameterValidationMessage(error) ??

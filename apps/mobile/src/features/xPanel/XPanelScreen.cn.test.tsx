@@ -1,0 +1,524 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- fork(cn): the point is the real screen's click-to-delivery wiring; only native views, stores and the server are stood in.
+import { RegistryContext } from "@effect/atom-react";
+import { presentThreadShell } from "@t3tools/client-runtime/state/models";
+import { researchTagFor } from "@t3tools/client-runtime/state/research-threads";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ThreadTag } from "@t3tools/contracts/threadTags";
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+
+import { v2ThreadShell } from "../../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
+
+type Children = { readonly children?: ReactNode };
+type Shell = ReturnType<typeof presentThreadShell>;
+type Press = {
+  readonly accessibilityLabel?: string;
+  readonly onPress?: () => void;
+};
+
+const app = vi.hoisted(() => ({
+  threads: undefined as unknown,
+  operable: true,
+  drafts: new Map<string, string>(),
+  /** 主会话 ID → 服务器回应前要等的事。 */
+  replies: new Map<string, Promise<void>>(),
+  requests: [] as string[],
+  dispatched: [] as Array<unknown>,
+  alerts: [] as string[],
+  injected: [] as string[],
+  web: undefined as unknown,
+}));
+
+vi.mock("react-native", () => {
+  const Box = (props: Children) => <div>{props.children}</div>;
+  return {
+    View: Box,
+    ScrollView: Box,
+    TextInput: () => null,
+    Share: { share: () => {} },
+    Platform: { OS: "android", select: (value: { android?: unknown }) => value.android },
+    Pressable: (props: Children & Press) => (
+      <button type="button" aria-label={props.accessibilityLabel} onClick={props.onPress}>
+        {props.children}
+      </button>
+    ),
+  };
+});
+vi.mock("react-native-webview", async () => {
+  const { useImperativeHandle } = await import("react");
+  return {
+    WebView: (props: { readonly ref: React.Ref<unknown> }) => {
+      app.web = props;
+      useImperativeHandle(props.ref, () => ({
+        injectJavaScript: (script: string) => app.injected.push(script),
+        reload: () => {},
+      }));
+      return null;
+    },
+  };
+});
+vi.mock("react-native-webview/lib/NativeRNCWebViewModule", () => ({ default: {} }));
+vi.mock("react-native-reanimated", () => ({
+  default: { View: () => null },
+  FadeOut: { duration: () => undefined },
+}));
+vi.mock("react-native-keyboard-controller", () => ({ useKeyboardState: () => 0 }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
+vi.mock("@react-navigation/native", () => ({
+  StackActions: { push: (name: string, params: unknown) => ({ name, params }) },
+  useIsFocused: () => true,
+  useNavigation: () => ({ dispatch: (action: unknown) => app.dispatched.push(action) }),
+}));
+vi.mock("expo-clipboard", () => ({ setStringAsync: async () => {} }));
+vi.mock("gt-react-native", () => ({
+  useLocale: () => "zh-CN",
+  getLocale: () => "zh-CN",
+  getMessages: async () => (message: string) => message,
+}));
+
+vi.mock("../../components/ui/AppText", () => ({
+  AppText: (props: Children) => <p>{props.children}</p>,
+}));
+vi.mock("../../components/ui/AppBar", () => ({
+  AppBar: (props: { readonly trailing?: ReactNode }) => <div>{props.trailing}</div>,
+}));
+vi.mock("../../components/ui/AndroidScreenHeader.android", () => ({
+  AndroidHeaderIconButton: (props: Press) => (
+    <button type="button" aria-label={props.accessibilityLabel} onClick={props.onPress} />
+  ),
+}));
+vi.mock("../../components/ui/AndroidAnchoredMenu.android", () => ({
+  AndroidAnchoredMenu: () => null,
+}));
+vi.mock("../../components/ui/IconButton", () => ({ IconButton: () => null }));
+vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../../components/ui/ListSection", () => ({ ListSection: () => null }));
+vi.mock("../../components/ui/SearchField", () => ({ SearchField: () => null }));
+vi.mock("../../components/ui/Sheet", () => ({
+  Sheet: (props: Children & { readonly title: string }) => (
+    <section aria-label={props.title}>{props.children}</section>
+  ),
+}));
+vi.mock("../../components/ui/Toast", () => ({
+  Toast: (props: {
+    readonly message: string;
+    readonly action?: { readonly label: string; readonly onPress: () => void };
+  }) => (
+    <output>
+      {props.message}
+      {props.action ? (
+        <button type="button" onClick={props.action.onPress}>
+          {props.action.label}
+        </button>
+      ) : null}
+    </output>
+  ),
+}));
+vi.mock("../../components/ui/Dialog", () => ({
+  alert: (_title: string, message: string) => app.alerts.push(message),
+  confirm: () => {},
+}));
+
+vi.mock("../../lib/appState", () => ({ useAppForeground: () => true }));
+vi.mock("../../lib/backHandler", () => ({ useHardwareBack: () => {} }));
+vi.mock("../../lib/openExternalUrl", () => ({ tryOpenExternalUrl: async () => true }));
+vi.mock("../../lib/rootNavigation", () => ({
+  rootNavigationRef: {
+    isReady: () => true,
+    dispatch: (action: unknown) => app.dispatched.push(action),
+    getCurrentRoute: () => ({ key: "x", name: "Home" }),
+  },
+}));
+vi.mock("../../lib/uuid", () => {
+  let next = 0;
+  return { uuidv4: () => `id-${++next}` };
+});
+vi.mock("../../lib/webViewDecelerationRate", () => ({ webViewDecelerationRate: undefined }));
+vi.mock("../layout/workspace/workspace-detail-selection", () => ({
+  selectWorkspaceDetail: (detail: unknown) => detail,
+}));
+vi.mock("../layout/workspace/SharedSlotTitle", () => ({ SharedSlotTitle: () => null }));
+vi.mock("../layout/workspace/WorkspaceTabsContext", () => ({
+  useWorkspaceTabsSelector: () => true,
+}));
+vi.mock("../layout/workspace/navigation-tabs", () => ({ useEnabledNavigationTabs: () => [] }));
+vi.mock("../layout/workspace/useSelectWorkspaceTab", () => ({
+  useSelectWorkspaceTab: () => () => {},
+}));
+vi.mock("../home/FabScrollContext", () => ({ useSuppressAndroidHomeFab: () => {} }));
+vi.mock("../home/WorkspaceConnectionTitle", () => ({ WorkspaceConnectionTitle: () => null }));
+vi.mock("../settings/settings-navigation", () => ({ openSettings: () => {} }));
+vi.mock("../threads/thread-inspector-navigation", () => ({
+  useOpenThread: () => (ref: unknown) => app.dispatched.push(ref),
+}));
+
+vi.mock("../../state/threads", async () => {
+  const Atom = await import("effect/reactivity/Atom");
+  const Effect = await import("effect/Effect");
+  const { appAtomRegistry } = await import("../../state/atom-registry");
+  const threads = Atom.make<ReadonlyArray<Shell>>([]).pipe(Atom.keepAlive);
+  app.threads = threads;
+  return {
+    steadyNavigationThreadShellsAtom: threads,
+    environmentThreadShells: {
+      threadShellsAtom: threads,
+      navigationThreadShellsAtom: threads,
+      threadShellAtom: (ref: { readonly threadId: string }) =>
+        Atom.make((get) => get(threads).find((shell) => shell.id === ref.threadId) ?? null),
+    },
+    threadEnvironment: {
+      createResearch: {
+        label: "create",
+        run: (
+          _registry: unknown,
+          {
+            input,
+          }: {
+            input: {
+              targetThreadId: string;
+              main: { id: string; runtimeMode: string; interactionMode: string };
+            };
+          },
+        ) =>
+          Effect.promise(async () => {
+            app.requests.push(input.main.id);
+            await app.replies.get(input.main.id);
+            appAtomRegistry.set(threads, [
+              ...appAtomRegistry.get(threads),
+              thread(input.targetThreadId, input.main.id, input.main),
+            ]);
+          }),
+      },
+    },
+  };
+});
+vi.mock("../../state/preferences", () => ({ saveMobilePreferences: { run: () => {} } }));
+vi.mock("../../state/thread-row-permissions-atom", async () => {
+  const Atom = await import("effect/reactivity/Atom");
+  return {
+    threadRowPermissionsAtom: Atom.readable(
+      () => new Map([["env", { canOperateThread: app.operable }]]),
+    ),
+  };
+});
+vi.mock("../../state/thread-outbox", async () => {
+  const Atom = await import("effect/reactivity/Atom");
+  return { threadOutboxManager: { queuedMessagesByThreadKeyAtom: Atom.make({}) } };
+});
+vi.mock("../../state/use-composer-drafts", async () => {
+  const Atom = await import("effect/reactivity/Atom");
+  return {
+    composerDraftsAtom: Atom.make({}),
+    createNewTaskDraft: () => "new-task",
+    waitForComposerDraftsLoaded: async () => {},
+    getComposerDraftSnapshot: (key: string) => ({ text: app.drafts.get(key) ?? "" }),
+    insertComposerDraftContext: (key: string, insertion: { text: string }) => {
+      app.drafts.set(key, `${app.drafts.get(key) ?? ""}${insertion.text}`);
+      return true;
+    },
+    setComposerDraftText: (key: string, text: string) => app.drafts.set(key, text),
+  };
+});
+
+vi.mock("./ScriptsSheet.cn", () => ({ ScriptsSheet: () => null }));
+vi.mock("./StudySheet.cn", () => ({ StudySheet: () => null }));
+vi.mock("./browserHub.cn", () => ({
+  hubJson: async () => null,
+  hubRequest: async () => null,
+  useBrowserHubEnvironment: () => null,
+}));
+vi.mock("./browserStorage.cn", () => ({
+  readStoredJson: () => null,
+  writeStoredJson: async () => {},
+}));
+vi.mock("./userscriptStore.cn", () => ({
+  injectableScripts: () => [],
+  loadGmValues: () => ({}),
+  loadLibrary: () => ({ scripts: [], overrides: {} }),
+  loadSources: () => ({}),
+  saveGmValues: () => {},
+  saveLibrary: () => {},
+  syncLibrary: async () => ({ ok: false, message: "" }),
+  withGmValue: () => ({}),
+}));
+vi.mock("./userscriptXhr.cn", () => ({
+  gmDownloadReplyScript: () => "",
+  gmMenuScript: () => "",
+  gmNotifyScript: () => "",
+  gmXhrReplyScript: () => "",
+  runGmXhr: () => {},
+  setDubScopeVisible: () => {},
+  abortGmXhr: () => {},
+  stopDubScope: () => {},
+}));
+vi.mock("./videoDiscussionStore.cn", () => ({ loadVideoDiscussions: () => [] }));
+
+import { appAtomRegistry } from "../../state/atom-registry";
+import { ResearchHost } from "../research/ResearchHost.cn";
+import { dismissResearchNotice, researchNoticeAtom } from "../research/mobileResearch.cn";
+import { BROWSER_AI_PRESETS } from "./browserQuote.cn";
+import { XPanelScreen } from "./XPanelScreen.cn";
+
+function thread(
+  id: string,
+  mainId?: string,
+  settings?: { readonly runtimeMode: string; readonly interactionMode: string },
+): Shell {
+  const shell = presentThreadShell(EnvironmentId.make("env"), {
+    ...v2ThreadShell,
+    id: ThreadId.make(id),
+    title: id,
+  });
+  const tags = mainId ? [ThreadTag.make(researchTagFor(ThreadId.make(mainId)))] : [];
+  const { runtimeMode, interactionMode } = settings ?? shell;
+  return {
+    ...shell,
+    runtimeMode: runtimeMode as Shell["runtimeMode"],
+    interactionMode: interactionMode as Shell["interactionMode"],
+    source: { ...shell.source, tags },
+  };
+}
+
+const setThreads = (list: ReadonlyArray<Shell>) =>
+  appAtomRegistry.set(app.threads as Parameters<typeof appAtomRegistry.set>[0], list);
+const threads = () =>
+  appAtomRegistry.get(app.threads as Parameters<typeof appAtomRegistry.get>[0]) as Shell[];
+/** 按新建顺序找子会话。 */
+const childrenOf = (mainId: string) =>
+  threads().filter((shell) => shell.source.tags?.includes(researchTagFor(ThreadId.make(mainId))));
+const draftOf = (shell: Shell) => app.drafts.get(`env:${shell.id}`) ?? "";
+const opened = (shell: Shell) => ({
+  name: "Thread",
+  params: { environmentId: "env", threadId: shell.id },
+});
+
+/** 下一条提示出现时完成；建好和「设置没同步到」都经它。 */
+const nextNotice = () =>
+  new Promise<string>((resolve) => {
+    const stop = appAtomRegistry.subscribe(researchNoticeAtom, (notice) => {
+      if (!notice) return;
+      stop();
+      resolve(notice.message);
+    });
+  });
+
+/** 回传一条取引文请求，等到它弹出提示。防重记在模块里，用例结束前不能留着没回传的请求。 */
+const finish = async (requestId: string) => {
+  const noticed = nextNotice();
+  await reply(requestId);
+  await act(async () => void (await noticed));
+};
+
+const roots: Root[] = [];
+let container: HTMLDivElement;
+
+const button = (name: string) =>
+  [...container.querySelectorAll("button")].find(
+    (item) => (item.getAttribute("aria-label") ?? item.textContent) === name,
+  );
+const press = (name: string) =>
+  act(async () => {
+    const found = button(name);
+    if (!found) throw new Error(`没有按钮：${name}`);
+    found.click();
+  });
+const sheetOpen = () => container.querySelector('section[aria-label="AI"]') !== null;
+const clickChild = async (main: string) => {
+  if (!sheetOpen()) await press("AI");
+  await press(`在「${main}」下新建子会话`);
+};
+
+const web = () =>
+  app.web as {
+    onMessage: (event: { nativeEvent: { data: string; url: string } }) => void;
+    onOpenWindow: (event: { nativeEvent: { targetUrl: string } }) => void;
+    onNavigationStateChange: (state: { url: string; loading: boolean }) => void;
+  };
+/** 页面脚本还没回传的取引文请求。 */
+const quoteRequests = () =>
+  app.injected.flatMap((script) =>
+    script.includes('m.type="quote"') ? script.match(/m\.requestId="([^"]+)"/)![1]! : [],
+  );
+const reply = (requestId: string, kind = "selection", pageUrl = "https://x.com/home") =>
+  act(async () => {
+    web().onMessage({
+      nativeEvent: {
+        url: "https://x.com/home",
+        data: JSON.stringify({
+          __t3cn: 1,
+          type: "quote",
+          requestId,
+          kind,
+          pageUrl,
+          text: "12 条原则",
+        }),
+      },
+    });
+  });
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  app.operable = true;
+  app.drafts.clear();
+  app.replies.clear();
+  app.requests = [];
+  app.dispatched = [];
+  app.alerts = [];
+  app.injected = [];
+  container = document.createElement("div");
+  const root = createRoot(container);
+  roots.push(root);
+  act(() =>
+    root.render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <XPanelScreen />
+        <ResearchHost />
+      </RegistryContext.Provider>,
+    ),
+  );
+  act(() => setThreads([thread("a"), thread("b"), thread("child", "a")]));
+});
+
+afterEach(() => {
+  act(() => dismissResearchNotice());
+  for (const root of roots.splice(0)) act(() => root.unmount());
+  vi.unstubAllGlobals();
+});
+
+it("closes the panel at once, writes the new child's draft unsent, and only opens it on request", async () => {
+  await press("AI");
+  // 子会话行不能再挂子会话。
+  expect(button("在「child」下新建子会话")).toBeUndefined();
+  await press(BROWSER_AI_PRESETS[0]!.label);
+  await press("在「a」下新建子会话");
+  expect(sheetOpen()).toBe(false);
+  expect(app.requests).toEqual([]);
+
+  await finish(quoteRequests()[0]!);
+  const child = childrenOf("a").at(-1)!;
+  expect(app.requests).toEqual(["a"]);
+  expect([...app.drafts.keys()]).toEqual([`env:${child.id}`]);
+  expect(draftOf(child)).toContain("t3-context://");
+  expect(draftOf(child).endsWith(BROWSER_AI_PRESETS[0]!.prompt)).toBe(true);
+  expect(container.textContent).toContain("子会话已建好（在「a」下）");
+  expect(app.dispatched).toEqual([]);
+  expect(sheetOpen()).toBe(false);
+
+  await press("打开");
+  expect(app.dispatched).toEqual([opened(child)]);
+});
+
+it("counts a tap as in flight until the child is done, so reopening cannot double it", async () => {
+  const gate = Promise.withResolvers<void>();
+  app.replies.set("a", gate.promise);
+  const busy = "这条会话下的子会话还在新建中，这次没有再建。";
+
+  // 引文还没回传。
+  await clickChild("a");
+  await clickChild("a");
+  expect(sheetOpen()).toBe(false);
+  expect([app.alerts, quoteRequests().length]).toEqual([[busy], 1]);
+
+  // 引文到了，电脑还没回应。
+  await reply(quoteRequests()[0]!);
+  await clickChild("a");
+  expect([app.alerts, quoteRequests().length]).toEqual([[busy, busy], 1]);
+
+  const ready = nextNotice();
+  await act(async () => {
+    gate.resolve();
+    await ready;
+  });
+  expect(app.requests).toEqual(["a"]);
+
+  // 结束后放开。
+  await clickChild("a");
+  await finish(quoteRequests()[1]!);
+  expect(app.requests).toEqual(["a", "a"]);
+});
+
+it("builds two main threads' children side by side, each notice opening its own", async () => {
+  const gate = Promise.withResolvers<void>();
+  app.replies.set("a", gate.promise);
+  await clickChild("a");
+  await reply(quoteRequests()[0]!);
+  await clickChild("b");
+
+  // a 先建完时 b 还在取引文，b 照样要建。
+  const readyA = nextNotice();
+  await act(async () => {
+    gate.resolve();
+    await readyA;
+  });
+  const openA = appAtomRegistry.get(researchNoticeAtom)!.action!.run;
+  await finish(quoteRequests()[1]!);
+  const [childA, childB] = [childrenOf("a").at(-1)!, childrenOf("b")[0]!];
+  expect([draftOf(childA), draftOf(childB)].every((text) => text.includes("t3-context://"))).toBe(
+    true,
+  );
+  expect(app.dispatched).toEqual([]);
+
+  await press("打开");
+  openA();
+  expect(app.dispatched).toEqual([opened(childB), opened(childA)]);
+});
+
+it("never jumps or touches a panel opened while the computer was still answering", async () => {
+  const gate = Promise.withResolvers<void>();
+  app.replies.set("a", gate.promise);
+  await clickChild("a");
+  await reply(quoteRequests()[0]!);
+  act(() => {
+    web().onNavigationStateChange({ url: "https://x.com/elsewhere", loading: false });
+    web().onOpenWindow({ nativeEvent: { targetUrl: "https://example.com/new" } });
+  });
+  await press("AI");
+
+  const ready = nextNotice();
+  await act(async () => {
+    gate.resolve();
+    await ready;
+  });
+  expect(app.dispatched).toEqual([]);
+  expect(sheetOpen()).toBe(true);
+});
+
+it("creates nothing when the preset needs a selection the page has not got", async () => {
+  await press("AI");
+  await press(BROWSER_AI_PRESETS.find((preset) => preset.needsSelection)!.label);
+  await press("在「a」下新建子会话");
+  await reply(quoteRequests()[0]!, "page");
+  expect(app.alerts).toEqual(["「解释选中文字」要先在网页里长按划选一段文字。"]);
+  expect([app.requests, app.drafts.size]).toEqual([[], 0]);
+
+  // 换到别的页后才读到的选区也不算。
+  await press("AI");
+  await press(BROWSER_AI_PRESETS.find((preset) => preset.needsSelection)!.label);
+  await press("在「a」下新建子会话");
+  await reply(quoteRequests()[1]!, "selection", "https://x.com/elsewhere");
+  expect(app.alerts).toHaveLength(2);
+  expect([app.requests, app.drafts.size]).toEqual([[], 0]);
+
+  // 没建成也放开。
+  await clickChild("a");
+  await finish(quoteRequests()[2]!);
+  expect(app.requests).toEqual(["a"]);
+});
+
+it("offers no child button without permission, and ignores it while the sheet is sending", async () => {
+  await press("AI");
+  await act(async () => {
+    [...container.querySelectorAll("button")].find((item) => item.textContent === "b")!.click();
+  });
+  await press("在「a」下新建子会话");
+  expect(sheetOpen()).toBe(true);
+  expect(quoteRequests()).toHaveLength(1);
+
+  app.operable = false;
+  await reply(quoteRequests()[0]!);
+  await press("AI");
+  expect(button("在「a」下新建子会话")).toBeUndefined();
+});

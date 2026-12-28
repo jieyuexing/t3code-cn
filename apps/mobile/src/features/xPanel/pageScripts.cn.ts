@@ -211,7 +211,7 @@ export function parsePageMessage(data: string): PageMessage | null {
 /** 选区优先，X 使用共享提取器，其余页面读取 article / main 正文。 */
 export function quoteRequestScript(requestId: string): string {
   return `(function(){
-var post=function(m){m.__t3cn=1;m.type="quote";m.requestId=${JSON.stringify(requestId)};window.ReactNativeWebView.postMessage(JSON.stringify(m));};
+var post=function(m){m.__t3cn=1;m.type="quote";m.requestId=${JSON.stringify(requestId)};m.pageUrl=location.href;window.ReactNativeWebView.postMessage(JSON.stringify(m));};
 try{
 var meta=document.querySelector('meta[property="og:title"]');
 var title=(meta&&meta.getAttribute("content"))||document.title||"";
@@ -221,7 +221,7 @@ var pageUrl=new URL(location.href);
 var xPostExtractor=${X_POST_QUOTE_EXTRACTOR_SCRIPT};
 if(xPostExtractor.match(pageUrl)){
 var result=xPostExtractor.extract(document,pageUrl);
-post({kind:result.fallback?"link":"x-post",title:result.title,text:result.text.slice(0,20000),pageUrl:pageUrl.href,postUrl:result.url,translated:result.translated});return;
+post({kind:result.fallback?"link":"x-post",title:result.title,text:result.text.slice(0,20000),postUrl:result.url,translated:result.translated});return;
 }
 var node=null,best=0;
 var picks=document.querySelectorAll('article,main,[role="main"]');

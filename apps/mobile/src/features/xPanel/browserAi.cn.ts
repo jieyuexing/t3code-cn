@@ -1,3 +1,4 @@
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 
@@ -10,6 +11,7 @@ import {
   setComposerDraftText,
   waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
+import { researchActions } from "../research/mobileResearch.cn";
 import { buildQuoteContext, type BrowserAiPreset, type PageQuote } from "./browserQuote.cn";
 
 import {
@@ -25,6 +27,12 @@ export type QuoteTarget =
   | { readonly kind: "thread"; readonly environmentId: EnvironmentId; readonly threadId: ThreadId }
   | { readonly kind: "new"; readonly environmentId: EnvironmentId; readonly projectId: ProjectId };
 
+/** 在某条会话下面新建子会话再写引文。 */
+export interface ChildQuoteTarget {
+  readonly kind: "child";
+  readonly main: EnvironmentThreadShell;
+}
+
 /** 引文写进目标会话的输入框末尾，预置指令接在后面；只写草稿，从不发送。 */
 export async function deliverQuoteToDraft(
   quote: PageQuote,
@@ -38,6 +46,32 @@ export async function deliverQuoteToDraft(
       ? scopedThreadKey(target.environmentId, target.threadId)
       : createNewTaskDraft({ environmentId: target.environmentId, projectId: target.projectId });
   return appendQuoteToDraftKey(draftKey, quote, promptOverride ?? preset?.prompt ?? null);
+}
+
+/**
+ * 先关面板，再在 `main` 下后台新建空白子会话，引文写进它的输入框。不发送也不跳转，建好后由提示里的
+ * 「打开」过去。`takeQuote` 在占住 `main` 之后才调用；返回 null 就不新建。
+ */
+export async function deliverQuoteToChildThread(
+  preset: BrowserAiPreset | null,
+  main: EnvironmentThreadShell,
+  screen: {
+    readonly closePanel: () => void;
+    readonly takeQuote: () => Promise<PageQuote | null>;
+  },
+): Promise<void> {
+  screen.closePanel();
+  await researchActions.create(main, "blank", {
+    prepare: async () => {
+      const quote = await screen.takeQuote();
+      return quote && ((ref) => deliverQuoteToDraft(quote, preset, { kind: "thread", ...ref }));
+    },
+    busy: "这条会话下的子会话还在新建中，这次没有再建。",
+    unwritten: "子会话已建好，但引文没写进去。回到 AI 面板，点那条子会话本身就能再写。",
+    unseen: "子会话已建好，引文在它的输入框里。等设置同步后再打开发送。",
+    ready: `子会话已建好（在「${main.title}」下）`,
+    open: "打开",
+  });
 }
 
 export function appendQuoteToDraftKey(

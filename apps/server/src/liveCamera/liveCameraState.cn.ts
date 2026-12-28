@@ -1,4 +1,4 @@
-/** 实况镜头一个会话的状态机。时间一律由调用方传入，这里不读时钟、不碰磁盘。 */
+/** 实时摄像头一个会话的状态机。时间一律由调用方传入，这里不读时钟、不碰磁盘。 */
 const LIVE_CAMERA_IDLE_MS = 10_000;
 export const LIVE_CAMERA_MAX_RECORDING_SECONDS = 600;
 const MAX_RECORDING_MS = LIVE_CAMERA_MAX_RECORDING_SECONDS * 1000;
@@ -13,9 +13,29 @@ export interface LiveFrame {
   readonly capturedAt: number;
 }
 
+/** Agent 让手机做的一件事。 */
+export type CameraAction =
+  | { readonly action: "start_recording"; readonly maxSeconds?: number | undefined }
+  | { readonly action: "stop_recording" }
+  | { readonly action: "flip" }
+  | { readonly action: "zoom"; readonly zoom: number }
+  | { readonly action: "torch"; readonly on: boolean };
+
+export type CameraCommand = CameraAction & { readonly id: string };
+
+/** 一个实况同时只有一条在途指令；`sent` 之后不会再发第二次。 */
+export interface PendingCommand {
+  readonly command: CameraCommand;
+  readonly sent: boolean;
+  /** 开录指令已经批准的那一段。 */
+  readonly recordingId: string | null;
+}
+
 interface Recording {
   readonly recordingId: string;
   readonly startedAt: number;
+  /** 手机最近一次说「正在录这一段」的时间。 */
+  readonly claimedAt: number;
   readonly frameCount: number;
   readonly lastOffsetMs: number;
 }
@@ -28,8 +48,13 @@ export interface RecordingSummary {
 
 interface LiveSession {
   readonly sessionId: string;
+  /** 手机最近一次来信，不带画面的心跳也算。 */
+  readonly lastSeenAt: number;
   readonly lastFrameAt: number;
   readonly frame: LiveFrame | null;
+  /** 手机最近一次来信里说正在录的那一段；抽帧收尾后手机可能还在录。 */
+  readonly claimed: string | null;
+  readonly command: PendingCommand | null;
   readonly recording: Recording | null;
   /** 已收尾的录制，手机迟到的停止仍能拿到自己那段的结果。 */
   readonly finished: ReadonlyArray<RecordingSummary>;
@@ -38,12 +63,17 @@ interface LiveSession {
 export interface Camera {
   readonly live: LiveSession | null;
   readonly retired: ReadonlyArray<string>;
+  /** 手机说过已经停下的录制。断线不算说过：手机可能还在录。 */
+  readonly stopped: ReadonlyArray<string>;
 }
 
-export const emptyCamera: Camera = { live: null, retired: [] };
+export const emptyCamera: Camera = { live: null, retired: [], stopped: [] };
 
-const retire = (retired: ReadonlyArray<string>, sessionId: string) =>
-  [...retired.filter((id) => id !== sessionId), sessionId].slice(-MAX_REMEMBERED);
+const remember = (ids: ReadonlyArray<string>, ...added: ReadonlyArray<string | null | undefined>) =>
+  [
+    ...ids.filter((id) => !added.includes(id)),
+    ...added.filter((id) => id !== null && id !== undefined),
+  ].slice(-MAX_REMEMBERED);
 
 const finish = (live: LiveSession, endedAt: number): LiveSession => {
   if (live.recording === null) return live;
@@ -59,8 +89,7 @@ const settle = (camera: Camera, now: number): Camera => {
   if (live === null) return camera;
   const { recording } = live;
   if (recording !== null) {
-    const savedAt = recording.startedAt + Math.max(recording.lastOffsetMs, 0);
-    if (now - savedAt >= LIVE_CAMERA_IDLE_MS) live = finish(live, savedAt);
+    if (now - recording.claimedAt >= LIVE_CAMERA_IDLE_MS) live = finish(live, recording.claimedAt);
     else if (now - recording.startedAt > MAX_RECORDING_MS) live = finish(live, now);
   }
   if (now - live.lastFrameAt >= LIVE_CAMERA_IDLE_MS && live.frame !== null) {
@@ -78,60 +107,162 @@ export const settleIn = <Id>(cameras: Map<Id, Camera>, threadId: Id, now: number
   return settled;
 };
 
+/** 手机还连着。画面可能没有：开不了三路的手机录制时只发心跳。 */
+export const isConnected = ({ live }: Camera, now: number): boolean =>
+  live !== null && now - live.lastSeenAt < LIVE_CAMERA_IDLE_MS;
+
+export const isStopped = (camera: Camera, recordingId: string): boolean =>
+  camera.stopped.includes(recordingId);
+
+/** 连着的手机此刻就在录这一段；为 false 时可能只是断线，不等于停了。 */
+export const isConfirmed = (camera: Camera, recordingId: string, now: number): boolean =>
+  isConnected(camera, now) &&
+  (camera.live?.recording?.recordingId === recordingId || camera.live?.claimed === recordingId);
+
+/** 被换下的手机说它停了。正在录的那段不归它管。 */
+export const markStopped = (camera: Camera, recordingId: string): Camera =>
+  camera.live?.recording?.recordingId === recordingId || camera.live?.claimed === recordingId
+    ? camera
+    : { ...camera, stopped: remember(camera.stopped, recordingId) };
+
 export interface FrameWrite {
   readonly recordingId: string;
   readonly offsetMs: number;
+  readonly jpeg: Uint8Array;
 }
 
 export interface AcceptedFrame {
   readonly camera: Camera;
   /** 录制中时要落盘的位置。 */
   readonly write: FrameWrite | null;
+  /** 随答复带给手机的指令。 */
+  readonly command: CameraCommand | null;
 }
 
-/** `recordingId` 是这一帧认领的录制，对得上才落盘。返回 null 表示这个 sessionId 已经过时。 */
+/**
+ * `recordingId` 是手机这时正在录的一段，对得上才落盘；`frame` 为 null 是心跳。
+ * 返回 null 表示这个 sessionId 已经过时。
+ */
 export const acceptFrame = (
   camera: Camera,
   sessionId: string,
   recordingId: string | null,
-  frame: LiveFrame,
+  frame: LiveFrame | null,
   now: number,
 ): AcceptedFrame | null => {
   if (camera.retired.includes(sessionId)) return null;
   const current = camera.live?.sessionId === sessionId ? camera.live : null;
   const retired =
     current === null && camera.live !== null
-      ? retire(camera.retired, camera.live.sessionId)
+      ? remember(camera.retired, camera.live.sessionId)
       : camera.retired;
+  // 上一次还说在录、这一次不说了，就是停了；停止请求丢了也看得出来。
+  const ended = recordingId === null ? current?.claimed : null;
+  const stopped = remember(camera.stopped, ended).filter((id) => id !== recordingId);
+  const waiting = current?.command?.sent === false ? current.command : null;
   const live: LiveSession = {
     sessionId,
-    lastFrameAt: now,
+    lastSeenAt: now,
+    lastFrameAt: frame === null ? (current?.lastFrameAt ?? now) : now,
+    // 心跳说明手机现在给不出画面，旧的那张不能再当成现在的。
     frame,
+    claimed: recordingId,
+    command: waiting === null ? (current?.command ?? null) : { ...waiting, sent: true },
     finished: current?.finished ?? [],
     recording: current?.recording ?? null,
   };
   const { recording } = live;
+  const command = waiting?.command ?? null;
   if (recording === null || recording.recordingId !== recordingId) {
-    return { camera: { live, retired }, write: null };
+    return { camera: { live, retired, stopped }, write: null, command };
+  }
+  if (frame === null) {
+    const claimed = { ...recording, claimedAt: now };
+    return {
+      camera: { live: { ...live, recording: claimed }, retired, stopped },
+      write: null,
+      command,
+    };
   }
   const offsetMs = Math.max(now - recording.startedAt, recording.lastOffsetMs + 1);
-  const extended = { ...recording, frameCount: recording.frameCount + 1, lastOffsetMs: offsetMs };
+  const extended = {
+    ...recording,
+    claimedAt: now,
+    frameCount: recording.frameCount + 1,
+    lastOffsetMs: offsetMs,
+  };
   return {
-    camera: { live: { ...live, recording: extended }, retired },
-    write: { recordingId, offsetMs },
+    camera: { live: { ...live, recording: extended }, retired, stopped },
+    write: { recordingId, offsetMs, jpeg: frame.jpeg },
+    command,
   };
 };
 
-/** 总是新开一段；上一段还没收尾就先收尾。返回 null 表示 sessionId 不是当前实况。 */
+/** 排上一条指令，等手机下一次来信带走。手机没连着、上一条还没完或已经在录时说明原因。 */
+export const issueCommand = (
+  camera: Camera,
+  command: CameraCommand,
+  now: number,
+): Camera | "not-connected" | "busy" | "already-recording" => {
+  if (camera.live === null || !isConnected(camera, now)) return "not-connected";
+  if (camera.live.command !== null) return "busy";
+  const { claimed, recording } = camera.live;
+  // 排在用户正在录的后面，等他停下就会突然又录一段。
+  if (
+    command.action === "start_recording" &&
+    (claimed !== null || (recording !== null && !isStopped(camera, recording.recordingId)))
+  ) {
+    return "already-recording";
+  }
+  return {
+    ...camera,
+    live: { ...camera.live, command: { command, sent: false, recordingId: null } },
+  };
+};
+
+/** 这条指令已经有结果或不再等了；不是它就原样返回。 */
+export const clearCommand = (camera: Camera, commandId: string): Camera =>
+  camera.live?.command?.command.id === commandId
+    ? { ...camera, live: { ...camera.live, command: null } }
+    : camera;
+
+/** 手机正在执行的那条。 */
+export const isExecuting = ({ live }: Camera, sessionId: string, commandId: string): boolean =>
+  live?.sessionId === sessionId &&
+  live.command?.sent === true &&
+  live.command.command.id === commandId;
+
+/** 总是新开一段；上一段还没收尾就先收尾。`commandId` 是 Agent 的那条指令。返回 null 表示 sessionId 不是当前实况。 */
 export const startRecording = (
   camera: Camera,
   sessionId: string,
   recordingId: string,
+  commandId: string | null,
   now: number,
 ): Camera | null => {
   if (camera.live?.sessionId !== sessionId) return null;
-  const recording = { recordingId, startedAt: now, frameCount: 0, lastOffsetMs: -1 };
-  return { ...camera, live: { ...finish(camera.live, now), recording } };
+  const recording = {
+    recordingId,
+    startedAt: now,
+    claimedAt: now,
+    frameCount: 0,
+    lastOffsetMs: -1,
+  };
+  const { claimed, command } = camera.live;
+  return {
+    ...camera,
+    live: {
+      ...finish(camera.live, now),
+      claimed: null,
+      recording,
+      command:
+        command !== null && command.command.id === commandId
+          ? { ...command, recordingId }
+          : command,
+    },
+    // 手机同时只录一段。
+    stopped: remember(camera.stopped, claimed, camera.live.recording?.recordingId),
+  };
 };
 
 /** 只结束指定的那一段。返回 null 表示 sessionId 不是当前实况；summary 为 null 表示没有这一段。 */
@@ -145,15 +276,25 @@ export const stopRecording = (
   const live =
     camera.live.recording?.recordingId === recordingId ? finish(camera.live, now) : camera.live;
   const summary = live.finished.find((other) => other.recordingId === recordingId) ?? null;
-  return { camera: { ...camera, live }, summary };
+  const claimed = live.claimed === recordingId ? null : live.claimed;
+  return {
+    camera: {
+      ...camera,
+      live: { ...live, claimed },
+      stopped: remember(camera.stopped, recordingId),
+    },
+    summary,
+  };
 };
 
 /** 结束实况。还没传过帧的新 sessionId 也记为结束，晚到的首帧不会重新打开它。 */
 export const stopLive = (camera: Camera, sessionId: string): Camera | null => {
   if (camera.retired.includes(sessionId)) return null;
+  const closing = camera.live?.sessionId === sessionId ? camera.live : null;
   return {
-    live: camera.live?.sessionId === sessionId ? null : camera.live,
-    retired: retire(camera.retired, sessionId),
+    live: closing === null ? camera.live : null,
+    retired: remember(camera.retired, sessionId),
+    stopped: remember(camera.stopped, closing?.claimed, closing?.recording?.recordingId),
   };
 };
 

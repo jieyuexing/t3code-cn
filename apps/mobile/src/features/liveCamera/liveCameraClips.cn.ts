@@ -77,13 +77,15 @@ export function createLiveCameraClips<Attachment>(dependencies: {
       await settle(clip.id);
       return true;
     },
-    /** 上次运行留下、还没放进输入框的片段。 */
+    /** 上次运行留下、还没放进输入框或没传完的片段。 */
     leftover: async (): Promise<ReadonlyArray<LiveCameraClip>> => {
       const clips = await recordings.list();
       if (clips.length === 0) return clips;
       await drafts.loaded();
       const waiting = clips.filter((clip) => !drafts.holds(clip.id));
       for (const clip of clips) {
+        // Agent 录的不进草稿，传到电脑后才删。
+        if (clip.agentRecordingId !== undefined) continue;
         void (waiting.includes(clip) ? removeOrphan(clip) : settle(clip.id)).catch(() => {});
       }
       return waiting;

@@ -14,6 +14,7 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraState
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.TorchState
 import androidx.camera.core.UseCase
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
@@ -34,13 +35,18 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Observer
+import com.google.common.util.concurrent.ListenableFuture
 import expo.modules.kotlin.exception.CodedException
 import java.io.IOException
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
@@ -146,6 +152,51 @@ internal class LiveCameraSession(
     orientation.enable()
   }
 
+  /** 镜头此刻的实际状态；没有补光灯时 torch 为 null。 */
+  fun controls(): Map<String, Any?> {
+    val info = opened().camera.cameraInfo
+    val zoom = info.zoomState.value
+    return mapOf(
+      "zoom" to (zoom?.zoomRatio ?: 1f),
+      "minZoom" to (zoom?.minZoomRatio ?: 1f),
+      "maxZoom" to (zoom?.maxZoomRatio ?: 1f),
+      "torch" to if (info.hasFlashUnit()) info.torchState.value == TorchState.ON else null
+    )
+  }
+
+  /** 超出范围时取最接近的倍数，实际倍数看 [controls]。 */
+  suspend fun setZoom(ratio: Float) {
+    val camera = opened().camera
+    val range = camera.cameraInfo.zoomState.value ?: return
+    camera.cameraControl
+      .setZoomRatio(ratio.coerceIn(range.minZoomRatio, range.maxZoomRatio))
+      .await()
+  }
+
+  suspend fun setTorch(on: Boolean) {
+    val camera = opened().camera
+    if (!camera.cameraInfo.hasFlashUnit()) {
+      throw LiveCameraException("no-torch", "This camera has no flash unit.")
+    }
+    camera.cameraControl.enableTorch(on).await()
+  }
+
+  /** 等相机真的做完；期间镜头被换掉或关掉会失败。 */
+  private suspend fun ListenableFuture<Void>.await() = suspendCancellableCoroutine { waiting ->
+    addListener({
+      try {
+        get()
+        waiting.resume(Unit)
+      } catch (error: ExecutionException) {
+        waiting.resumeWithException(
+          LiveCameraException("camera-failed", "The camera did not finish the change.", error)
+        )
+      }
+    }, mainExecutor)
+  }
+
+  private fun opened() = active ?: throw LiveCameraException("stopped", "The live camera is off.")
+
   /** 立刻放开相机和麦克风；录制中的那段照样收尾，结果走 onRecordingFinished。 */
   fun stop() {
     val current = active ?: return
@@ -187,11 +238,17 @@ internal class LiveCameraSession(
 
   /** 返回录制期间采帧是否被停掉。没录成时回到只有预览和采帧的样子。 */
   @SuppressLint("MissingPermission")
-  suspend fun startRecording(threadKey: String, maxBytes: Long, maxMillis: Long, height: Int): Boolean {
-    val current = active ?: throw LiveCameraException("stopped", "The live camera is off.")
+  suspend fun startRecording(
+    threadKey: String,
+    maxBytes: Long,
+    maxMillis: Long,
+    height: Int,
+    agentRecordingId: String?
+  ): Boolean {
+    val current = opened()
     if (recording != null) throw LiveCameraException("recording", "A recording is already running.")
     val file = try {
-      withContext(Dispatchers.IO) { files.create(threadKey) }
+      withContext(Dispatchers.IO) { files.create(threadKey, agentRecordingId) }
     } catch (error: IOException) {
       throw LiveCameraException("recording-storage-full", "Could not save the recording note.", error)
     }
@@ -323,7 +380,7 @@ internal class LiveCameraSession(
           "sizeBytes" to file.video.length().toDouble(),
           "hasAudio" to hasAudio,
           "uri" to Uri.fromFile(file.video).toString()
-        )
+        ) + agentRecording(file.agentRecordingId)
         val endedBy = EARLY_ENDINGS[event.error]
         onRecordingFinished(if (endedBy == null) clip else clip + ("endedBy" to endedBy))
         files.finish(file)

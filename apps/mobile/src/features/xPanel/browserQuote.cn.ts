@@ -61,6 +61,15 @@ const SOURCE_LABELS: Record<PageQuote["kind"], string> = {
 const { xOrigin, statusId } = createXPostExtractor();
 const CANONICAL_X_POST = /^https:\/\/x\.com\/[A-Za-z0-9_]{1,15}\/status\/(\d{1,25})$/;
 
+/** 读取那一刻网页还停在 `url`。取引文要等网页回应，期间换了页读到的就是别页内容。 */
+function readFromPage(value: Record<string, unknown>, url: string): boolean {
+  try {
+    return value.pageUrl === new URL(url).href;
+  } catch {
+    return false;
+  }
+}
+
 function trustedXPostUrl(
   value: Record<string, unknown>,
   pageUrl: string,
@@ -70,14 +79,8 @@ function trustedXPostUrl(
   if (xOrigin(sourceUrl) !== pageOrigin || typeof value.postUrl !== "string") return null;
   const post = CANONICAL_X_POST.exec(value.postUrl);
   if (!post?.[1]) return null;
-  try {
-    const currentPage = new URL(pageUrl);
-    if (value.pageUrl !== currentPage.href) return null;
-    const currentId = statusId(currentPage);
-    return currentId && currentId !== post[1] ? null : post[0];
-  } catch {
-    return null;
-  }
+  const currentId = statusId(new URL(pageUrl));
+  return currentId && currentId !== post[1] ? null : post[0];
 }
 
 export function parsePageQuote(
@@ -86,7 +89,8 @@ export function parsePageQuote(
   sourceUrl = "",
 ): PageQuote {
   const value = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
-  const text = typeof value.text === "string" ? value.text.trim() : "";
+  const text =
+    typeof value.text === "string" && readFromPage(value, fallback.url) ? value.text.trim() : "";
   const title =
     typeof value.title === "string" && value.title.trim() ? value.title.trim() : fallback.title;
   const url = fallback.url;

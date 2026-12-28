@@ -5,6 +5,7 @@ import type { ViewProps } from "react-native";
 import type { LiveCameraRecordings } from "./liveCameraClips.cn";
 import type {
   CameraFacing,
+  LensControls,
   LiveCameraClip,
   LiveCameraDevice,
   NativeRecordingResult,
@@ -12,9 +13,10 @@ import type {
 
 interface NativeLiveCameraModule extends Pick<
   LiveCameraDevice,
-  "stop" | "captureFrame" | "startRecording" | "stopRecording"
+  "stop" | "captureFrame" | "startRecording" | "stopRecording" | "setZoom" | "setTorch"
 > {
   start(facing: CameraFacing): Promise<void>;
+  controls(): Promise<LensControls>;
   listRecordings(): Promise<ReadonlyArray<LiveCameraClip>>;
   removeRecording(id: string): Promise<void>;
   addListener(name: "onInterrupted", listener: (event: { reason: string }) => void): unknown;
@@ -30,9 +32,12 @@ export const nativeLiveCamera: LiveCameraDevice | null = native && {
   start: (facing) => native.start(facing),
   stop: () => native.stop(),
   captureFrame: () => native.captureFrame(),
-  startRecording: (threadKey, maxBytes, maxMillis, height) =>
-    native.startRecording(threadKey, maxBytes, maxMillis, height),
+  startRecording: (threadKey, maxBytes, maxMillis, height, agentRecordingId) =>
+    native.startRecording(threadKey, maxBytes, maxMillis, height, agentRecordingId),
   stopRecording: () => native.stopRecording(),
+  controls: () => native.controls(),
+  setZoom: (zoom) => native.setZoom(zoom),
+  setTorch: (on) => native.setTorch(on),
   onInterrupted: (listener) => {
     native.addListener("onInterrupted", (event) => listener(event.reason));
   },
