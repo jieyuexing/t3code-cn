@@ -80,9 +80,9 @@ export interface ApkUpdatePlatform {
   readonly packageFile: (name: string) => ApkFile;
   /** 系统里属于本功能的下载任务，逐个给出身份标记。 */
   readonly jobs: () => ReadonlyArray<string>;
-  /** 只留这个目标的系统任务和缓存包，其余全部移除。 */
-  readonly prune: (keep: ApkTarget | null) => Promise<void>;
-  /** 同身份的任务接着下，否则新建；连不上时一直等。`failed` 是网络下不来，本机错误抛出。 */
+  /** 只留 `job` 的系统任务和 `file` 的缓存包，其余全部移除。 */
+  readonly prune: (job: ApkTarget | null, file: ApkTarget | null) => Promise<void>;
+  /** 接上同身份的任务（可能早已结束），没有才新建；连不上时一直等。`failed` 是网络下不来，本机错误抛出。 */
   readonly download: (
     target: ApkTarget,
     onProgress: (progress: ApkProgress) => void,
@@ -108,6 +108,8 @@ export interface ApkUpdatePlatform {
 
 interface Reading {
   clicked: boolean;
+  /** 读的途中没下成的目标：自动流程不拿这一次读到的清单马上重下它。 */
+  failed: ApkTarget | null;
   readonly request: AbortController;
   done: Promise<"read" | "unreachable" | "cancelled">;
 }
@@ -159,7 +161,7 @@ export function createApkUpdateController(platform: ApkUpdatePlatform) {
   function aim(target: ApkTarget | null, otherwise: ApkUpdateOutcome = CANCELLED) {
     epoch += 1;
     void commit({ target, phase: target ? "downloading" : "idle", progress: null });
-    const pruned = platform.prune(target);
+    const pruned = platform.prune(target, target);
     track(target ? fetchPackage(target, pruned) : pruned.then(() => otherwise));
   }
 
@@ -214,8 +216,9 @@ export function createApkUpdateController(platform: ApkUpdatePlatform) {
     /** 没下成就什么都不留，尤其是系统任务。 */
     const giveUp = async (outcome: ApkUpdateOutcome) => {
       if (stale()) return moved;
+      if (reading) reading.failed = target;
       void commit({ target: null, phase: "idle", progress: null });
-      await platform.prune(null);
+      await platform.prune(null, null);
       return outcome;
     };
     try {
@@ -224,7 +227,10 @@ export function createApkUpdateController(platform: ApkUpdatePlatform) {
       const file = platform.packageFile(apkPackageName(target));
       if (file.exists) void commit({ phase: "verifying" });
       // 没有摘要的旧包认不出是不是同一个，不复用。
-      if (target.integrity === null || !(await verifiedApk(file, target.integrity))) {
+      if (target.integrity !== null && (await verifiedApk(file, target.integrity))) {
+        // 上次挪完包、还没移除系统任务时进程没了。
+        if (!stale()) await platform.prune(null, target);
+      } else {
         if (stale()) return moved;
         void commit({ phase: "downloading" });
         const result = await platform.download(target, (progress) => {
@@ -275,7 +281,7 @@ export function createApkUpdateController(platform: ApkUpdatePlatform) {
       aim(job);
     } else if (usable(ready) && platform.packageFile(apkPackageName(ready)).exists) {
       change({ target: ready, phase: "ready" });
-      track(platform.prune(ready).then(() => ({ kind: "ready" })));
+      track(platform.prune(ready, ready).then(() => ({ kind: "ready" })));
     } else if (ready || tags.length > 0) {
       aim(null);
     }
@@ -300,6 +306,7 @@ export function createApkUpdateController(platform: ApkUpdatePlatform) {
   function read(clicked: boolean): Reading["done"] {
     const mine: Reading = reading ?? {
       clicked,
+      failed: null,
       request: new AbortController(),
       done: Promise.resolve("cancelled"),
     };
@@ -326,12 +333,12 @@ export function createApkUpdateController(platform: ApkUpdatePlatform) {
     }
     if (signal.aborted) return "cancelled";
     reading = null;
-    if (found) apply(found, mine.clicked);
+    if (found) apply(found, mine);
     change({ checking: false });
     return found ? "read" : "unreachable";
   }
 
-  function apply(found: ApkFound, clicked: boolean) {
+  function apply(found: ApkFound, { clicked, failed }: Reading) {
     const installedBuild = platform.installedBuild();
     const { target, autoUpdate, dismissed } = state;
     const newer = isApkNewer(found.versionCode, installedBuild);
@@ -347,8 +354,9 @@ export function createApkUpdateController(platform: ApkUpdatePlatform) {
       autoUpdate,
       dismissed,
     });
-    if (plan.kind === "aim") aim(plan.target);
-    else if (plan.kind === "drop") aim(null, newer ? CANCELLED : { kind: "current" });
+    if (plan.kind === "aim") {
+      if (clicked || !failed || !isSameApk(found, failed)) aim(plan.target);
+    } else if (plan.kind === "drop") aim(null, newer ? CANCELLED : { kind: "current" });
     else if (plan.kind === "confirm") void commit({ target: { ...target!, source: "github" } });
   }
 

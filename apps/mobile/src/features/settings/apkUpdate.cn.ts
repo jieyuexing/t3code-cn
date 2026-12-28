@@ -70,6 +70,14 @@ function httpOrigin(url: string): string | null {
   }
 }
 
+const isPositiveInteger = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && (value as number) > 0;
+
+function isApkIntegrity(value: unknown): value is ApkIntegrity {
+  const { size, sha256 } = (value ?? {}) as Record<string, unknown>;
+  return isPositiveInteger(size) && typeof sha256 === "string" && /^[0-9a-f]{64}$/.test(sha256);
+}
+
 /**
  * 服务没开时同一路径可能落到 T3 服务端，回 HTML 或 404，所以只认严格的清单。
  * `release` 是 GitHub 清单，必须带大小和摘要，文件名由 versionCode 决定。
@@ -84,16 +92,13 @@ export function parseApkManifest(text: string, release = false): ApkManifest | n
   if (typeof value !== "object" || value === null) return null;
   const { file, versionCode, size, sha256 } = value as Record<string, unknown>;
   if (typeof file !== "string" || !/^[\w.-]+\.apk$/.test(file)) return null;
-  if (typeof versionCode !== "number" || !Number.isSafeInteger(versionCode) || versionCode <= 0) {
-    return null;
-  }
+  if (!isPositiveInteger(versionCode)) return null;
   if (release && file !== `yuezhan-${versionCode}.apk`) return null;
   if (size === undefined && sha256 === undefined) {
     return release ? null : { file, versionCode, integrity: null };
   }
-  if (typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0) return null;
-  if (typeof sha256 !== "string" || !/^[0-9a-f]{64}$/.test(sha256)) return null;
-  return { file, versionCode, integrity: { size, sha256 } };
+  const integrity = { size, sha256 };
+  return isApkIntegrity(integrity) ? { file, versionCode, integrity } : null;
 }
 
 /** 不带凭据。连不上 GitHub 时请求可能一直挂着，限时放弃才轮得到下一个来源。 */
@@ -172,13 +177,33 @@ export function apkJobTag({
   return JOB_TAG + JSON.stringify({ versionCode, integrity, source, url, manual, tried });
 }
 
+/** 字段不全或类型不对的都不认，由调用方当作认不出的任务移除。 */
 export function parseApkJobTag(tag: string): ApkTarget | null {
   if (!tag.startsWith(JOB_TAG)) return null;
   try {
-    return JSON.parse(tag.slice(JOB_TAG.length)) as ApkTarget;
+    const value = JSON.parse(tag.slice(JOB_TAG.length));
+    return isApkTarget(value) ? value : null;
   } catch {
     return null;
   }
+}
+
+function isApkTarget(value: unknown): value is ApkTarget {
+  const { versionCode, integrity, source, url, manual, tried } = (value ?? {}) as Record<
+    string,
+    unknown
+  >;
+  return (
+    isPositiveInteger(versionCode) &&
+    // 只有电脑的旧清单可以没有摘要。
+    (isApkIntegrity(integrity) || (source === "computer" && integrity === null)) &&
+    (source === "github" || source === "computer") &&
+    typeof url === "string" &&
+    /^https?:\/\//.test(url) &&
+    typeof manual === "boolean" &&
+    (tried === undefined ||
+      (Array.isArray(tried) && tried.every((item) => typeof item === "string")))
+  );
 }
 
 export type ApkUpdatePlan =

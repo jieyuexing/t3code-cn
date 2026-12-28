@@ -44,8 +44,13 @@ const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 type Step = "read" | "digest" | "flush" | "prepare" | "save" | "commit";
 
+/** `local` 是系统记下的本机错误；`Error` 是下完之后挪包出错，系统记录还在。 */
+type Ending = "done" | "failed" | "local" | Error;
+
 interface Job {
   readonly target: ApkTarget;
+  /** 系统记下的结局，没人来收就一直留着。 */
+  ended: { readonly result: Ending; readonly content: ApkIntegrity } | null;
   watcher: {
     readonly end: (result: "done" | "failed" | "cancelled" | Error) => void;
     readonly progress: (progress: ApkProgress) => void;
@@ -88,11 +93,29 @@ function createPhone(saved: Partial<ApkUpdateSaved> | string | null = null) {
   let graces: Array<() => void> = [];
   let process = { alive: false };
 
-  function boot() {
+  function kill() {
     process.alive = false;
+    for (const job of world.jobs.values()) job.watcher = null;
+  }
+
+  /** 有人盯着的任务结束时收尾：挪包、移除系统记录、报结果。 */
+  function collect(tag: string, job: Job) {
+    if (!job.ended || !job.watcher) return;
+    const { result, content } = job.ended;
+    if (result instanceof Error) {
+      job.ended = { result: "done", content };
+      job.watcher.end(result);
+      return;
+    }
+    if (result === "done") world.files.set(apkPackageName(job.target), content);
+    world.jobs.delete(tag);
+    job.watcher.end(result === "local" ? new Error("no space left") : result);
+  }
+
+  function boot() {
+    kill();
     const mine: typeof process = { alive: true };
     process = mine;
-    for (const job of world.jobs.values()) job.watcher = null;
     graces = [];
     /** 进程没了，路上的步骤就停在原地。 */
     const alive = <T>(work: Promise<T>) =>
@@ -143,7 +166,7 @@ function createPhone(saved: Partial<ApkUpdateSaved> | string | null = null) {
         delete: () => void world.files.delete(name),
       }),
       jobs: () => [...world.jobs.keys()],
-      prune: (keep) =>
+      prune: (keep, file) =>
         alive(
           native(() => {
             for (const [tag, job] of world.jobs) {
@@ -152,7 +175,7 @@ function createPhone(saved: Partial<ApkUpdateSaved> | string | null = null) {
               job.watcher?.end("cancelled");
             }
             for (const name of world.files.keys()) {
-              if (!keep || name !== apkPackageName(keep)) world.files.delete(name);
+              if (!file || name !== apkPackageName(file)) world.files.delete(name);
             }
           }),
         ),
@@ -163,15 +186,17 @@ function createPhone(saved: Partial<ApkUpdateSaved> | string | null = null) {
             if (!world.jobs.has(tag)) {
               world.onEnqueue(wanted);
               world.enqueued.push(wanted);
-              world.jobs.set(tag, { target: wanted, watcher: null });
+              world.jobs.set(tag, { target: wanted, ended: null, watcher: null });
             }
+            const job = world.jobs.get(tag)!;
             // 包一层，免得排队的下一个调用等到下载结束。
             const ended = new Promise<"done" | "failed" | "cancelled">((resolve, reject) => {
-              world.jobs.get(tag)!.watcher = {
+              job.watcher = {
                 end: (result) => (result instanceof Error ? reject(result) : resolve(result)),
                 progress,
               };
             });
+            collect(tag, job);
             return { ended };
           }).then(({ ended }) => ended),
         ),
@@ -226,6 +251,7 @@ function createPhone(saved: Partial<ApkUpdateSaved> | string | null = null) {
   return {
     world,
     boot,
+    kill,
     isAlive: () => process.alive,
     saved: () => (world.disk === null ? DEFAULT_SAVED : parseSaved(world.disk)),
     job: () => [...world.jobs.values()].map((job) => job.target),
@@ -242,20 +268,13 @@ function createPhone(saved: Partial<ApkUpdateSaved> | string | null = null) {
       await settle();
     },
     holding: () => [...held.keys()],
-    /** 系统把唯一的任务下完；进程不在时等下一个进程来收。 */
-    async finish(result: "done" | "failed" | Error = "done", content?: ApkIntegrity) {
+    /** 唯一的系统任务结束；进程不在时，等下一个进程来收。 */
+    async finish(result: Ending = "done", content?: ApkIntegrity) {
       const [entry] = world.jobs;
-      if (!entry?.[1].watcher) throw new Error("没有正在盯着的下载任务");
+      if (!entry) throw new Error("没有系统任务");
       const [tag, job] = entry;
-      if (result === "done") {
-        world.files.set(
-          apkPackageName(job.target),
-          content ?? job.target.integrity ?? integrity("z"),
-        );
-      }
-      // 复制失败时系统任务还在。
-      if (!(result instanceof Error)) world.jobs.delete(tag);
-      job.watcher!.end(result);
+      job.ended = { result, content: content ?? job.target.integrity ?? integrity("z") };
+      collect(tag, job);
       await settle();
     },
     async progress(progress: ApkProgress) {
@@ -424,6 +443,97 @@ describe("下载", () => {
     phone.hold("digest");
     await phone.finish();
     expect(phone.boot().getState()).toMatchObject({ phase: "ready", target: { manual: true } });
+  });
+
+  it("自动任务在进程不在时最终失败：启动时不立刻重下，等下一次正常检查", async () => {
+    for (const slowRead of [true, false]) {
+      const phone = createPhone();
+      await downloading(phone);
+      phone.kill();
+      await phone.finish("failed");
+      if (slowRead) phone.hold("read");
+      const controller = phone.boot();
+      const checked = controller.check(false);
+      await settle();
+      await phone.release("read");
+      expect(phone.world.enqueued).toHaveLength(1);
+      await expect(checked).resolves.toEqual({ kind: "download-failed" });
+      expect(controller.getState()).toMatchObject({ phase: "idle", target: null });
+      expect(phone.world.jobs.size).toBe(0);
+
+      pass(31 * MINUTE);
+      await comeBack(phone, controller);
+      expect(phone.world.enqueued).toHaveLength(2);
+    }
+  });
+
+  it("启动时收到上次的失败，但读到了更新的版本或用户点了检查，就照常下", async () => {
+    for (const clicked of [false, true]) {
+      const phone = createPhone();
+      await downloading(phone);
+      phone.kill();
+      await phone.finish("failed");
+      if (!clicked) phone.world.github = release(102);
+      phone.hold("read");
+      const controller = phone.boot();
+      void controller.check(false);
+      await settle();
+      if (clicked) void controller.check(true);
+      await phone.release("read");
+      expect(phone.job()).toEqual([clicked ? target(101, { manual: true }) : target(102)]);
+    }
+  });
+
+  it("进程不在时因本机错误失败：启动后直接结束，不换来源也不重下", async () => {
+    for (const clicked of [true, false]) {
+      const phone = createPhone();
+      phone.world.computers.set(COMPUTER, release(101));
+      await downloading(phone, clicked);
+      phone.kill();
+      await phone.finish("local");
+      const controller = phone.boot();
+      await expect(controller.check(false)).rejects.toThrow("no space left");
+      expect(controller.getState()).toMatchObject({ phase: "idle", target: null });
+      expect(phone.world.asked).not.toContain(COMPUTER);
+      expect(phone.world.enqueued).toHaveLength(1);
+      expect(phone.world.jobs.size).toBe(0);
+    }
+  });
+
+  it("进程不在时下完，重启后直接收下", async () => {
+    const phone = createPhone();
+    await downloading(phone);
+    phone.kill();
+    await phone.finish();
+    await expect(phone.boot().check(false)).resolves.toEqual({ kind: "ready" });
+    expect(phone.world.enqueued).toHaveLength(1);
+    expect(phone.world.jobs.size).toBe(0);
+  });
+
+  it("挪完包、还没移除系统记录时进程被杀：重启后用缓存，并清掉记录", async () => {
+    const phone = createPhone();
+    await downloading(phone);
+    phone.kill();
+    await phone.finish();
+    phone.world.files.set(apkPackageName(target(101)), integrity());
+    await expect(phone.boot().check(false)).resolves.toEqual({ kind: "ready" });
+    expect(phone.world.jobs.size).toBe(0);
+    expect(phone.world.files.size).toBe(1);
+  });
+
+  it("清上次的系统记录前已经换了版，不误删新版的任务", async () => {
+    const phone = createPhone();
+    await downloading(phone);
+    phone.kill();
+    await phone.finish();
+    phone.world.files.set(apkPackageName(target(101)), integrity());
+    phone.world.github = release(102);
+    phone.hold("digest");
+    void phone.boot().check(false);
+    await settle();
+    expect(phone.job()).toEqual([target(102)]);
+    await phone.release("digest");
+    expect(phone.job()).toEqual([target(102)]);
   });
 
   it("[F] 核对坏缓存途中关开关，不再发起下载", async () => {
@@ -605,7 +715,7 @@ describe("取消和开关", () => {
     const phone = createPhone();
     phone.world.github = null;
     for (const tag of ["t3-apk-update:wifi", "t3-apk-update/1 {"]) {
-      phone.world.jobs.set(tag, { target: target(101), watcher: null });
+      phone.world.jobs.set(tag, { target: target(101), ended: null, watcher: null });
     }
     void phone.boot().check(false);
     await settle();
@@ -614,7 +724,11 @@ describe("取消和开关", () => {
 
   it("设置读不出来时不自动下载，等用户再打开；首次安装没有设置则默认开", async () => {
     const phone = createPhone("{");
-    phone.world.jobs.set(apkJobTag(target(101)), { target: target(101), watcher: null });
+    phone.world.jobs.set(apkJobTag(target(101)), {
+      target: target(101),
+      ended: null,
+      watcher: null,
+    });
     const { controller } = await downloading(phone);
     expect(controller.getState().autoUpdate).toBe(false);
     expect(phone.world.jobs.size).toBe(0);
@@ -746,7 +860,11 @@ describe("电脑来源", () => {
     const phone = createPhone();
     phone.world.releases = false;
     phone.world.computers.set(COMPUTER, release(101));
-    phone.world.jobs.set(apkJobTag(target(101)), { target: target(101), watcher: null });
+    phone.world.jobs.set(apkJobTag(target(101)), {
+      target: target(101),
+      ended: null,
+      watcher: null,
+    });
     const first = phone.boot();
     await first.check(false);
     expect(phone.world.jobs.size).toBe(0);
@@ -911,6 +1029,29 @@ describe("用户点的 GitHub 包下不来时改从电脑下", () => {
         backup().url,
         backup(LAPTOP).url,
       ]);
+    }
+  });
+
+  it("进程不在时最终失败，重启后不重下同一地址：手动的换没试过的电脑，没有就回到空闲", async () => {
+    for (const autoUpdate of [true, false]) {
+      for (const computers of [[], [COMPUTER], [COMPUTER, LAPTOP]]) {
+        const phone = createPhone({ autoUpdate });
+        for (const url of computers) phone.world.computers.set(url, release(101));
+        await downloading(phone, true);
+        const expected = [target(101).url];
+        let last = Promise.resolve<unknown>(null);
+        for (const url of [...computers, null]) {
+          phone.kill();
+          await phone.finish("failed");
+          last = phone.boot().check(false);
+          await settle();
+          if (url) expected.push(backup(url).url);
+          expect(phone.world.enqueued.map((item) => item.url)).toEqual(expected);
+          expect(phone.world.jobs.size).toBe(url ? 1 : 0);
+        }
+        await expect(last).resolves.toEqual({ kind: "download-failed" });
+        expect(phone.boot().getState()).toMatchObject({ phase: "idle", target: null });
+      }
     }
   });
 
@@ -1205,6 +1346,10 @@ async function replay(seed: number): Promise<Set<string>> {
   const used = new Set<string>();
   let usedFor: string | null = null;
 
+  /** 进程不在时最终失败的那个包和地址；用户再点或下一次检查之前不能重下。 */
+  let burnt: string | null = null;
+  const placeOf = (item: ApkTarget) => `${contentOf(item)} ${item.url}`;
+
   world.onRead = (url, manifest) => {
     if (manifest === null) return;
     // 替 GitHub 的包找备用地址，不改变该追哪个包。
@@ -1237,6 +1382,7 @@ async function replay(seed: number): Promise<Set<string>> {
       reached.add(stuck ? "等重试时改从电脑下" : "失败后改从电脑下");
     }
     if (world.jobs.size > 0) fail("旧任务还在就新建任务");
+    if (placeOf(wanted) === burnt) fail(`${burnt} 已经最终失败，重启后又重下`);
     stuck = false;
     valid.add(content);
     reached.add(wanted.manual ? "手动下载" : "自动下载");
@@ -1412,6 +1558,27 @@ async function replay(seed: number): Promise<Set<string>> {
     },
     杀进程: start,
   };
+  /** 杀进程，系统任务在没人盯着时结束，再打开。 */
+  events.进程不在时结束 = () => {
+    if (world.jobs.size === 0) return;
+    phone.kill();
+    const result = random.pick(["done", "bad", "failed", "local", "moved"] as const);
+    reached.add(`不在时${result}`);
+    stuck = false;
+    const [job] = phone.job();
+    if (result === "moved") {
+      world.files.set(apkPackageName(job!), job!.integrity ?? integrity("z"));
+    } else if (result !== "done") {
+      excused = true;
+      valid.clear();
+      spoiled ||= result === "bad";
+      if (result !== "bad") burnt = placeOf(job!);
+    }
+    const ended = result === "bad" || result === "moved" ? "done" : result;
+    // 先记下结局，再启动。
+    void phone.finish(ended, result === "bad" ? integrity("x") : undefined);
+    start();
+  };
   // 多走「下完、离开、满 30 秒」这条主线，否则很少真的走到安装。
   const often = { 换清单: 2, 下完: 4, 离开: 4, 宽限期满: 5, 回来: 3, 放行: 3 };
   const names = Object.keys(events).flatMap((name) =>
@@ -1422,6 +1589,10 @@ async function replay(seed: number): Promise<Set<string>> {
   for (let step = 0; step < STEPS; step += 1) {
     const name = random.pick(names);
     trace.push(name);
+    // 这些都会引出新的点击或检查。
+    if (["点检查", "用流量下", "拨开关", "回来", "离开", "杀进程", "设置损坏"].includes(name)) {
+      burnt = null;
+    }
     await events[name]!();
     await settle();
     if (!phone.isAlive()) {
@@ -1437,7 +1608,9 @@ async function replay(seed: number): Promise<Set<string>> {
 
     const { target: current, phase } = controller.getState();
     if ((current === null) !== (phase === "idle")) fail(`目标和阶段对不上：${phase}`);
-    const expected = phase === "downloading" && current ? [contentOf(current)] : [];
+    // 核对缓存期间，上次没来得及移除的系统记录还在。
+    const chased = phase === "downloading" || phase === "verifying";
+    const expected = chased && current ? [contentOf(current)] : [];
     const jobs = phone.job();
     if (jobs.length > 1 || jobs.some((job) => !expected.includes(contentOf(job)))) {
       fail(`有没人管的系统任务：${jobs.map(contentOf).join()}，阶段 ${phase}`);
@@ -1501,6 +1674,11 @@ describe("随机事件顺序", () => {
         "下载bad",
         "下载failed",
         "下载local",
+        "不在时done",
+        "不在时bad",
+        "不在时failed",
+        "不在时local",
+        "不在时moved",
         "静默提交",
         "装上",
       ].toSorted(),

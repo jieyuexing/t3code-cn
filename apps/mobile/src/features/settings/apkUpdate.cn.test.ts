@@ -237,6 +237,32 @@ describe("拿清单决定当前目标的去留", () => {
     }
   });
 
+  it("身份标记缺字段或类型不对都不认，GitHub 来源必须有大小和摘要", () => {
+    const tag = (fields: object) => apkJobTag({ ...auto, ...fields } as ApkTarget);
+    for (const good of [{}, { tried: ["https://x.example/apk/latest.json"] }]) {
+      expect(parseApkJobTag(tag(good))).toEqual({ ...auto, ...good });
+    }
+    expect(parseApkJobTag(tag({ source: "computer", integrity: null }))).not.toBeNull();
+    for (const bad of [
+      { integrity: null },
+      { integrity: undefined },
+      { integrity: { size: 3 } },
+      { integrity: { size: "3", sha256: SHA256 } },
+      { versionCode: "101" },
+      { versionCode: undefined },
+      { source: "elsewhere" },
+      { source: "computer", integrity: undefined },
+      { url: undefined },
+      { url: "file:///x.apk" },
+      { manual: undefined },
+      { tried: "https://x.example" },
+      { tried: [1] },
+    ]) {
+      expect(parseApkJobTag(tag(bad)), JSON.stringify(bad)).toBeNull();
+    }
+    expect(parseApkJobTag("t3-apk-update/1 null")).toBeNull();
+  });
+
   it("内容不同的同版本用不同的文件名", () => {
     const names = [auto, { ...auto, integrity: other }, { ...auto, integrity: null }].map(
       apkPackageName,

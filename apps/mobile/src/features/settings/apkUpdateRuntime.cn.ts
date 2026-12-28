@@ -120,7 +120,7 @@ export const apkUpdate = createApkUpdateController({
     fetchApkManifest(url, signal, fetch, (milliseconds) => native().delay(milliseconds)),
   packageFile,
   jobs: () => native().jobs(),
-  prune: (keep) => native().prune(keep && apkJobTag(keep), keep && apkPackageName(keep)),
+  prune: (job, file) => native().prune(job && apkJobTag(job), file && apkPackageName(file)),
   download: async (target, onProgress) => {
     const tag = apkJobTag(target);
     const subscription = native().addListener("onProgress", (progress) => {

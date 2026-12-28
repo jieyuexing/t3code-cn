@@ -62,7 +62,7 @@ internal class ApkDownload(private val context: Context) {
 
   fun tags(): List<String> = jobs().map { it.tag }
 
-  /** 只留这个身份的任务和这个名字的包（连同正在复制的临时文件）；传空就全部移除。 */
+  /** 只留这个身份的任务和这个名字的包（连同正在复制的临时文件）；哪个传空，哪个就全部移除。 */
   fun prune(tag: String?, name: String?) {
     jobs().filter { it.tag != tag }.forEach { manager.remove(it.id) }
     directory.listFiles()
@@ -70,21 +70,17 @@ internal class ApkDownload(private val context: Context) {
       ?.forEach { it.delete() }
   }
 
-  /** 接上同身份的任务，没有就新建。 */
-  fun claim(tag: String, title: String, url: String, name: String, allowMetered: Boolean): Long {
-    val (failed, usable) = jobs().filter { it.tag == tag }
-      .partition { it.status == DownloadManager.STATUS_FAILED }
-    failed.forEach { manager.remove(it.id) }
-    usable.firstOrNull()?.let { return it.id }
-    return manager.enqueue(
-      DownloadManager.Request(Uri.parse(url))
-        .setTitle(title)
-        .setDescription(tag)
-        .setAllowedOverMetered(allowMetered)
-        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_HIDDEN)
-        .setDestinationInExternalFilesDir(context, null, "$TAG/$name")
-    )
-  }
+  /** 接上同身份的任务，没有才新建。进程不在时已经失败的也接上，由 [watch] 报出原来的结果。 */
+  fun claim(tag: String, title: String, url: String, name: String, allowMetered: Boolean): Long =
+    jobs().firstOrNull { it.tag == tag }?.id
+      ?: manager.enqueue(
+        DownloadManager.Request(Uri.parse(url))
+          .setTitle(title)
+          .setDescription(tag)
+          .setAllowedOverMetered(allowMetered)
+          .setNotificationVisibility(DownloadManager.Request.VISIBILITY_HIDDEN)
+          .setDestinationInExternalFilesDir(context, null, "$TAG/$name")
+      )
 
   /**
    * 盯着任务直到结束：`done`、`cancelled`（任务被移除），或代表网络下不来的 `failed`。
