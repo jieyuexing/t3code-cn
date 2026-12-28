@@ -648,7 +648,6 @@
   "2d6b911fe2fa9b2c": "Done, Waiting, and Woke show as an icon in simple sidebar folders, leaving the title more room. Off, the word shows too.",
   "e625da3ce15149fe": "Search results newest date first",
   "886cf058f4116ba4": "Titles starting with MMDD_ sort by that date, others by their activity date.",
-  "2497e67dd27a7c92": "Tag filter bar",
   "c32af4b72c097f74": "Activity date",
   "a9c744b211a180ea": "Tags",
   "a69e11c1c006f3c1": [
@@ -669,7 +668,6 @@
   "b760f83df09047c7": "Composer: Refine Prompt",
   "8c4230fd4a59e0a2": "Refine prompt",
   "4c19220bb0f84058": "Personalizado",
-  "bf305a28cd497712": "Show the tag chips above the thread list; unselected chips show a dot for their most urgent thread status. Off, the list is not filtered by tags.",
   "4279f812379c50e0": "Esta versão não envia dados de uso do produto, a menos que você ative isso nas Configurações.",
   "a0916c3d50550cf5": "Restore preview size",
   "954825c231936883": "Maximize preview",
@@ -768,5 +766,16 @@
   "239d720d37e14d9d": "No effect while Fixed directory is on. When a thread in a group moves into Working, the whole group moves with it under a small group caption, and returns when none of them is running. Off, groups stay in place while their threads run.",
   "c0f2f586ef6bdc91": "Fixed directory",
   "4b481558257fef2a": "Threads keep their place and group when their status changes, and group rows are indented along a line. There is no Working section, including the one in Settings › General.",
-  "4ce4ee419d766c5a": "With Fixed directory off, group rows draw no connector line, and in Working a group is a small grey caption above its rows."
+  "4ce4ee419d766c5a": "With Fixed directory off, group rows draw no connector line, and in Working a group is a small grey caption above its rows.",
+  "13482de5af827de8": ["Only showing “", ["group"], "”"],
+  "7817105c051895e0": [["count"], " hidden groups"],
+  "599b90e5444cf345": [["count"], " need attention"],
+  "e8cccd5c0868e496": ["Restore “", ["group"], "”"],
+  "4fc630d6b2bf647f": "Restore",
+  "a2d2fea577717a3d": "Show all groups",
+  "290639736d06ccad": "Only show this group",
+  "84fbd7a1ec8db89d": "Hide this group",
+  "4e9e6e7932b95080": "1 hidden group",
+  "e63ec4cdfb30d9f0": "1 needs attention",
+  "11caa298da3e09dd": "Show older threads"
 }

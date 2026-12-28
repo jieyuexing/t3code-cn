@@ -1,18 +1,8 @@
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
 import {
-  effectiveSnoozed,
-  type ThreadSnoozeShell,
-} from "@t3tools/client-runtime/state/thread-settled";
-import {
   isListedThreadLineage,
   type OrchestrationV2AppThreadLineage,
 } from "@t3tools/contracts/orchestrationV2";
-
-import {
-  addSidebarTagStatus,
-  type SidebarTagStatus,
-  type SidebarTagThreadStatus,
-} from "./sidebarTagStatus.logic";
 
 const ETECH_TAG = "ETECH";
 
@@ -95,20 +85,6 @@ export interface ThreadTagSource {
     | undefined;
 }
 
-export interface SidebarTagThreadLike extends ThreadTagSource, Omit<ThreadSnoozeShell, "source"> {
-  readonly source?:
-    | (NonNullable<ThreadSnoozeShell["source"]> & {
-        readonly tags?: ReadonlyArray<string> | undefined;
-        readonly pullRequests?: ReadonlyArray<ThreadTagPullRequestLike> | undefined;
-      })
-    | ThreadTagSource["source"]
-    | undefined;
-  readonly archivedAt: string | null;
-  readonly deletedAt?: string | null | undefined;
-  readonly settledOverride?: string | null | undefined;
-  readonly lineage?: OrchestrationV2AppThreadLineage | undefined;
-}
-
 export interface SidebarTagSuggestionThreadLike extends ThreadTagSource {
   readonly archivedAt?: string | null | undefined;
   readonly deletedAt?: string | null | undefined;
@@ -118,13 +94,6 @@ export interface SidebarTagSuggestionThreadLike extends ThreadTagSource {
 export interface ResolvedThreadTag {
   readonly tag: string;
   readonly source: "auto" | "manual";
-}
-
-export interface SidebarTagCount {
-  readonly tag: string;
-  readonly activeCount: number;
-  readonly totalCount: number;
-  readonly status?: SidebarTagStatus;
 }
 
 export type NormalizeUserTagResult =
@@ -155,20 +124,6 @@ export function resolveMajorTags(
 /** Position of `tag` among the major tags, or -1 for an ordinary tag. */
 export function majorTagRank(tag: string, majorTags: ReadonlyArray<string>): number {
   return majorTags.findIndex((candidate) => isSameThreadTag(candidate, tag));
-}
-
-/** Only the first major tag isolates work; later ones are styled and sorted but never isolate. */
-export function resolveIsolatedWorkTag(
-  serverRules: ReadonlyArray<ServerAutoTagTitleRule> = activeServerAutoTagRules,
-): string | null {
-  return resolveMajorTags(serverRules)[0] ?? null;
-}
-
-export function isIsolatedWorkTag(
-  tag: string,
-  isolatedWorkTag: string | null = resolveIsolatedWorkTag(),
-): boolean {
-  return isolatedWorkTag !== null && isSameThreadTag(tag, isolatedWorkTag);
 }
 
 export function makeAutoMarkerInternalTag(tag: string): string {
@@ -304,10 +259,6 @@ export function setServerAutoTagTitleRules(rules: ReadonlyArray<ServerAutoTagTit
   activeServerAutoTagRules = rules;
 }
 
-export function getServerAutoTagTitleRules(): ReadonlyArray<ServerAutoTagTitleRule> {
-  return activeServerAutoTagRules;
-}
-
 /** Infers ordered, deduplicated auto tags from server title/project rules plus local rules and PR repos. */
 export function inferAutoThreadTags(
   thread: ThreadTagSource,
@@ -377,12 +328,6 @@ export function getUserThreadTags(thread: ThreadTagSource): ReadonlyArray<string
     result.push(trimmed);
   }
   return result;
-}
-
-export function threadHasUserTag(thread: ThreadTagSource, tag: string): boolean {
-  const needle = tag.trim().toLowerCase();
-  if (needle.length === 0) return false;
-  return getUserThreadTags(thread).some((candidate) => candidate.toLowerCase() === needle);
 }
 
 // 侧栏每次重绘都会对全部会话反复取标签。按会话对象记住上次结果，命中前逐项核对用到的
@@ -533,67 +478,12 @@ export function getSuppressedAutoTagLabels(
   return result;
 }
 
-export function getEffectiveThreadTagNames(
-  thread: ThreadTagSource,
-  projectTitle?: string | null,
-  serverRules: ReadonlyArray<ServerAutoTagTitleRule> = activeServerAutoTagRules,
-): ReadonlyArray<string> {
-  return getEffectiveThreadTags(thread, projectTitle, serverRules).map((item) => item.tag);
-}
-
-export function threadHasEffectiveTag(
-  thread: ThreadTagSource,
-  tag: string,
-  projectTitle?: string | null,
-  serverRules: ReadonlyArray<ServerAutoTagTitleRule> = activeServerAutoTagRules,
-): boolean {
-  const needle = tag.trim().toLowerCase();
-  if (needle.length === 0) return false;
-  return getEffectiveThreadTagNames(thread, projectTitle, serverRules).some(
-    (candidate) => candidate.toLowerCase() === needle,
-  );
-}
-
 function sameTag(left: string, right: string): boolean {
   return left.trim().toLowerCase() === right.trim().toLowerCase();
 }
 
 export function isTagInList(tags: ReadonlyArray<string>, tag: string): boolean {
   return tags.some((candidate) => sameTag(candidate, tag));
-}
-
-/** Adds `tag`, or removes it when the list already holds it in any casing. */
-export function toggleTagInList(tags: ReadonlyArray<string>, tag: string): ReadonlyArray<string> {
-  return isTagInList(tags, tag)
-    ? tags.filter((candidate) => !sameTag(candidate, tag))
-    : [...tags, tag.trim()];
-}
-
-export function threadHasAnyEffectiveTag(
-  thread: ThreadTagSource,
-  tags: ReadonlyArray<string>,
-  projectTitle?: string | null,
-  serverRules: ReadonlyArray<ServerAutoTagTitleRule> = activeServerAutoTagRules,
-): boolean {
-  if (tags.length === 0) return false;
-  return getEffectiveThreadTagNames(thread, projectTitle, serverRules).some((candidate) =>
-    isTagInList(tags, candidate),
-  );
-}
-
-/** Keeps selected or excluded tags on the strip at zero when no visible thread counts them, so they stay reversible. */
-export function withPinnedSidebarTags(
-  tagCounts: ReadonlyArray<SidebarTagCount>,
-  pinnedTags: ReadonlyArray<string>,
-): ReadonlyArray<SidebarTagCount> {
-  const missing: string[] = [];
-  for (const tag of pinnedTags) {
-    if (isInternalThreadTag(tag)) continue;
-    if (isTagInList(missing, tag) || tagCounts.some((item) => sameTag(item.tag, tag))) continue;
-    missing.push(tag);
-  }
-  if (missing.length === 0) return tagCounts;
-  return [...missing.map((tag) => ({ tag, activeCount: 0, totalCount: 0 })), ...tagCounts];
 }
 
 function normalizeTagName(tag: string): string {
@@ -708,60 +598,6 @@ function isVisibleListedThread(thread: {
   return true;
 }
 
-/** Aggregates effective tag counts across unarchived, non-deleted, top-level threads; isolated work tag only when asked. */
-export function collectSidebarTagCounts<T extends SidebarTagThreadLike>(
-  threads: ReadonlyArray<T>,
-  projectTitleOf: (thread: T) => string | null | undefined = () => null,
-  now: string = new Date().toISOString(),
-  includeIsolatedWork = false,
-  serverRules: ReadonlyArray<ServerAutoTagTitleRule> = activeServerAutoTagRules,
-  statusOf?: (thread: T) => SidebarTagThreadStatus | null,
-): ReadonlyArray<SidebarTagCount> {
-  const byKey = new Map<
-    string,
-    { tag: string; activeCount: number; totalCount: number; status?: SidebarTagStatus }
-  >();
-  const isolatedWorkTag = resolveIsolatedWorkTag(serverRules);
-  const majorTags = resolveMajorTags(serverRules);
-
-  for (const thread of threads) {
-    if (!isVisibleListedThread(thread)) continue;
-    const isActive =
-      thread.settledOverride !== "settled" &&
-      !effectiveSnoozed(thread as ThreadSnoozeShell, { now });
-
-    const tags = getEffectiveThreadTagNames(thread, projectTitleOf(thread), serverRules);
-    if (tags.length === 0) continue;
-    const status = statusOf?.(thread);
-
-    for (const tag of tags) {
-      if (!includeIsolatedWork && isIsolatedWorkTag(tag, isolatedWorkTag)) continue;
-      const key = tag.toLowerCase();
-      const item = byKey.get(key) ?? { tag, activeCount: 0, totalCount: 0 };
-      item.totalCount += 1;
-      if (isActive) item.activeCount += 1;
-      if (status) item.status = addSidebarTagStatus(item.status, status);
-      byKey.set(key, item);
-    }
-  }
-
-  return [...byKey.values()].toSorted((left, right) => {
-    const leftRank = majorTagRank(left.tag, majorTags);
-    const rightRank = majorTagRank(right.tag, majorTags);
-    if (leftRank !== rightRank) {
-      return (
-        (leftRank < 0 ? majorTags.length : leftRank) -
-        (rightRank < 0 ? majorTags.length : rightRank)
-      );
-    }
-    return (
-      right.activeCount - left.activeCount ||
-      right.totalCount - left.totalCount ||
-      left.tag.localeCompare(right.tag, "zh-CN")
-    );
-  });
-}
-
 /** Collects deduplicated suggestions from visible threads, current tags, and default presets. */
 export function collectTagSuggestions<T extends SidebarTagSuggestionThreadLike>(
   threads: ReadonlyArray<T>,
@@ -783,7 +619,7 @@ export function collectTagSuggestions<T extends SidebarTagSuggestionThreadLike>(
 
   for (const thread of threads) {
     if (!isVisibleListedThread(thread)) continue;
-    for (const tag of getEffectiveThreadTagNames(thread, projectTitleOf?.(thread), serverRules)) {
+    for (const { tag } of getEffectiveThreadTags(thread, projectTitleOf?.(thread), serverRules)) {
       pushTag(tag);
     }
   }

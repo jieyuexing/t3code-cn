@@ -10,6 +10,7 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
+  type ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Cause from "effect/Cause";
@@ -29,6 +30,7 @@ import { forkParked } from "../serverActivation.ts";
 import { COMPANY_MARKER_TAG, COMPANY_TAG, COMPANY_TAG_KEY } from "./companyTagGuard.cn.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { canShareGroup } from "./threadGroups.ts";
 
 export const AUTO_TAGS_FILE = "cn-auto-tags.json";
 const AUTO_TAG_MARKER_PREFIX = "cn:auto:";
@@ -1321,7 +1323,10 @@ export class AutoTagReactor extends Context.Service<
 
 export interface AutoTagReactorDeps {
   readonly engine: Pick<Orchestrator.OrchestratorV2Shape, "streamDomainEvents" | "dispatch">;
-  readonly projections: Pick<ProjectionStore.ProjectionStoreV2Shape, "findThread" | "getRun">;
+  readonly projections: Pick<
+    ProjectionStore.ProjectionStoreV2Shape,
+    "findThread" | "getRun" | "getUnarchivedThreadGroups"
+  >;
   readonly projects: Pick<ProjectService.ProjectService["Service"], "getById">;
   readonly loadDocument: () => AutoTagsDocument;
   readonly homeDir?: string;
@@ -1381,6 +1386,55 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
     });
   });
 
+  const joinCompanyGroup = Effect.fnUntraced(
+    function* (threadId: ThreadId) {
+      const thread = yield* projections.findThread(threadId);
+      if (
+        thread === null ||
+        thread.deletedAt !== null ||
+        thread.archivedAt !== null ||
+        thread.group != null ||
+        !canShareGroup(thread) ||
+        thread.tags?.some((tag) => tag.startsWith("cn:research:"))
+      )
+        return;
+
+      const groups = yield* projections.getUnarchivedThreadGroups();
+      let existing: ThreadGroup | undefined;
+      for (const { group } of groups) {
+        const path = [...(group.parents ?? []), group];
+        const at = path.findIndex((entry) => entry.id === COMPANY_TAG_KEY);
+        if (at === -1) continue;
+        const entry = path[at]!;
+        if (existing && (existing.placedAt ?? 0) > (entry.placedAt ?? 0)) continue;
+        if (
+          existing &&
+          (existing.placedAt ?? 0) === (entry.placedAt ?? 0) &&
+          existing.icon &&
+          !entry.icon
+        )
+          continue;
+        existing = at === 0 ? entry : { ...entry, parents: path.slice(0, at) };
+      }
+      yield* engine.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make(`server:cn-auto-company-group:${threadId}`),
+        threadId,
+        group: existing ?? { id: COMPANY_TAG_KEY, name: COMPANY_TAG },
+        expectedGroup: null,
+        ...(existing ? { requiredGroupId: existing.id } : {}),
+      });
+    },
+    (effect, threadId) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("cn automatic company group write failed", { threadId, cause }),
+        ),
+      ),
+  );
+
   const applyRuleToTarget = Effect.fnUntraced(function* (
     targetThreadId: ThreadId,
     tag: string,
@@ -1419,6 +1473,9 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
           yield* setTag(targetThreadId, itemId, markerTag, true);
         }
         markSatisfied(targetThreadId, tag);
+        if (addMarker && tag === COMPANY_TAG && thread.group == null) {
+          yield* joinCompanyGroup(targetThreadId);
+        }
       }).pipe(
         Effect.catchCause((cause) =>
           Cause.hasInterruptsOnly(cause)

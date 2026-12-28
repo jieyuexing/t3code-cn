@@ -62,18 +62,11 @@ export const SIDEBAR_LIST_OPTIONS = [
       "Titles starting with MMDD_ sort by that date, others by their activity date.",
     ),
   },
-  {
-    id: "tagFilterBar",
-    label: msg("Tag filter bar"),
-    description: msg(
-      "Show the tag chips above the thread list; unselected chips show a dot for their most urgent thread status. Off, the list is not filtered by tags.",
-    ),
-  },
 ] as const;
 
 export type SidebarListOptionId = (typeof SIDEBAR_LIST_OPTIONS)[number]["id"];
 
-const OffOptions = Schema.Array(Schema.Literals(SIDEBAR_LIST_OPTIONS.map((option) => option.id)));
+const OffOptions = Schema.Array(Schema.String);
 const NONE_OFF: typeof OffOptions.Type = [];
 const STORAGE_KEY = "t3code.cn.sidebarListOptionsOff";
 
@@ -87,17 +80,18 @@ export function useSidebarListOption(id: SidebarListOptionId): boolean {
 }
 
 export function toggledOff(
-  off: ReadonlyArray<SidebarListOptionId>,
+  off: ReadonlyArray<string>,
   id: SidebarListOptionId,
   on: boolean,
-): SidebarListOptionId[] {
+): string[] {
   const others = off.filter((candidate) => candidate !== id);
   return on ? others : [...others, id];
 }
 
 /** The options turned off as one string, for code that memoizes on its inputs. */
 export function useSidebarListOptionsOffKey(): string {
-  return useSidebarListOptionsOff()[0].join();
+  const [off] = useSidebarListOptionsOff();
+  return SIDEBAR_LIST_OPTIONS.flatMap(({ id }) => (off.includes(id) ? [id] : [])).join();
 }
 
 export function listOptionOn(offKey: string, id: SidebarListOptionId): boolean {

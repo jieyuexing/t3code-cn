@@ -36,6 +36,9 @@ vi.mock("gt-react", async (importOriginal) => {
   const gt = await importOriginal<typeof import("gt-react")>();
   return { ...gt, useMessages: () => gt.mSource };
 });
+vi.mock("../cn/sidebarTabs/threadTagsDialogState.cn", () => ({
+  openThreadTagsDialog: () => recordEffect("edit-tags"),
+}));
 vi.mock("../components/customSnoozeDialogStore", () => ({
   requestCustomSnooze: async () => ({ snoozedUntil: "2099-01-02T00:00:00Z" }),
 }));
@@ -69,6 +72,7 @@ vi.mock("../state/entities", () => ({
     id: "thread",
     environmentId: "secondary",
     projectId: "project",
+    archivedAt: null,
     title: "Thread",
     branch: "main",
     worktreePath: null,
@@ -206,6 +210,17 @@ describe("thread menu permissions", () => {
     await state.completed.promise;
     expect(state.effects).toEqual([]);
   });
+});
+
+it("opens the tag dialog for a thread from the title menu", async () => {
+  state.granted.add("secondary");
+  state.show.mockResolvedValue("edit-tags");
+  createMenu().openMenu(position);
+  await state.completed.promise;
+  expect(state.show.mock.calls[0]?.[0]).toEqual(
+    expect.arrayContaining([expect.objectContaining({ id: "edit-tags" })]),
+  );
+  expect(state.effects).toEqual(["edit-tags"]);
 });
 
 describe("thread menu settle", () => {

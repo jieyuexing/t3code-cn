@@ -624,6 +624,8 @@ describe("AutoTagReactor behavior", () => {
   const runWithHarness = (options: {
     readonly threads: ReadonlyArray<OrchestrationV2AppThread>;
     readonly rules?: ReadonlyArray<AutoTagRule>;
+    readonly failGrouping?: boolean;
+    readonly removeGroupAfterEvent?: number;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly runs?: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal" | "userMessageId">>;
   }) =>
@@ -639,6 +641,13 @@ describe("AutoTagReactor behavior", () => {
           dispatch: (command) =>
             Effect.sync(() => {
               dispatches.push(command);
+              if (command.type === "thread.group.set") {
+                if (options.failGrouping) throw new Error("group write failed");
+                const current = threadMap.get(command.threadId);
+                if (current !== undefined) {
+                  threadMap.set(command.threadId, { ...current, group: command.group });
+                }
+              }
               if (command.type === "thread.tag.set") {
                 const current = threadMap.get(command.threadId);
                 if (current !== undefined) {
@@ -658,6 +667,14 @@ describe("AutoTagReactor behavior", () => {
         },
         projections: {
           findThread: (id) => Effect.succeed(threadMap.get(id) ?? null),
+          getUnarchivedThreadGroups: () =>
+            Effect.succeed(
+              [...threadMap.values()].flatMap((thread) =>
+                thread.group && thread.archivedAt === null
+                  ? [{ threadId: thread.id, group: thread.group }]
+                  : [],
+              ),
+            ),
           getRun: (_threadId, runId) =>
             Effect.succeed(
               options.runs?.find((run) => run.id === runId) as OrchestrationV2Run | undefined,
@@ -685,9 +702,13 @@ describe("AutoTagReactor behavior", () => {
         },
       }).pipe(Effect.provide(NodeCrypto.layer));
 
-      for (const event of options.events) {
+      for (const [index, event] of options.events.entries()) {
         if (event.type === "thread.tags-updated") threadMap.set(event.threadId, event.payload);
         yield* reactor.handle(event);
+        const thread = threadMap.get(event.threadId);
+        if (index === options.removeGroupAfterEvent && thread) {
+          threadMap.set(thread.id, { ...thread, group: null });
+        }
       }
       return { dispatches, threadMap };
     });
@@ -1380,6 +1401,74 @@ describe("AutoTagReactor behavior", () => {
             events: [makeThreadEvent("thread.created", root)],
           });
           expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(AUTO_VISIBLE);
+          expect(threadMap.get(ROOT_THREAD_ID)?.group).toEqual({ id: "etech", name: "ETECH" });
+        }),
+      );
+
+      it.effect("joins the current ETECH location only on the first automatic tag", () =>
+        Effect.gen(function* () {
+          const root = makeThread(ROOT_THREAD_ID, { title: "ACME-123" });
+          const target = {
+            id: "etech",
+            name: "Renamed group",
+            icon: { kind: "monogram", text: "E", color: "blue" } as const,
+            parents: [{ id: "archive-project", name: "Projects" }],
+            placedAt: 42,
+          };
+          const other = makeThread(FORK_THREAD_ID, { group: target });
+          const existing = makeThread(ThreadId.make("grouped"), {
+            title: root.title,
+            group: { id: "own", name: "Own group" },
+          });
+          const { threadMap, dispatches } = yield* runWithHarness({
+            threads: [root, other, existing],
+            rules: [VISIBLE_RULE],
+            events: [
+              makeThreadEvent("thread.created", root),
+              makeThreadEvent("thread.created", existing),
+              makeThreadEvent("thread.metadata-updated", root, "later"),
+            ],
+            removeGroupAfterEvent: 0,
+          });
+          expect(dispatches.filter((command) => command.type === "thread.group.set")).toEqual([
+            expect.objectContaining({ threadId: root.id, group: target, expectedGroup: null }),
+          ]);
+          expect(threadMap.get(existing.id)?.group).toEqual(existing.group);
+          const moved = threadMap.get(root.id)!;
+          expect(moved.group).toBeNull();
+          const restarted = yield* runWithHarness({
+            threads: [moved, other],
+            rules: [VISIBLE_RULE],
+            events: [makeThreadEvent("thread.metadata-updated", moved, "after-restart")],
+          });
+          expect(restarted.dispatches).toEqual([]);
+          expect(restarted.threadMap.get(root.id)?.group).toBeNull();
+        }),
+      );
+
+      it.effect("keeps automatic tags when grouping fails and skips linked children", () =>
+        Effect.gen(function* () {
+          const root = makeThread(ROOT_THREAD_ID, { title: "ACME-123" });
+          const child = makeThread(SUB_THREAD_ID, {
+            title: root.title,
+            tags: ["cn:research:fixture"],
+          });
+          const result = yield* runWithHarness({
+            threads: [root, child],
+            rules: [VISIBLE_RULE],
+            failGrouping: true,
+            events: [
+              makeThreadEvent("thread.created", root),
+              makeThreadEvent("thread.created", child),
+            ],
+          });
+          expect(result.threadMap.get(root.id)?.tags).toEqual(AUTO_VISIBLE);
+          expect(result.threadMap.get(child.id)?.tags).toEqual(
+            expect.arrayContaining(AUTO_VISIBLE),
+          );
+          expect(
+            result.dispatches.filter((command) => command.type === "thread.group.set"),
+          ).toEqual([expect.objectContaining({ threadId: root.id })]);
         }),
       );
 

@@ -70,16 +70,16 @@ describe("「侧边栏线程行」面板里的 fork 定制", () => {
     expect(document.querySelectorAll("[data-sidebar-thread-tags]")).toHaveLength(0);
 
     const options = document.querySelectorAll("[data-sidebar-list-option]");
-    expect(options).toHaveLength(9);
+    expect(options).toHaveLength(8);
     expect(
       document.querySelectorAll("[data-sidebar-list-option] [data-cn-custom-tag]"),
-    ).toHaveLength(9);
-    const filterBar = document.querySelector<HTMLElement>(
-      "[data-sidebar-list-option=tagFilterBar] [role=switch]",
+    ).toHaveLength(8);
+    const searchByDate = document.querySelector<HTMLElement>(
+      "[data-sidebar-list-option=searchByDate] [role=switch]",
     )!;
-    expect(filterBar.getAttribute("aria-checked")).toBe("true");
-    await userEvent.click(filterBar);
-    expect(storage.get(OFF_KEY)).toEqual(["tagFilterBar"]);
+    expect(searchByDate.getAttribute("aria-checked")).toBe("true");
+    await userEvent.click(searchByDate);
+    expect(storage.get(OFF_KEY)).toEqual(["searchByDate"]);
 
     // Reset 同时还原布局和列表开关。
     await userEvent.click(screen.getByRole("button", { name: "Reset", exact: true }));

@@ -19,7 +19,6 @@ import {
   useServerConfigEnvironmentIds,
 } from "../state/entities";
 import type { Project } from "../types";
-import { SIDEBAR_EXCLUDED_TAGS_KEY } from "../cn/sidebarTabs/sidebarTabs.logic";
 import Sidebar from "./Sidebar";
 import type { SidebarListOptionId } from "./sidebar/sidebarListOptions.cn";
 import { SidebarProvider } from "./ui/sidebar";
@@ -95,7 +94,6 @@ async function renderSidebar(
     threads: ReturnType<typeof thread>[];
     off?: SidebarListOptionId[];
     settings?: Partial<typeof DEFAULT_CLIENT_SETTINGS>;
-    excludedTags?: string[];
     collapsedGroups?: string[];
   },
 ) {
@@ -105,7 +103,6 @@ async function renderSidebar(
   stack.use(
     memoryLocalStorage(realUseLocalStorage, {
       [OFF_KEY]: input.off ?? [],
-      [SIDEBAR_EXCLUDED_TAGS_KEY]: input.excludedTags ?? [],
       "t3code:sidebar:collapsed-groups": input.collapsedGroups ?? [],
     }),
   );
@@ -233,7 +230,6 @@ describe("「列表与分组」的开关", () => {
     const on = await renderSidebar(stack, {
       threads: threads("on"),
       off: ["fixedTree"],
-      excludedTags: ["bugfix"],
     });
     await using _on = on.screen;
     expect(on.row("gj-a-on").dataset.sidebarSection).toBe("working");
@@ -285,7 +281,6 @@ describe("「列表与分组」的开关", () => {
     const collapsed = await renderSidebar(stack, {
       threads,
       off: ["fixedTree"],
-      excludedTags: ["bugfix"],
       collapsedGroups: ["gc", "group:working:gc"],
     });
     await using _collapsed = collapsed.screen;
@@ -307,7 +302,7 @@ describe("「列表与分组」的开关", () => {
       [...screen.container.querySelectorAll<HTMLElement>("[data-thread-item]")].map((item) =>
         item.dataset.threadItem!.replace(/^.*:uf-/, ""),
       );
-    const on = await renderSidebar(stack, { threads: threads("on"), excludedTags: ["bugfix"] });
+    const on = await renderSidebar(stack, { threads: threads("on") });
     await using _on = on.screen;
     expect(order(on.screen)).toEqual(["solo-on", "g-on"]);
     await on.screen[Symbol.asyncDispose]();
@@ -371,28 +366,5 @@ describe("「列表与分组」的开关", () => {
     expect(order(off.screen)).toEqual(["plain", "run", "asks"]);
     expect(off.row("fs-run-off").dataset.sidebarSection).not.toBe("working");
     expect(statusText(off.row("fs-asks-off"), "Thread fs-asks-off")).not.toBe("");
-  });
-
-  it("标签过滤条：默认显示并按排除项过滤，关掉后不显示也不过滤", async () => {
-    using stack = new DisposableStack();
-    const threads = (suffix: string) => [
-      thread(`tf-tagged-${suffix}`, { tags: ["bugfix"] }),
-      thread(`tf-plain-${suffix}`),
-    ];
-    const on = await renderSidebar(stack, { threads: threads("on"), excludedTags: ["bugfix"] });
-    await using _on = on.screen;
-    expect(on.screen.container.querySelector("[data-thread-item$=':tf-tagged-on']")).toBeNull();
-    expect(on.screen.container.textContent).toContain("#bugfix");
-    await on.screen[Symbol.asyncDispose]();
-
-    using offStack = new DisposableStack();
-    const off = await renderSidebar(offStack, {
-      threads: threads("off"),
-      off: ["tagFilterBar"],
-      excludedTags: ["bugfix"],
-    });
-    await using _off = off.screen;
-    expect(off.row("tf-tagged-off")).not.toBeNull();
-    expect(off.screen.getByRole("button", { name: "给当前会话打标签" }).query()).toBeNull();
   });
 });
