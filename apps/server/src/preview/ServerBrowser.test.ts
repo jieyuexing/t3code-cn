@@ -4993,3 +4993,26 @@ it.live(
       }),
     ).pipe(Effect.provide(layer)),
 );
+
+it.effect("typing and key presses wait until a new page has drawn a frame", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const { page, sessions } = contexts[0]!;
+      const order: Array<string> = [];
+      for (const session of sessions) {
+        const send = session.send.getMockImplementation()!;
+        session.send.mockImplementation(async (method, input) => {
+          const script = (input as { functionDeclaration?: string } | undefined)
+            ?.functionDeclaration;
+          if (!script?.includes("requestAnimationFrame")) return send(method, input);
+          order.push("drawn");
+          return { result: { value: true } };
+        });
+      }
+      Object.assign(page, { keyboard: { press: async (key: string) => void order.push(key) } });
+      yield* broker.invoke({ scope, tabId, operation: "press", input: { key: "a" } });
+      expect(order).toEqual(["drawn", "a"]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);

@@ -55,6 +55,7 @@ import {
   type PreviewAutomationUploadInput,
   type PreviewAutomationWaitForInput,
 } from "@t3tools/contracts/previewAutomation";
+import { untilDrawn } from "./PreviewStill.cn.ts";
 import { AgentScope, agentScopeLauncherScript } from "@t3tools/shared/AgentScope";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -3388,6 +3389,8 @@ const make = Effect.gen(function* () {
     deadlineMs: number,
     signal: AbortSignal,
   ) => {
+    if (request.operation === "type" || request.operation === "press")
+      await untilDrawn(tab.cdp, deadlineMs);
     // One deadline for the whole action. Time spent queued behind other work, or waiting for a page
     // that wakes up, counts against it.
     const timeoutMs = Math.max(1, Math.floor(deadlineMs - performance.now()));
