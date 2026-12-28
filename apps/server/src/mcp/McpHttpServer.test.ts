@@ -446,8 +446,13 @@ it.effect("says so when a saved picture cannot be trusted", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const screenshotNote = "WARNING: the image is almost entirely black.";
-      yield* serveSnapshots("mcp-doubtful-client", { ...snapshotResult, screenshotNote });
+      const inputs = yield* serveSnapshots("mcp-doubtful-client", {
+        ...snapshotResult,
+        screenshotNote,
+      });
       const saved = yield* callSnapshot({ tabId: alternateTabId, save: true });
+      // The agent never sees this picture, so it must not become the one coordinates refer to.
+      expect(inputs).toEqual([{ fullScreenshot: true, savedOnly: true }]);
       expect(saved.structuredContent).toMatchObject({
         screenshotPath: expect.any(String),
         screenshotNote,

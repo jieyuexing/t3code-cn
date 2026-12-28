@@ -5088,6 +5088,41 @@ it.effect("an explicit headed open fails instead of falling back to headless", (
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("a tab in a minimized T3 window counts as background even while its panel shows it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker } = yield* ready;
+      desktopRendersNext = true;
+      const open = (tabId?: PreviewTabId) =>
+        broker.invoke<PreviewAutomationStatus>({
+          scope,
+          ...(tabId ? { tabId } : {}),
+          operation: "open",
+          input: {
+            mode: "headed",
+            display: "foreground",
+            ...(tabId ? {} : { reuseExistingTab: false }),
+          },
+        });
+      const tabId = PreviewTabId.make((yield* open()).tabId!);
+      shownDesktopTabs.add(tabId);
+      expect(yield* open(tabId)).toMatchObject({ visible: true, display: "foreground" });
+
+      for (const session of desktopConnections.at(-1)!.context.sessions) {
+        const send = session.send.getMockImplementation()!;
+        session.send.mockImplementation(async (method, input) =>
+          method === "T3.windowHidden" ? { hidden: true } : send(method, input),
+        );
+      }
+      expect(yield* open(tabId)).toMatchObject({
+        visible: true,
+        display: "background",
+        displayReason: expect.stringContaining("minimized or hidden"),
+      });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.live("a tab moves between foreground and background without losing its page", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -5324,6 +5359,10 @@ it.live("a snapshot says when its picture is blank, black or missing, and keeps 
       yield* look("no frame", content, null);
       yield* look("faint text", `<p style="color:#fafafa">Critical action</p>`);
       yield* look("dark page", `<body style="background:#0a0a0a;color:#eee">Critical action`);
+      yield* look(
+        "night page",
+        `<body style="background:#000;color:#ccc"><h1>Critical action</h1>`,
+      );
       yield* look("empty page", "");
       yield* look("empty canvas", "<canvas width=300 height=300></canvas>");
       expect(seen).toEqual({
@@ -5335,6 +5374,7 @@ it.live("a snapshot says when its picture is blank, black or missing, and keeps 
         "no frame": [false, "There is no screenshot"],
         "faint text": [true, "no note"],
         "dark page": [true, "no note"],
+        "night page": [true, "no note"],
         "empty page": [true, "The page itself is blank"],
         "empty canvas": [true, "WARNING"],
       });

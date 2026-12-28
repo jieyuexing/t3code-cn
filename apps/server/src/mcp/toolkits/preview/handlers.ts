@@ -207,13 +207,17 @@ const handlers = {
         ),
       );
       if (target === undefined || opened.tabId === null) return opened;
-      return yield* invokeTargeted<PreviewAutomationStatus>("navigate", {
+      const navigated = yield* invokeTargeted<PreviewAutomationStatus>("navigate", {
         target,
         tabId: opened.tabId,
         ...(normalizePreviewOpenInput(input).open === true
           ? { [PreviewAutomationBroker.explicitReveal]: true }
           : {}),
       });
+      return {
+        ...navigated,
+        ...(opened.displayReason ? { displayReason: opened.displayReason } : {}),
+      };
     }),
   ),
   preview_navigate: McpToolAccess.actsAsCaller((input) =>

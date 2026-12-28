@@ -86,7 +86,10 @@ it.effect.each([
         connectionId: event.connectionId,
         requestId: event.request.requestId,
         ok: true,
-        result: event.request.operation === "open" ? { ...status, url: "about:blank" } : status,
+        result:
+          event.request.operation === "open"
+            ? { ...status, url: "about:blank", displayReason: "Nobody is looking." }
+            : status,
       });
     }).pipe(Effect.forkScoped);
     yield* Deferred.await(connected);
@@ -101,7 +104,7 @@ it.effect.each([
         reuseExistingTab: false,
       })
       .pipe(Stream.unwrap, Stream.runCollect);
-    expect(results.at(-1)?.result).toEqual(status);
+    expect(results.at(-1)?.result).toEqual({ ...status, displayReason: "Nobody is looking." });
     expect(requests.map(({ operation, input }) => ({ operation, input }))).toEqual([
       { operation: "open", input: { ...row.sent, reuseExistingTab: false } },
       {
