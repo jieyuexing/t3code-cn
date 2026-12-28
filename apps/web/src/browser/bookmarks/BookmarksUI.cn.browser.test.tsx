@@ -240,6 +240,7 @@ describe("Bookmarks jump page, star button, and sidebar browser entry", () => {
           recentEntries={[]}
           onRemoveRecent={() => {}}
           onOpenUrl={onOpenUrl}
+          openDisabled={false}
         />
       </ToastProvider>,
     );
