@@ -233,6 +233,7 @@ const handlers = {
       {
         ...operationInput,
         ...(save === true ? { fullScreenshot: true } : {}),
+        ...(save === true && includeImage !== true ? { savedOnly: true } : {}),
         ...(includeImage === true || save === true ? {} : { pixelsRequired: false }),
       },
     );
@@ -246,12 +247,19 @@ const handlers = {
             message: `${action} does not take modifiers; only press does.`,
           }),
         )
-      : decodeActInput[action](input).pipe(
-          Effect.mapError(
-            (cause) =>
-              new OrchestratorMcpFailure({ code: "invalid_request", message: cause.message }),
-          ),
-        )
+      : input.coordinateSpace !== undefined && action !== "click" && action !== "hover"
+        ? Effect.fail(
+            new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: `${action} does not take coordinateSpace; only click and hover do.`,
+            }),
+          )
+        : decodeActInput[action](input).pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestratorMcpFailure({ code: "invalid_request", message: cause.message }),
+            ),
+          )
     ).pipe(
       Effect.flatMap((decoded) =>
         invokeTargeted<object>(

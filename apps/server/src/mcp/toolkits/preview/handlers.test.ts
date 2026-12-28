@@ -117,6 +117,18 @@ it.effect.each([
   }).pipe(withPreviewScope),
 );
 
+it.effect("preview_act refuses coordinateSpace on an action without coordinates", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* PreviewStandardToolkit.pipe(
+      Effect.provide(McpToolAccess.HandlersLayer.layer(layerStandard)),
+    );
+    const refused = yield* toolkit
+      .handle("preview_act", { action: "press", key: "a", coordinateSpace: "screenshot" })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.flip);
+    expect(refused).toMatchObject({ message: expect.stringContaining("only click and hover do") });
+  }).pipe(withPreviewScope),
+);
+
 describe("claimPreviewRecording", () => {
   it.effect("overlapping and repeated claims return the same retained recording", () =>
     Effect.gen(function* () {

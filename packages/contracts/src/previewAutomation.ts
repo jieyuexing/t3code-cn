@@ -333,12 +333,16 @@ export type PreviewAutomationSetColorSchemeResult =
 const Locator = TrimmedNonEmptyString;
 const LegacySelector = TrimmedNonEmptyString;
 
+/** Unit of `x` and `y`: CSS pixels, or pixels of the last image `preview_snapshot` returned. */
+const PreviewCoordinateSpace = Schema.Literals(["css", "screenshot"]);
+
 const PointerTargetFields = {
   ...PreviewAutomationTabTargetFields,
   selector: Schema.optional(LegacySelector),
   locator: Schema.optional(Locator),
   x: Schema.optional(Schema.Finite),
   y: Schema.optional(Schema.Finite),
+  coordinateSpace: Schema.optional(PreviewCoordinateSpace),
   timeoutMs: OptionalTimeoutMs,
 };
 
@@ -348,12 +352,14 @@ const singlePointerTarget = Schema.makeFilter(
     readonly locator?: string | undefined;
     readonly x?: number | undefined;
     readonly y?: number | undefined;
+    readonly coordinateSpace?: "css" | "screenshot" | undefined;
   }) => {
     const selectorModes =
       Number(input.selector !== undefined) + Number(input.locator !== undefined);
     const hasX = input.x !== undefined;
     const hasY = input.y !== undefined;
     if (hasX !== hasY) return "Coordinates require both x and y.";
+    if (input.coordinateSpace !== undefined && !hasX) return "coordinateSpace needs x and y.";
     const coordinateModes = hasX && hasY ? 1 : 0;
     return selectorModes + coordinateModes === 1 || "Provide exactly one target.";
   },
@@ -503,6 +509,11 @@ export const PreviewAutomationActInput = Schema.Struct({
   selector: Schema.optional(LegacySelector),
   x: Schema.optional(Schema.Finite),
   y: Schema.optional(Schema.Finite),
+  coordinateSpace: Schema.optional(
+    PreviewCoordinateSpace.annotate({
+      description: "screenshot: x,y are pixels of your last `preview_snapshot` image. Default css.",
+    }),
+  ),
   button: Schema.optional(Schema.Literals(["left", "right", "middle"])),
   clickCount: Schema.optional(Schema.Int),
   text: Schema.optional(Schema.String),
@@ -606,6 +617,8 @@ export type PreviewAutomationSnapshot = typeof PreviewAutomationSnapshot.Type;
 export const PreviewAutomationSnapshotInput = Schema.Struct({
   fullScreenshot: Schema.optional(Schema.Boolean),
   pixelsRequired: Schema.optional(Schema.Boolean),
+  /** The caller gets a file path, not the image, so coordinates cannot refer to it. */
+  savedOnly: Schema.optional(Schema.Boolean),
 });
 export type PreviewAutomationSnapshotInput = typeof PreviewAutomationSnapshotInput.Type;
 

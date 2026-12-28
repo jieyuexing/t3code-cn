@@ -10,6 +10,7 @@ import { it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PreviewTabId } from "@t3tools/contracts/preview";
 import type {
+  PreviewAutomationOperation,
   PreviewAutomationResizeResult,
   PreviewAutomationSnapshot,
   PreviewAutomationSnapshotMetadata,
@@ -5193,4 +5194,81 @@ it.effect(
         expect((yield* openOther({})).tabId).toBe(own.tabId);
       }),
     ).pipe(Effect.provide(layer)),
+);
+
+/** A tab on a real Chromium page, rendered at the density the server uses. */
+const realPage = (html: string) =>
+  Effect.gen(function* () {
+    const chromiumBrowser = yield* Effect.acquireRelease(
+      Effect.promise(() => chromium.launch({ headless: true })),
+      (launched) => Effect.promise(() => launched.close()),
+    );
+    const context = yield* Effect.promise(() =>
+      chromiumBrowser.newContext({ deviceScaleFactor: 2 }),
+    );
+    realContextOverride = context;
+    const { broker, tabId } = yield* ready;
+    const page = context.pages()[0]!;
+    yield* Effect.promise(() => page.setContent(html));
+    const call = <A>(operation: PreviewAutomationOperation, input: object, agent = scope) =>
+      broker.invoke<A>({ scope: agent, tabId, operation, input });
+    return { broker, call, page };
+  });
+
+it.live("a point read off the last screenshot lands there at any size, and is never guessed", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { call, page } = yield* realPage(`<style>
+        button { position: fixed; width: 20px; height: 20px; }
+        #far { right: 40px; bottom: 40px; } #near { left: 40px; top: 40px; }
+      </style><button id="far"></button><button id="near"></button>`);
+      const hits = () =>
+        page.evaluate<Array<string>>(
+          `(window.hits ??= (addEventListener("click", (e) => hits.push(e.target.id)), []))`,
+        );
+      yield* Effect.promise(hits);
+      const point = (id: string, image: { width: number; height: number }) =>
+        page.evaluate<{ x: number; y: number }>(`(() => {
+          const box = document.getElementById("${id}").getBoundingClientRect();
+          return {
+            x: ((box.x + 10) * ${image.width}) / innerWidth,
+            y: ((box.y + 10) * ${image.height}) / innerHeight,
+          };
+        })()`);
+      const fromScreenshot = { coordinateSpace: "screenshot" };
+      const refused = (input: object) => call<void>("click", input).pipe(Effect.flip);
+      const missing = yield* refused({ x: 5, y: 5, ...fromScreenshot });
+      expect(missing.message).toContain("includeImage=true");
+
+      for (const size of [
+        { width: 1920, height: 1080 },
+        { width: 390, height: 700 },
+        { width: 1280, height: 800 },
+      ]) {
+        yield* call("resize", { mode: "freeform", ...size });
+        const { screenshot } = yield* call<PreviewAutomationSnapshot>("snapshot", {});
+        for (const id of ["far", "near"]) {
+          const at = yield* Effect.promise(() => point(id, screenshot));
+          yield* call("hover", { ...at, ...fromScreenshot });
+          yield* call("click", { ...at, ...fromScreenshot });
+        }
+        expect(yield* Effect.promise(hits), `${size.width}`).toEqual(["far", "near"]);
+        yield* Effect.promise(() => page.evaluate("hits.length = 0"));
+      }
+
+      const outside = yield* refused({ x: 9_000, y: 5, ...fromScreenshot });
+      expect(outside.message).toContain("outside");
+      yield* call("resize", { mode: "freeform", width: 1000, height: 700 });
+      const stale = yield* refused({ x: 5, y: 5, ...fromScreenshot });
+      expect(stale.message).toContain("1280x800");
+      // Text-only and saved snapshots show the agent no picture.
+      yield* call("snapshot", { pixelsRequired: false });
+      yield* call("snapshot", { fullScreenshot: true, savedOnly: true });
+      expect((yield* refused({ x: 5, y: 5, ...fromScreenshot })).message).toContain("1280x800");
+      expect(yield* Effect.promise(hits)).toEqual([]);
+      // Plain coordinates stay CSS pixels.
+      yield* call("click", { x: 50, y: 50 });
+      expect(yield* Effect.promise(hits)).toEqual(["near"]);
+    }),
+  ).pipe(Effect.provide(layer)),
 );

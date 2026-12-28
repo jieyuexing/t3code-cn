@@ -56,7 +56,7 @@ import {
   type PreviewAutomationWaitForInput,
 } from "@t3tools/contracts/previewAutomation";
 import { displayReason, makeTabModes, waitUntilHidden, windowHidden } from "./PreviewModes.cn.ts";
-import { untilDrawn } from "./PreviewStill.cn.ts";
+import { rememberPicture, toCssPoint, untilDrawn } from "./PreviewStill.cn.ts";
 import { AgentScope, agentScopeLauncherScript } from "@t3tools/shared/AgentScope";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -3441,7 +3441,11 @@ const make = Effect.gen(function* () {
     // One deadline for the whole action. Time spent queued behind other work, or waiting for a page
     // that wakes up, counts against it.
     const timeoutMs = Math.max(1, Math.floor(deadlineMs - performance.now()));
-    const input: unknown = { ...(request.input as object), timeoutMs };
+    const agent = request.agentSessionId ?? "";
+    const input: unknown = await toCssPoint(tab, agent, {
+      ...(request.input as object),
+      timeoutMs,
+    });
     switch (request.operation) {
       case "navigate": {
         const navigateInput = request.input as PreviewAutomationNavigateInput;
@@ -3549,7 +3553,9 @@ const make = Effect.gen(function* () {
         const snapshot = await withScreencastsPaused(tab, () =>
           snapshotInput?.pixelsRequired === false
             ? ServerBrowserPage.snapshotMetadata(rendering)
-            : ServerBrowserPage.snapshot(rendering),
+            : snapshotInput?.savedOnly || tab.desktopResizeUndrawn
+              ? ServerBrowserPage.snapshot(rendering)
+              : rememberPicture(tab, agent, () => ServerBrowserPage.snapshot(rendering)),
         );
         const loadError = loadErrorOf(tab);
         return loadError ? { ...snapshot, url: loadError.url, loadError } : snapshot;
