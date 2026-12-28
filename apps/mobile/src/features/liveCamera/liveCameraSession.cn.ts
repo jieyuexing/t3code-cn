@@ -36,7 +36,7 @@ export interface LiveCameraClip {
   readonly uri: string;
   readonly durationMs: number;
   readonly sizeBytes: number;
-  /** 录制期间麦克风一直有声音输入；系统静音或被别的 App 抢走时为 false。 */
+  /** 录制期间麦克风一直有声音输入；重启后找回的片段只看得出有没有音轨。 */
   readonly hasAudio: boolean;
 }
 

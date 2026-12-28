@@ -1,94 +1,157 @@
 package expo.modules.t3livecameracn
 
 import android.content.Context
+import android.media.MediaMetadataRetriever
 import android.net.Uri
-import android.util.AtomicFile
 import android.util.Log
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONException
 import org.json.JSONObject
 
 private const val VIDEO_SUFFIX = ".mp4"
 private const val NOTE_SUFFIX = ".json"
-private val leftoversRemoved = AtomicBoolean()
+
+/** 这个进程里正在录、还没交出去的，按编号记。 */
+private val unfinished: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+internal class RecordingFile(
+  val id: String,
+  val threadKey: String,
+  val startedAt: Long,
+  val video: File
+)
 
 /**
- * 录像原件的目录。每段一个 mp4，录完再写一个同名的说明文件；进程中途没了也能凭它找回。
- * 没有说明文件的 mp4 是录到一半被杀留下的，缺文件尾，打不开。
+ * 录像原件的目录。开录前先写好说明（属于哪个会话、何时开始），录完不用再写别的：
+ * 那时存储可能已满，进程也可能马上被杀。其余信息都从 mp4 里读。
  */
 internal class RecordingFiles(context: Context) {
   private val directory = File(context.filesDir, "live-camera")
 
-  init {
-    // 只清上一个进程的，这个进程里没有说明文件的可能正在录。
-    if (leftoversRemoved.compareAndSet(false, true)) {
-      videos().filterNot { noteOf(it).exists() }.forEach(File::delete)
-    }
-  }
-
-  fun create(): File {
+  /** 写不下说明时抛 IOException，这一段就不能录。 */
+  fun create(threadKey: String): RecordingFile {
     if (!directory.isDirectory && !directory.mkdirs()) {
       throw IOException("Could not create ${directory.path}.")
     }
-    return File(directory, "${UUID.randomUUID()}$VIDEO_SUFFIX")
-  }
-
-  /** 记下这一段属于哪个会话，返回交给 JS 的内容。说明写不进去时照样交付，只是重启后找不回。 */
-  fun save(video: File, threadKey: String, durationMs: Double, hasAudio: Boolean): Map<String, Any> {
-    val clip = mapOf(
-      "id" to video.name.removeSuffix(VIDEO_SUFFIX),
-      "threadKey" to threadKey,
-      "startedAt" to System.currentTimeMillis() - durationMs,
-      "durationMs" to durationMs,
-      "sizeBytes" to video.length().toDouble(),
-      "hasAudio" to hasAudio
-    )
-    val note = AtomicFile(noteOf(video))
-    var stream: FileOutputStream? = null
+    val id = UUID.randomUUID().toString()
+    val recording = RecordingFile(id, threadKey, System.currentTimeMillis(), videoOf(id))
+    unfinished += id
     try {
-      stream = note.startWrite()
-      stream.write(JSONObject(clip).toString().toByteArray())
-      note.finishWrite(stream)
+      FileOutputStream(noteOf(id)).use { stream ->
+        val note = JSONObject().put("threadKey", threadKey).put("startedAt", recording.startedAt)
+        stream.write(note.toString().toByteArray())
+        stream.fd.sync()
+      }
     } catch (error: IOException) {
-      note.failWrite(stream)
-      Log.w("T3LiveCamera", "Could not save the recording note.", error)
+      discard(recording)
+      throw error
     }
-    return clip + ("uri" to Uri.fromFile(video).toString())
+    return recording
   }
 
-  fun list(): List<Map<String, Any>> = videos().mapNotNull { video ->
-    try {
-      val note = JSONObject(String(AtomicFile(noteOf(video)).readFully()))
-      mapOf(
-        "id" to note.getString("id"),
-        "threadKey" to note.getString("threadKey"),
-        "startedAt" to note.getDouble("startedAt"),
-        "durationMs" to note.getDouble("durationMs"),
-        "sizeBytes" to note.getDouble("sizeBytes"),
-        "hasAudio" to note.getBoolean("hasAudio"),
-        "uri" to Uri.fromFile(video).toString()
-      )
-    } catch (_: IOException) {
-      null
-    } catch (_: JSONException) {
-      null
-    }
+  /** 录完并交出去了，从此可以被 [list] 找到。 */
+  fun finish(recording: RecordingFile) {
+    unfinished -= recording.id
+  }
+
+  fun discard(recording: RecordingFile) {
+    remove(recording.id)
+    unfinished -= recording.id
   }
 
   fun remove(id: String) {
-    val video = File(directory, "$id$VIDEO_SUFFIX")
-    // 先删说明：中途被杀时剩下的 mp4 会在下次启动清掉。
-    noteOf(video).delete()
-    video.delete()
+    // 说明后删：中途被杀时，剩下的说明会在下次列出时清掉。
+    videoOf(id).delete()
+    noteOf(id).delete()
   }
 
-  private fun videos(): List<File> =
-    directory.listFiles { file -> file.name.endsWith(VIDEO_SUFFIX) }.orEmpty().toList()
+  /** 已录完的，顺带清掉上次录到一半被杀留下的。要读每个视频，别在主线程调用。 */
+  fun list(): List<Map<String, Any>> {
+    val names = directory.list().orEmpty().toSet()
+    names.filter { it.endsWith(NOTE_SUFFIX) }.map { it.removeSuffix(NOTE_SUFFIX) }
+      .filter { it + VIDEO_SUFFIX !in names && it !in unfinished }
+      .forEach(::remove)
+    return names.filter { it.endsWith(VIDEO_SUFFIX) }.map { it.removeSuffix(VIDEO_SUFFIX) }
+      .filter { it !in unfinished }
+      .mapNotNull(::describe)
+  }
 
-  private fun noteOf(video: File) =
-    File(directory, video.name.removeSuffix(VIDEO_SUFFIX) + NOTE_SUFFIX)
+  private fun describe(id: String): Map<String, Any>? = try {
+    val video = videoOf(id)
+    val media = readMedia(video)
+    if (media != null) {
+      val note = JSONObject(noteOf(id).readText())
+      mapOf(
+        "id" to id,
+        "threadKey" to note.getString("threadKey"),
+        "startedAt" to note.getDouble("startedAt"),
+        "sizeBytes" to video.length().toDouble(),
+        "uri" to Uri.fromFile(video).toString()
+      ) + media
+    } else {
+      // 系统的媒体服务出错时也读不出，所以只有文件本身确实没写完才删，其余留到下次。
+      if (!hasCompleteIndex(video)) remove(id)
+      null
+    }
+  } catch (error: IOException) {
+    skipped(id, error)
+  } catch (error: JSONException) {
+    skipped(id, error)
+  }
+
+  private fun skipped(id: String, error: Exception): Map<String, Any>? {
+    Log.w("T3LiveCamera", "Could not read recording $id.", error)
+    return null
+  }
+
+  private fun videoOf(id: String) = File(directory, id + VIDEO_SUFFIX)
+
+  private fun noteOf(id: String) = File(directory, id + NOTE_SUFFIX)
+}
+
+/** 系统打不开、或读不出画面和时长时返回 null。 */
+private fun readMedia(video: File): Map<String, Any>? {
+  val retriever = MediaMetadataRetriever()
+  return try {
+    retriever.setDataSource(video.path)
+    val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+      ?.toDoubleOrNull()
+    val hasVideo = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) != null
+    if (durationMs == null || durationMs <= 0 || !hasVideo) {
+      null
+    } else {
+      val audio = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)
+      mapOf("durationMs" to durationMs, "hasAudio" to (audio != null))
+    }
+  } catch (error: RuntimeException) {
+    Log.w("T3LiveCamera", "Could not open ${video.name}.", error)
+    null
+  } finally {
+    retriever.release()
+  }
+}
+
+/** mp4 的索引（moov）在收尾时才写；没有它，或它没写全，这个文件谁也放不了。 */
+private fun hasCompleteIndex(video: File): Boolean = RandomAccessFile(video, "r").use { file ->
+  val length = file.length()
+  var offset = 0L
+  while (offset + 8 <= length) {
+    file.seek(offset)
+    val shortSize = file.readInt().toLong() and 0xffffffffL
+    val type = ByteArray(4).also(file::readFully).decodeToString()
+    val size = when (shortSize) {
+      0L -> length - offset
+      1L -> if (offset + 16 <= length) file.readLong() else return false
+      else -> shortSize
+    }
+    if (size < 8 || size > length - offset) return false
+    if (type == "moov") return true
+    offset += size
+  }
+  false
 }

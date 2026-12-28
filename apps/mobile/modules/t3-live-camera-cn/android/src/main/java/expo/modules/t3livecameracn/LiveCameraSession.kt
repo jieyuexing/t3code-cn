@@ -2,6 +2,7 @@ package expo.modules.t3livecameracn
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import android.util.Size
 import android.view.OrientationEventListener
@@ -34,11 +35,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Observer
 import expo.modules.kotlin.exception.CodedException
-import java.io.File
+import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 private const val FRAME_TIMEOUT_MS = 5_000L
@@ -187,23 +190,27 @@ internal class LiveCameraSession(
   suspend fun startRecording(threadKey: String, maxBytes: Long, maxMillis: Long, height: Int): Boolean {
     val current = active ?: throw LiveCameraException("stopped", "The live camera is off.")
     if (recording != null) throw LiveCameraException("recording", "A recording is already running.")
+    val file = try {
+      withContext(Dispatchers.IO) { files.create(threadKey) }
+    } catch (error: IOException) {
+      throw LiveCameraException("recording-storage-full", "Could not save the recording note.", error)
+    }
     val started = CompletableDeferred<Unit>()
-    var file: File? = null
     val framesPaused = try {
-      file = files.create()
+      if (active !== current) throw LiveCameraException("stopped", "The live camera stopped.")
       val (capture, paused) = attachVideo(current, height) { quality ->
         videoBitRate(maxBytes, maxMillis, if (quality == Quality.FHD) 10_000_000L else 4_000_000L)
       }
-      val output = FileOutputOptions.Builder(file)
+      val output = FileOutputOptions.Builder(file.video)
         .setFileSizeLimit(maxBytes)
         .setDurationLimitMillis(maxMillis)
         .build()
       recording = capture.output.prepareRecording(context, output)
         .withAudioEnabled()
-        .start(mainExecutor, RecordingListener(file, threadKey, started))
+        .start(mainExecutor, RecordingListener(file, started))
       paused
     } catch (error: Exception) {
-      file?.delete()
+      files.discard(file)
       detachVideo()
       throw if (error is SecurityException) {
         LiveCameraException("microphone-permission", "Microphone access is missing.", error)
@@ -285,8 +292,7 @@ internal class LiveCameraSession(
   }
 
   private inner class RecordingListener(
-    private val file: File,
-    private val threadKey: String,
+    private val file: RecordingFile,
     private val started: CompletableDeferred<Unit>
   ) : Consumer<VideoRecordEvent> {
     private var hasAudio = true
@@ -307,15 +313,23 @@ internal class LiveCameraSession(
     }
 
     private fun deliver(event: VideoRecordEvent.Finalize) {
-      if (event.error in PLAYABLE_ENDINGS && file.length() > 0) {
+      if (event.error in PLAYABLE_ENDINGS && file.video.length() > 0) {
         started.complete(Unit)
-        val durationMs = event.recordingStats.recordedDurationNanos / 1_000_000.0
-        val clip = files.save(file, threadKey, durationMs, hasAudio)
+        val clip = mapOf(
+          "id" to file.id,
+          "threadKey" to file.threadKey,
+          "startedAt" to file.startedAt.toDouble(),
+          "durationMs" to event.recordingStats.recordedDurationNanos / 1_000_000.0,
+          "sizeBytes" to file.video.length().toDouble(),
+          "hasAudio" to hasAudio,
+          "uri" to Uri.fromFile(file.video).toString()
+        )
         val endedBy = EARLY_ENDINGS[event.error]
         onRecordingFinished(if (endedBy == null) clip else clip + ("endedBy" to endedBy))
+        files.finish(file)
         return
       }
-      file.delete()
+      files.discard(file)
       val code = when (event.error) {
         VideoRecordEvent.Finalize.ERROR_INSUFFICIENT_STORAGE -> "recording-storage-full"
         else -> "recording-failed"

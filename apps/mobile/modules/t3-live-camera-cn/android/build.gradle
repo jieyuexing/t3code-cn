@@ -12,6 +12,9 @@ android {
     versionCode 1
     versionName '0.0.0'
   }
+  testOptions {
+    unitTests.includeAndroidResources = true
+  }
 }
 
 // 与 expo-camera 相同：CameraX 编译要用真正的 ListenableFuture 类，Guava 会把它换成空包。
@@ -28,4 +31,13 @@ dependencies {
   implementation "androidx.camera:camera-video:${cameraxVersion}"
   implementation "androidx.camera:camera-view:${cameraxVersion}"
   implementation 'androidx.appcompat:appcompat:1.7.1'
+  testImplementation 'junit:junit:4.13.2'
+  testImplementation 'org.robolectric:robolectric:4.16.1'
+}
+
+// Expo 用 Java 17 编译模块；Robolectric 的 Android 16 运行时要 21。
+tasks.withType(Test).configureEach {
+  javaLauncher = javaToolchains.launcherFor {
+    languageVersion = JavaLanguageVersion.of(21)
+  }
 }

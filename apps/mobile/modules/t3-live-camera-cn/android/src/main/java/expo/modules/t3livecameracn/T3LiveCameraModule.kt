@@ -49,7 +49,8 @@ class T3LiveCameraModule : Module() {
     }
 
     AsyncFunction("listRecordings").Coroutine<List<Map<String, Any>>> {
-      withContext(Dispatchers.Main) { session }.listRecordings()
+      val session = withContext(Dispatchers.Main) { session }
+      withContext(Dispatchers.IO) { session.listRecordings() }
     }
 
     AsyncFunction("removeRecording") { id: String -> session.removeRecording(id) }
