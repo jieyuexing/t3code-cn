@@ -22,7 +22,7 @@ export type ResearchMenuItems = ReadonlyArray<ContextMenuItem<ResearchMenuId>>;
 export const isResearchAction = (action: string): action is ResearchMenuId =>
   action.startsWith("research:");
 
-/** 主会话的菜单能新建、关联和汇总；研究线的菜单只有回到主会话和换、解关联。 */
+/** 挂靠在菜单第一层，紧挨在子菜单上方；主会话的子菜单能新建、关联和汇总，子会话的能回到主会话和解关联。 */
 export function researchMenuItems(
   thread: EnvironmentThreadShell,
   /** 关联按全部会话判断，隐藏的只是不提示。 */
@@ -36,34 +36,44 @@ export function researchMenuItems(
   const mainShown = visible.some(
     ({ environmentId, id }) => environmentId === main?.environmentId && id === main.id,
   );
+  const submenu = (children: ResearchMenuItems) => ({
+    id: "research" as const,
+    label: copy.menu,
+    icon: "list-tree",
+    children,
+  });
+  const unlink = { id: "research:unlink" as const, label: copy.unlink };
   // 直接打开的隐藏会话不能当主会话，只留解除关联。
   if (
     !visible.some(
       ({ environmentId, id }) => environmentId === thread.environmentId && id === thread.id,
     )
   ) {
-    const unlink = [{ id: "research:unlink" as const, label: copy.unlink }];
-    return main ? [{ id: "research", label: copy.menu, icon: "list-tree", children: unlink }] : [];
+    return main ? [submenu([unlink])] : [];
+  }
+  const attach = { id: "research:attach" as const, label: copy.attach, icon: "list-tree" };
+  if (main) {
+    return [
+      attach,
+      submenu(
+        mainShown
+          ? [
+              { id: "research:open-main", label: copy.openMain },
+              { ...unlink, separatorBefore: true },
+            ]
+          : [unlink],
+      ),
+    ];
   }
   const hasChildren = researchChildren(visible, links, thread).length > 0;
-  const children: ResearchMenuItems = main
-    ? [
-        ...(mainShown ? [{ id: "research:open-main" as const, label: copy.openMain }] : []),
-        { id: "research:attach", label: copy.attach },
-        { id: "research:unlink", label: copy.unlink, separatorBefore: true },
-      ]
-    : [
-        {
-          id: "research:inherit",
-          label: copy.createInherit,
-          disabled: thread.latestRun === null,
-        },
-        { id: "research:brief", label: copy.createBrief, disabled: thread.latestRun === null },
-        { id: "research:blank", label: copy.createBlank },
-        { id: "research:add", label: copy.addExisting, separatorBefore: true },
-        ...(hasChildren
-          ? [{ id: "research:summary" as const, label: copy.summarize }]
-          : [{ id: "research:attach" as const, label: copy.attach }]),
-      ];
-  return [{ id: "research", label: copy.menu, icon: "list-tree", children }];
+  return [
+    ...(hasChildren ? [] : [attach]),
+    submenu([
+      { id: "research:inherit", label: copy.createInherit, disabled: thread.latestRun === null },
+      { id: "research:brief", label: copy.createBrief, disabled: thread.latestRun === null },
+      { id: "research:blank", label: copy.createBlank },
+      { id: "research:add", label: copy.addExisting, separatorBefore: true },
+      ...(hasChildren ? [{ id: "research:summary" as const, label: copy.summarize }] : []),
+    ]),
+  ];
 }

@@ -4,7 +4,7 @@ import { expect } from "e2e";
 import { test, WEB } from "./t3.ts";
 
 test(
-  "Research threads can be made, linked, summarized, and let go from their main thread",
+  "Child threads can be made, linked, summarized, and let go from their main thread",
   WEB,
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("demo");
@@ -45,7 +45,7 @@ test(
         );
         return null;
       }, point);
-      await screen.getByRole("menuitem", "研究子会话", { exact: true }).hover();
+      await screen.getByRole("menuitem", "子会话", { exact: true }).hover();
     };
     const pick = async (threadId: string, item: string) => {
       await openMenu(threadId);
@@ -101,24 +101,24 @@ test(
     expect(await nestedTitles()).toContain("旧的调研");
 
     // 收起状态和关联都经得起重载。
-    const heading = screen.getByRole("button", /^研究线 4/);
+    const toggle = screen.getByRole("button", /^「主线方案」的子会话/);
     await browser.reload();
     await expect(nested).toHaveCount(4);
     await app.screenshot("06-after-reload");
     await row(main.threadId).click();
-    await heading.tap();
+    await toggle.tap();
     await expect(nested).toHaveCount(0);
     await browser.reload();
-    await expect(heading).toHaveAttribute("aria-expanded", "false");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await expect(nested).toHaveCount(0);
     await app.screenshot("07-collapsed-after-reload");
-    await heading.tap();
+    await toggle.tap();
     await expect(nested).toHaveCount(4);
 
-    // 汇总：接在已有草稿后面，不发送；没有消息的研究线选不了。
+    // 汇总：接在已有草稿后面，不发送；没有消息的子会话选不了。
     await composer.pressSequentially("我先写到一半");
-    await screen.getByRole("button", "汇总研究线…").tap();
-    const dialog = screen.getByRole("dialog", "汇总研究线");
+    await pick(main.threadId, "汇总子会话…");
+    const dialog = screen.getByRole("dialog", "汇总子会话");
     await expect(dialog.getByRole("checkbox")).toHaveCount(4);
     await app.screenshot("08-summary-dialog");
     await dialog.getByRole("button", "加到草稿").tap();

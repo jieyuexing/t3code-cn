@@ -46,6 +46,15 @@ vi.mock("../state/session", { spy: true });
 vi.mock("../state/use-orchestration-command", { spy: true });
 vi.mock("../localApi", { spy: true });
 vi.mock("../state/terminalSessions", { spy: true });
+// 按住 Mod 才有跳转提示，测试环境没有服务端下发的快捷键。
+vi.mock(import("../state/server"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
+  const keybindings = compileResolvedKeybindingsConfig(
+    ([1, 2, 3, 4] as const).map((n) => ({ key: `mod+${n}`, command: `thread.jump.${n}` as const })),
+  );
+  return { ...(await original()), primaryServerKeybindingsAtom: Atom.make(keybindings) };
+});
 vi.mock("./sidebar/SidebarChrome", () => ({
   SidebarChromeHeader: () => null,
   SidebarChromeFooter: () => null,
@@ -116,7 +125,7 @@ interface Spec {
   project?: Project;
   group?: ThreadGroup;
   day: number;
-  /** 研究线的内部标签。 */
+  /** 子会话的内部标签。 */
   researchOf?: string;
   extra?: object;
 }
@@ -144,6 +153,8 @@ async function renderSidebar(
     off?: string[];
     settings?: Partial<typeof DEFAULT_CLIENT_SETTINGS>;
     collapsedGroups?: string[];
+    /** 收起了子会话的主会话。 */
+    collapsedChildren?: string[];
     width?: number;
     route?: string;
   },
@@ -155,6 +166,9 @@ async function renderSidebar(
     memoryLocalStorage(realUseLocalStorage, {
       [OFF_KEY]: input.off ?? [],
       "t3code:sidebar:collapsed-groups": input.collapsedGroups ?? [],
+      "t3code:sidebar:collapsed-research": (input.collapsedChildren ?? []).map(
+        (id) => `local:${id}`,
+      ),
     }),
   );
   await page.viewport(1280, 900);
@@ -550,7 +564,7 @@ describe("固定目录：缩进加竖线", () => {
       expect(box.right, `${id} icon`).toBeLessThanOrEqual(rect(title).left);
     }
 
-    // 研究线再缩一层：它的线和标题都比主会话靠右。
+    // 子会话再缩一层：它的线和标题都比主会话靠右。
     const research = shown
       .row("main")
       .querySelector<HTMLElement>("[data-testid=research-threads]")!;
@@ -575,8 +589,8 @@ describe("固定目录：缩进加竖线", () => {
     allowDrag(stack, threads);
     const shown = await renderSidebar(stack, { threads });
     await using _shown = shown.screen;
-    // 行画出来之前只占预留高度，带研究线的那行画完会变高，等它定下来再量。
-    await vi.waitFor(() => expect(rect(shown.row("main")).height).toBeGreaterThan(100));
+    // 行画出来之前只占预留高度，带子会话的那行画完会变高，等它定下来再量。
+    await vi.waitFor(() => expect(rect(shown.row("main")).height).toBeGreaterThan(80));
     const items = () => [
       ...shown.screen.container.querySelectorAll<HTMLElement>(
         "[data-thread-item], li:has(> [data-sidebar-row^='group:'])",
@@ -639,6 +653,372 @@ describe("固定目录：缩进加竖线", () => {
       const before = [rect(shown.row(id)).height, rect(surface).height];
       await userEvent.hover(surface);
       expect([rect(shown.row(id)).height, rect(surface).height], id).toEqual(before);
+    }
+  });
+});
+
+// fork：子会话直接列在主会话行下面，收起箭头在主会话行上（用户 12-28）。
+const CHILD_SPECS: Spec[] = [
+  { id: "lead", day: 8, title: LONG },
+  { id: "ask", day: 8, researchOf: "lead" },
+  { id: "build", day: 7, researchOf: "lead" },
+  { id: "main", day: 6, group: handheld, title: `${LONG} 3` },
+  { id: "note", day: 6, researchOf: "main" },
+  { id: "kept", day: 5, group: handheld },
+];
+const childThreads = (statuses: Record<string, Status> = {}) =>
+  CHILD_SPECS.map((spec) => shell(spec, statuses[spec.id] ?? "idle"));
+
+const LAYOUTS = {
+  卡片与分组行: {},
+  单行: { boringSidebarEnabled: true, boringSidebarMultilineRows: false },
+  多行: { boringSidebarEnabled: true, boringSidebarMultilineRows: true },
+  标题在首行的卡片: {
+    sidebarRowLayout: { top: ["title", "spacer", "time"], middle: ["projectName"] },
+  },
+} as const;
+
+const surfaceOf = (row: HTMLElement) => row.querySelector<HTMLElement>("[data-sidebar-row]")!;
+const toggleOf = (row: HTMLElement) =>
+  row.querySelector<HTMLButtonElement>("[data-research-toggle]")!;
+const childRowsOf = (row: HTMLElement) => [
+  ...row.querySelectorAll<HTMLElement>("[data-testid=research-thread-row]"),
+];
+const titleElement = (row: HTMLElement, title: string) =>
+  [...surfaceOf(row).querySelectorAll<HTMLElement>("[dir]")].find(
+    (element) => element.textContent === title,
+  )!;
+const overlaps = (a: DOMRect, b: DOMRect) =>
+  a.left < b.right - 0.5 &&
+  b.left < a.right - 0.5 &&
+  a.top < b.bottom - 0.5 &&
+  b.top < a.bottom - 0.5;
+/** 悬停时浮出来、真正看得见的按钮。 */
+const shownControls = (row: HTMLElement) =>
+  [...surfaceOf(row).querySelectorAll<HTMLButtonElement>("button")].filter((button) => {
+    if (button.hasAttribute("data-research-toggle")) return false;
+    for (let at: HTMLElement | null = button; at && at !== row; at = at.parentElement) {
+      if (getComputedStyle(at).opacity === "0") return false;
+    }
+    return true;
+  });
+const isTopmost = (element: HTMLElement) => {
+  const box = rect(element);
+  return element.contains(
+    document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2),
+  );
+};
+
+describe("子会话行", () => {
+  it.each([
+    ["卡片与分组行", "开"],
+    ["卡片与分组行", "关"],
+    ["单行", "开"],
+    ["单行", "关"],
+    ["多行", "开"],
+    ["多行", "关"],
+  ] as const)("%s、固定目录%s：没有标题行，竖线从主会话行连到最后一条", async (layout, fixed) => {
+    using stack = new DisposableStack();
+    const shown = await renderSidebar(stack, {
+      threads: childThreads(),
+      settings: LAYOUTS[layout],
+      off: fixed === "开" ? [] : ["fixedTree"],
+    });
+    await using _shown = shown.screen;
+    const container = shown.screen.container;
+    expect(container.querySelector("[data-sidebar-row^='research:']")).toBeNull();
+    expect(container.querySelector('[aria-label="Summarize child threads…"]')).toBeNull();
+    for (const id of ["lead", "main"]) {
+      const row = shown.row(id);
+      const children = childRowsOf(row);
+      expect(children).toHaveLength(id === "lead" ? 2 : 1);
+      const list = children[0]!.parentElement!;
+      await vi.waitFor(() => expect(rect(list).height).toBeGreaterThan(20));
+      expect(parseFloat(getComputedStyle(list).borderInlineStartWidth)).toBeGreaterThan(0);
+      expect(rect(list).top - rect(surfaceOf(row)).bottom, `${id} line top`).toBeCloseTo(0, 0);
+      expect(rect(children[0]!).top - rect(surfaceOf(row)).bottom, `${id} gap`).toBeLessThan(1.5);
+      expect(rect(list).bottom).toBeGreaterThanOrEqual(rect(children.at(-1)!).bottom);
+      for (const child of children) expect(child.dataset.sidebarParent).toBe(`local:${id}`);
+    }
+  });
+
+  it.each(
+    (Object.keys(LAYOUTS) as (keyof typeof LAYOUTS)[]).flatMap((layout) => [
+      ...(["light", "dark"] as const).flatMap((theme) =>
+        [288, 208].map((width) => [layout, theme, width, "开"] as const),
+      ),
+      [layout, "light", 208, "关"] as const,
+    ]),
+  )("%s %s %ipx 固定目录%s：箭头常显，悬停不跳、不遮挡", async (layout, theme, width, fixed) => {
+    using stack = new DisposableStack();
+    document.documentElement.classList.toggle("dark", theme === "dark");
+    stack.defer(() => document.documentElement.classList.remove("dark"));
+    const threads = childThreads({ lead: "input", main: "input" });
+    allowDrag(stack, threads);
+    const shown = await renderSidebar(stack, {
+      threads,
+      width,
+      settings: LAYOUTS[layout],
+      off: fixed === "开" ? [] : ["fixedTree"],
+    });
+    await using _shown = shown.screen;
+    await userEvent.unhover(shown.screen.container);
+    for (const [id, title] of [
+      ["lead", LONG],
+      ["main", `${LONG} 3`],
+    ] as const) {
+      for (const collapsed of [false, true]) {
+        const row = shown.row(id);
+        const surface = surfaceOf(row);
+        const toggle = toggleOf(row);
+        if (collapsed) await userEvent.click(toggle);
+        expect(toggle.getAttribute("aria-expanded")).toBe(String(!collapsed));
+        await userEvent.hover(shown.screen.container.querySelector("[data-testid=frame]")!, {
+          position: { x: 4, y: 850 },
+        });
+        const name = titleElement(row, title);
+        await vi.waitFor(() => expect(rect(toggle).width).toBeGreaterThan(0));
+        const measure = () => ({
+          surface: rect(surface).height,
+          title: rect(name).width,
+          toggle: [rect(toggle).left, rect(toggle).top].map(Math.round),
+        });
+        const before = measure();
+        const onTitleLine = () => {
+          const box = rect(toggle);
+          const text = rect(name);
+          expect(box.top + box.height / 2, `${id} on title line`).toBeGreaterThan(text.top);
+          expect(box.top + box.height / 2, `${id} on title line`).toBeLessThan(text.bottom);
+          expect(box.left, `${id} right of title`).toBeGreaterThanOrEqual(text.right - 0.5);
+          expect(box.right).toBeLessThanOrEqual(rect(surface).right);
+        };
+        onTitleLine();
+        // 和状态同在一行时（单行、分组行、首行放标题的卡片），状态在箭头右边，悬停时照常显示。
+        const card = surface.dataset.testid === "sidebar-row-card";
+        const status = toggle.nextElementSibling as HTMLElement | null;
+        if (!card || layout === "标题在首行的卡片") {
+          expect(status!.querySelector("svg"), `${id} status icon`).not.toBeNull();
+          expect(rect(toggle).right, `${id} status`).toBeLessThanOrEqual(rect(status!).left + 0.5);
+        }
+        await userEvent.hover(toggle);
+        const after = measure();
+        expect(after.surface, `${id} height`).toBe(before.surface);
+        // 首行放标题的卡片沿用原有行为：按钮占位，标题让位。
+        if (layout !== "标题在首行的卡片") expect(after, `${id} hover`).toEqual(before);
+        await vi.waitFor(() => expect(shownControls(row).length, id).toBeGreaterThan(0));
+        for (const button of shownControls(row)) {
+          expect(overlaps(rect(button), rect(toggle)), `${id} controls`).toBe(false);
+        }
+        expect(isTopmost(toggle), `${id} covered`).toBe(true);
+        if (!card) expect(getComputedStyle(status!).opacity, `${id} status`).toBe("1");
+        if (collapsed) await userEvent.click(toggle);
+      }
+    }
+  });
+
+  it("没有子会话的行没有任何变化", async () => {
+    using stack = new DisposableStack();
+    const shown = await renderSidebar(stack, { threads: childThreads() });
+    await using _shown = shown.screen;
+    expect(toggleOf(shown.row("kept"))).toBeNull();
+    expect(childRowsOf(shown.row("kept"))).toHaveLength(0);
+  });
+
+  it("点箭头只收起展开：不打开会话、不拖动、不改名", async () => {
+    using stack = new DisposableStack();
+    const threads = childThreads();
+    allowDrag(stack, threads);
+    const shown = await renderSidebar(stack, { threads });
+    await using _shown = shown.screen;
+    const navigate = vi.spyOn(shown.screen.router!, "navigate").mockResolvedValue(undefined);
+    const row = shown.row("lead");
+    const toggle = toggleOf(row);
+    expect(toggle.getAttribute("aria-label")).toBe(`Child threads of ${LONG}`);
+
+    await userEvent.click(toggle);
+    expect(childRowsOf(row)).toHaveLength(0);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await userEvent.click(toggle);
+    expect(childRowsOf(row)).toHaveLength(2);
+    await userEvent.dblClick(toggle);
+    expect(row.querySelector("input")).toBeNull();
+    expect(navigate).not.toHaveBeenCalled();
+
+    const box = rect(toggle);
+    const pointer = (type: string, y: number, buttons: number) =>
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        isPrimary: true,
+        pointerId: 1,
+        button: 0,
+        buttons,
+        clientX: box.left + 4,
+        clientY: box.top + y,
+      });
+    await act(() => {
+      toggle.dispatchEvent(pointer("pointerdown", 4, 1));
+    });
+    for (const y of [16, 30, 44]) {
+      await act(() => {
+        document.dispatchEvent(pointer("pointermove", y, 1));
+      });
+    }
+    expect(row.style.transform).toBe("");
+    await act(() => {
+      document.dispatchEvent(pointer("pointerup", 44, 0));
+    });
+
+    // 正向对照：点主会话行本身确实会打开会话。
+    await userEvent.click(titleElement(row, LONG));
+    expect(navigate).toHaveBeenCalled();
+  });
+
+  it("收起后显示条数和最要紧的子会话状态，已收起的保持收起，正在看的那条保留", async () => {
+    using stack = new DisposableStack();
+    const shown = await renderSidebar(stack, {
+      threads: childThreads({ ask: "input", build: "running" }),
+      collapsedChildren: ["lead"],
+    });
+    await using _shown = shown.screen;
+    const row = shown.row("lead");
+    const toggle = toggleOf(row);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(childRowsOf(row)).toHaveLength(0);
+    expect(toggle.textContent).toBe("2");
+    expect(toggle.getAttribute("aria-label")).toBe(
+      `Child threads of ${LONG}: 2, child thread status: Input`,
+    );
+    // 一个箭头加一个状态图标。
+    expect(toggle.querySelectorAll("svg")).toHaveLength(2);
+    await shown.update(childThreads({ build: "running" }));
+    expect(toggle.getAttribute("aria-label")).toContain("child thread status: Working");
+    await shown.update(childThreads());
+    expect(toggle.getAttribute("aria-label")).toBe(`Child threads of ${LONG}: 2`);
+    expect(toggle.querySelectorAll("svg")).toHaveLength(1);
+  });
+
+  it("收起时正在看的子会话仍然列着", async () => {
+    using stack = new DisposableStack();
+    const shown = await renderSidebar(stack, {
+      threads: childThreads(),
+      collapsedChildren: ["lead"],
+      route: "build",
+    });
+    await using _shown = shown.screen;
+    expect(childRowsOf(shown.row("lead")).map((child) => child.dataset.sidebarRow)).toEqual([
+      "local:build",
+    ]);
+  });
+
+  it("方向键：主会话行收起展开，上下进出子会话，左键回到主会话", async () => {
+    using stack = new DisposableStack();
+    const shown = await renderSidebar(stack, { threads: childThreads() });
+    await using _shown = shown.screen;
+    const navigate = vi.spyOn(shown.screen.router!, "navigate").mockResolvedValue(undefined);
+    const row = shown.row("lead");
+    const surface = surfaceOf(row);
+    const toggle = toggleOf(row);
+    const focused = () => (document.activeElement as HTMLElement).dataset.sidebarRow;
+    await act(() => surface.focus());
+    await userEvent.keyboard("{ArrowRight}");
+    expect(focused()).toMatch(/^local:(ask|build)$/);
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(focused()).toBe("local:lead");
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(focused()).toBe("local:lead");
+    await userEvent.keyboard("{ArrowRight}");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(focused()).toBe("local:lead");
+    await userEvent.keyboard("{ArrowDown}");
+    expect(focused()).toMatch(/^local:(ask|build)$/);
+    await userEvent.keyboard("{ArrowUp}");
+    expect(focused()).toBe("local:lead");
+
+    await act(() => toggle.focus());
+    expect(document.activeElement).toBe(toggle);
+    await userEvent.keyboard("{Enter}");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await userEvent.keyboard(" ");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(navigate).not.toHaveBeenCalled();
+  });
+});
+
+describe("子会话行：其他状态下的行尾", () => {
+  it.each([288, 208])("已搞定的单行 %ipx：箭头不被取消搞定按钮盖住", async (width) => {
+    using stack = new DisposableStack();
+    const settled = { settledOverride: "settled", settledAt: at(9) };
+    const threads = [
+      shell({ id: "done", day: 8, title: LONG, extra: settled }),
+      shell({ id: "done-a", day: 7, researchOf: "done", extra: settled }),
+    ];
+    allowDrag(stack, threads);
+    const shown = await renderSidebar(stack, { threads, width });
+    await using _shown = shown.screen;
+    const shelf = shown.screen.container.querySelector<HTMLElement>(
+      '[data-sidebar-row="shelf:settled"]',
+    )!;
+    if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
+    const row = shown.row("done");
+    const surface = surfaceOf(row);
+    expect(surface.dataset.testid).toBe("sidebar-row-slim");
+    const toggle = toggleOf(row);
+    const name = titleElement(row, LONG);
+    await userEvent.hover(shelf);
+    const measure = () => [rect(surface).height, rect(name).width, rect(toggle).left];
+    const before = measure();
+    await userEvent.hover(toggle);
+    expect(measure()).toEqual(before);
+    await vi.waitFor(() => expect(shownControls(row).length).toBeGreaterThan(0));
+    for (const button of shownControls(row)) {
+      expect(overlaps(rect(button), rect(toggle))).toBe(false);
+    }
+    expect(isTopmost(toggle)).toBe(true);
+  });
+
+  it("按住 ⌘ 出现跳转提示时，箭头还在原处", async () => {
+    using stack = new DisposableStack();
+    const threads = childThreads({ main: "input" });
+    allowDrag(stack, threads);
+    const shown = await renderSidebar(stack, { threads });
+    await using _shown = shown.screen;
+    const row = shown.row("main");
+    const toggle = toggleOf(row);
+    const name = titleElement(row, `${LONG} 3`);
+    const measure = () => [rect(name).width, rect(toggle).left];
+    const before = measure();
+    const modifier = /mac/i.test(navigator.platform) ? "Meta" : "Control";
+    await userEvent.keyboard(`{${modifier}>}`);
+    try {
+      await vi.waitFor(() => expect(row.querySelector("[data-jump-hint]")).not.toBeNull());
+      expect(getComputedStyle(toggle).visibility).toBe("visible");
+      expect(isTopmost(toggle)).toBe(true);
+      const hint = row.querySelector("[data-jump-hint]")!;
+      expect(overlaps(rect(hint), rect(toggle))).toBe(false);
+      // 提示比状态图标宽，标题会为它让位，和没有子会话的行一样。
+      expect(measure()[1]).toBeLessThanOrEqual(before[1]!);
+    } finally {
+      await userEvent.keyboard(`{/${modifier}}`);
+    }
+  });
+
+  it("键盘停在行尾按钮上时，按钮不盖住箭头", async () => {
+    using stack = new DisposableStack();
+    const threads = childThreads({ main: "input" });
+    allowDrag(stack, threads);
+    const shown = await renderSidebar(stack, { threads });
+    await using _shown = shown.screen;
+    const row = shown.row("main");
+    const toggle = toggleOf(row);
+    await act(() => toggle.focus());
+    await userEvent.tab();
+    const focused = document.activeElement as HTMLButtonElement;
+    expect(row.contains(focused) && focused !== toggle).toBe(true);
+    await vi.waitFor(() => expect(shownControls(row)).toContain(focused));
+    for (const button of shownControls(row)) {
+      expect(overlaps(rect(button), rect(toggle))).toBe(false);
     }
   });
 });

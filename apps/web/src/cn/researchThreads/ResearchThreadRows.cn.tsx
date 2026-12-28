@@ -5,7 +5,7 @@ import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react";
 import { ChevronRightIcon, MessageSquareIcon } from "lucide-react";
-import type { MouseEvent, SyntheticEvent } from "react";
+import type { KeyboardEvent, MouseEvent, SyntheticEvent } from "react";
 
 import { resolveThreadLastVisitedAt } from "~/components/Sidebar.logic";
 import {
@@ -22,13 +22,12 @@ import { useUiStateStore } from "~/uiStateStore";
 
 import { useResearchCopy } from "./copy.cn";
 import { useResearchCollapsed } from "./researchCollapse.cn";
-import { openResearchDialog } from "./researchDialog.cn";
 
 type Thread = EnvironmentThreadShell;
 
 const refOf = (thread: Thread) => scopeThreadRef(thread.environmentId, thread.id);
 
-// 主会话的行负责拖动和接收文件，研究线区域里的操作不能算到主会话头上。
+// 主会话的行负责拖动和接收文件，子会话区域里的操作不能算到主会话头上。
 const stop = (event: SyntheticEvent) => event.stopPropagation();
 const isolated = {
   onPointerDown: stop,
@@ -51,11 +50,80 @@ function useThreadStatus() {
 
 // 收起时只露一个状态：要人处理的排最前。
 const URGENCY = ["input", "action", "approval", "request", "failed", "working", "waiting", "done"];
+const urgencyOf = (icon: string) => {
+  const at = URGENCY.indexOf(icon);
+  return at < 0 ? URGENCY.length : at;
+};
+
+/** 按住 ⌘ 时行尾槽的内容叠在一起并隐藏，箭头单独占一列，照常显示。 */
+export const CHILD_TOGGLE_JUMP_HINT_CLASS_NAME =
+  "[&>:not([data-research-toggle])]:col-start-2 [&>[data-research-toggle]]:visible!";
+
+/** 主会话行上的左右键收起、展开子会话，要在捕获阶段抢在侧栏的方向键导航前面。 */
+export function researchRowArrowKeys(event: KeyboardEvent<HTMLElement>) {
+  if (event.target !== event.currentTarget) return;
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const wanted = event.key === "ArrowLeft" ? "true" : event.key === "ArrowRight" ? "false" : null;
+  const toggle = event.currentTarget.querySelector<HTMLButtonElement>("[data-research-toggle]");
+  if (wanted === null || toggle?.getAttribute("aria-expanded") !== wanted) return;
+  event.preventDefault();
+  toggle.click();
+}
+
+/** 主会话行上的收起箭头。收起时带子会话条数和其中最要紧的状态。 */
+export function ResearchToggle(props: {
+  readonly main: Thread;
+  readonly threads: readonly Thread[];
+  readonly className?: string | undefined;
+}) {
+  const { main, threads } = props;
+  const copy = useResearchCopy();
+  const statusOf = useThreadStatus();
+  const [collapsed, toggle] = useResearchCollapsed(scopedThreadKey(refOf(main)));
+  const urgent = collapsed
+    ? threads
+        .flatMap((thread) => statusOf(thread) ?? [])
+        .toSorted((left, right) => urgencyOf(left.icon) - urgencyOf(right.icon))[0]
+    : undefined;
+  return (
+    <button
+      type="button"
+      data-research-toggle
+      aria-expanded={!collapsed}
+      aria-label={
+        collapsed
+          ? copy.rowsCollapsed(main.title, threads.length, urgent?.label ?? null)
+          : copy.rowsOf(main.title)
+      }
+      onClick={(event) => {
+        event.stopPropagation();
+        toggle();
+      }}
+      // 按在箭头上不能开始拖动主会话行。
+      onPointerDown={stop}
+      onDoubleClick={stop}
+      className={cn(
+        "inline-flex h-5 min-w-5 shrink-0 cursor-pointer items-center justify-center gap-0.5 rounded-md text-2xs text-sidebar-muted-foreground tabular-nums outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        collapsed && "border border-sidebar-border px-1",
+        props.className,
+      )}
+    >
+      <ChevronRightIcon
+        aria-hidden
+        className={cn("size-3 shrink-0 rtl:-scale-x-100", !collapsed && "rotate-90")}
+      />
+      {collapsed ? threads.length : null}
+      {urgent ? (
+        <TopStatusIcon icon={urgent.icon} className={cn("size-3", urgent.className)} />
+      ) : null}
+    </button>
+  );
+}
 
 export function ResearchThreadRows(props: {
   readonly main: Thread;
   readonly threads: readonly Thread[];
-  /** 缩进；分组里的主会话要让研究线比组线再缩一层。 */
+  /** 缩进；分组里的主会话要让子会话比组线再缩一层。 */
   readonly indentClassName?: string | undefined;
   readonly onOpen: (threadRef: ScopedThreadRef) => void;
   readonly onContextMenu: (
@@ -71,16 +139,13 @@ export function ResearchThreadRows(props: {
   const target = useThreadRouteTarget();
   const mainRef = refOf(main);
   const mainKey = scopedThreadKey(mainRef);
-  const [collapsed, toggle] = useResearchCollapsed(mainKey);
+  const [collapsed] = useResearchCollapsed(mainKey);
   const openKey = target?.kind === "server" ? scopedThreadKey(target.threadRef) : null;
-  const headingKey = `research:${mainKey}`;
   // 收起后仍留着正在看的那条，和原生分组一致。
   const shown = collapsed
     ? threads.filter((thread) => scopedThreadKey(refOf(thread)) === openKey)
     : threads;
-  const urgent = threads
-    .flatMap((thread) => statusOf(thread) ?? [])
-    .toSorted((left, right) => URGENCY.indexOf(left.icon) - URGENCY.indexOf(right.icon))[0];
+  if (shown.length === 0) return null;
 
   return (
     <div
@@ -93,37 +158,6 @@ export function ResearchThreadRows(props: {
       )}
       {...isolated}
     >
-      <div className="flex h-6 items-center gap-1 text-2xs text-sidebar-muted-foreground/75">
-        <button
-          type="button"
-          data-sidebar-row={headingKey}
-          data-sidebar-parent={mainKey}
-          aria-expanded={!collapsed}
-          onClick={toggle}
-          className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1 rounded-md px-1 outline-none hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        >
-          <ChevronRightIcon
-            aria-hidden
-            className={cn("size-3 shrink-0 rtl:-scale-x-100", !collapsed && "rotate-90")}
-          />
-          <span className="truncate">{copy.rowsLabel(threads.length)}</span>
-          {collapsed && urgent ? (
-            <span className={cn("inline-flex items-center gap-1", urgent.className)}>
-              <TopStatusIcon icon={urgent.icon} className="size-3" />
-              {urgent.label}
-            </span>
-          ) : null}
-        </button>
-        <button
-          type="button"
-          data-sidebar-action-for={headingKey}
-          aria-label={copy.summarize}
-          onClick={() => openResearchDialog({ kind: "summary", threadRef: mainRef })}
-          className="h-full shrink-0 cursor-pointer rounded-md px-1.5 outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        >
-          {copy.summarizeShort}
-        </button>
-      </div>
       {shown.map((thread) => {
         const ref = refOf(thread);
         const key = scopedThreadKey(ref);
@@ -140,7 +174,7 @@ export function ResearchThreadRows(props: {
             key={key}
             type="button"
             data-sidebar-row={key}
-            data-sidebar-parent={headingKey}
+            data-sidebar-parent={mainKey}
             data-testid="research-thread-row"
             aria-current={key === openKey ? "page" : undefined}
             aria-label={status ? `${thread.title}, ${status.label}` : thread.title}

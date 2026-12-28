@@ -103,7 +103,7 @@ test(
         );
         return null;
       }, main);
-      await screen.getByRole("menuitem", "Research threads", { exact: true }).hover();
+      await screen.getByRole("menuitem", "Child threads", { exact: true }).hover();
       await screen.getByRole("menuitem", item).waitFor();
       await before?.();
       await screen.getByRole("menuitem", item).tap();
@@ -119,8 +119,8 @@ test(
     try {
       // 弹窗开着时，另一台设备隐藏了一条、又关联了一条：前者不能进汇总，后者不能自动进。
       await expect(nested).toHaveCount(2);
-      await screen.getByRole("button", "Summarize research…").tap();
-      const dialog = screen.getByRole("dialog", "Summarize research");
+      await pick("Summarize child threads…");
+      const dialog = screen.getByRole("dialog", "Summarize child threads");
       await expect(dialog.getByRole("checkbox", "Secret research")).toBeChecked();
       await change(tag(late, link));
       await settings(true);
@@ -165,7 +165,7 @@ test(
       expect((await read(main)).group?.id).toBe(group.id);
       await app.screenshot("21-group-kept");
 
-      // 从研究线普通分叉出来的会话是独立的一条。
+      // 从子会话普通分叉出来的会话是独立的一条。
       const fork = ThreadId.make(`fork-of-${kept}`);
       await change({
         type: "thread.fork",
