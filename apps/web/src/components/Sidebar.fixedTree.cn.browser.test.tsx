@@ -1451,3 +1451,82 @@ it("隐藏中间的组再拖动，只写可见会话的排序键", async () => {
     expect(shown.listed()).toEqual(["root", "active:gamma", "active:alpha", "beta", "active:beta"]),
   );
 });
+
+it("组过滤拖动：隐藏子组与父组一起移动并保留相对顺序", async () => {
+  using stack = new DisposableStack();
+  const parent = { id: "parent", name: "Parent" };
+  const child = { id: "child", name: "Child", parents: [parent] };
+  const other = { id: "other", name: "Other" };
+  const specs: Spec[] = [
+    { id: "p1", day: 5, group: parent, extra: { activeOrderKey: "g", activeOrderAt: at(2) } },
+    { id: "c1", day: 4, group: child, extra: { activeOrderKey: "h", activeOrderAt: at(2) } },
+    { id: "o1", day: 3, group: other, extra: { activeOrderKey: "m", activeOrderAt: at(2) } },
+  ];
+  const threads = specs.map((spec) => shell(spec));
+  const write = allowDrag(stack, threads);
+  const shown = await renderSidebar(stack, { threads });
+  await using _shown = shown.screen;
+  await page.elementLocator(shown.heading("child")).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Hide this group" }).click();
+  const otherRow = shown.row("o1").querySelector<HTMLElement>("[data-sidebar-row]")!;
+  await userEvent.dragAndDrop(shown.heading("parent"), otherRow, { steps: 10 });
+  const orders = () =>
+    new Map(
+      write.mock.calls.flatMap(([{ input }]) =>
+        input?.orderKey ? [[input.threadId, input.orderKey] as const] : [],
+      ),
+    );
+  await expect.poll(() => [...orders().keys()].sort()).toEqual(["c1", "p1"]);
+  expect(orders().get("p1")! > "m").toBe(true);
+  expect(orders().get("c1")! > orders().get("p1")!).toBe(true);
+  await shown.update(
+    specs.map((spec) =>
+      shell(
+        orders().has(spec.id)
+          ? { ...spec, extra: { activeOrderKey: orders().get(spec.id)!, activeOrderAt: at(3) } }
+          : spec,
+      ),
+    ),
+  );
+  expect(shown.listed()).toEqual(["other", "active:o1", "parent", "active:p1"]);
+  await shown.screen.getByRole("button", { name: "Restore" }).click();
+  expect(shown.listed()).toEqual([
+    "other",
+    "active:o1",
+    "parent",
+    "active:p1",
+    "child",
+    "active:c1",
+  ]);
+
+  await page.elementLocator(shown.heading("child")).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Hide this group" }).click();
+  write.mockClear();
+  await page.elementLocator(shown.heading("parent")).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Pin group" }).click();
+  await expect
+    .poll(() => write.mock.calls.map(([{ input }]) => input?.threadId))
+    .toEqual(["c1", "p1"]);
+});
+
+it("组过滤待处理数：已搞定的研究子会话不计入", async () => {
+  using stack = new DisposableStack();
+  const threads = [
+    shell({ id: "outside", day: 5 }),
+    shell({ id: "main", day: 4, group: { id: "work", name: "Work" } }),
+    shell(
+      {
+        id: "finished",
+        day: 3,
+        researchOf: "main",
+        extra: { settledOverride: "settled", settledAt: at(4) },
+      },
+      "approval",
+    ),
+  ];
+  const shown = await renderSidebar(stack, { threads });
+  await using _shown = shown.screen;
+  await page.elementLocator(shown.heading("work")).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Hide this group" }).click();
+  expect(shown.screen.container.querySelector("[data-sidebar-filter-pending]")).toBeNull();
+});

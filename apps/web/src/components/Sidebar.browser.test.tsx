@@ -945,6 +945,124 @@ describe("sidebar thread click", () => {
 });
 
 describe("sidebar settled pagination", () => {
+  it("组过滤分页：首点请求历史，空结果仍可继续", async () => {
+    using stack = new DisposableStack();
+    for (const key of ["t3code.cn.sidebarGroupFilter", "t3code:sidebar:settled-expanded"]) {
+      const previous = localStorage.getItem(key);
+      stack.defer(() =>
+        previous === null ? localStorage.removeItem(key) : localStorage.setItem(key, previous),
+      );
+      localStorage.removeItem(key);
+    }
+    const activeProject = project("active");
+    const selected = { id: "work", name: "Work" };
+    const other = { id: "other", name: "Other" };
+    const cutoff = "2025-12-01T00:00:00.000Z";
+    const environments = new Map([
+      [
+        activeProject.environmentId,
+        {
+          older: {
+            before: cutoff,
+            beforeMs: Date.parse(cutoff),
+            counts: new Map([[activeProject.id, 20]]),
+          },
+          pages: { reads: [], frontier: { settledAt: cutoff }, status: "ready" as const },
+        },
+      ],
+    ]);
+    const endedEnvironments = new Map([
+      [
+        activeProject.environmentId,
+        {
+          older: environments.get(activeProject.environmentId)!.older,
+          pages: { reads: [], frontier: null, status: "ready" as const },
+        },
+      ],
+    ]);
+    type Step = "opening" | "loading" | "failed" | "ready" | "ended";
+    let changeRead: (step: Step) => void;
+    const grow = vi.fn();
+    const retry = vi.fn();
+    const originalShelf = vi.mocked(shelfHooks.useOlderSettledShelf).getMockImplementation()!;
+    using _shelf = vi.spyOn(shelfHooks, "useOlderSettledShelf").mockImplementation((input) => {
+      const [step, setStep] = useState<Step>("opening");
+      const [pages, setPages] = useState<ReadonlyMap<EnvironmentId, number>>(new Map());
+      changeRead = setStep;
+      return {
+        ...originalShelf(input),
+        pages,
+        environments: step === "ended" ? endedEnvironments : environments,
+        isListed: () => true,
+        unloadedCount: () => 20,
+        loading: step === "loading",
+        failed: step === "failed",
+        grow: (next) => {
+          grow(next);
+          setPages(next);
+          setStep("loading");
+        },
+        retry: () => {
+          if (step !== "failed") return;
+          retry();
+          setStep("loading");
+        },
+      };
+    });
+    const threads = Array.from({ length: 42 }, (_, index) =>
+      makeThreadFixture({
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+        id: ThreadId.make(`thread-${index}`),
+        title: `Thread ${index}`,
+        group: index < 3 ? selected : other,
+        ...(index === 0 || index === 41
+          ? {}
+          : { settledOverride: "settled" as const, settledAt: "2026-01-01T00:00:00.000Z" }),
+      }),
+    );
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
+    );
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const heading = screen.container.querySelector<HTMLElement>(
+      '[data-sidebar-row="group:active:work"]',
+    )!;
+    await page.elementLocator(heading).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Only show this group" }).click();
+    const shelf = screen.container.querySelector<HTMLElement>(
+      '[data-sidebar-row="shelf:settled"]',
+    )!;
+    expect.soft(shelf.textContent).toMatch(/Settled\s*2$/);
+    if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
+    const more = () =>
+      screen.container.querySelector<HTMLButtonElement>('[data-sidebar-row="settled:more"]')!;
+    expect.soft(more().textContent).toBe("Show older threads");
+    await act(() => more().click());
+    expect(grow).toHaveBeenLastCalledWith(new Map([[activeProject.environmentId, 1]]));
+    expect(more().textContent).toBe("Loading");
+    expect(more().getAttribute("aria-disabled")).toBe("true");
+
+    await act(() => changeRead("failed"));
+    expect(more().textContent).toBe("Could not load older threads. Retry");
+    await act(() => more().click());
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(grow).toHaveBeenCalledTimes(1);
+
+    await act(() => changeRead("ready"));
+    expect(more().textContent).toBe("Show older threads");
+    await act(() => more().click());
+    expect(grow).toHaveBeenLastCalledWith(new Map([[activeProject.environmentId, 2]]));
+    await act(() => changeRead("ended"));
+    expect(more()).toBeNull();
+  });
+
   it("retries a failed page without revealing another one", async () => {
     // Threads below `loaded` are listed; a page past them fails while `failing` is set.
     let loaded = 0;

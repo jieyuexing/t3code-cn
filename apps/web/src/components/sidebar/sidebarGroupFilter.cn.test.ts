@@ -24,8 +24,9 @@ it("applies the parent's group to attached children, with an exception for the o
   const loose = makeThreadFixture({ id: ThreadId.make("loose") });
   const threads = [main, child, loose];
   const tree = threadGroupTree(threads);
+  const underParent = new Set([`${child.environmentId}:${child.id}`]);
   const scoped = (only: string | null, hidden: string[], openKey: string | null = null) =>
-    resolveSidebarGroupFilter({ only, hidden }, tree, threads, threads, openKey);
+    resolveSidebarGroupFilter({ only, hidden }, tree, threads, threads, openKey, underParent);
   expect(threads.filter(scoped("parent", []).includesThread)).toEqual([main, child]);
   expect(threads.filter(scoped("sub", []).includesThread)).toEqual([main, child]);
   expect(threads.filter(scoped(null, ["parent"]).includesThread)).toEqual([loose]);
@@ -34,6 +35,16 @@ it("applies the parent's group to attached children, with an exception for the o
   expect(
     threads.filter(scoped("sub", [], `${loose.environmentId}:${loose.id}`).includesThread),
   ).toEqual(threads);
+  // 单独显示时，用研究线自己的组参与过滤。
+  const standalone = resolveSidebarGroupFilter(
+    { only: other.id, hidden: [] },
+    tree,
+    threads,
+    threads,
+    null,
+    new Set(),
+  );
+  expect(threads.filter(standalone.includesThread)).toEqual([child]);
 });
 
 it("ignores filters whose only member is archived or whose group has dissolved", () => {
@@ -54,6 +65,7 @@ it("ignores filters whose only member is archived or whose group has dissolved",
       threads,
       [live],
       null,
+      new Set(),
     );
     expect(result.active).toBe(false);
     expect(result.includesThread(live)).toBe(true);

@@ -43,7 +43,7 @@
 ```sh
 vp test run apps/server/src/cn/ssh/sshList.cn.test.ts apps/server/src/http/cnSshHttp.cn.test.ts
 cd apps/web
-vp test run src/cn/ssh src/cn/sidebarTabs/SidebarBucketTabs.browser.test.tsx
+vp test run src/cn/ssh src/components/Sidebar.fixedTree.cn.browser.test.tsx
 ```
 
 另在 macOS 本机用 OpenSSH 的 `sftp-server -R` 代替远端传输，经过实际 HTTP 路由和前端目录解析函数，核对匿名请求 401、只读权限和未列出的别名 403，以及含中文、空格、反斜杠的目录。另测了符号链接与条目截断。没有连接真实主机，未验证实际 SSH 登录、Windows 远端和桌面端整机操作。

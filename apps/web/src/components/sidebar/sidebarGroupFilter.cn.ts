@@ -35,7 +35,7 @@ export function resolveSidebarGroupFilter(
   threads: readonly Thread[],
   scopedThreads: readonly Thread[],
   openKey: string | null,
-  delegatedUnderParent?: ReadonlySet<string>,
+  delegatedUnderParent: ReadonlySet<string>,
 ) {
   if (saved.only === null && saved.hidden.length === 0) return SHOW_ALL;
   const links = researchLinks(threads);
@@ -43,7 +43,7 @@ export function resolveSidebarGroupFilter(
     group ? threadGroupChain(tree, group) : [];
   const live = new Set(
     filterVisibleThreadListThreads(threads, { delegatedUnderParent }).flatMap((thread) =>
-      links.has(keyOf(thread)) ? [] : pathOf(thread.group).map((group) => group.id),
+      pathOf(thread.group).map((group) => group.id),
     ),
   );
   const only = saved.only !== null && live.has(saved.only) ? (tree.get(saved.only) ?? null) : null;
@@ -59,7 +59,7 @@ export function resolveSidebarGroupFilter(
   };
   const includesThread = (thread: Thread) => {
     const key = keyOf(thread);
-    const main = links.get(key);
+    const main = delegatedUnderParent.has(key) ? links.get(key) : undefined;
     return (
       key === openKey ||
       (main !== undefined && keyOf(main) === openKey) ||
@@ -67,7 +67,7 @@ export function resolveSidebarGroupFilter(
     );
   };
   const pendingCount = scopedThreads.filter((thread) => {
-    if (includesThread(thread)) return false;
+    if (thread.settledOverride === "settled" || includesThread(thread)) return false;
     const status = resolveThreadListRowStatus(thread);
     return (
       status === "approval" || status === "input" || status === "failed" || status === "action"
@@ -81,7 +81,7 @@ export function useSidebarGroupFilter(
   threads: readonly Thread[],
   scopedThreads: readonly Thread[],
   openKey: string | null,
-  delegatedUnderParent?: ReadonlySet<string>,
+  delegatedUnderParent: ReadonlySet<string>,
 ) {
   const [saved, setSaved] = useLocalStorage("t3code.cn.sidebarGroupFilter", ALL, GroupFilter);
   const filter = resolveSidebarGroupFilter(

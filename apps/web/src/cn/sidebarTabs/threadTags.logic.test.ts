@@ -23,7 +23,6 @@ import {
   planThreadTagEdit,
   resolveMajorTags,
   setServerAutoTagTitleRules,
-  threadHasUserTag,
   type ServerAutoTagTitleRule,
 } from "./threadTags.logic";
 
@@ -98,9 +97,6 @@ describe("threadTags.logic", () => {
         source: { tags: ["cn:favorite", "紧急"] },
       }),
     ).toEqual(["紧急"]);
-
-    expect(threadHasUserTag({ tags: ["cn:favorite", "OpenSource"] }, "opensource")).toBe(true);
-    expect(threadHasUserTag({ tags: ["cn:favorite"] }, "cn:favorite")).toBe(false);
   });
 
   it("validates user tag input against empty, control chars, max length, and cn: prefix", () => {

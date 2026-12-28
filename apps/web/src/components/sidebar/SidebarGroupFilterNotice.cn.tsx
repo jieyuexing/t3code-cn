@@ -1,3 +1,4 @@
+import { threadGroupPathLabel } from "@t3tools/client-runtime/state/thread-group-tree";
 import { T, useGT } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
 
@@ -62,7 +63,7 @@ export function SidebarGroupFilter({
           <MenuTrigger render={restoreButton}>
             <T>Restore</T>
           </MenuTrigger>
-          <MenuPopup align="end">
+          <MenuPopup align="end" className="w-52 max-w-[min(13rem,calc(100vw-2rem))]">
             <MenuItem onClick={clear}>
               <T>Show all groups</T>
             </MenuItem>
@@ -74,7 +75,9 @@ export function SidebarGroupFilter({
                   filter.restore(group.id);
                 }}
               >
-                {gt`Restore “${{ group: group.name }}”`}
+                <span className="min-w-0 truncate">
+                  {gt`Restore “${{ group: threadGroupPathLabel(group) }}”`}
+                </span>
               </MenuItem>
             ))}
           </MenuPopup>

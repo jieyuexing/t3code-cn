@@ -44,6 +44,7 @@ import {
 import {
   createMemoizedSettledThreadSorter,
   deriveThreadListShelves,
+  filterVisibleThreadListThreads,
   partitionThreadList,
   PROJECT_FOLDER_PREVIEW_COUNT,
   resolveOlderSettledScopes,
@@ -358,6 +359,14 @@ import {
 import { useSearchThreadList } from "./sidebarSearchByDate.cn";
 import { openThreadTagsDialog } from "../cn/sidebarTabs/threadTagsDialogState.cn";
 import { SidebarGroupFilter } from "./sidebar/SidebarGroupFilterNotice.cn";
+import {
+  ShowOlderSettledThreads,
+  sidebarSettledPagination,
+} from "./sidebar/sidebarSettledPagination.cn";
+import {
+  threadGroupChain,
+  threadGroupSubtrees,
+} from "@t3tools/client-runtime/state/thread-group-tree";
 import { useSidebarGroupFilter } from "./sidebar/sidebarGroupFilter.cn";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 
@@ -564,6 +573,17 @@ function threadShellKey(thread: Pick<SidebarThreadSummary, "environmentId" | "id
   return scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
 }
 
+function otherUnpinnedThreads(
+  threads: readonly EnvironmentThreadShell[],
+  activeThreads: readonly EnvironmentThreadShell[],
+  underParent: ReadonlySet<string>,
+) {
+  const activeKeys = new Set(activeThreads.map(threadShellKey));
+  return filterVisibleThreadListThreads(threads, { delegatedUnderParent: underParent }).filter(
+    (thread) => thread.pinnedAt == null && !activeKeys.has(threadShellKey(thread)),
+  );
+}
+
 const NO_DRAGGED_ORDER: readonly string[] = [];
 function resolveDraggedSettledOrder(
   drag: { readonly activeKey: string; readonly occurredAt: string },
@@ -651,18 +671,6 @@ function useSidebarThreads(input: {
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
   const [showAllFolderKeys, setShowAllFolderKeys] = useState<ReadonlySet<string>>(() => new Set());
-  const [settledTail, setSettledTail] = useState({
-    scopeKey: projectScopeKey,
-    count: THREAD_LIST_SETTLED_INITIAL_COUNT,
-  });
-  if (settledTail.scopeKey !== projectScopeKey) {
-    setSettledTail({ scopeKey: projectScopeKey, count: THREAD_LIST_SETTLED_INITIAL_COUNT });
-  }
-  const settledVisibleCount =
-    settledTail.scopeKey === projectScopeKey
-      ? settledTail.count
-      : THREAD_LIST_SETTLED_INITIAL_COUNT;
-
   const partition = partitionSidebarThreads({
     threads,
     scopedProjectKeys,
@@ -690,6 +698,23 @@ function useSidebarThreads(input: {
     routeRowThreadKey,
     delegatedUnderParent,
   );
+  const settledScopeKey = JSON.stringify([
+    projectScopeKey,
+    groupFilter.only?.id ?? null,
+    groupFilter.hidden.map(({ id }) => id),
+  ]);
+  const [settledTail, setSettledTail] = useState({
+    scopeKey: settledScopeKey,
+    count: THREAD_LIST_SETTLED_INITIAL_COUNT,
+  });
+  if (settledTail.scopeKey !== settledScopeKey) {
+    setSettledTail({ scopeKey: settledScopeKey, count: THREAD_LIST_SETTLED_INITIAL_COUNT });
+  }
+  const settledVisibleCount =
+    settledTail.scopeKey === settledScopeKey
+      ? settledTail.count
+      : THREAD_LIST_SETTLED_INITIAL_COUNT;
+
   const shown = (items: readonly EnvironmentThreadShell[]) =>
     groupFilter.active ? items.filter(groupFilter.includesThread) : items;
   const pinnedThreads = shown(partition.pinnedThreads);
@@ -705,7 +730,7 @@ function useSidebarThreads(input: {
       scopedProjectKeys,
     }),
     expanded: settledShelfExpanded,
-    visibleCount: settledVisibleCount,
+    visibleCount: groupFilter.active ? 0 : settledVisibleCount,
   });
   const shelves = deriveThreadListShelves({
     workingThreads,
@@ -718,14 +743,22 @@ function useSidebarThreads(input: {
     parkedRouteThreadKey: shelfRouteThreadKey,
     settledLimit: settledVisibleCount,
     groupTree: partition.groupTree,
-    isListedSettled: olderSettledShelf.isListed,
-    unloadedSettledCount: olderSettledShelf.unloadedCount(partition.visibleThreads),
+    ...(groupFilter.active
+      ? {}
+      : {
+          isListedSettled: olderSettledShelf.isListed,
+          unloadedSettledCount: olderSettledShelf.unloadedCount(partition.visibleThreads),
+        }),
   });
-  const olderSettledFailed = useOlderSettledShelfGrowth(
+  const automaticLoadFailed = useOlderSettledShelfGrowth(
     olderSettledShelf,
-    groupFilter.active
-      ? partition.settledThreads.filter(olderSettledShelf.isListed)
-      : shelves.listedSettledThreads,
+    shelves.listedSettledThreads,
+  );
+  const settledPagination = sidebarSettledPagination(
+    groupFilter.active,
+    olderSettledShelf,
+    shelves,
+    automaticLoadFailed,
   );
   const {
     settledCount,
@@ -787,6 +820,7 @@ function useSidebarThreads(input: {
     threads,
     // 隐藏行的键仍参与分配，排序写入只从当前列表选目标。
     orderableActiveThreads: partition.activeThreads,
+    orderablePinnedThreads: partition.pinnedThreads,
     pinnedThreads,
     activeThreads,
     workingThreads,
@@ -807,18 +841,15 @@ function useSidebarThreads(input: {
     settledVisibleCount,
     settledCount,
     olderSettledShelf,
-    olderSettledFailed,
+    settledPagination,
     hiddenSettledCount,
-    showMoreSettled: () => {
-      if (olderSettledShelf.loading) return;
-      olderSettledShelf.retry();
-      if (!olderSettledFailed) {
+    showMoreSettled: () =>
+      settledPagination.showMore((fromCount) =>
         setSettledTail((current) => ({
           scopeKey: current.scopeKey,
-          count: current.count + THREAD_LIST_SETTLED_PAGE_COUNT,
-        }));
-      }
-    },
+          count: (fromCount ?? current.count) + THREAD_LIST_SETTLED_PAGE_COUNT,
+        })),
+      ),
     settledShelfExpanded,
     toggleSettledShelf: () => setSettledShelfExpanded((value) => !value),
     snoozedShelfExpanded,
@@ -1050,9 +1081,13 @@ function isOptimisticDropReleased(input: {
     if (currentKey === (optimisticDrop.keysAtDrop.get(threadKey) ?? null)) return false;
     return currentKey !== optimisticDrop.assignedKeys.get(threadKey);
   });
-  const allAssignmentsLanded = [...optimisticDrop.assignedKeys].every(
-    ([threadKey, orderKey]) => keyByThread.get(threadKey) === orderKey,
-  );
+  const allAssignmentsLanded = [...optimisticDrop.assignedKeys].every(([threadKey, orderKey]) => {
+    const canonical = canonicalByKey.get(threadKey);
+    return (
+      (optimisticDrop.section === "pinned" ? canonical?.pinOrderKey : canonical?.activeOrderKey) ===
+      orderKey
+    );
+  });
   return membershipChanged || foreignKeyLanded || allAssignmentsLanded;
 }
 
@@ -1623,6 +1658,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     pinnedThreads,
     groupFilter,
     orderableActiveThreads,
+    orderablePinnedThreads,
+    groupTree,
     draggableThreadKeys,
     activeThreads,
     workingThreads,
@@ -1636,7 +1673,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     settledVisibleCount,
     settledCount,
     olderSettledShelf,
-    olderSettledFailed,
+    settledPagination,
     hiddenSettledCount,
     showMoreSettled,
     settledShelfExpanded,
@@ -1701,10 +1738,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     });
   const settledMoreCount = Math.min(hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT);
   const pinnedByGroup = pinnedThreadsByGroup(threads);
+  const unpinnedGroupMembers = groupFilter.active
+    ? threadGroupSubtrees(
+        [
+          ...orderableActiveThreads,
+          ...otherUnpinnedThreads(threads, orderableActiveThreads, research.underParent),
+        ],
+        groupTree,
+      )
+    : new Map<string, readonly EnvironmentThreadShell[]>();
   const groupPinTargets = (outline: Parameters<typeof SidebarThreadGroup>[0]["outline"]) =>
     threadGroupPinTargets(
       { section: outline.section, groupId: outline.group.id },
-      outline.members,
+      groupFilter.active && outline.section !== "pinned"
+        ? (unpinnedGroupMembers.get(outline.group.id) ?? [])
+        : outline.members,
       pinnedByGroup,
     );
   // Ranked across environments as the palette ranks them, so one
@@ -2699,6 +2747,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // Boring mode keeps a pinned open project or one the user filtered to, so it can start a thread.
     if (
       !hasProjectFolders &&
+      !settledPagination.hasMore &&
       pinnedThreads.length +
         activeThreads.length +
         workingThreads.length +
@@ -2821,6 +2870,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     connectedEnvironmentIds.map((environmentId) => ({ environmentId })),
     AuthOrchestrationOperateScope,
   );
+  const draggedGroupActive = dragState !== null && groupOutlines.has(dragState.activeKey);
+  const reorderThreadsByKey =
+    groupFilter.active && draggedGroupActive
+      ? new Map(visibleThreads.map((thread) => [threadShellKey(thread), thread] as const))
+      : threadByKey;
+  const reorderGroupMembers =
+    groupFilter.active && draggedGroupActive
+      ? threadGroupSubtrees(
+          dragState.activeSection === "pinned"
+            ? orderablePinnedThreads.filter((thread) => thread.pinnedAt != null)
+            : orderableActiveThreads,
+          groupTree,
+        )
+      : null;
   const { pinnedKeysById, activeKeysById, reorderableKeys } = deriveSidebarReorderKeys({
     enabled: dragState !== null,
     threads: listedThreads,
@@ -2829,7 +2892,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     workingShelfEnabled,
     inboxReturnAt,
     draggableThreadKeys,
-    threadByKey,
+    threadByKey: reorderThreadsByKey,
     operableEnvironments,
   });
   const draggedKey = dragState?.activeKey;
@@ -2845,14 +2908,28 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const current = pinned ? pinnedKeys : activeKeys;
       if (order.every((key, index) => key === current[index])) return null;
       // Unpinned members of a pinned group follow its pinned members and hold no place of their own.
-      const members = outline.members.filter((member) => !pinned || member.pinnedAt != null);
+      const shownMembers = outline.members.filter((member) => !pinned || member.pinnedAt != null);
+      const members = reorderGroupMembers?.get(outline.group.id) ?? shownMembers;
+      // 组的位置取完整子树的首行，边界也要用同一口径。
+      const lead = (key: string | null) => {
+        const group = key === null ? null : reorderThreadsByKey.get(key)?.group;
+        const root = group ? threadGroupChain(groupTree, group)[0] : undefined;
+        const first = root ? reorderGroupMembers?.get(root.id)?.[0] : undefined;
+        return first ? threadShellKey(first) : key;
+      };
       const assignments = planSidebarGroupMove({
         members: members.map(threadShellKey),
-        target,
+        target:
+          target.bounds && reorderGroupMembers
+            ? {
+                ...target,
+                bounds: { before: lead(target.bounds.before), after: lead(target.bounds.after) },
+              }
+            : target,
         keysById: pinned ? pinnedKeysById : activeKeysById,
         reorderableKeys,
       });
-      const thread = members[0];
+      const thread = shownMembers[0];
       if (!assignments || !thread) return null;
       return {
         target,
@@ -2940,6 +3017,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const activeKey = threadShellKey(activeThread);
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     if (plan.kind === "settle" && settlingThreadKeysRef.current.has(activeKey)) return;
+    const operationThreadsByKey = groupOutlines.has(String(event.active.id))
+      ? reorderThreadsByKey
+      : threadByKey;
     const assignments =
       plan.kind === "pin"
         ? [
@@ -2952,7 +3032,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (
       !checkThreadOperations(
         [activeKey, ...assignments.map(({ id }) => id)].flatMap((key) => {
-          const thread = threadByKey.get(key);
+          const thread = operationThreadsByKey.get(key);
           return thread ? [thread] : [];
         }),
         undefined,
@@ -3055,7 +3135,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const keyWrites =
         plan.kind === "pin" ? plan.extraAssignments : plan.kind === "none" ? [] : plan.assignments;
       for (const assignment of keyWrites) {
-        const thread = threadByKey.get(assignment.id);
+        const thread = operationThreadsByKey.get(assignment.id);
         if (thread === undefined) continue;
         const ref = scopeThreadRef(thread.environmentId, thread.id);
         if (
@@ -4662,7 +4742,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               )}
                               label={gt({ context: "sidebar section" })`Settled`}
                               count={settledCount}
-                              hasMore={hiddenSettledCount > 0}
+                              hasMore={settledPagination.hasMore}
                               dragging={from !== null}
                               isDropTarget={dragTargetSection === "settled"}
                               toggle={{
@@ -4694,7 +4774,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     }
                     return items;
                   })()}
-                  {settledShelfExpanded && hiddenSettledCount > 0 ? (
+                  {settledShelfExpanded && settledPagination.hasMore ? (
                     <li className="list-none">
                       <button
                         type="button"
@@ -4706,17 +4786,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       >
                         {/* Plus means "add", so revealing more uses a chevron. */}
                         <ChevronDownIcon aria-hidden className="size-4 shrink-0" />
-                        {olderSettledShelf.loading
-                          ? gt`Loading`
-                          : olderSettledFailed
-                            ? gt`Could not load older threads. Retry`
-                            : gt`${plural(
-                                { count: settledMoreCount },
-                                {
-                                  one: part`Show ${{ count: settledMoreCount }} more`,
-                                  other: part`Show ${{ count: settledMoreCount }} more`,
-                                },
-                              )}`}
+                        {olderSettledShelf.loading ? (
+                          gt`Loading`
+                        ) : settledPagination.failed ? (
+                          gt`Could not load older threads. Retry`
+                        ) : groupFilter.active ? (
+                          <ShowOlderSettledThreads />
+                        ) : (
+                          gt`${plural(
+                            { count: settledMoreCount },
+                            {
+                              one: part`Show ${{ count: settledMoreCount }} more`,
+                              other: part`Show ${{ count: settledMoreCount }} more`,
+                            },
+                          )}`
+                        )}
                       </button>
                     </li>
                   ) : null}

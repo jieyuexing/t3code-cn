@@ -330,12 +330,6 @@ export function getUserThreadTags(thread: ThreadTagSource): ReadonlyArray<string
   return result;
 }
 
-export function threadHasUserTag(thread: ThreadTagSource, tag: string): boolean {
-  const needle = tag.trim().toLowerCase();
-  if (needle.length === 0) return false;
-  return getUserThreadTags(thread).some((candidate) => candidate.toLowerCase() === needle);
-}
-
 // 侧栏每次重绘都会对全部会话反复取标签。按会话对象记住上次结果，命中前逐项核对用到的
 // 原始值，对象或数组被原地改写时不会返回旧标签。
 const effectiveTagsCache = new WeakMap<
