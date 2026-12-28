@@ -88,7 +88,7 @@ Mobile cannot drag threads or add several selected threads to a group; use web o
 
 ### Child threads
 
-Keep side questions next to the thread they came from. Right-click a thread and choose **Child threads** to start one with the thread's context, with a short brief, or blank. Each is a normal thread that lists under its main thread, with its own model. The arrow on the main thread's row hides or shows them.
+Keep side questions next to the thread they came from. Right-click a thread and choose **Child threads** to start one with the thread's context, with a short brief, or blank. Each is a normal thread that lists under its main thread, with its own model. The arrow before the main thread's title hides or shows them.
 
 - **Link an existing thread**: Drag it sideways, then drop it on the main thread's row, choose **Put under a main thread…** in its menu, or choose **Child threads** → **Add existing threads…** on the main thread. **Child threads** → **Remove from main thread** takes it out again. Its history does not change.
 - **Summarize**: On the main thread, choose **Child threads** → **Summarize child threads…** and pick the ones to cover. The request is added after your current draft. Nothing is sent until you send it.

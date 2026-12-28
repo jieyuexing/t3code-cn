@@ -26,12 +26,11 @@ import {
 } from "@t3tools/client-runtime/state/thread-sort";
 import { RESEARCH_DROP_CLASS_NAME } from "../../cn/researchThreads/researchDropClassName.cn";
 import {
-  CHILD_TOGGLE_JUMP_HINT_CLASS_NAME,
   researchRowArrowKeys,
+  ResearchSummary,
   ResearchThreadRows,
   ResearchToggle,
 } from "../../cn/researchThreads/ResearchThreadRows.cn";
-import { rowControlsFadeClassName } from "../../cn/researchThreads/rowControlsFade.cn";
 import {
   SidebarTreeLines,
   TREE_ROW_CLASS_NAME,
@@ -1391,18 +1390,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       onContextMenu={onContextMenu}
     />
   ) : null;
-  // fork: 子会话的收起箭头在主会话行上：单行、分组行和标题在首行的卡片放进行尾槽的最前面，
-  // 其余卡片跟着标题那一行。
-  const toggleInSlot = variant !== "card" || props.layout.top.some((token) => token.id === "title");
-  const childToggle = props.researchThreads ? (
-    <ResearchToggle
-      main={thread}
-      threads={props.researchThreads}
-      className={!toggleInSlot ? "ms-auto" : variant === "outline" ? undefined : "me-1.5"}
-    />
-  ) : null;
-  // 这种卡片的悬停按钮和分组行一样浮在箭头左边，不挤标题。
-  const cardControlsFloat = variant === "card" && toggleInSlot && childToggle !== null;
   const destinationVerb = sortable?.isDragging
     ? props.dropVerb
     : props.sweepAction === "unsnooze"
@@ -1440,27 +1427,32 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     (["top", "middle", "bottom"] as const).some((line) =>
       props.layout[line].some((token) => token.id === "title" && token.form === "wrap"),
     );
+  // fork: 子会话的收起箭头在标题那一行最前面。
+  const childToggle = props.researchThreads ? (
+    <ResearchToggle
+      main={thread}
+      threads={props.researchThreads}
+      row={{ variant, tree: props.tree, dragInGroup: props.dragInGroup, titleWraps }}
+    />
+  ) : null;
   // fork: in folder and outline rows the hover controls float over the end of the line instead of
   // taking room, so what they cover fades rather than the title rewrapping. A working duration is
   // as wide as the controls and leaves nothing covered.
-  const controlsCoverDuration =
-    variant === "outline" &&
-    props.section === "working" &&
-    (status === "preparing" || status === "working");
-  // 有子会话的行上按钮整排浮在箭头左边；只有一种动作的行只有一个按钮。
-  const childRowButtons =
-    variantAction === "unsnooze"
-      ? Number(props.snoozeSupported)
-      : variantAction === "unsettle"
-        ? Number(props.settlementSupported)
-        : Number(showSnoozeButton) +
-          Number(props.settlementSupported) +
-          Number(variant === "card" && hasUnsentDraft);
-  // 已唤醒的按钮本来就占着位置，改名时按钮不出现，这两种都没有盖住任何东西。
   const coveredByControlsClassName =
-    variant !== "card" && !controlsCoverDuration && !isRenaming && !(childToggle && isWoke)
-      ? rowControlsFadeClassName(childToggle ? childRowButtons : "slot", snoozeMenuOpen)
-      : undefined;
+    variant !== "card" &&
+    // fork: 改名和按住 ⌘ 时按钮不显示，没有盖住什么。
+    !isRenaming &&
+    !jumpHintLabel &&
+    !(
+      variant === "outline" &&
+      props.section === "working" &&
+      (status === "preparing" || status === "working")
+    ) &&
+    (snoozeMenuOpen
+      ? "[mask-image:linear-gradient(to_left,transparent_2.25rem,black_3.25rem)]"
+      : "group-any-hover/sidebar-row:[mask-image:linear-gradient(to_left,transparent_2.25rem,black_3.25rem)] group-has-[:focus-visible:not([data-research-toggle])]/sidebar-row:[mask-image:linear-gradient(to_left,transparent_2.25rem,black_3.25rem)]");
+  // fork: 非卡片行的渐隐套在标题和条数外面，条数占走多少，标题露出的部分都和没有子会话时一样。
+  const titleShell = childToggle !== null && variant !== "card";
   const title = isRenaming ? (
     <ThreadRenameInput
       title={renamingTitle}
@@ -1471,7 +1463,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       // Stretched, so a spacer on the title's line cannot take half the field.
       className={cn(
         sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, true),
-        variant !== "card" && "-mx-1",
+        // fork: 有收起箭头时改名框不往左探，免得盖住箭头。
+        variant !== "card" && (props.researchThreads ? "-me-1" : "-mx-1"),
       )}
     />
   ) : (
@@ -1480,7 +1473,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       className={cn(
         "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
         sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
-        coveredByControlsClassName,
+        !titleShell && coveredByControlsClassName,
         shouldRecede ? "font-normal" : "font-medium",
         isRegeneratingTitle
           ? "relative truncate text-muted-foreground"
@@ -1844,24 +1837,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     line: Exclude<SidebarRowLine, "hidden">,
     tokens: ReadonlyArray<SidebarRowToken>,
   ) => {
-    const items = tokens
+    return tokens
       .map((token) => ({ token, node: nodeFor(token) }))
       .filter((item) => item.node !== null)
       .map((item) => <Fragment key={item.token.key}>{item.node}</Fragment>);
-    // fork: 卡片标题不在首行时，箭头接在标题那一行：时间排在标题后面就放在时间左边，否则放行尾。
-    if (childToggle && !toggleInSlot && line === titleLine) {
-      const indexOf = (id: SidebarRowItemId) => {
-        const key = tokens.find((token) => token.id === id)?.key;
-        return items.findIndex((item) => item.key === key);
-      };
-      const time = indexOf("time");
-      items.splice(
-        time > indexOf("title") ? time : items.length,
-        0,
-        <Fragment key="child-toggle">{childToggle}</Fragment>,
-      );
-    }
-    return items;
   };
   const titleLine =
     (["top", "middle", "bottom"] as const).find((line) =>
@@ -1969,6 +1948,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const topTokens = tokensFor("top").filter((token) => token !== slotTime);
   // The pin sits after a leading project icon, where it sat before the line could be arranged.
   const leadingTopTokens = topTokens[0]?.id === "projectIcon" ? 1 : 0;
+  const cardToggle = (line: "top" | "middle" | "bottom") =>
+    variant === "card" && titleLine === line ? childToggle : null;
   const metaLine = bottomFolds ? null : (
     <div
       className={cn(
@@ -1981,6 +1962,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           (titleWraps ? (titleGrows ? "min-h-5 items-start" : "h-10 items-start") : "h-5"),
       )}
     >
+      {cardToggle("bottom")}
       {renderLine("bottom", tokensFor("bottom"))}
     </div>
   );
@@ -2010,17 +1992,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         ? "[contain-intrinsic-size:auto_--spacing(13.5)]"
         : "[contain-intrinsic-size:auto_--spacing(9)]",
     );
-    // fork（用户 12-11 悬停不跳高）：按钮浮在行尾、不占排版；Woke 标签常显，按钮常驻在它后面占位。
-    // 有收起箭头时按钮浮在整个行尾槽左边。工作中的行例外：按钮盖在工作时长上，不往左压标题；
-    // 窄栏里长时长会把状态槽挤出行外，所以带箭头时按钮改贴行的右缘。
-    const controlsBeforeToggle = childToggle !== null && !controlsCoverDuration;
-    const controlsAtRowEdge = childToggle !== null && controlsCoverDuration;
+    // fork（用户 12-11 悬停不跳高）：悬停按钮始终浮在行尾、不占排版，状态只切透明度，标题宽度不变；
+    // 被按钮盖住的标题尾部由 coveredByControlsClassName 淡出。Woke 标签常显，按钮常驻在它后面占位。
     const controlsFloat = cn(
-      isWoke
-        ? "static"
-        : controlsBeforeToggle
-          ? "absolute inset-y-0 right-full mr-0"
-          : cn("absolute inset-y-0 right-0", controlsAtRowEdge && "-right-2.5 mr-0"),
+      isWoke ? "static" : "absolute inset-y-0 right-0",
       isRenaming && "invisible",
     );
     // The label only steps aside for a control that takes its place.
@@ -2028,6 +2003,35 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       variantAction === "unsnooze"
         ? props.snoozeSupported
         : props.settlementSupported || (variantAction !== "unsettle" && showSnoozeButton);
+    const labelYieldsClassName = cn(
+      // Hidden, it must not take the buttons' clicks.
+      hoverControlRenders &&
+        !isWoke &&
+        !isRenaming &&
+        "group-any-hover/sidebar-row:pointer-events-none group-any-hover/sidebar-row:opacity-0 group-has-[:focus-visible:not([data-research-toggle])]/sidebar-row:opacity-0",
+      // The open menu takes the row's hover, so it holds the label where hover put it.
+      snoozeMenuOpen && hoverControlRenders && !isWoke && "pointer-events-none opacity-0",
+    );
+    const titleWithSummary = titleShell ? (
+      <span
+        className={cn(
+          "flex items-center",
+          sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, true),
+          coveredByControlsClassName,
+        )}
+      >
+        {title}
+        {props.researchThreads ? (
+          <ResearchSummary
+            main={thread}
+            threads={props.researchThreads}
+            className={cn("transition-opacity", labelYieldsClassName, jumpHintLabel && "hidden")}
+          />
+        ) : null}
+      </span>
+    ) : (
+      title
+    );
     return (
       <li
         data-thread-item={threadKey}
@@ -2099,13 +2103,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           }
         >
           {/* `contents` keeps one-line rows a single flex row. */}
-          <div
-            className={
-              stacked
-                ? cn("flex min-h-6 min-w-0 items-center gap-2.5", controlsAtRowEdge && "relative")
-                : "contents"
-            }
-          >
+          <div className={stacked ? "flex min-h-6 min-w-0 items-center gap-2.5" : "contents"}>
+            {childToggle}
             {inFolder || !shows("projectIcon") ? null : (
               <span
                 className={cn(
@@ -2131,15 +2130,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               <span
                 data-sidebar-tree-icon={props.tree ? "" : undefined}
                 className={cn(
-                  "-me-2.5 flex shrink-0 items-center justify-start",
-                  props.tree ? "-ms-3.5 w-3.5" : "-ms-5.5 w-5.5",
+                  "flex shrink-0 items-center justify-start",
+                  // fork: 有收起箭头时留白归箭头，图标排在它后面。
+                  childToggle
+                    ? "-me-1.5"
+                    : cn("-me-2.5", props.tree ? "-ms-3.5 w-3.5" : "-ms-5.5 w-5.5"),
                 )}
               >
                 {projectFavicon}
               </span>
             ) : null}
             {draftIndicator}
-            {title}
+            {titleWithSummary}
             {outline ? (
               // The title keeps most of the line: a long machine or model name truncates first.
               <span
@@ -2167,31 +2169,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ) : (
               <span
                 className={cn(
-                  "flex h-6 shrink-0 items-center justify-end",
-                  !controlsAtRowEdge && "relative",
+                  "relative flex h-6 shrink-0 items-center justify-end",
                   outline ? "-ml-2.5 *:not-empty:ml-2.5" : "ml-auto min-w-8",
                   props.sweepAction !== null && "hidden",
                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
-                  jumpHintLabel && childToggle && CHILD_TOGGLE_JUMP_HINT_CLASS_NAME,
                 )}
               >
-                {childToggle}
                 <span
                   className={cn(
                     "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
-                    // Hidden, it must not take the buttons' clicks.
-                    childToggle && controlsCoverDuration && "min-w-11",
-                    hoverControlRenders &&
-                      !isWoke &&
-                      !isRenaming &&
-                      !controlsBeforeToggle &&
-                      "group-any-hover/sidebar-row:pointer-events-none group-any-hover/sidebar-row:opacity-0 group-has-[:focus-visible]/sidebar-row:opacity-0",
-                    // The open menu takes the row's hover, so it holds the label where hover put it.
-                    snoozeMenuOpen &&
-                      hoverControlRenders &&
-                      !isWoke &&
-                      !controlsBeforeToggle &&
-                      "pointer-events-none opacity-0",
+                    labelYieldsClassName,
                   )}
                 >
                   {pendingSync ? (
@@ -2406,15 +2393,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               className={cn(
                 "flex min-w-0 flex-1 items-center gap-1.5 overflow-x-clip",
                 LINE_BADGE_ROOM_CLASS_NAME,
-                // 整行淡出，排在标题后面的时间和徽标也在按钮底下。
-                cardControlsFloat &&
-                  !isRenaming &&
-                  cn(
-                    "[mask-clip:no-clip]",
-                    rowControlsFadeClassName(childRowButtons, snoozeMenuOpen),
-                  ),
               )}
             >
+              {cardToggle("top")}
               {draftIndicator}
               {renderLine("top", topTokens.slice(0, leadingTopTokens))}
               {/* Left of the status slot, the pin would slide when hover swaps the
@@ -2422,23 +2403,32 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               {pinIndicator}
               {hostPressureIcon}
               {renderLine("top", topTokens.slice(leadingTopTokens))}
+              {props.researchThreads ? (
+                <ResearchSummary
+                  main={thread}
+                  threads={props.researchThreads}
+                  card={{
+                    hasControls: hasStatusSlotControls,
+                    hidden: snoozeMenuOpen || Boolean(jumpHintLabel),
+                  }}
+                />
+              ) : null}
             </div>
             {sortable?.isDragging ? (
               dragDestination
             ) : (
               <span
+                data-status-slot
                 className={cn(
                   "group/sidebar-status-slot relative ml-auto flex h-5 shrink-0 items-stretch justify-end text-xs",
                   props.sweepAction !== null && "hidden",
                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
-                  jumpHintLabel && cardControlsFloat && CHILD_TOGGLE_JUMP_HINT_CLASS_NAME,
                 )}
               >
-                {toggleInSlot ? childToggle : null}
                 <span
                   className={cn(
                     // With no controls to swap in, the label stays put and hover cannot reflow the title.
-                    !hasStatusSlotControls || cardControlsFloat
+                    !hasStatusSlotControls
                       ? undefined
                       : cn(
                           "pointer-events-none group-has-[:focus-visible]/sidebar-status-slot:absolute group-has-[:focus-visible]/sidebar-status-slot:right-0 group-has-[:focus-visible]/sidebar-status-slot:opacity-0 group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0 group-any-hover/sidebar-row:opacity-0",
@@ -2462,10 +2452,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       // the status label after the pointer leaves. Use focus-visible instead.
                       "pointer-events-none absolute inset-y-0 right-0 flex items-stretch opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:static has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:static group-any-hover/sidebar-row:opacity-100",
                       snoozeMenuOpen && "pointer-events-auto static opacity-100",
-                      cardControlsFloat &&
-                        "right-full group-any-hover/sidebar-row:absolute has-[:focus-visible]:absolute",
-                      cardControlsFloat && snoozeMenuOpen && "absolute",
-                      cardControlsFloat && isRenaming && "invisible",
                     )}
                   >
                     {hasUnsentDraft ? (
@@ -2506,11 +2492,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                             aria-label={gt`Settle thread`}
                             onClick={handleSettleClick}
                             onPointerDown={handleActionPointerDown}
-                            className={cn(
-                              "inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground",
-                              // 浮在箭头左边时不能再往右探出去。
-                              !cardControlsFloat && "-mr-1",
-                            )}
+                            className="-mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground"
                           />
                         }
                         label={
@@ -2520,7 +2502,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         }
                       >
                         <CheckIcon className="size-3.5" />
-                        {cardControlsFloat ? null : <T>Settle</T>}
+                        <T>Settle</T>
                       </SharedTooltipTrigger>
                     ) : null}
                   </span>
@@ -2542,6 +2524,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   : "h-5 items-center",
               )}
             >
+              {cardToggle("middle")}
               {titleLineItems}
             </div>
           )}
