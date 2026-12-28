@@ -144,6 +144,13 @@ export function researchMenu(
   ];
 }
 
+/** 能不能在它下面新建子会话：和菜单里有没有「新建」是同一个判断。 */
+export const canHostResearch = (
+  thread: Thread,
+  role: ResearchRole | undefined,
+  copy: ResearchCopy,
+) => researchMenu(thread, role, copy).some((item) => item.action === "blank");
+
 /** `hidden` 是服务端按标签隐藏的会话，用 `threadKey` 编的号，和 `keyOf` 的不一样。 */
 export const withoutResearchHidden = (threads: readonly Thread[], hidden: ReadonlySet<string>) =>
   hidden.size === 0 ? threads : threads.filter((thread) => !hidden.has(threadKey(refOf(thread))));

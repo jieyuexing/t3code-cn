@@ -42,6 +42,7 @@ import {
   createVideoDiscussionDraft,
   deliverQuoteToChildThread,
   deliverQuoteToDraft,
+  watchAiPanel,
   type ChildQuoteTarget,
 } from "./browserAi.cn";
 import { isDubScript } from "./dubBridge.cn";
@@ -194,11 +195,18 @@ export function XPanelScreen() {
   const [source, setSource] = useState(() => ({ tabId: current.id, url: current.url }));
   const [nav, setNav] = useState({ canGoBack: false, canGoForward: false });
   const [address, setAddress] = useState<string | null>(null);
-  const [sheet, setSheet] = useState<SheetName>(null);
+  const [sheet, setSheetName] = useState<SheetName>(null);
+  // 每换一次弹层记一笔，迟到的请求凭它认出面板已经不是发起时那个。
+  const sheetChanges = useRef(0);
+  const setSheet = (next: SheetName) => {
+    sheetChanges.current += 1;
+    setSheetName(next);
+  };
   const [bookmarks, setBookmarks] = useState(loadCachedBookmarks);
   const [bookmarksNotice, setBookmarksNotice] = useState<string | null>(null);
   const [bookmarksReadOnly, setBookmarksReadOnly] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
+  const [creatingChildren, setCreatingChildren] = useState(0);
   const [selection, setSelection] = useState<{ text: string; block: string } | null>(null);
   const [studyRequest, setStudyRequest] = useState<StudyRequest | null>(null);
   const [videoContext, setVideoContext] = useState<VideoContextResolution | null>(null);
@@ -495,6 +503,7 @@ export function XPanelScreen() {
     target: Parameters<typeof deliverQuoteToDraft>[2] | ChildQuoteTarget,
     title: string,
   ) => {
+    const stillHere = watchAiPanel(sheetChanges);
     setAiBusy(true);
     const quote: PageQuote = selection
       ? { kind: "selection", title: current.title, url: current.url, text: selection.text }
@@ -508,11 +517,14 @@ export function XPanelScreen() {
       Dialog.alert("没能写进会话", cause instanceof Error ? cause.message : "稍后再试。");
       return null;
     };
-    // 子会话由共用的新建流程打开；没建成时面板留着，引文还能再试。
+    // 子会话由共用的新建流程打开。
     if (target.kind === "child") {
-      const created = await deliverQuoteToChildThread(quote, preset, target.main).catch(failed);
-      setAiBusy(false);
-      if (created) setSheet(null);
+      const close = await deliverQuoteToChildThread(quote, preset, target.main, {
+        stillHere,
+        unlock: () => setAiBusy(false),
+        progress: (change) => setCreatingChildren((count) => count + change),
+      }).catch(failed);
+      if (close) setSheet(null);
       return;
     }
     const draftKey = await deliverQuoteToDraft(quote, preset, target).catch(failed);
@@ -1027,6 +1039,7 @@ export function XPanelScreen() {
       {sheet === "ai" ? (
         <BrowserAiSheet
           busy={aiBusy}
+          creatingChild={creatingChildren > 0}
           video={videoContext}
           videoLoading={videoLoading}
           onStartVideoDiscussion={(input) => void startVideoDiscussion(input)}

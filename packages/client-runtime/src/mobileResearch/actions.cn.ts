@@ -26,6 +26,7 @@ import {
 import type { createThreadEnvironmentAtoms } from "../state/threads.ts";
 import type { ResearchCopy } from "./copy.cn.ts";
 import {
+  canHostResearch,
   keyOf,
   refOf,
   type ResearchAction,
@@ -33,6 +34,7 @@ import {
   researchRecords,
   researchReferences,
   type ResearchRequest,
+  researchRoles,
   type ResearchSource,
   strictestRuntimeMode,
   type Thread,
@@ -50,10 +52,17 @@ interface LinkChange {
   readonly after: string | null;
 }
 
-/** 调用方要放进新子会话的内容。会话一建好就写，设置还没同步到也写，内容才不会丢。 */
+/** 调用方要放进新子会话的内容，和它自己的提示口径。 */
 export interface ResearchSeed {
+  /** 会话一建好就写，设置还没同步到也写，内容才不会丢。 */
   readonly write: (target: ThreadRef) => Promise<unknown>;
-  /** 设置没同步到、没法替用户打开时的提示。 */
+  /** 调用方从点击那刻记起的页面判断，代替新建开始时记的那个。 */
+  readonly stillHere: () => boolean;
+  /** 同一主会话的上一个还没建完，这次没建。 */
+  readonly busy: string;
+  /** 会话建好了，内容没写进去。 */
+  readonly unwritten: string;
+  /** 设置没同步到、没法替用户打开。 */
   readonly unseen: string;
 }
 
@@ -152,7 +161,7 @@ export function createResearchActions(host: ResearchHost) {
     return false;
   };
 
-  /** 返回建好的子会话；没建成时返回空。 */
+  /** 返回建好且内容已写入的子会话，否则返回空；原因已经提示过。 */
   const create = async (
     listed: Thread,
     start: "inherit" | "brief" | "blank",
@@ -161,10 +170,11 @@ export function createResearchActions(host: ResearchHost) {
     const copy = host.copy();
     const mainRef = refOf(listed);
     const mainKey = keyOf(listed);
-    if (creating.has(mainKey) || !permitted(listed, copy.createFailed)) return;
+    if (creating.has(mainKey)) return seed && host.alert(copy.createFailed, seed.busy);
+    if (!permitted(listed, copy.createFailed)) return;
     if (!visible(mainRef)) return host.alert(copy.createFailed, copy.listChanged);
     creating.add(mainKey);
-    const stillHere = host.watchPage();
+    const stillHere = seed?.stillHere ?? host.watchPage();
     try {
       const { environmentId } = listed;
       const brief =
@@ -186,7 +196,11 @@ export function createResearchActions(host: ResearchHost) {
       }
       // 摘录读的是此刻的内容，权限模式和保护标记也取此刻的。
       const thread = visible(mainRef);
-      if (!thread) return host.alert(copy.createFailed, copy.listChanged);
+      // 菜单或面板拿的是旧列表；这期间它可能被挂到别人下面，再建出的子会话会挂不上。
+      const role = researchRoles(host.threads(), host.listed()).get(mainKey);
+      if (!thread || !canHostResearch(thread, role, copy)) {
+        return host.alert(copy.createFailed, copy.listChanged);
+      }
       if (!permitted(thread, copy.createFailed)) return;
       const target: ThreadRef = { environmentId, threadId: ThreadId.make(host.newId()) };
       const runtimeMode = strictestRuntimeMode(thread.runtimeMode, picked);
@@ -222,7 +236,13 @@ export function createResearchActions(host: ResearchHost) {
         return await fail(copy.createFailed, created, hint);
       }
       host.expand(mainKey);
-      await seed?.write(target);
+      if (seed) {
+        try {
+          await seed.write(target);
+        } catch {
+          return host.alert(copy.draftFailed, seed.unwritten);
+        }
+      }
       const ready = (shell: Thread) => isResearchThreadReady(shell, input.main);
       if (!(await host.waitForThread(target, ready))) {
         host.notify(seed?.unseen ?? copy.createdUnseen);

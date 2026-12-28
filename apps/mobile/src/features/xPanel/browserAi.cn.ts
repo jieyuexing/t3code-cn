@@ -12,6 +12,7 @@ import {
   waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
 import { researchActions } from "../research/mobileResearch.cn";
+import { watchShownPage } from "../threads/threadForkNavigation";
 import { buildQuoteContext, type BrowserAiPreset, type PageQuote } from "./browserQuote.cn";
 
 import {
@@ -48,20 +49,49 @@ export async function deliverQuoteToDraft(
   return appendQuoteToDraftKey(draftKey, quote, promptOverride ?? preset?.prompt ?? null);
 }
 
+/** 记下此刻的页面和弹层，返回的函数说明两样是不是都没换过。 */
+export function watchAiPanel(sheetChanges: { readonly current: number }): () => boolean {
+  const opened = sheetChanges.current;
+  const samePage = watchShownPage();
+  return () => sheetChanges.current === opened && samePage();
+}
+
+export interface ChildQuotePanel {
+  /** 页面和面板都还是点按钮时那个。 */
+  readonly stillHere: () => boolean;
+  /** 引文已经取到，面板可以关了。 */
+  readonly unlock: () => void;
+  /** 进行中的新建数增减，面板据此显示进度。 */
+  readonly progress: (change: 1 | -1) => void;
+}
+
 /**
- * 在 `main` 下新建空白子会话，引文写进它的输入框后打开，不发送。
- * 没建成时返回 false，失败原因已经弹给用户。
+ * 引文取到之后：在 `main` 下新建空白子会话，引文写进它的输入框后打开，不发送。
+ * 返回 true 表示面板该关了；没建成、没写进去或用户已经离开时返回 false。
  */
 export async function deliverQuoteToChildThread(
   quote: PageQuote,
   preset: BrowserAiPreset | null,
   main: EnvironmentThreadShell,
+  panel: ChildQuotePanel,
 ): Promise<boolean> {
-  const child = await researchActions.create(main, "blank", {
-    write: (ref) => deliverQuoteToDraft(quote, preset, { kind: "thread", ...ref }),
-    unseen: "子会话已建好，引文在它的输入框里。等设置同步后再打开发送。",
-  });
-  return child !== undefined;
+  panel.unlock();
+  if (!panel.stillHere()) return false;
+  panel.progress(1);
+  // 打开子会话本身就换了页面，关不关面板按打开前那一刻的判断。
+  let stayed: boolean | undefined;
+  try {
+    const child = await researchActions.create(main, "blank", {
+      write: (ref) => deliverQuoteToDraft(quote, preset, { kind: "thread", ...ref }),
+      stillHere: () => (stayed = panel.stillHere()),
+      busy: "这条会话下的子会话还在新建中，这次没有再建。",
+      unwritten: "子会话已建好，但引文没写进去。回到 AI 面板，点那条子会话本身就能再写。",
+      unseen: "子会话已建好，引文在它的输入框里。等设置同步后再打开发送。",
+    });
+    return child !== undefined && (stayed ?? panel.stillHere());
+  } finally {
+    panel.progress(-1);
+  }
 }
 
 export function appendQuoteToDraftKey(

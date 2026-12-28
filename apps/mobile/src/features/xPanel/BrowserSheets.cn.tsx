@@ -1,7 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
 import { useAtomValue } from "@effect/atom-react";
 import { researchCopy } from "@t3tools/client-runtime/mobile-research/copy";
-import { keyOf, researchMenu } from "@t3tools/client-runtime/mobile-research/threads";
+import { canHostResearch, keyOf } from "@t3tools/client-runtime/mobile-research/threads";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { useLocale } from "gt-react-native";
@@ -168,6 +168,8 @@ function videoSubtitleSummary(video: ActiveVideoContext): string {
 export function BrowserAiSheet(props: {
   readonly initialPreset?: BrowserAiPreset["id"] | null;
   readonly busy: boolean;
+  /** 有子会话正在新建；面板照常可关。 */
+  readonly creatingChild?: boolean;
   readonly video?: VideoContextResolution | null;
   readonly videoLoading?: boolean;
   readonly onRun: (
@@ -201,14 +203,11 @@ export function BrowserAiSheet(props: {
   const research = researchCopy(useLocale());
   const roles = useAtomValue(researchRolesAtom);
   const permissions = useAtomValue(threadRowPermissionsAtom);
-  // 和会话菜单里的「新建：空白」同一个判断。
   const childHosts = new Set(
     threads.filter(
       (thread) =>
         permissions.get(thread.environmentId)?.canOperateThread === true &&
-        researchMenu(thread, roles.get(keyOf(thread)), research).some(
-          (item) => item.action === "blank",
-        ),
+        canHostResearch(thread, roles.get(keyOf(thread)), research),
     ),
   );
   const preset = BROWSER_AI_PRESETS.find((item) => item.id === presetId) ?? null;
@@ -247,6 +246,11 @@ export function BrowserAiSheet(props: {
 
   return (
     <Sheet title="AI" dismissDisabled={props.busy} onClose={props.onDismiss}>
+      {props.creatingChild ? (
+        <Text accessibilityLiveRegion="polite" className="px-4 pt-2 text-xs text-foreground">
+          正在新建子会话，可以先关掉，建好后引文在它的输入框里。
+        </Text>
+      ) : null}
       <ScrollView contentContainerStyle={listStyle}>
         {props.videoLoading ? (
           <Text className="pb-1 text-xs text-foreground-muted">

@@ -72,6 +72,8 @@ function world(
   initial: readonly Thread[],
   options: {
     createFails?: boolean;
+    /** 新建期间用户离开了发起的页面。 */
+    left?: boolean;
     picked?: RuntimeMode;
     /** 新会话刚到这台设备时还缺的，以及随后陆续到的；都没到齐就算超时。 */
     arrives?: readonly Partial<Thread>[];
@@ -170,7 +172,7 @@ function world(
       return ready(arrived());
     },
     pickedRuntimeMode: async () => options.picked,
-    watchPage: () => () => true,
+    watchPage: () => () => !options.left,
     open: (ref) => opened.push(ref.threadId),
     pick: (request) => picks.push(request),
     expand: () => {},
@@ -248,6 +250,9 @@ describe("a blank child that takes the caller's own content", () => {
     write: async ({ environmentId, threadId }: ThreadRef) => {
       state.drafts.set(`${environmentId}:${threadId}`, { text: "引文", records: [] });
     },
+    stillHere: () => true,
+    busy: "上一个还没建完",
+    unwritten: "建好了但没写进去",
     unseen: "引文已经放好",
   });
 
@@ -268,6 +273,48 @@ describe("a blank child that takes the caller's own content", () => {
     expect([state.drafts.size, state.opened, state.alerts]).toEqual([0, [], [copy.createFailed]]);
   });
 
+  it("is not opened before the content is in", async () => {
+    const other = thread("other");
+    const state = world([main, other]);
+    const gate = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const creating = state.actions.create(main, "blank", {
+      ...seed(state),
+      write: () => {
+        started.resolve();
+        return gate.promise;
+      },
+    });
+    await started.promise;
+    // 另一条会话完整走完同样的流程；第一条若没在等写入，这时早已打开。
+    await state.actions.create(other, "blank");
+    expect(state.opened).toHaveLength(1);
+    expect(state.opened).not.toContain("new-1");
+    gate.resolve();
+    await creating;
+    expect(state.opened).toContain("new-1");
+  });
+
+  it("is reported as created but unwritten when writing fails, and stays closed", async () => {
+    const state = world([main]);
+    const child = await state.actions.create(main, "blank", {
+      ...seed(state),
+      write: () => Promise.reject(new Error("disk")),
+    });
+    expect([child, state.created.length, state.opened]).toEqual([undefined, 1, []]);
+    expect([state.alerts, state.reasons]).toEqual([[copy.draftFailed], ["建好了但没写进去"]]);
+  });
+
+  it("is not opened once the user moved on, from the panel or from a menu", async () => {
+    const fromPanel = world([main]);
+    await fromPanel.actions.create(main, "blank", { ...seed(fromPanel), stillHere: () => false });
+    expect([fromPanel.drafts.size, fromPanel.opened]).toEqual([1, []]);
+
+    const fromMenu = world([main], { left: true });
+    await fromMenu.actions.create(main, "blank");
+    expect([fromMenu.created.length, fromMenu.opened]).toEqual([1, []]);
+  });
+
   it("is kept in a child whose settings are late, which stays closed", async () => {
     const marked = thread("marked", { tags: ["cn:company"] });
     const bare = thread("bare", { main: "marked" }).source;
@@ -277,13 +324,43 @@ describe("a blank child that takes the caller's own content", () => {
     expect(state.notices).toMatchObject([{ message: "引文已经放好" }]);
   });
 
-  it("creates one child for repeated taps", async () => {
+  it("creates one child for repeated taps and says why", async () => {
     const state = world([main]);
     await Promise.all([
       state.actions.create(main, "blank", seed(state)),
       state.actions.create(main, "blank", seed(state)),
     ]);
     expect([state.created.length, state.drafts.size]).toEqual([1, 1]);
+    expect(state.reasons).toEqual(["上一个还没建完"]);
+  });
+});
+
+describe("a main thread that stopped qualifying after it was chosen", () => {
+  const main = thread("main");
+
+  it.each(["inherit", "brief", "blank"] as const)(
+    "gets no %s child once it was put under another thread",
+    async (start) => {
+      const state = world([main, thread("other")]);
+      state.retag("main", [researchTagFor(ThreadId.make("other"))]);
+      await state.actions.create(main, start);
+      expect([state.created, state.reasons]).toEqual([[], [copy.listChanged]]);
+    },
+  );
+
+  it("is checked again after the brief was read", async () => {
+    const state = world([main, thread("other")], {
+      during: (step, changes) =>
+        step === "brief" && changes.retag("main", [researchTagFor(ThreadId.make("other"))]),
+    });
+    await state.actions.create(main, "brief");
+    expect([state.created, state.reasons]).toEqual([[], [copy.listChanged]]);
+  });
+
+  it("still takes a new child while it already heads others", async () => {
+    const state = world([main, thread("child", { main: "main" })]);
+    await state.actions.create(main, "blank");
+    expect(state.created).toHaveLength(1);
   });
 });
 
