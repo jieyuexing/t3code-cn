@@ -2,6 +2,7 @@ package expo.modules.t3livecameracn
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.util.Log
 import android.util.Size
 import android.view.OrientationEventListener
 import android.view.Surface
@@ -59,6 +60,7 @@ internal class LiveCameraSession(
   )
 
   private val mainExecutor = ContextCompat.getMainExecutor(context)
+  private val files = RecordingFiles(context)
   private val frameExecutor = Executors.newSingleThreadExecutor()
   private val pendingFrame = AtomicReference<CompletableDeferred<Map<String, Any>>?>()
 
@@ -180,34 +182,42 @@ internal class LiveCameraSession(
     }
   }
 
-  /** 返回录制期间采帧是否被停掉。 */
+  /** 返回录制期间采帧是否被停掉。没录成时回到只有预览和采帧的样子。 */
   @SuppressLint("MissingPermission")
-  suspend fun startRecording(maxBytes: Long, maxMillis: Long, height: Int): Boolean {
+  suspend fun startRecording(threadKey: String, maxBytes: Long, maxMillis: Long, height: Int): Boolean {
     val current = active ?: throw LiveCameraException("stopped", "The live camera is off.")
     if (recording != null) throw LiveCameraException("recording", "A recording is already running.")
-    val (capture, framesPaused) = attachVideo(current, height) { quality ->
-      videoBitRate(maxBytes, maxMillis, if (quality == Quality.FHD) 10_000_000L else 4_000_000L)
-    }
-    video = capture
-
     val started = CompletableDeferred<Unit>()
-    val file = File.createTempFile("live-camera-", ".mp4", context.cacheDir)
-    try {
+    var file: File? = null
+    val framesPaused = try {
+      file = files.create()
+      val (capture, paused) = attachVideo(current, height) { quality ->
+        videoBitRate(maxBytes, maxMillis, if (quality == Quality.FHD) 10_000_000L else 4_000_000L)
+      }
       val output = FileOutputOptions.Builder(file)
         .setFileSizeLimit(maxBytes)
         .setDurationLimitMillis(maxMillis)
         .build()
       recording = capture.output.prepareRecording(context, output)
         .withAudioEnabled()
-        .start(mainExecutor, RecordingListener(file, capture, started))
-    } catch (error: SecurityException) {
-      file.delete()
-      detachVideo(capture)
-      throw LiveCameraException("microphone-permission", "Microphone access is missing.", error)
+        .start(mainExecutor, RecordingListener(file, threadKey, started))
+      paused
+    } catch (error: Exception) {
+      file?.delete()
+      detachVideo()
+      throw if (error is SecurityException) {
+        LiveCameraException("microphone-permission", "Microphone access is missing.", error)
+      } else {
+        LiveCameraException("recording-failed", "Could not start recording.", error)
+      }
     }
     started.await()
     return framesPaused
   }
+
+  fun listRecordings() = files.list()
+
+  fun removeRecording(id: String) = files.remove(id)
 
   fun stopRecording() {
     recording?.stop()
@@ -237,6 +247,7 @@ internal class LiveCameraSession(
       )
       capture.targetRotation = analysis.targetRotation
       current.provider.bindToLifecycle(current.activity, current.selector, capture)
+      video = capture
       return capture
     }
     fun orNearest(quality: Quality) =
@@ -258,19 +269,24 @@ internal class LiveCameraSession(
     }
   }
 
-  private fun detachVideo(capture: VideoCapture<Recorder>) {
-    if (video !== capture) return
-    video = null
+  /** 卸下录像一路，采帧停过就接回来；接不回来等于镜头坏了。 */
+  private fun detachVideo() {
     val current = active ?: return
-    current.provider.unbind(capture)
-    if (!current.provider.isBound(analysis)) {
-      current.provider.bindToLifecycle(current.activity, current.selector, analysis)
+    try {
+      video?.let { current.provider.unbind(it) }
+      video = null
+      if (!current.provider.isBound(analysis)) {
+        current.provider.bindToLifecycle(current.activity, current.selector, analysis)
+      }
+    } catch (error: RuntimeException) {
+      Log.w("T3LiveCamera", "Could not resume frames after recording.", error)
+      interrupt("camera-failed")
     }
   }
 
   private inner class RecordingListener(
     private val file: File,
-    private val capture: VideoCapture<Recorder>,
+    private val threadKey: String,
     private val started: CompletableDeferred<Unit>
   ) : Consumer<VideoRecordEvent> {
     private var hasAudio = true
@@ -281,38 +297,34 @@ internal class LiveCameraSession(
         // 开始事件早于第一帧落盘；写进东西才算在录，否则马上停止会一段都留不下。
         is VideoRecordEvent.Status ->
           if (value.recordingStats.numBytesRecorded > 0) started.complete(Unit)
-        is VideoRecordEvent.Finalize -> finish(value)
+        is VideoRecordEvent.Finalize -> {
+          recording = null
+          // 先交出录好的文件，再恢复采帧；恢复失败不能连累录像。
+          deliver(value)
+          detachVideo()
+        }
       }
     }
 
-    private fun finish(event: VideoRecordEvent.Finalize) {
-      recording = null
-      detachVideo(capture)
-      val playable = event.error in PLAYABLE_ENDINGS && file.length() > 0
-      if (playable) {
+    private fun deliver(event: VideoRecordEvent.Finalize) {
+      if (event.error in PLAYABLE_ENDINGS && file.length() > 0) {
         started.complete(Unit)
-      } else {
-        file.delete()
-        val failure = LiveCameraException(
-          "recording-failed",
-          "Recording did not start (${event.error}).",
-          event.cause
-        )
-        // 还没开始就失败的，由开始录制那次调用报错。
-        if (started.completeExceptionally(failure)) return
+        val durationMs = event.recordingStats.recordedDurationNanos / 1_000_000.0
+        val clip = files.save(file, threadKey, durationMs, hasAudio)
+        val endedBy = EARLY_ENDINGS[event.error]
+        onRecordingFinished(if (endedBy == null) clip else clip + ("endedBy" to endedBy))
+        return
       }
-      onRecordingFinished(
-        if (playable) {
-          mapOf(
-            "uri" to event.outputResults.outputUri.toString(),
-            "durationMs" to event.recordingStats.recordedDurationNanos / 1_000_000.0,
-            "sizeBytes" to file.length().toDouble(),
-            "hasAudio" to hasAudio
-          )
-        } else {
-          mapOf("error" to "recording-failed")
-        }
-      )
+      file.delete()
+      val code = when (event.error) {
+        VideoRecordEvent.Finalize.ERROR_INSUFFICIENT_STORAGE -> "recording-storage-full"
+        else -> "recording-failed"
+      }
+      val failure = LiveCameraException(code, "Recording failed (${event.error}).", event.cause)
+      // 还没开始就失败的，由开始录制那次调用报错。
+      if (!started.completeExceptionally(failure)) {
+        onRecordingFinished(mapOf("error" to "recording-failed"))
+      }
     }
   }
 }
@@ -327,6 +339,12 @@ private val PLAYABLE_ENDINGS = setOf(
   VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED,
   VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED,
   VideoRecordEvent.Finalize.ERROR_INSUFFICIENT_STORAGE
+)
+
+/** 不是用户停的，也没录满时长，界面上要说明。 */
+private val EARLY_ENDINGS = mapOf(
+  VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED to "size-limit",
+  VideoRecordEvent.Finalize.ERROR_INSUFFICIENT_STORAGE to "storage-full"
 )
 
 /** 让整段时长装得进大小上限，画质够用后不再往上加。 */

@@ -16,6 +16,15 @@ export const LIVE_CAMERA_ERRORS: Record<LiveCameraError, string> = {
   "camera-failed": msg("The camera stopped working. Open the live camera again."),
   "no-camera": msg("This phone has no camera on the other side."),
   "recording-failed": msg("The recording failed. Try again."),
+  "recording-storage-full": msg(
+    "The recording stopped because this phone is almost out of storage. Anything recorded so far is kept.",
+  ),
+  "recording-size-limit": msg(
+    "The recording stopped early because it reached the largest size this computer accepts. The part before that is kept.",
+  ),
+  "recording-silent": msg(
+    "The microphone was cut off during the recording, so part of it may have no sound. Check it before you send it.",
+  ),
   "recording-unavailable": msg(
     "This computer does not accept video attachments, so there is nowhere to put a recording.",
   ),

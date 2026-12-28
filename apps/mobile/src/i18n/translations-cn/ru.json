@@ -145,7 +145,6 @@
   "ad846f0a922c4ddc": "The live camera closes when you leave the chat or the app.",
   "6f52011678209552": "Live camera",
   "f344107bf074d2a7": "Open live camera again",
-  "020fbc9e199954c0": "A recording is not in the message box yet. If attachments are full, remove one, then retry.",
   "bbf830bdc01be200": ["Recording ", ["time"], ", the agent cannot see for now"],
   "357e12a1c75e47a0": ["Recording ", ["time"]],
   "845817fe9ce2e196": ["Recording ", ["time"], ", connection lost"],
@@ -158,5 +157,9 @@
   "aff8be65739d9246": "Stop recording",
   "24442a09f7a214e9": "Record",
   "f7f8f2f69c8aa9d5": "Close",
-  "ded9abfa2d51add8": "Live"
+  "ded9abfa2d51add8": "Live",
+  "c5aa187323bcac03": "Запись завершилась раньше, потому что достигнут максимальный размер, который принимает этот компьютер. Записанная до этого часть сохранена.",
+  "cd280996ff66e38f": "Во время записи микрофон отключался, поэтому часть записи может быть без звука. Проверьте её перед отправкой.",
+  "60a47f90f8d22bed": "Запись ещё не сохранена в поле сообщения. Если закончилось место для вложений или память телефона, освободите место и повторите попытку.",
+  "a20e7f1a158d323f": "Запись остановлена, потому что на этом телефоне почти не осталось места. Всё, что уже записано, сохранено."
 }

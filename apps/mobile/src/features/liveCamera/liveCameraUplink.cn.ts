@@ -15,15 +15,23 @@ export function createLiveCameraUplink(input: {
 }): LiveCameraUplink {
   const query = { threadId: input.threadId, sessionId: input.sessionId };
   const send = (path: string, init: Parameters<typeof hubRequest>[2]) =>
-    hubRequest(input.environmentId, `/live-camera/${path}`, { ...init, query });
+    hubRequest(input.environmentId, `/live-camera/${path}`, {
+      ...init,
+      query: { ...query, ...init?.query },
+    });
 
   return {
-    putFrame: async (frame) => {
+    putFrame: async (frame, { recordingId, signal }) => {
       const response = await send("frame", {
         method: "PUT",
         bytes: frame.jpeg,
-        headers: { "content-type": "image/jpeg", "x-captured-at": String(frame.capturedAt) },
+        headers: {
+          "content-type": "image/jpeg",
+          "x-captured-at": String(frame.capturedAt),
+          ...(recordingId === null ? {} : { "x-recording-id": recordingId }),
+        },
         timeoutMs: FRAME_TIMEOUT_MS,
+        signal,
       });
       return response?.status ?? null;
     },
@@ -39,11 +47,16 @@ export function createLiveCameraUplink(input: {
         timedOut.promise,
       ]).finally(() => clearTimeout(timer));
       if (response?.status !== 200) return { status: response?.status ?? null };
-      const { maxSeconds } = JSON.parse(response.text) as { readonly maxSeconds: number };
-      return { status: 200, maxSeconds };
+      return {
+        status: 200,
+        started: JSON.parse(response.text) as {
+          readonly recordingId: string;
+          readonly maxSeconds: number;
+        },
+      };
     },
-    stopRecording: async () => {
-      await send("recording/stop", { method: "POST" });
+    stopRecording: async (recordingId) => {
+      await send("recording/stop", { method: "POST", query: { recordingId } });
     },
     stop: async () => {
       await send("stop", { method: "POST" });

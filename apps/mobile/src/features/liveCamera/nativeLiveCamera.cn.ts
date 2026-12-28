@@ -2,13 +2,21 @@
 import { requireNativeView, requireOptionalNativeModule } from "expo";
 import type { ViewProps } from "react-native";
 
-import type { CameraFacing, LiveCameraDevice, NativeRecordingResult } from "./liveCameraSession.cn";
+import type { LiveCameraRecordings } from "./liveCameraClips.cn";
+import type {
+  CameraFacing,
+  LiveCameraClip,
+  LiveCameraDevice,
+  NativeRecordingResult,
+} from "./liveCameraSession.cn";
 
 interface NativeLiveCameraModule extends Pick<
   LiveCameraDevice,
   "stop" | "captureFrame" | "startRecording" | "stopRecording"
 > {
   start(facing: CameraFacing): Promise<void>;
+  listRecordings(): Promise<ReadonlyArray<LiveCameraClip>>;
+  removeRecording(id: string): Promise<void>;
   addListener(name: "onInterrupted", listener: (event: { reason: string }) => void): unknown;
   addListener(
     name: "onRecordingFinished",
@@ -22,8 +30,8 @@ export const nativeLiveCamera: LiveCameraDevice | null = native && {
   start: (facing) => native.start(facing),
   stop: () => native.stop(),
   captureFrame: () => native.captureFrame(),
-  startRecording: (maxBytes, maxMillis, height) =>
-    native.startRecording(maxBytes, maxMillis, height),
+  startRecording: (threadKey, maxBytes, maxMillis, height) =>
+    native.startRecording(threadKey, maxBytes, maxMillis, height),
   stopRecording: () => native.stopRecording(),
   onInterrupted: (listener) => {
     native.addListener("onInterrupted", (event) => listener(event.reason));
@@ -31,6 +39,11 @@ export const nativeLiveCamera: LiveCameraDevice | null = native && {
   onRecordingFinished: (listener) => {
     native.addListener("onRecordingFinished", listener);
   },
+};
+
+export const liveCameraRecordings: LiveCameraRecordings = {
+  list: async () => (native ? native.listRecordings() : []),
+  remove: async (id) => native?.removeRecording(id),
 };
 
 /** 取景画面。只负责显示，不挂也能采帧和录制；要显示就在开录前挂好。 */

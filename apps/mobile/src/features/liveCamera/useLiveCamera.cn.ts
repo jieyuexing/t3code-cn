@@ -10,14 +10,23 @@ import { uuidv4 } from "../../lib/uuid";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useWorkspaceTabsSelector } from "../layout/workspace/WorkspaceTabsContext";
 import { cameraLease, microphoneLease } from "./captureLease.cn";
-import { attachLiveCameraClip } from "./liveCameraClips.cn";
+import { createLiveCameraClips } from "./liveCameraClips.cn";
 import { alertLiveCameraError } from "./liveCameraCopy.cn";
+import { liveCameraDrafts } from "./liveCameraDrafts.cn";
 import { recordingLimits } from "./liveCameraMetrics.cn";
 import { createLiveCamera, type LiveCameraError } from "./liveCameraSession.cn";
+import { liveCameraThreadExists } from "./liveCameraThread.cn";
 import { createLiveCameraUplink } from "./liveCameraUplink.cn";
-import { nativeLiveCamera } from "./nativeLiveCamera.cn";
+import { liveCameraRecordings, nativeLiveCamera } from "./nativeLiveCamera.cn";
 
 const KEEP_AWAKE_TAG = "live-camera";
+
+const clips = createLiveCameraClips({
+  recordings: liveCameraRecordings,
+  drafts: liveCameraDrafts,
+  threadExists: liveCameraThreadExists,
+  now: Date.now,
+});
 
 const liveCamera = createLiveCamera({
   device: nativeLiveCamera,
@@ -31,8 +40,13 @@ const liveCamera = createLiveCamera({
     void awake.catch(() => {});
     return () => void awake.then(() => deactivateKeepAwake(KEEP_AWAKE_TAG)).catch(() => {});
   },
-  attachClip: attachLiveCameraClip,
+  attachClip: clips.attach,
+  leftoverClips: clips.leftover,
   now: Date.now,
+});
+
+void liveCamera.recoverClips().catch((error) => {
+  console.warn("[live-camera] could not recover recordings", error);
 });
 
 export const liveCameraSupported = nativeLiveCamera !== null;
@@ -94,6 +108,7 @@ export const liveCameraActions = {
         "microphone-permission",
         "microphone-busy",
         "recording-failed",
+        "recording-storage-full",
         "recording-unavailable",
         "offline",
       ],

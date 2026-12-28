@@ -143,7 +143,6 @@
   "ad846f0a922c4ddc": "The live camera closes when you leave the chat or the app.",
   "6f52011678209552": "Live camera",
   "f344107bf074d2a7": "Open live camera again",
-  "020fbc9e199954c0": "A recording is not in the message box yet. If attachments are full, remove one, then retry.",
   "bbf830bdc01be200": ["Recording ", ["time"], ", the agent cannot see for now"],
   "357e12a1c75e47a0": ["Recording ", ["time"]],
   "845817fe9ce2e196": ["Recording ", ["time"], ", connection lost"],
@@ -156,5 +155,9 @@
   "aff8be65739d9246": "Stop recording",
   "24442a09f7a214e9": "Record",
   "f7f8f2f69c8aa9d5": "Close",
-  "ded9abfa2d51add8": "Live"
+  "ded9abfa2d51add8": "Live",
+  "c5aa187323bcac03": "Inspelningen avslutades i förtid eftersom den nådde den största storlek som datorn tar emot. Delen före det sparas.",
+  "cd280996ff66e38f": "Mikrofonen avbröts under inspelningen, så en del kan sakna ljud. Kontrollera den innan du skickar.",
+  "60a47f90f8d22bed": "En inspelning är inte sparad i meddelandefältet än. Om bilagorna eller telefonens lagring är fulla, frigör plats och försök igen.",
+  "a20e7f1a158d323f": "Inspelningen stoppades eftersom telefonens lagringsutrymme nästan är slut. Det som redan spelats in sparas."
 }

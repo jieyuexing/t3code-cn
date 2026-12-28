@@ -72,7 +72,7 @@ export function LiveCameraPanel(props: {
         ) : null}
         {unattached ? (
           <LiveCameraNote
-            message={gt`A recording is not in the message box yet. If attachments are full, remove one, then retry.`}
+            message={gt`A recording is not saved in the message box yet. If attachments or phone storage are full, make room, then retry.`}
             action={
               <PanelButton label={gt`Retry`} onPress={() => liveCameraActions.retryClips(thread)} />
             }

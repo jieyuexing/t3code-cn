@@ -11,6 +11,12 @@ export type LiveCameraError =
   | "camera-failed"
   | "no-camera"
   | "recording-failed"
+  /** 手机存储快满，录不成或提前结束；已录部分保留。 */
+  | "recording-storage-full"
+  /** 到了附件大小上限，录制提前结束。 */
+  | "recording-size-limit"
+  /** 麦克风中途被系统静音或抢走，片段有一部分没声音。 */
+  | "recording-silent"
   /** 连着的电脑不收视频附件，录了也送不出去。 */
   | "recording-unavailable"
   /** 电脑还没收到画面，不能开录。 */
@@ -22,6 +28,8 @@ export type LiveCameraError =
   | "background";
 
 export interface LiveCameraClip {
+  /** 录像文件的名字，重启后也不变；放进输入框的附件沿用它，不会重复放。 */
+  readonly id: string;
   readonly threadKey: string;
   /** 开始录制的时间，毫秒时间戳。 */
   readonly startedAt: number;
@@ -68,14 +76,19 @@ export interface LiveCameraFrame {
 }
 
 export type NativeRecordingResult =
-  | Omit<LiveCameraClip, "threadKey" | "startedAt">
+  | (LiveCameraClip & {
+      /** 不是用户停的，也没到时长。 */
+      readonly endedBy?: "storage-full" | "size-limit";
+    })
   | { readonly error: "recording-failed" };
 
 export interface LiveCameraDevice {
   start(facing: CameraFacing): Promise<void>;
   stop(): Promise<void>;
   captureFrame(): Promise<LiveCameraFrame>;
+  /** 录像存进 App 的持久目录并记下 `threadKey`，App 重启后仍找得到。 */
   startRecording(
+    threadKey: string,
     maxBytes: number,
     maxMillis: number,
     height: RecordingLimits["height"],
@@ -87,11 +100,17 @@ export interface LiveCameraDevice {
 }
 
 export interface LiveCameraUplink {
-  /** 返回 HTTP 状态码，连不上返回 null。 */
-  putFrame(frame: LiveCameraFrame): Promise<number | null>;
-  /** 让电脑同时留存收到的帧；只有成功时才有 `maxSeconds`。 */
-  startRecording(): Promise<{ readonly status: number | null; readonly maxSeconds?: number }>;
-  stopRecording(): Promise<void>;
+  /** 返回 HTTP 状态码，连不上返回 null。带 `recordingId` 的帧才会存进电脑上的那一段。 */
+  putFrame(
+    frame: LiveCameraFrame,
+    options: { readonly recordingId: string | null; readonly signal: AbortSignal },
+  ): Promise<number | null>;
+  /** 让电脑新开一段；只有成功时才有 `started`。 */
+  startRecording(): Promise<{
+    readonly status: number | null;
+    readonly started?: { readonly recordingId: string; readonly maxSeconds: number };
+  }>;
+  stopRecording(recordingId: string): Promise<void>;
   stop(): Promise<void>;
 }
 
@@ -102,8 +121,10 @@ export interface LiveCameraDependencies {
   acquireCamera(): (() => void) | null;
   acquireMicrophone(): (() => void) | null;
   keepAwake(): () => void;
-  /** 把片段放进所属会话的输入框；放不下返回 false，片段文件保持不动。 */
+  /** 把片段放进所属会话的输入框并存好；没做成返回 false，录像原件保持不动。 */
   attachClip(clip: LiveCameraClip): Promise<boolean>;
+  /** 上次运行留下、还没放进输入框的片段。 */
+  leftoverClips(): Promise<ReadonlyArray<LiveCameraClip>>;
   now(): number;
 }
 
@@ -131,6 +152,7 @@ const DEVICE_ERRORS: ReadonlySet<string> = new Set<LiveCameraError>([
   "microphone-permission",
   "no-camera",
   "background",
+  "recording-storage-full",
 ]);
 
 function deviceError(code: unknown, fallback: LiveCameraError): LiveCameraError {
@@ -143,15 +165,35 @@ function finalError(status: number | null): LiveCameraError | null {
   return status === 401 || status === 403 ? "forbidden" : null;
 }
 
+/** 片段照样可用，但和用户以为录到的不一样。 */
+function endingNote(
+  clip: Exclude<NativeRecordingResult, { readonly error: string }>,
+): LiveCameraError | null {
+  if (clip.endedBy) return `recording-${clip.endedBy}`;
+  return clip.hasAudio ? null : "recording-silent";
+}
+
 const codeOf = (error: unknown) =>
   typeof error === "object" && error !== null && "code" in error ? error.code : null;
 
+/** 从能取帧到关闭、翻转或停帧为止。结束后，它名下在途的取帧和上传都作废。 */
+interface Lens {
+  readonly closed: AbortController;
+  sending: boolean;
+}
+
+const openLens = (): Lens => ({ closed: new AbortController(), sending: false });
+
+/** 一次实况。异步操作只认自己手里的这个对象，`ended` 之后什么都不再做。 */
 interface Session {
   readonly target: LiveCameraTarget;
-  readonly release: () => void;
+  ended: boolean;
+  /** 已经让手机打开镜头；之前的镜头事件说的是上一次实况。 */
+  opened: boolean;
+  lens: Lens;
+  release: () => void;
+  /** 开始送帧后才有。 */
   timer: ReturnType<typeof setInterval> | null;
-  sending: boolean;
-  switching: boolean;
   /** 最近一帧送到电脑的时间；uplink 为 online 时才有意义。 */
   lastDeliveredAt: number;
 }
@@ -160,6 +202,10 @@ interface ActiveRecording {
   readonly session: Session;
   readonly releaseMicrophone: () => void;
   readonly finished: PromiseWithResolvers<LiveCameraClip | null>;
+  /** 电脑上的那一段。 */
+  recordingId: string | null;
+  /** 本机已经动手录，要等它收尾。 */
+  onDevice: boolean;
 }
 
 export function createLiveCamera(dependencies: LiveCameraDependencies) {
@@ -172,41 +218,64 @@ export function createLiveCamera(dependencies: LiveCameraDependencies) {
     error: null,
     clips: [],
   };
+  /** 最近一次实况，`state` 说的就是它；可能已经结束。 */
   let session: Session | null = null;
   let recording: ActiveRecording | null = null;
-  let closing: Promise<void> = Promise.resolve();
+  /** 开关镜头依次执行：先开后关的一定以关结束。 */
+  let deviceQueue: Promise<unknown> = Promise.resolve();
+  let released: Promise<void> = Promise.resolve();
 
   const update = (changes: Partial<LiveCameraState>) => {
     state = { ...state, ...changes };
     for (const listener of listeners) listener();
   };
 
-  const end = (error: LiveCameraError | null): Promise<void> => {
-    const ending = session;
-    if (!ending) return closing;
-    session = null;
-    if (ending.timer !== null) clearInterval(ending.timer);
+  const queued = (operation: () => Promise<void>): Promise<void> => {
+    const result = deviceQueue.then(operation);
+    deviceQueue = result.catch(() => {});
+    return result;
+  };
+
+  const end = (current: Session, error: LiveCameraError | null): Promise<void> => {
+    if (current.ended) return released;
+    current.ended = true;
+    current.lens.closed.abort();
+    if (recording && !recording.onDevice) {
+      recording.releaseMicrophone();
+      recording = null;
+    }
     update({ ...OFF, recording: recording ? "stopping" : "idle", error });
+    const streaming = current.timer !== null;
+    if (current.timer !== null) clearInterval(current.timer);
     // 先放开硬件再通知电脑，断网时也不会拖着相机。
-    closing = (device?.stop() ?? Promise.resolve())
+    released = queued(async () => {
+      if (current.opened) await device?.stop();
+    })
       .catch(() => {})
       .then(() => {
-        ending.release();
-        void ending.target.uplink.stop().catch(() => {});
+        current.release();
+        if (streaming) void current.target.uplink.stop().catch(() => {});
       });
-    return closing;
+    return released;
   };
 
   const sendFrame = async (current: Session) => {
+    const { lens } = current;
+    const { signal } = lens.closed;
     // 上一张还没送完就丢掉这一次，不排队。
-    if (!device || current.sending || current.switching || state.framesPaused) return;
-    current.sending = true;
+    if (!device || signal.aborted || lens.sending) return;
+    lens.sending = true;
     try {
       const frame = await device.captureFrame();
-      const status = await current.target.uplink.putFrame(frame).catch(() => null);
-      if (session !== current) return;
+      if (signal.aborted) return;
+      // 点停止或自动结束的那一刻起不再认领，停止请求丢了电脑也不会多存。
+      const recordingId = state.recording === "recording" ? (recording?.recordingId ?? null) : null;
+      const status = await current.target.uplink
+        .putFrame(frame, { recordingId, signal })
+        .catch(() => null);
+      if (signal.aborted) return;
       const fatal = finalError(status);
-      if (fatal) return void end(fatal);
+      if (fatal) return void end(current, fatal);
       if (status !== null && status >= 200 && status < 300) {
         current.lastDeliveredAt = dependencies.now();
         update({ uplink: "online", lastFrameAt: frame.capturedAt });
@@ -214,11 +283,9 @@ export function createLiveCamera(dependencies: LiveCameraDependencies) {
         update({ uplink: "failing" });
       }
     } catch (error) {
-      if (session === current && !current.switching && !state.framesPaused) {
-        void end(deviceError(codeOf(error), "camera-failed"));
-      }
+      if (!signal.aborted) void end(current, deviceError(codeOf(error), "camera-failed"));
     } finally {
-      current.sending = false;
+      lens.sending = false;
     }
   };
 
@@ -237,108 +304,127 @@ export function createLiveCamera(dependencies: LiveCameraDependencies) {
   const start = async (target: LiveCameraTarget, facing: CameraFacing = "back") => {
     const { threadKey } = target;
     if (!device) return update({ threadKey, error: "unsupported" });
-    if (session?.target.threadKey === threadKey) return;
-    // 别的会话还开着就先关掉它；刚停下又立刻打开时，等上一次把相机放开。
-    await end(null);
-    if (session) return;
-    const releaseCamera = dependencies.acquireCamera();
-    if (!releaseCamera) return update({ threadKey, error: "camera-busy" });
+    if (session && !session.ended) {
+      if (session.target.threadKey === threadKey) return;
+      void end(session, null);
+    }
+    // 先登记再等待，离开会话时才停得掉还没打开的这一次。
     const current: Session = {
       target,
-      release: () => {
-        releaseAwake();
-        releaseCamera();
-      },
+      ended: false,
+      opened: false,
+      lens: openLens(),
+      release: () => {},
       timer: null,
-      sending: false,
-      switching: false,
       lastDeliveredAt: 0,
     };
-    const releaseAwake = dependencies.keepAwake();
     session = current;
     update({ ...OFF, phase: "starting", threadKey, facing, error: null });
     try {
-      // 上一段还在收尾时等它写完，免得状态串到新实况上。
+      // 等上一次把相机放开、把录像写完，免得状态串到新实况上。
+      await released;
       await recording?.finished.promise;
+      if (current.ended) return;
+      const releaseCamera = dependencies.acquireCamera();
+      if (!releaseCamera) return await end(current, "camera-busy");
+      const releaseAwake = dependencies.keepAwake();
+      current.release = () => {
+        releaseAwake();
+        releaseCamera();
+      };
       const granted = await dependencies.requestCameraPermission();
-      if (session !== current) return;
-      if (!granted) return await end("camera-permission");
-      await device.start(facing);
+      if (!granted) return await end(current, "camera-permission");
+      await queued(async () => {
+        if (current.ended) return;
+        current.opened = true;
+        await device.start(facing);
+      });
     } catch (error) {
-      if (session === current) await end(deviceError(codeOf(error), "camera-failed"));
-      return;
+      return await end(current, deviceError(codeOf(error), "camera-failed"));
     }
-    if (session !== current) {
-      // 打开途中已被停止，而停止先于打开完成；没有新实况接手时补关一次。
-      if (!session) await device.stop().catch(() => {});
-      return;
-    }
+    if (current.ended) return;
     update({ phase: "live" });
     current.timer = setInterval(() => tick(current), FRAME_INTERVAL_MS);
     void sendFrame(current);
   };
 
+  /** 镜头开着、没在翻转也没在录。 */
+  const ready = (): Session | null =>
+    session &&
+    !session.lens.closed.signal.aborted &&
+    state.phase === "live" &&
+    state.recording === "idle"
+      ? session
+      : null;
+
   const switchCamera = async () => {
-    const current = session;
-    if (!device || !current || state.phase !== "live" || state.recording !== "idle") return;
-    if (current.switching) return;
+    const current = ready();
+    if (!device || !current) return;
     const facing = state.facing === "back" ? "front" : "back";
-    current.switching = true;
+    current.lens.closed.abort();
     try {
-      await device.start(facing);
-      if (session === current) update({ facing, error: null });
-      else if (!session) await device.stop().catch(() => {});
+      await queued(() => device.start(facing));
+      if (current.ended) return;
+      update({ facing, error: null });
     } catch (error) {
-      if (session !== current) return;
+      if (current.ended) return;
       // 没有另一个镜头时原来的还开着。
-      if (codeOf(error) === "no-camera") update({ error: "no-camera" });
-      else await end(deviceError(codeOf(error), "camera-failed"));
-    } finally {
-      current.switching = false;
+      if (codeOf(error) !== "no-camera") {
+        return await end(current, deviceError(codeOf(error), "camera-failed"));
+      }
+      update({ error: "no-camera" });
     }
+    current.lens = openLens();
   };
 
   const startRecording = async (limits: RecordingLimits) => {
-    const current = session;
-    if (!device || !current || state.phase !== "live" || state.recording !== "idle") return;
-    if (current.switching) return;
+    const current = ready();
+    if (!device || !current) return;
     if (limits.maxBytes <= 0) return update({ error: "recording-unavailable" });
     const releaseMicrophone = dependencies.acquireMicrophone();
     if (!releaseMicrophone) return update({ error: "microphone-busy" });
+    const attempt: ActiveRecording = {
+      session: current,
+      releaseMicrophone,
+      finished: Promise.withResolvers(),
+      recordingId: null,
+      onDevice: false,
+    };
+    recording = attempt;
     update({ recording: "starting", error: null });
-    let askedComputer = false;
-    const abandon = async (error: LiveCameraError) => {
+    const abandon = (error: LiveCameraError) => {
+      if (recording !== attempt) return;
       recording = null;
       releaseMicrophone();
-      if (session !== current) {
-        if (state.recording !== "idle") update({ recording: "idle" });
-        return;
+      attempt.finished.resolve(null);
+      if (session === current) {
+        update({ recording: "idle", ...(current.ended ? {} : { error }) });
       }
-      update({ recording: "idle", framesPaused: false, error });
-      if (askedComputer) await current.target.uplink.stopRecording().catch(() => {});
+      if (attempt.recordingId !== null && !current.ended) stopOnComputer(attempt);
     };
     try {
       const granted = await dependencies.requestMicrophonePermission();
-      if (!granted || session !== current) return await abandon("microphone-permission");
-      if (state.uplink !== "online") return await abandon("offline");
-      askedComputer = true;
-      const { status, maxSeconds } = await current.target.uplink.startRecording();
-      if (session !== current) return await abandon("recording-failed");
-      if (maxSeconds === undefined) {
+      if (current.ended) return;
+      if (!granted) return abandon("microphone-permission");
+      if (state.uplink !== "online") return abandon("offline");
+      const { status, started } = await current.target.uplink.startRecording();
+      if (current.ended) return;
+      if (!started) {
         const fatal = finalError(status);
-        await abandon(fatal ?? "offline");
-        if (fatal) await end(fatal);
-        return;
+        return fatal ? await end(current, fatal) : abandon("offline");
       }
-      recording = { session: current, releaseMicrophone, finished: Promise.withResolvers() };
-      const recordingMaxSeconds = Math.min(maxSeconds, limits.maxSeconds);
+      attempt.recordingId = started.recordingId;
+      attempt.onDevice = true;
+      const recordingMaxSeconds = Math.min(started.maxSeconds, limits.maxSeconds);
       const { framesPaused } = await device.startRecording(
+        current.target.threadKey,
         limits.maxBytes,
         recordingMaxSeconds * 1_000,
         limits.height,
       );
-      // 刚开始就被停止时，结束事件会先到并清掉 recording。
-      if (session !== current || recording === null) return;
+      // 刚开始就被停止时，结束事件会先到。
+      if (current.ended || recording !== attempt) return;
+      if (framesPaused) current.lens.closed.abort();
       update({
         recording: "recording",
         recordingStartedAt: dependencies.now(),
@@ -346,15 +432,18 @@ export function createLiveCamera(dependencies: LiveCameraDependencies) {
         framesPaused,
       });
     } catch (error) {
-      recording?.finished.resolve(null);
-      await abandon(deviceError(codeOf(error), "recording-failed"));
+      abandon(deviceError(codeOf(error), "recording-failed"));
     }
+  };
+
+  const stopOnComputer = ({ session: { target }, recordingId }: ActiveRecording) => {
+    if (recordingId !== null) void target.uplink.stopRecording(recordingId).catch(() => {});
   };
 
   /** 停止并等文件写完；没有在录时返回 null。 */
   const stopRecording = async (): Promise<LiveCameraClip | null> => {
     const current = recording;
-    if (!device || !current) return null;
+    if (!device || !current?.onDevice) return null;
     if (state.recording === "recording") update({ recording: "stopping" });
     await device.stopRecording();
     return current.finished.promise;
@@ -364,42 +453,40 @@ export function createLiveCamera(dependencies: LiveCameraDependencies) {
     const attached = await dependencies.attachClip(clip).catch(() => false);
     update({
       clips: attached
-        ? state.clips.filter((other) => other.uri !== clip.uri)
+        ? state.clips.filter((other) => other.id !== clip.id)
         : state.clips.map((other) =>
-            other.uri === clip.uri ? { ...other, attachFailed: true } : other,
+            other.id === clip.id ? { ...other, attachFailed: true } : other,
           ),
     });
   };
 
-  device?.onInterrupted((reason) => void end(deviceError(reason, "camera-failed")));
+  device?.onInterrupted((reason) => {
+    if (session?.opened) void end(session, deviceError(reason, "camera-failed"));
+  });
   device?.onRecordingFinished((result) => {
     const finished = recording;
-    if (!finished) return;
+    if (!finished?.onDevice) return;
     recording = null;
     finished.releaseMicrophone();
-    const clip =
-      "error" in result
-        ? null
-        : {
-            ...result,
-            threadKey: finished.session.target.threadKey,
-            startedAt: dependencies.now() - result.durationMs,
-          };
+    const clip = "error" in result ? null : result;
+    const error = clip === null ? "recording-failed" : endingNote(clip);
+    if (state.framesPaused && !finished.session.ended) finished.session.lens = openLens();
     update({
-      recording: "idle",
-      recordingStartedAt: null,
-      framesPaused: false,
-      ...(state.framesPaused ? { uplink: "connecting" as const } : {}),
-      ...(clip
-        ? { clips: [...state.clips, { ...clip, attachFailed: false }] }
-        : { error: "recording-failed" as const }),
+      ...(session === finished.session
+        ? {
+            recording: "idle" as const,
+            recordingStartedAt: null,
+            framesPaused: false,
+            ...(state.framesPaused ? { uplink: "connecting" as const } : {}),
+            ...(error ? { error } : {}),
+          }
+        : {}),
+      ...(clip ? { clips: [...state.clips, { ...clip, attachFailed: false }] } : {}),
     });
     if (clip) void attach(clip);
     finished.finished.resolve(clip);
     // 整个实况结束时电脑会自己收尾，只在镜头还开着时单独停。
-    if (session === finished.session) {
-      void finished.session.target.uplink.stopRecording().catch(() => {});
-    }
+    if (!finished.session.ended) stopOnComputer(finished);
   });
 
   return {
@@ -411,12 +498,21 @@ export function createLiveCamera(dependencies: LiveCameraDependencies) {
     start,
     /** 只停这个会话的实况，别的会话不受影响。不是用户点的关闭要给出原因。 */
     stop: async (threadKey: string, reason: LiveCameraError | null = null) => {
-      if (session?.target.threadKey === threadKey) await end(reason);
+      if (session?.target.threadKey === threadKey) await end(session, reason);
     },
     dismissError: () => update({ error: null }),
     switchCamera,
     startRecording,
     stopRecording,
+    /** 把上次运行没放进输入框的片段找回来，等用户重试。启动后调用一次。 */
+    recoverClips: async () => {
+      const leftover = await dependencies.leftoverClips();
+      const recovered = leftover.filter((clip) => !state.clips.some(({ id }) => id === clip.id));
+      if (recovered.length === 0) return;
+      update({
+        clips: [...recovered.map((clip) => ({ ...clip, attachFailed: true })), ...state.clips],
+      });
+    },
     /** 再把这个会话没放进去的片段放一次。 */
     retryClips: async (threadKey: string) => {
       const failed = state.clips.filter(

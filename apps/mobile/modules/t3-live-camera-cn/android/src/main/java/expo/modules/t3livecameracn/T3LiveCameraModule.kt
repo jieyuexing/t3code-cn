@@ -38,13 +38,21 @@ class T3LiveCameraModule : Module() {
       session.captureFrame()
     }
 
-    AsyncFunction("startRecording").Coroutine { maxBytes: Double, maxMillis: Double, height: Int ->
+    AsyncFunction("startRecording").Coroutine {
+        threadKey: String, maxBytes: Double, maxMillis: Double, height: Int ->
       withContext(Dispatchers.Main) {
         mapOf(
-          "framesPaused" to session.startRecording(maxBytes.toLong(), maxMillis.toLong(), height)
+          "framesPaused" to
+            session.startRecording(threadKey, maxBytes.toLong(), maxMillis.toLong(), height)
         )
       }
     }
+
+    AsyncFunction("listRecordings").Coroutine<List<Map<String, Any>>> {
+      withContext(Dispatchers.Main) { session }.listRecordings()
+    }
+
+    AsyncFunction("removeRecording") { id: String -> session.removeRecording(id) }
 
     AsyncFunction("stopRecording").Coroutine<Unit> {
       withContext(Dispatchers.Main) { session.stopRecording() }

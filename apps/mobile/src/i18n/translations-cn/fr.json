@@ -143,7 +143,6 @@
   "ad846f0a922c4ddc": "The live camera closes when you leave the chat or the app.",
   "6f52011678209552": "Live camera",
   "f344107bf074d2a7": "Open live camera again",
-  "020fbc9e199954c0": "A recording is not in the message box yet. If attachments are full, remove one, then retry.",
   "bbf830bdc01be200": ["Recording ", ["time"], ", the agent cannot see for now"],
   "357e12a1c75e47a0": ["Recording ", ["time"]],
   "845817fe9ce2e196": ["Recording ", ["time"], ", connection lost"],
@@ -156,5 +155,9 @@
   "aff8be65739d9246": "Stop recording",
   "24442a09f7a214e9": "Record",
   "f7f8f2f69c8aa9d5": "Close",
-  "ded9abfa2d51add8": "Live"
+  "ded9abfa2d51add8": "Live",
+  "c5aa187323bcac03": "L’enregistrement s’est arrêté plus tôt, car il a atteint la taille maximale acceptée par cet ordinateur. La partie déjà enregistrée est conservée.",
+  "cd280996ff66e38f": "Le micro a été coupé pendant l’enregistrement ; une partie peut être sans son. Vérifiez-la avant de l’envoyer.",
+  "60a47f90f8d22bed": "Un enregistrement n’est pas encore sauvegardé dans la zone de message. Si les pièces jointes ou le stockage du téléphone sont pleins, libérez de l’espace, puis réessayez.",
+  "a20e7f1a158d323f": "L’enregistrement s’est arrêté, car ce téléphone n’a presque plus d’espace de stockage. Ce qui a déjà été enregistré est conservé."
 }
