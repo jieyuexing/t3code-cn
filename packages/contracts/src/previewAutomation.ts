@@ -199,7 +199,7 @@ export const PreviewAutomationOpenInput = Schema.Struct({
   mode: Schema.optional(
     PreviewBrowserMode.annotate({
       description:
-        "headed: desktop app tab with the user's logins; fails without the app. headless: separate browser, no logins unless profileId; fails if the tab it would reuse has another profile. Without mode, a reused tab keeps its profile and logins. Fixed per tab.",
+        "headed: desktop app tab with the user's logins; fails without the app. headless: separate browser, no logins unless profileId; fails if the tab it would reuse has another profile. A tab reused without mode, or named by tabId, keeps its profile and logins. Fixed per tab.",
     }),
   ),
   display: Schema.optional(
