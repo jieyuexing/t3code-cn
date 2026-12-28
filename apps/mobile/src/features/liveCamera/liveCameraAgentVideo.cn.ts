@@ -35,7 +35,7 @@ export function createAgentVideoSender(dependencies: {
 }) {
   const { chunkBytes, read, put, remove, sleep } = dependencies;
   return {
-    /** 一直试到电脑收全，再删原件；`onDelayed` 表示这一次没传上，要等一会儿。 */
+    /** 一直试到电脑收全，只有这时才删原件；`onDelayed` 表示这一次没传上，要等一会儿。 */
     send: async (video: AgentVideo, onDelayed: () => void): Promise<void> => {
       const { clip } = video;
       let offset = 0;
@@ -46,8 +46,9 @@ export function createAgentVideoSender(dependencies: {
         )
           .then((bytes) => put(video, offset, bytes, failures))
           .catch(() => null);
-        // 410：电脑那边已经过了保留时间，不会再收。
-        if (answer?.status === 410 || (answer?.status === 200 && answer.complete)) break;
+        if (answer?.status === 200 && answer.complete) break;
+        // 请求本身不对，再试也一样；原件留着。
+        if (answer?.status === 400) return;
         if (answer?.status === 200) {
           offset = answer.receivedBytes;
           failures = 0;

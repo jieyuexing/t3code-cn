@@ -416,9 +416,10 @@ describe("live camera", () => {
     const starting = camera.start(target);
     await vi.advanceTimersByTimeAsync(0);
     const stopping = camera.stop("mac:t1");
+    expect(device.stop).toHaveBeenCalledTimes(1);
     opening.resolve();
     await Promise.all([starting, stopping]);
-    expect(device.stop).toHaveBeenCalledTimes(1);
+    expect(device.stop).toHaveBeenCalledTimes(2);
     expect(camera.get().phase).toBe("idle");
     expect(held).toEqual({ camera: false, microphone: false, awake: false });
   });
@@ -803,6 +804,69 @@ describe("the agent's camera commands", () => {
     expect(device.startRecording).not.toHaveBeenCalled();
   });
 
+  it("drops a start that was on its way when the user pressed stop, but not a later one", async () => {
+    const { camera, device, uplink, command, goLive, finishRecording } = setup();
+    await goLive();
+    await camera.startRecording();
+    const onItsWay = Promise.withResolvers<{ status: number; command: LiveCameraCommand }>();
+    uplink.putFrame.mockReturnValueOnce(onItsWay.promise);
+    await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS);
+    const stopped = camera.stopRecording();
+    finishRecording();
+    await stopped;
+    await vi.advanceTimersByTimeAsync(400);
+    onItsWay.resolve({ status: 200, command: { id: "old", action: "start_recording" } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(uplink.reportCommand).toHaveBeenLastCalledWith("old", { error: "user-acted" });
+    expect(device.startRecording).toHaveBeenCalledTimes(1);
+
+    await command({ action: "start_recording" });
+    expect(camera.get()).toMatchObject({ recording: "recording", agentRecording: true });
+  });
+
+  it("closes at once while the lens is still zooming or switching", async () => {
+    const zooming = setup();
+    await zooming.goLive();
+    await zooming.command({ action: "start_recording" });
+    zooming.device.setZoom.mockReturnValueOnce(new Promise(() => {}));
+    await zooming.command({ action: "zoom", zoom: 2 });
+    await zooming.camera.stop("mac:t1");
+    expect(zooming.device.stop).toHaveBeenCalled();
+    expect(zooming.held.camera).toBe(false);
+
+    // 镜头正在打开时关掉：马上关一次，等它开完再关一次，最后一定是关着的。
+    const { camera, device, held, uplink, goLive, command } = setup();
+    const order: string[] = [];
+    const opening = Promise.withResolvers<void>();
+    await goLive();
+    device.stop.mockImplementation(async () => void order.push("stop"));
+    device.start.mockImplementationOnce(async () => {
+      await opening.promise;
+      order.push("open");
+    });
+    await command({ action: "flip" });
+    const closed = camera.stop("mac:t1");
+    expect(order).toEqual(["stop"]);
+    opening.resolve();
+    await closed;
+    expect(order).toEqual(["stop", "open", "stop"]);
+    expect(held.camera).toBe(false);
+    expect(uplink.reportCommand).not.toHaveBeenCalled();
+    expect(camera.get()).toMatchObject({ phase: "idle", facing: "back" });
+  });
+
+  it("does not blame the camera when the user switches it during a zoom", async () => {
+    const { camera, device, uplink, command, goLive } = setup();
+    await goLive();
+    const zoom = Promise.withResolvers<void>();
+    device.setZoom.mockReturnValueOnce(zoom.promise);
+    const id = await command({ action: "zoom", zoom: 2 });
+    await camera.switchCamera();
+    zoom.reject({ code: "camera-failed" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(uplink.reportCommand).toHaveBeenLastCalledWith(id, { error: "busy" });
+  });
+
   it("does not keep recording once the computer gave up on the start", async () => {
     const { camera, device, uplink, sendVideo, command, goLive, finishRecording } = setup();
     await goLive();
@@ -866,6 +930,15 @@ describe("the agent's camera commands", () => {
       problem,
     });
     expect(camera.get()).toMatchObject({ error: problem, clips: [] });
+  });
+
+  it("never records behind an error about the lens", async () => {
+    const { device, uplink, command, goLive } = setup();
+    await goLive();
+    device.controls.mockRejectedValueOnce(new Error("unavailable"));
+    const id = await command({ action: "start_recording" });
+    expect(uplink.reportCommand).toHaveBeenLastCalledWith(id, { error: "camera-failed" });
+    expect(device.startRecording).not.toHaveBeenCalled();
   });
 
   it("tells the computer there is no file when the phone could not start", async () => {
@@ -959,19 +1032,28 @@ describe("sending the agent's video", () => {
     expect(delayed).toHaveBeenCalled();
   });
 
-  it("keeps trying however long the computer is away, and drops only what it says expired", async () => {
+  it("keeps trying however long the computer is away, whatever it answers meanwhile", async () => {
     const { send, put, removed, waits } = setupSender();
     let attempts = 0;
     put.mockImplementation(async () => {
       expect(removed).toEqual([]);
-      if (++attempts < 40)
-        return attempts % 2 ? null : { status: 404, receivedBytes: 0, complete: false };
-      return { status: 410, receivedBytes: 0, complete: false };
+      if (++attempts < 40) {
+        return attempts % 2 ? null : { status: 410, receivedBytes: 0, complete: false };
+      }
+      return { status: 200, receivedBytes: 25, complete: true };
     });
     await send(VIDEO, () => {});
     expect(attempts).toBe(40);
     expect(Math.max(...waits)).toBeLessThanOrEqual(10_000);
     expect(removed).toEqual(["clip-1"]);
+  });
+
+  it("gives up on a request the computer can never accept, but keeps the file", async () => {
+    const { send, put, removed } = setupSender();
+    put.mockResolvedValueOnce({ status: 400, receivedBytes: 0, complete: false });
+    await send(VIDEO, () => {});
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(removed).toEqual([]);
   });
 
   it("reports a recording without a file", async () => {

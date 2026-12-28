@@ -171,7 +171,7 @@ export interface LiveCameraDependencies {
   keepAwake(): () => void;
   /** 把片段放进所属会话的输入框并存好；没做成返回 false，录像原件保持不动。 */
   attachClip(clip: LiveCameraClip): Promise<boolean>;
-  /** 把 Agent 录的视频传到电脑，传完才返回；没传上要等一会儿时调用 `onDelayed`。 */
+  /** 把 Agent 录的视频传到电脑，传完或确定传不了才返回；没传上要等一会儿时调用 `onDelayed`。 */
   sendVideo(video: AgentVideo, onDelayed: () => void): Promise<void>;
   /** 上次运行留下、还没放进输入框或没传完的片段。 */
   leftoverClips(): Promise<ReadonlyArray<LiveCameraClip>>;
@@ -251,6 +251,8 @@ interface Session {
   ended: boolean;
   /** 已经让手机打开镜头；之前的镜头事件说的是上一次实况。 */
   opened: boolean;
+  /** 正在打开或换镜头。 */
+  opening: Promise<void> | null;
   lens: Lens;
   release: () => void;
   /** 开始送帧后才有。 */
@@ -286,8 +288,8 @@ export function createLiveCamera(dependencies: LiveCameraDependencies) {
   /** 最近一次实况，`state` 说的就是它；可能已经结束。 */
   let session: Session | null = null;
   let recording: ActiveRecording | null = null;
-  /** 开关镜头依次执行：先开后关的一定以关结束。 */
-  let deviceQueue: Promise<unknown> = Promise.resolve();
+  /** 用户点过几次开始或停止录制。 */
+  let userActions = 0;
   let released: Promise<void> = Promise.resolve();
 
   const update = (changes: Partial<LiveCameraState>) => {
@@ -295,10 +297,21 @@ export function createLiveCamera(dependencies: LiveCameraDependencies) {
     for (const listener of listeners) listener();
   };
 
-  const queued = (operation: () => Promise<void>): Promise<void> => {
-    const result = deviceQueue.then(operation);
-    deviceQueue = result.catch(() => {});
-    return result;
+  const openCamera = async (camera: LiveCameraDevice, current: Session, facing: CameraFacing) => {
+    current.opened = true;
+    const opening = camera.start(facing);
+    current.opening = opening;
+    await opening;
+    current.opening = null;
+  };
+
+  /** 立刻关，不等正在做的变焦、补光或换镜头；赶上镜头正在打开，等它开完再关一次。 */
+  const closeCamera = async ({ opened, opening }: Session) => {
+    if (!opened) return;
+    await device?.stop().catch(() => {});
+    if (!opening) return;
+    await opening.catch(() => {});
+    await device?.stop().catch(() => {});
   };
 
   const end = (current: Session, error: LiveCameraError | null): Promise<void> => {
@@ -313,14 +326,10 @@ export function createLiveCamera(dependencies: LiveCameraDependencies) {
     const streaming = current.timer !== null;
     if (current.timer !== null) clearInterval(current.timer);
     // 先放开硬件再通知电脑，断网时也不会拖着相机。
-    released = queued(async () => {
-      if (current.opened) await device?.stop();
-    })
-      .catch(() => {})
-      .then(() => {
-        current.release();
-        if (streaming) void current.target.uplink.stop().catch(() => {});
-      });
+    released = closeCamera(current).then(() => {
+      current.release();
+      if (streaming) void current.target.uplink.stop().catch(() => {});
+    });
     return released;
   };
 
@@ -339,12 +348,12 @@ export function createLiveCamera(dependencies: LiveCameraDependencies) {
       if (signal.aborted) return;
       // 取帧前后都在录同一段才认领：开录前的画面不进这一段，停止请求丢了电脑也不会多存。
       const recordingId = claimedRecording() === claimed ? claimed : null;
-      const sentAt = dependencies.now();
+      const sent = { at: dependencies.now(), userActions };
       const answer = await current.target.uplink
         .putFrame(frame, { recordingId, signal })
         .catch(() => null);
       if (signal.aborted) return;
-      if (answer?.command) void obey(current, answer.command, sentAt);
+      if (answer?.command) void obey(current, answer.command, sent);
       const status = answer?.status ?? null;
       const fatal = finalError(status);
       if (fatal) return void end(current, fatal);
@@ -384,6 +393,7 @@ export function createLiveCamera(dependencies: LiveCameraDependencies) {
       target,
       ended: false,
       opened: false,
+      opening: null,
       lens: openLens(),
       release: () => {},
       timer: null,
@@ -408,11 +418,8 @@ export function createLiveCamera(dependencies: LiveCameraDependencies) {
       if (!granted) return await end(current, "camera-permission");
       // Agent 开录时手机边没有人点弹窗，现在一并问好；不给也能看画面。
       await dependencies.requestMicrophonePermission().catch(() => false);
-      await queued(async () => {
-        if (current.ended) return;
-        current.opened = true;
-        await device.start(facing);
-      });
+      if (current.ended) return;
+      await openCamera(device, current, facing);
     } catch (error) {
       return await end(current, deviceError(codeOf(error), "camera-failed"));
     }
@@ -433,7 +440,7 @@ export function createLiveCamera(dependencies: LiveCameraDependencies) {
     current.lens.closed.abort();
     let refused: LiveCameraError | null = null;
     try {
-      await queued(() => device.start(facing));
+      await openCamera(device, current, facing);
       if (!current.ended) update({ facing, error: null });
     } catch (error) {
       refused = deviceError(codeOf(error), "camera-failed");
@@ -533,6 +540,7 @@ export function createLiveCamera(dependencies: LiveCameraDependencies) {
   };
 
   const startRecording = async () => {
+    userActions += 1;
     const current = ready();
     if (!current || state.recording !== "idle") return;
     const result = await record(current, current.target.limits(), null);
@@ -544,22 +552,36 @@ export function createLiveCamera(dependencies: LiveCameraDependencies) {
   /** 照 Agent 的指令做，返回手机上的实际结果。用户正在做的事优先，撞上就拒绝。 */
   const perform = async (current: Session, command: LiveCameraCommand): Promise<CommandReport> => {
     if (!device || ready() !== current) return { error: "busy" };
-    const done = async (extra: { recordingId?: string; maxSeconds?: number } = {}) => ({
+    const { signal } = current.lens.closed;
+    const done = async (extra: { recordingId?: string } = {}) => ({
       ...(await device.controls()),
       facing: state.facing,
       ...extra,
     });
+    const adjust = async (change: Promise<void>): Promise<CommandReport> => {
+      try {
+        await change;
+      } catch (error) {
+        // 用户这时换了镜头，旧镜头上的调整自然做不完，不是相机坏了。
+        if (signal.aborted) return { error: "busy" };
+        throw error;
+      }
+      return done();
+    };
     switch (command.action) {
       case "start_recording": {
+        // 先读镜头状态：录上之后再出错，就会把录成的说成没录成。
+        const before = await done();
         if (recording) return { error: "already-recording" };
+        if (current.ended) return { error: "busy" };
         const limits = current.target.limits();
         const maxSeconds = Math.min(limits.maxSeconds, command.maxSeconds ?? limits.maxSeconds);
         const result = await record(current, { ...limits, maxSeconds }, command.id);
-        return "error" in result ? result : done(result);
+        return "error" in result ? result : { ...before, ...result };
       }
       case "stop_recording": {
         if (recording && !recording.byAgent) return { error: "user-recording" };
-        if (recording && (await stopRecording()) === null) return { error: "recording-failed" };
+        if (recording && (await finishRecording()) === null) return { error: "recording-failed" };
         // 用户或时限可能先把它停了，这时给的仍是那一段。
         const recordingId = current.lastAgentRecordingId;
         return recordingId === null ? { error: "not-recording" } : done({ recordingId });
@@ -571,29 +593,37 @@ export function createLiveCamera(dependencies: LiveCameraDependencies) {
         return error ? { error } : done();
       }
       case "zoom":
-        await queued(() => device.setZoom(command.zoom));
-        return done();
+        return adjust(device.setZoom(command.zoom));
       case "torch":
-        await queued(() => device.setTorch(command.on));
-        return done();
+        return adjust(device.setTorch(command.on));
     }
   };
 
-  const obey = async (current: Session, command: LiveCameraCommand, sentAt: number) => {
-    const report: CommandReport =
-      dependencies.now() - sentAt > COMMAND_FRESH_MS
-        ? { error: "late" }
-        : await perform(current, command).catch((error) => {
-            const code = codeOf(error);
-            return { error: typeof code === "string" ? code : "camera-failed" };
-          });
+  /** `sent` 是带回这条指令的那一帧送出时的情形。 */
+  const obey = async (
+    current: Session,
+    command: LiveCameraCommand,
+    sent: { readonly at: number; readonly userActions: number },
+  ) => {
+    const answer = (): Promise<CommandReport> | CommandReport => {
+      if (dependencies.now() - sent.at > COMMAND_FRESH_MS) return { error: "late" };
+      // 用户刚停下录制，路上的旧指令不能又录一段。
+      if (command.action === "start_recording" && sent.userActions !== userActions) {
+        return { error: "user-acted" };
+      }
+      return perform(current, command).catch((error) => {
+        const code = codeOf(error);
+        return { error: typeof code === "string" ? code : "camera-failed" };
+      });
+    };
+    const report = await answer();
     // 实况已经结束时，电脑收到关闭就告诉 Agent 了。
     if (current.ended) return;
     const status = await current.target.uplink.reportCommand(command.id, report).catch(() => null);
     // 电脑已经告诉 Agent 没做成，不能自己录下去。
     const started = command.action === "start_recording" && "recordingId" in report;
     if (status === 410 && started && recording?.recordingId === report.recordingId) {
-      void stopRecording();
+      void finishRecording();
     }
   };
 
@@ -602,12 +632,17 @@ export function createLiveCamera(dependencies: LiveCameraDependencies) {
   };
 
   /** 停止并等文件写完；没有在录时返回 null。 */
-  const stopRecording = async (): Promise<LiveCameraClip | null> => {
+  const finishRecording = async (): Promise<LiveCameraClip | null> => {
     const current = recording;
     if (!device || !current?.onDevice) return null;
     if (state.recording === "recording") update({ recording: "stopping" });
     await device.stopRecording();
     return current.finished.promise;
+  };
+
+  const stopRecording = () => {
+    userActions += 1;
+    return finishRecording();
   };
 
   const attach = async (clip: LiveCameraClip) => {
