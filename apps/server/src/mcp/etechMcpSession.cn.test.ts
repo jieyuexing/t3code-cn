@@ -286,6 +286,7 @@ describe("etech-mcp session lifecycle & enforcement", () => {
           projections: {
             findThread: (id) => Effect.succeed(threads.get(id) ?? null),
             getRun: () => Effect.undefined,
+            getUnarchivedThreadGroups: () => Effect.succeed([]),
           },
           projects: {
             getById: (id) =>

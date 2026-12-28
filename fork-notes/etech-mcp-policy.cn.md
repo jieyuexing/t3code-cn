@@ -20,6 +20,7 @@
 后台保护 `cn:company` 与可见 `ETECH` 分开记账，已有保护不挡后续的可见标签。
 
 - **自动触发**（`autoTagReactor.cn.ts`）：只在发生的会话上打 `ETECH` + `cn:auto-visible:etech`，不经父子关系传给根会话，fork 与委派子会话也不继承。触发条件是：标题命中 ETECH 规则的 `visibleTitlePatterns`（可选字段，缺省时标题永不触发可见标签，只由 `titlePatterns` / `projectNamePatterns` 给 `cn:company`），或访问 `visibleRelativePathPrefixes` 指定的业务目录（缺省时相对路径只触发后台保护）、命令（只看 shell 代码，引号、注释、heredoc 里的字面量不算）、MCP 工具。
+- **自动分组**：首次自动写上可见 ETECH 后，未分组的主会话尝试加入 ID 为 `etech` 的组。已有组沿用当前组名、图标和位置。之后手动移走不再补回。关联的子会话不自动加入，分组失败时继续保留标签和后台保护。
 - **不触发**：普通文字提及、项目名、通用词、仅父子关系、分叉默认沿用的父标题、旧隐藏标记（`ETECH + cn:auto:etech`）。旧隐藏标记保持不显示，自动逻辑不改它。
 - **撤标优先**：在管理弹窗（web、mobile）移除 ETECH 会写 `cn:untag:etech`，之后规则不再补回，`cn:company` 保留；再次手动添加或在消息里写 `#etech` 才清除撤销记录。
 - **手动提升**：在标签框输入已有的自动 ETECH 并提交，或在消息里写 `#etech` 会清掉 `cn:auto-visible:etech`，标签变为手动，MCP 随之常驻。

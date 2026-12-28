@@ -159,6 +159,7 @@ async function renderSidebar(
     collapsedChildren?: string[];
     width?: number;
     route?: string;
+    expandedShelves?: boolean;
   },
 ) {
   const previousSettings = getClientSettings();
@@ -167,7 +168,10 @@ async function renderSidebar(
   stack.use(
     memoryLocalStorage(realUseLocalStorage, {
       [OFF_KEY]: input.off ?? [],
+      "t3code.cn.sidebarGroupFilter": { only: null, hidden: [] },
       "t3code:sidebar:collapsed-groups": input.collapsedGroups ?? [],
+      "t3code:sidebar:snoozed-expanded": input.expandedShelves ?? false,
+      "t3code:sidebar:settled-expanded": input.expandedShelves ?? false,
       "t3code:sidebar:collapsed-research": (input.collapsedChildren ?? []).map(
         (id) => `local:${id}`,
       ),
@@ -1320,4 +1324,130 @@ describe("子会话行：窄栏与行尾", () => {
       expect(overlaps(rect(button), rect(toggle))).toBe(false);
     }
   });
+});
+
+it("只看一个组后，能从该组的菜单显示全部", async () => {
+  using stack = new DisposableStack();
+  const group = { id: "alpha", name: "Alpha" };
+  const shown = await renderSidebar(stack, {
+    threads: [shell({ id: "inside", day: 1, group }), shell({ id: "outside", day: 2 })],
+    width: 208,
+  });
+  await using _shown = shown.screen;
+  await page.elementLocator(shown.heading(group.id)).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Only show this group" }).click();
+  expect(shown.listed()).toEqual(["alpha", "active:inside"]);
+  await page.elementLocator(shown.heading(group.id)).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Show all groups" }).click();
+  expect(shown.listed()).toContain("active:outside");
+});
+
+it("在 208px 侧栏显示两个隐藏组和待处理数，可单独恢复或一次恢复", async () => {
+  using stack = new DisposableStack();
+  const alpha = { id: "alpha", name: "Alpha" };
+  const beta = { id: "beta", name: "Beta" };
+  const shown = await renderSidebar(stack, {
+    threads: [
+      shell({ id: "outside", day: 5 }),
+      shell({ id: "in-alpha", day: 4, group: alpha }, "approval"),
+      shell({ id: "in-beta", day: 3, group: beta }, "input"),
+      shell({ id: "nested", day: 2, researchOf: "in-beta" }, "approval"),
+    ],
+    width: 208,
+  });
+  await using _shown = shown.screen;
+  const summary = () =>
+    shown.screen.container.querySelector<HTMLElement>("[data-sidebar-group-filter]")!;
+  for (const group of [alpha, beta]) {
+    await page.elementLocator(shown.heading(group.id)).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Hide this group" }).click();
+  }
+  await vi.waitFor(() => expect(shown.listed()).toEqual(["active:outside"]));
+  expect(summary().textContent).toContain("2 hidden groups");
+  expect(summary().textContent).toContain("3 need attention");
+  const summaryLabel = summary().querySelector<HTMLElement>("[aria-live=polite]")!;
+  expect(summaryLabel.scrollWidth).toBeLessThanOrEqual(summaryLabel.clientWidth);
+  const bounds = summary().getBoundingClientRect();
+  expect(bounds.width).toBeLessThanOrEqual(208);
+  for (const part of summary().children) {
+    expect(part.getBoundingClientRect().right).toBeLessThanOrEqual(bounds.right);
+  }
+  await shown.screen.getByRole("button", { name: "Restore" }).click();
+  await page.getByRole("menuitem", { name: "Restore “Alpha”" }).click();
+  await vi.waitFor(() =>
+    expect(shown.listed()).toEqual(["active:outside", "alpha", "active:in-alpha"]),
+  );
+  expect(summary().textContent).toContain("2 need attention");
+  await shown.screen.getByRole("button", { name: "Restore" }).click();
+  expect(summary()).toBeNull();
+  expect(shown.listed()).toContain("active:in-beta");
+});
+
+it.each([false, true])("按组过滤各分区，文件夹视图 %s", async (folders) => {
+  using stack = new DisposableStack();
+  const alpha = { id: "alpha", name: "Alpha" };
+  const beta = { id: "beta", name: "Beta" };
+  const parked = [
+    { id: "pin", extra: { pinnedAt: at(1) } },
+    { id: "active", extra: {} },
+    { id: "snooze", extra: { snoozedAt: at(1), snoozedUntil: "2099-01-01T00:00:00.000Z" } },
+    { id: "done", extra: { settledOverride: "settled", settledAt: at(1) } },
+  ];
+  const shown = await renderSidebar(stack, {
+    threads: [alpha, beta].flatMap((group) =>
+      parked.map(({ id, extra }) => shell({ id: `${id}-${group.id}`, day: 1, group, extra })),
+    ),
+    route: "active-beta",
+    settings: { boringSidebarEnabled: folders },
+    expandedShelves: true,
+    collapsedGroups: ["snoozed:alpha", "settled:alpha", "snoozed:beta", "settled:beta"],
+  });
+  await using _shown = shown.screen;
+  const heading = shown.screen.container.querySelector<HTMLElement>(
+    '[data-sidebar-row="group:pinned:alpha"]',
+  )!;
+  await page.elementLocator(heading).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Only show this group" }).click();
+  for (const id of ["pin", "active", "snooze", "done"])
+    expect(shown.row(`${id}-alpha`)).not.toBeNull();
+  for (const id of ["pin", "snooze", "done"]) expect(shown.row(`${id}-beta`)).toBeNull();
+  expect(shown.row("active-beta")).not.toBeNull();
+});
+
+it("隐藏中间的组再拖动，只写可见会话的排序键", async () => {
+  using stack = new DisposableStack();
+  const root = { id: "root", name: "Root" };
+  const hidden = { id: "beta", name: "Beta", parents: [root] };
+  const specs = ["alpha", "beta", "gamma"].map((id, index) => ({
+    id,
+    day: 1,
+    group: id === "beta" ? hidden : root,
+    extra: { activeOrderKey: ["g", "m", "t"][index], activeOrderAt: at(2) },
+  }));
+  const threads = specs.map((spec) => shell(spec));
+  const write = allowDrag(stack, threads);
+  const shown = await renderSidebar(stack, { threads });
+  await using _shown = shown.screen;
+  await page.elementLocator(shown.heading("beta")).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Hide this group" }).click();
+  const surface = (id: string) => shown.row(id).querySelector<HTMLElement>("[data-sidebar-row]")!;
+  await vi.waitFor(() => expect(shown.listed()).toEqual(["root", "active:alpha", "active:gamma"]));
+  await userEvent.dragAndDrop(surface("gamma"), surface("alpha"), { steps: 8 });
+  const writes = () =>
+    write.mock.calls.flatMap(([call]) => (call.input?.orderKey ? [call.input] : []));
+  await expect.poll(writes).toEqual([expect.objectContaining({ threadId: "gamma" })]);
+  expect(writes()[0]!.orderKey! < "g").toBe(true);
+  await shown.update(
+    specs.map((spec) =>
+      shell(
+        spec.id !== "gamma"
+          ? spec
+          : { ...spec, extra: { activeOrderKey: writes()[0]!.orderKey, activeOrderAt: at(3) } },
+      ),
+    ),
+  );
+  await shown.screen.getByRole("button", { name: "Restore" }).click();
+  await vi.waitFor(() =>
+    expect(shown.listed()).toEqual(["root", "active:gamma", "active:alpha", "beta", "active:beta"]),
+  );
 });

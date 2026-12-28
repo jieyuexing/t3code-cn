@@ -8,6 +8,10 @@ On web and desktop, open **Projects** beside Search. If you have multiple enviro
 
 The app remembers your choices on this device. New environments appear by default. If you hide the last environment that contains your selected project, the filter switches to **All projects**. If you uncheck every environment, the app remembers the project and restores it when you select an environment that contains it.
 
+On web and desktop, right-click a group heading and choose **Only show this group** or **Hide this group**. This applies to subgroups and to threads in every section, including project folders. The open thread stays visible, and search still finds threads in hidden groups. The line above the list shows how many hidden threads need attention. Use **Restore** to bring back one group or show all groups. This filter is remembered on this device.
+
+Open a thread’s row or title menu to manage its tags.
+
 ## Start a thread
 
 - **Web and desktop**: **New thread** opens the project picker when you have multiple open projects (unless the sidebar is filtered to one project). `Shift`-click to start in the current project. To reuse an existing worktree, choose **New thread in this worktree** from the branch toolbar.

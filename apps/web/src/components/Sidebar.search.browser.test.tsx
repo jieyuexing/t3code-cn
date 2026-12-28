@@ -5,7 +5,6 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-import { SIDEBAR_EXCLUDED_TAGS_KEY } from "~/cn/sidebarTabs/sidebarTabs.logic";
 import * as primaryAuth from "~/environments/primary/auth";
 import { useSearchQueryHistoryStore } from "~/searchQueryHistoryStore";
 import {
@@ -177,32 +176,41 @@ it("shares recent searches across tabs and keeps them for the session when stora
   await expect.element(recent).not.toBeInTheDocument();
 });
 
-it("leaves threads with an excluded tag out of search results and keeps the exclusion summary", async () => {
-  using stack = new DisposableStack();
-  stack.defer(() => window.localStorage.removeItem(SIDEBAR_EXCLUDED_TAGS_KEY));
-  window.localStorage.removeItem(SIDEBAR_EXCLUDED_TAGS_KEY);
-  // "t3code" in the title infers #T3.
-  const tagged = threadWithHistory("search-t3code", 1);
+it("finds threads in hidden groups and keeps the open result in the sidebar", async () => {
+  const hidden = {
+    ...threadWithHistory("search-hidden", 1),
+    group: { id: "hidden", name: "Hidden" },
+  };
   const plain = threadWithHistory("search-plain", 1);
-  using _environment = installFakeEnvironment([tagged, plain]);
+  using _environment = installFakeEnvironment([hidden, plain], {
+    settings: { threadGroupsEnabled: true },
+  });
   using _auth = vi
     .spyOn(primaryAuth, "resolveInitialServerAuthGateState")
     .mockResolvedValue({ status: "authenticated" });
   await page.viewport(1400, 900);
   await using screen = await openApp(`/${ENVIRONMENT_ID}/${plain.id}`);
-
-  const t3Tag = screen.getByRole("button", { name: /#T3/ });
-  await userEvent.click(t3Tag, { button: "right" });
-  await expect.element(t3Tag).toHaveAttribute("data-excluded", "true");
-
-  await userEvent.fill(screen.getByRole("combobox", { name: "Search threads" }), "search-");
-  const results = screen.getByRole("listbox", { name: "Thread search results" });
-  await expect
-    .element(results.getByRole("option", { name: new RegExp(plain.title) }))
-    .toBeVisible();
-  await expect.element(results.getByRole("option")).toHaveLength(1);
-  await expect.element(screen.getByText("已排除 1 个标签")).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: "清除" })).toBeVisible();
+  const heading = screen.getByRole("button", { name: "Hidden 1" });
+  await userEvent.click(heading, { button: "right" });
+  await page.getByRole("menuitem", { name: "Hide this group" }).click();
+  try {
+    expect(
+      JSON.parse(window.localStorage.getItem("t3code.cn.sidebarGroupFilter") ?? "null"),
+    ).toEqual({ only: null, hidden: ["hidden"] });
+    await expect.element(heading).not.toBeInTheDocument();
+    await userEvent.fill(screen.getByRole("combobox", { name: "Search threads" }), "search-");
+    const results = screen.getByRole("listbox", { name: "Thread search results" });
+    await expect.element(results.getByRole("option")).toHaveLength(2);
+    await results.getByRole("option", { name: new RegExp(hidden.title) }).click();
+    await vi.waitFor(() => {
+      expect(screen.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${hidden.id}`);
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Clear thread search" }));
+    await userEvent.keyboard("{Escape}");
+    await expect.element(heading).toBeVisible();
+  } finally {
+    window.localStorage.removeItem("t3code.cn.sidebarGroupFilter");
+  }
 });
 
 it("widens the header icon buttons' touch targets without covering each other", async () => {

@@ -212,6 +212,9 @@ export function SidebarThreadGroup(props: {
   /** The drag left the list, so the heading stays in place. */
   contextDrag: boolean;
   onToggle: () => void;
+  onlyShown: boolean;
+  onOnlyShow: () => void;
+  onHide: () => void;
   onSettle: () => void;
   timestampFormat: TimestampFormat;
   onSnooze: (choice: Pick<SnoozePreset, "snoozedUntil">) => void;
@@ -572,6 +575,13 @@ export function SidebarThreadGroup(props: {
               </MenuSubPopup>
             </MenuSub>
           )}
+          <MenuSeparator />
+          <MenuItem onClick={props.onOnlyShow}>
+            {props.onlyShown ? <T>Show all groups</T> : <T>Only show this group</T>}
+          </MenuItem>
+          <MenuItem onClick={props.onHide}>
+            <T>Hide this group</T>
+          </MenuItem>
           <MenuSeparator />
           <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit("rename")}>
             <PencilIcon />
