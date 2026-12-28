@@ -342,12 +342,19 @@ const quoteRequests = () =>
   app.injected.flatMap((script) =>
     script.includes('m.type="quote"') ? script.match(/m\.requestId="([^"]+)"/)![1]! : [],
   );
-const reply = (requestId: string, kind = "selection") =>
+const reply = (requestId: string, kind = "selection", pageUrl = "https://x.com/home") =>
   act(async () => {
     web().onMessage({
       nativeEvent: {
         url: "https://x.com/home",
-        data: JSON.stringify({ __t3cn: 1, type: "quote", requestId, kind, text: "12 条原则" }),
+        data: JSON.stringify({
+          __t3cn: 1,
+          type: "quote",
+          requestId,
+          kind,
+          pageUrl,
+          text: "12 条原则",
+        }),
       },
     });
   });
@@ -487,9 +494,17 @@ it("creates nothing when the preset needs a selection the page has not got", asy
   expect(app.alerts).toEqual(["「解释选中文字」要先在网页里长按划选一段文字。"]);
   expect([app.requests, app.drafts.size]).toEqual([[], 0]);
 
+  // 换到别的页后才读到的选区也不算。
+  await press("AI");
+  await press(BROWSER_AI_PRESETS.find((preset) => preset.needsSelection)!.label);
+  await press("在「a」下新建子会话");
+  await reply(quoteRequests()[1]!, "selection", "https://x.com/elsewhere");
+  expect(app.alerts).toHaveLength(2);
+  expect([app.requests, app.drafts.size]).toEqual([[], 0]);
+
   // 没建成也放开。
   await clickChild("a");
-  await finish(quoteRequests()[1]!);
+  await finish(quoteRequests()[2]!);
   expect(app.requests).toEqual(["a"]);
 });
 

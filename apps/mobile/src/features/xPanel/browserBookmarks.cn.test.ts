@@ -38,14 +38,17 @@ describe("书签", () => {
 describe("网页引文", () => {
   it("读不到正文时退回链接，长正文截断且仍过合同校验", () => {
     const page = { url: "https://e.com/p", title: "页面" };
-    expect(parsePageQuote({ kind: "page", text: " " }, page)).toEqual({
+    expect(parsePageQuote({ kind: "page", text: " ", pageUrl: page.url }, page)).toEqual({
       kind: "link",
       title: "页面",
       url: "https://e.com/p",
       text: "https://e.com/p",
     });
     const record = buildQuoteContext(
-      parsePageQuote({ kind: "selection", title: "T[1]", text: "a".repeat(9000) }, page),
+      parsePageQuote(
+        { kind: "selection", title: "T[1]", text: "a".repeat(9000), pageUrl: page.url },
+        page,
+      ),
       "q1",
     );
     expect(isQuoteRecord(record)).toBe(true);
