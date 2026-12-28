@@ -120,6 +120,43 @@ it.effect.each([
   }).pipe(withPreviewScope),
 );
 
+it.effect("preview_open leaves the tab alone when the server refuses its profile", () =>
+  Effect.gen(function* () {
+    const scope = yield* McpInvocationContext.McpInvocationContext;
+    const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+    const connected = yield* Deferred.make<void>();
+    const requests: Array<readonly [string, unknown]> = [];
+    const events = yield* broker.connect({
+      clientId: "client-1",
+      environmentId: scope.environmentId,
+    });
+    yield* Stream.runForEach(events, (event) => {
+      if (event.type === "connected") return Deferred.succeed(connected, undefined);
+      requests.push([event.request.operation, event.request.input]);
+      return broker.respond({
+        clientId: "client-1",
+        connectionId: event.connectionId,
+        requestId: event.request.requestId,
+        ok: false,
+        error: { _tag: "PreviewAutomationExecutionError", message: "another browser profile" },
+      });
+    }).pipe(Effect.forkScoped);
+    yield* Deferred.await(connected);
+    const toolkit = yield* PreviewStandardToolkit.pipe(
+      Effect.provide(McpToolAccess.HandlersLayer.layer(layerStandard)),
+    );
+    const asked = { mode: "headless" as const, profileId: "incognito" };
+    yield* toolkit
+      .handle("preview_open", {
+        ...asked,
+        tabId: PreviewTabId.make("shared-tab"),
+        target: { kind: "environment-port", port: 3000 },
+      })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.flip);
+    expect(requests).toEqual([["open", expect.objectContaining(asked)]]);
+  }).pipe(withPreviewScope),
+);
+
 it.effect("preview_act refuses coordinateSpace on an action without coordinates", () =>
   Effect.gen(function* () {
     const toolkit = yield* PreviewStandardToolkit.pipe(

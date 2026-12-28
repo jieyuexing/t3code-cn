@@ -48,22 +48,28 @@ export const makeTabModes = () => {
       now: {
         readonly current: PreviewBrowserMode | undefined;
         readonly desktopAvailable: boolean;
-        /** 没点名标签却会接着用的那一个；隔离的标签没有 `profileId`。 */
+        /** 会接着用的那个标签；隔离的标签没有 `profileId`，`named` 是调用者点了名。 */
         readonly reused:
-          | { readonly isolated: boolean; readonly profileId: string | undefined }
+          | {
+              readonly named: boolean;
+              readonly isolated: boolean;
+              readonly profileId: string | undefined;
+            }
           | undefined;
         /** 要的配置；没有这个配置时报错。 */
         readonly profileId: () => string | undefined;
       },
     ) => {
       if (wanted === "headless" && now.current === "headless" && now.reused) {
-        const { isolated, profileId = isolated ? undefined : "default" } = now.reused;
+        const { named, isolated, profileId = isolated ? undefined : "default" } = now.reused;
         const asked = now.profileId();
-        if (asked === undefined ? !isolated : asked !== profileId)
+        if (asked === undefined && !isolated && !named)
           throw refused(
-            asked === undefined
-              ? "Your open headless tab shares a browser profile, so it may be signed in. Pass reuseExistingTab=false for an isolated tab, or its tabId to keep using it."
-              : "Your open headless tab uses another browser profile. Pass reuseExistingTab=false to open a tab with this one, or its tabId to keep using it.",
+            "Your open headless tab shares a browser profile, so it may be signed in. Pass reuseExistingTab=false for an isolated tab, or its tabId to keep using it.",
+          );
+        if (asked !== undefined && asked !== profileId)
+          throw refused(
+            "This headless tab uses another browser profile and keeps it. Pass reuseExistingTab=false without tabId to open a tab with the profile you asked for, or leave out profileId to keep using this one.",
           );
       }
       if (wanted === undefined || wanted === now.current) return;

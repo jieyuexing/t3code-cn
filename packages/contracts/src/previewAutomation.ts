@@ -99,7 +99,7 @@ export const PreviewAutomationStatus = Schema.Struct({
   mode: Schema.optional(PreviewBrowserMode),
   /** Where the tab really is: a minimized T3 window counts as background even while `visible`. */
   display: Schema.optional(PreviewDisplay),
-  /** Headless only: the tab has its own cookies, shared with no other tab or profile. */
+  /** Headless only: the tab has its own cookies, shared only with popups it opened. */
   isolated: Schema.optional(Schema.Boolean),
   /** Why a tab asked to change display is not where the caller wanted it. */
   displayReason: Schema.optional(Schema.String),
@@ -199,7 +199,7 @@ export const PreviewAutomationOpenInput = Schema.Struct({
   mode: Schema.optional(
     PreviewBrowserMode.annotate({
       description:
-        "headed: desktop app tab with the user's logins; fails without the app. headless: separate browser, no logins unless profileId. Fixed per tab.",
+        "headed: desktop app tab with the user's logins; fails without the app. headless: separate browser, no logins unless profileId; fails if the tab it would reuse has another profile. Fixed per tab.",
     }),
   ),
   display: Schema.optional(

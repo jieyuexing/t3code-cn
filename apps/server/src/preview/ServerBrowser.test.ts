@@ -5205,10 +5205,24 @@ it.effect(
           [{ profileId: "nonexistent" }, null],
           [{ mode: "headless", profileId: "profile-work" }, null],
           [{ mode: "headless", profileId: "Work" }, null],
-          [{ mode: "headless", profileId: "default" }, shared.tabId],
+          [{ mode: "headless", profileId: "Work" }, shared.tabId],
+          [{ profileId: "incognito" }, shared.tabId],
           [{ mode: "headless", display: "background" }, shared.tabId],
         ] as const)
           expect((yield* open(input, tabId)).tabId).toBe(shared.tabId);
+
+        // Naming the tab does not make up for a profile it does not have.
+        const named: Record<string, string> = {};
+        for (const profileId of ["default", "incognito", "nonexistent"])
+          named[profileId] = yield* open({ mode: "headless", profileId, url }, shared.tabId).pipe(
+            Effect.match({ onSuccess: () => "opened", onFailure: ({ message }) => message }),
+          );
+        expect(named).toEqual({
+          default: expect.stringContaining("another browser profile"),
+          incognito: expect.stringContaining("another browser profile"),
+          nonexistent: expect.stringContaining('No browser profile is named "nonexistent"'),
+        });
+        expect(page.goto).not.toHaveBeenCalled();
 
         const isolated = yield* open({ mode: "headless", reuseExistingTab: false });
         expect(isolated).toMatchObject({ mode: "headless", isolated: true });
@@ -5224,8 +5238,8 @@ it.effect(
             input: { show: false, mode: "headless", ...input },
           });
         const own = yield* openOther({});
-        const named = yield* openOther({ profileId: "profile-work" }).pipe(Effect.flip);
-        expect(named.message).toContain("reuseExistingTab=false");
+        const work = yield* openOther({ profileId: "profile-work" }).pipe(Effect.flip);
+        expect(work.message).toContain("reuseExistingTab=false");
         expect((yield* openOther({})).tabId).toBe(own.tabId);
       }),
     ).pipe(Effect.provide(layer)),

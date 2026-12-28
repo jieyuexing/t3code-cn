@@ -3190,10 +3190,11 @@ const make = Effect.gen(function* () {
         tabModes.assertCanOpen(open.mode, {
           current: existing && (existing.desktop ? "headed" : "headless"),
           desktopAvailable: desktopChannel.available,
-          reused:
-            existing && !request.tabIdExplicit
-              ? { isolated: isIsolated(existing), profileId: existing.profileId }
-              : undefined,
+          reused: existing && {
+            named: request.tabIdExplicit === true,
+            isolated: isIsolated(existing),
+            profileId: existing.profileId,
+          },
           profileId: () => open.profileId && resolveOpenProfile(open.profileId),
         });
         // An explicit headless tab gets its own context, never the user's default profile.
