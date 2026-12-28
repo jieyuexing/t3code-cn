@@ -110,11 +110,12 @@ const show = (size: Size) => `${size.width}x${size.height}`;
 const pinched = ({ scale, offsetX, offsetY }: View) =>
   Math.abs(scale - 1) > 0.001 || Math.abs(offsetX) >= 1 || Math.abs(offsetY) >= 1;
 
-/** 截图以后页面变了什么。页面里某个容器自己滚动、内容自己更新，都看不出来。 */
+/** 截图以后页面变了什么，尽力而为：容器自己滚动、内容自己更新、悬停才引发的滚动都看不出来。 */
 const whatChanged = (then: View, now: View) => {
   if (pinched(then) || pinched(now)) return "is pinch-zoomed";
   if (then.document !== now.document) return "navigated";
-  if (then.width !== now.width || then.height !== now.height || then.ratio !== now.ratio)
+  if (then.ratio !== now.ratio) return `changed pixel ratio from ${then.ratio} to ${now.ratio}`;
+  if (then.width !== now.width || then.height !== now.height)
     return `was resized from ${show(then)} to ${show(now)}`;
   if (Math.abs(then.pageX - now.pageX) >= 1 || Math.abs(then.pageY - now.pageY) >= 1)
     return "scrolled";

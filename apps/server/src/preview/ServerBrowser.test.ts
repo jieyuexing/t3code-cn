@@ -5437,8 +5437,24 @@ it.live("a point is refused once the page moved on from the last screenshot", ()
       const body = `<body style="margin:0;height:5000px"><button style="width:300px;height:300px"
         onclick="window.clicks = (window.clicks ?? 0) + 1"></button>`;
       const { call, page } = yield* realPage(body);
-      const load = Effect.promise(() => page.goto(`data:text/html,${encodeURIComponent(body)}`));
+      yield* Effect.promise(() =>
+        page.route("http://app.test/**", (route) =>
+          route.fulfill({ contentType: "text/html", body }),
+        ),
+      );
+      const load = Effect.promise(() => page.goto("http://app.test/list"));
+      const run = (script: string) => Effect.promise(() => page.evaluate(script));
       const cdp = yield* Effect.promise(() => page.context().newCDPSession(page));
+      const sharpen = Effect.promise(async () => {
+        const size = await page.evaluate<{ width: number; height: number }>(
+          "({ width: innerWidth, height: innerHeight })",
+        );
+        await cdp.send("Emulation.setDeviceMetricsOverride", {
+          ...size,
+          deviceScaleFactor: 1.25,
+          mobile: false,
+        });
+      });
       const zoom = (pageScaleFactor: number) =>
         Effect.promise(() => cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor }));
       const scroll = (y: number) => Effect.promise(() => page.evaluate(`scrollTo(0, ${y})`));
@@ -5458,7 +5474,7 @@ it.live("a point is refused once the page moved on from the last screenshot", ()
           yield* after;
           const message = yield* click;
           seen[name] =
-            /zoomed|navigated|scrolled|resized/.exec(message)?.[0] ??
+            /zoomed|navigated|scrolled|resized|pixel ratio/.exec(message)?.[0] ??
             (message === "clicked"
               ? `clicked ${yield* Effect.promise(() => page.evaluate("window.clicks ?? 0"))}`
               : message);
@@ -5468,15 +5484,21 @@ it.live("a point is refused once the page moved on from the last screenshot", ()
       yield* attempt("scrolled before the picture", scroll(100), Effect.void);
       yield* attempt("scrolled after it", scroll(0), scroll(800));
       yield* attempt("navigated", scroll(0), load);
+      yield* attempt("changed route", scroll(0), run("history.pushState({}, '', '/order/2')"));
+      yield* attempt("changed hash route", scroll(0), run("location.hash = '#/order/2'"));
       yield* attempt("pinched before the picture", zoom(2), Effect.void);
       yield* attempt("pinched after it", scroll(0), zoom(2));
+      yield* attempt("moved to a sharper screen", scroll(0), sharpen);
       expect(seen).toEqual({
         still: "clicked 1",
         "scrolled before the picture": "clicked 1",
         "scrolled after it": "scrolled",
         navigated: "navigated",
+        "changed route": "navigated",
+        "changed hash route": "navigated",
         "pinched before the picture": "zoomed",
         "pinched after it": "zoomed",
+        "moved to a sharper screen": "pixel ratio",
       });
     }),
   ).pipe(Effect.provide(layer)),

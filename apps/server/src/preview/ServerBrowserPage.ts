@@ -621,7 +621,9 @@ export const readPageMetrics = async (cdp: CDPSession) => {
         readonly height: number;
       };
       const { scale, offsetX, offsetY, pageX, pageY } = cssVisualViewport;
-      const document = frameTree.frame.loaderId;
+      const { loaderId, url, urlFragment = "" } = frameTree.frame;
+      // A single-page app changes only the address when it shows another page.
+      const document = `${loaderId} ${url}${urlFragment}`;
       return { ratio, width, height, zoom, document, scale, offsetX, offsetY, pageX, pageY };
     }
   }

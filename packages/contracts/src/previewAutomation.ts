@@ -512,7 +512,7 @@ export const PreviewAutomationActInput = Schema.Struct({
   coordinateSpace: Schema.optional(
     PreviewCoordinateSpace.annotate({
       description:
-        "screenshot: x,y are pixels of your last `preview_snapshot` image (not `save`); fails if the page has since navigated, scrolled, resized or zoomed, but misses inner scrolling and new content. Default css.",
+        "screenshot: x,y are pixels of your last `preview_snapshot` image (not `save`). Some page changes since then are refused, not all: if the page may have changed, take a new image or use a locator. Default css.",
     }),
   ),
   button: Schema.optional(Schema.Literals(["left", "right", "middle"])),
