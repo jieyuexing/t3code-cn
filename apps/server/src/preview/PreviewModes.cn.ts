@@ -85,6 +85,9 @@ export const makeTabModes = () => {
   };
 };
 
+export const WINDOW_UNCONFIRMED =
+  "T3 Code could not confirm that its window is on screen, so this tab counts as background.";
+
 /** 想要的前后台没有做到时，说明真实原因。 */
 export const displayReason = (
   wanted: PreviewDisplay | undefined,
@@ -116,8 +119,8 @@ export const waitUntilHidden = async (visible: () => boolean, deadlineMs: number
     await new Promise((resolve) => setTimeout(resolve, HIDE_POLL_MS));
 };
 
-/** T3 窗口最小化或隐藏时标签仍在面板里，但没人看得到；问不出来时按看得到处理。 */
+/** T3 窗口最小化或隐藏时标签仍在面板里，但没人看得到。问不出来是 `null`。 */
 export const windowHidden = async (cdp: CDPSession, limitMs: number) => {
   const answer = await within(cdp.send(PREVIEW_WINDOW_HIDDEN_METHOD as never), limitMs);
-  return (answer as { readonly hidden?: boolean } | null)?.hidden === true;
+  return (answer as { readonly hidden?: boolean } | null)?.hidden ?? null;
 };

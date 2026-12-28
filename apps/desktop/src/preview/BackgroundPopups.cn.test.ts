@@ -3,7 +3,7 @@ import * as NodeEvents from "node:events";
 import type * as Electron from "electron";
 import { expect, it, vi } from "vite-plus/test";
 
-import { keepPopupsQuiet, quietPopupOptions } from "./BackgroundPopups.cn.ts";
+import { answersWindowHidden, keepPopupsQuiet, quietPopupOptions } from "./BackgroundPopups.cn.ts";
 
 const RUN_DIALOG = "-run-dialog";
 
@@ -19,7 +19,10 @@ const makePage = (state: { shown: boolean; agentActing: boolean; personActed?: b
   });
   const page = Object.assign(events, {
     isDestroyed: () => false,
-    hostWebContents: { getOwnerBrowserWindow: () => window },
+    hostWebContents: {
+      getOwnerBrowserWindow: () => window,
+      executeJavaScript: async () => "visible",
+    },
   }) as never as Electron.WebContents;
   const popups = keepPopupsQuiet(page, {
     shown: () => state.shown,
@@ -136,4 +139,21 @@ it.each([
   expect(login.showInactive).toHaveBeenCalledTimes(1);
   page.popups.dispose();
   expect(login.destroy).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["看得见", { visible: true, minimized: false }, { hidden: false }],
+  ["最小化", { visible: true, minimized: true }, { hidden: true }],
+  ["隐藏", { visible: false, minimized: false }, { hidden: true }],
+])("服务端问 T3 窗口状态时按窗口本身回答：%s", async (_name, windowState, answer) => {
+  const page = makePage({ shown: true, agentActing: false });
+  Object.assign(page.windowState, windowState);
+  expect(await answersWindowHidden(page.page, "T3.windowHidden")).toEqual(answer);
+});
+
+it("找不到 T3 窗口时说不知道；别的方法不管", async () => {
+  const page = makePage({ shown: true, agentActing: false });
+  Object.assign(page.page.hostWebContents!, { getOwnerBrowserWindow: () => null });
+  expect(await answersWindowHidden(page.page, "T3.windowHidden")).toEqual({});
+  expect(answersWindowHidden(page.page, "Page.reload")).toBeNull();
 });

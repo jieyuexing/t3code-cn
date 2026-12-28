@@ -110,11 +110,9 @@ export const keepPopupsQuiet = (webContents: Electron.WebContents, tab: Watching
   };
 };
 
-/** 服务端问 T3 窗口是否最小化或隐藏；别的方法返回 null，照常转给网页。 */
+/** 服务端问 T3 窗口是否最小化或隐藏，找不到窗口时答不出；别的方法返回 null，照常转给网页。 */
 export const answersWindowHidden = (webContents: Electron.WebContents, method: string) => {
   if (method !== PREVIEW_WINDOW_HIDDEN_METHOD) return null;
-  const host = webContents.hostWebContents;
-  return Promise.resolve(host?.executeJavaScript("document.visibilityState")).then((state) => ({
-    hidden: state === "hidden",
-  }));
+  const window = hostWindowOf(webContents);
+  return Promise.resolve(window ? { hidden: !isOnScreen(window) } : {});
 };

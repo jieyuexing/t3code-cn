@@ -56,7 +56,13 @@ import {
   type PreviewAutomationUploadInput,
   type PreviewAutomationWaitForInput,
 } from "@t3tools/contracts/previewAutomation";
-import { displayReason, makeTabModes, waitUntilHidden, windowHidden } from "./PreviewModes.cn.ts";
+import {
+  displayReason,
+  makeTabModes,
+  waitUntilHidden,
+  WINDOW_UNCONFIRMED,
+  windowHidden,
+} from "./PreviewModes.cn.ts";
 import {
   checkPicture,
   forgetPicture,
@@ -2536,7 +2542,8 @@ const make = Effect.gen(function* () {
       visible,
       ...(visible ? {} : { notVisibleReason: NOT_VISIBLE_REASON }),
       mode: tab.desktop ? "headed" : "headless",
-      display: visible && !hidden ? "foreground" : "background",
+      display: visible && hidden === false ? "foreground" : "background",
+      ...(visible && hidden === null ? { displayReason: WINDOW_UNCONFIRMED } : {}),
       ...(tab.desktop ? {} : { isolated: isIsolated(tab) }),
       ...(tab.desktopMissed ? { profileWarning: DESKTOP_MISSED_WARNING } : {}),
       tabId: tab.tabId,
@@ -2585,6 +2592,7 @@ const make = Effect.gen(function* () {
     wanted: PreviewDisplay | undefined,
   ): Promise<PreviewAutomationStatus> => {
     const status = await statusWithTitle(tab, request.agentSessionId, explicitReveal);
+    if (status.displayReason) return status;
     const reason = displayReason(wanted, status, {
       desktopAvailable: desktopChannel.available,
       viewers: tab.viewers.size,

@@ -71,7 +71,7 @@ export const PreviewAutomationProfile = Schema.Struct({
 });
 export type PreviewAutomationProfile = typeof PreviewAutomationProfile.Type;
 
-/** 服务端经标签的 CDP 中继问桌面端：T3 窗口是否最小化或隐藏。 */
+/** 服务端经标签的 CDP 中继问桌面端：T3 窗口是否最小化或隐藏，答不出时没有 `hidden`。 */
 export const PREVIEW_WINDOW_HIDDEN_METHOD = "T3.windowHidden";
 
 /** `headed`: a tab in the desktop app, with the user's browser profile. `headless`: the server's own Chromium. */
@@ -101,7 +101,7 @@ export const PreviewAutomationStatus = Schema.Struct({
   display: Schema.optional(PreviewDisplay),
   /** Headless only: the tab has its own cookies, shared only with popups it opened. */
   isolated: Schema.optional(Schema.Boolean),
-  /** Why a tab asked to change display is not where the caller wanted it. */
+  /** Why the tab is not where the caller wanted it, or why nobody can tell. */
   displayReason: Schema.optional(Schema.String),
   /** Set when a connected desktop app did not take the tab, so it lacks the user's browser profile. */
   profileWarning: Schema.optional(Schema.String),

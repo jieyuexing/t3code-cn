@@ -5145,7 +5145,7 @@ it.effect("a tab in a minimized T3 window counts as background even while its pa
     Effect.gen(function* () {
       const { broker } = yield* ready;
       desktopRendersNext = true;
-      let hidden = true;
+      let answer: () => Promise<Record<string, unknown>> = async () => ({ hidden: false });
       const open = (tabId?: PreviewTabId) =>
         broker.invoke<PreviewAutomationStatus>({
           scope,
@@ -5159,14 +5159,14 @@ it.effect("a tab in a minimized T3 window counts as background even while its pa
         });
       const tabId = PreviewTabId.make((yield* open()).tabId!);
       shownDesktopTabs.add(tabId);
-      expect(yield* open(tabId)).toMatchObject({ visible: true, display: "foreground" });
-
       for (const session of desktopConnections.at(-1)!.context.sessions) {
         const send = session.send.getMockImplementation()!;
         session.send.mockImplementation(async (method, input) =>
-          method === "T3.windowHidden" ? { hidden } : send(method, input),
+          method === "T3.windowHidden" ? answer() : send(method, input),
         );
       }
+      expect(yield* open(tabId)).toMatchObject({ visible: true, display: "foreground" });
+      answer = async () => ({ hidden: true });
       const minimized = {
         visible: true,
         display: "background",
@@ -5182,24 +5182,39 @@ it.effect("a tab in a minimized T3 window counts as background even while its pa
         input: { url: "http://localhost:3000/", [Broker.wantedDisplay]: "foreground" },
       });
       expect(yield* load).toMatchObject(minimized);
-      hidden = false;
+      answer = async () => ({ hidden: false });
       const restored = yield* load;
       expect(restored).toMatchObject({ display: "foreground" });
       expect(restored.displayReason).toBeUndefined();
-      hidden = true;
 
-      desktopConnections.at(-1)!.context.page.emit("dialog", {
-        type: () => "confirm",
-        message: () => "Leave?",
-        defaultValue: () => "",
-      });
-      const asking = yield* broker.invoke<PreviewAutomationStatus>({
+      const status = broker.invoke<PreviewAutomationStatus>({
         scope,
         tabId,
         operation: "status",
         input: {},
       });
-      expect(asking).toMatchObject({ dialog: { type: "confirm" }, display: "background" });
+      // Nobody knows whether the window shows, so the tab does not claim the foreground.
+      const unknown = {
+        display: "background",
+        displayReason: expect.stringContaining("could not confirm"),
+      };
+      for (const reply of [
+        () => Promise.reject(new Error("closed")),
+        () => new Promise<Record<string, unknown>>(() => {}),
+        async () => ({}),
+      ]) {
+        answer = reply;
+        expect(yield* load).toMatchObject(unknown);
+        expect(yield* status).toMatchObject(unknown);
+      }
+
+      answer = async () => ({ hidden: true });
+      desktopConnections.at(-1)!.context.page.emit("dialog", {
+        type: () => "confirm",
+        message: () => "Leave?",
+        defaultValue: () => "",
+      });
+      expect(yield* status).toMatchObject({ dialog: { type: "confirm" }, display: "background" });
     }),
   ).pipe(Effect.provide(layer)),
 );
