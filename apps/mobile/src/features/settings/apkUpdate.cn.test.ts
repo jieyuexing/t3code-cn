@@ -3,17 +3,19 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   apkDownloadPercent,
   apkDownloadUrl,
-  apkManifestUrls,
-  type ApkDownload,
-  type ApkManifest,
-  downloadApkPackage,
+  apkJobTag,
+  apkPackageName,
+  type ApkTarget,
+  computerManifestUrls,
   fetchApkManifest,
-  findApkUpdate,
   isApkNewer,
   matchesApkIntegrity,
   openApkInstaller,
+  parseApkJobTag,
   parseApkManifest,
+  planApkUpdate,
   RELEASE_MANIFEST_URL,
+  verifiedApk,
 } from "./apkUpdate.cn";
 
 const direct = (httpBaseUrl: string) => ({
@@ -37,31 +39,21 @@ describe("App 内更新 APK", () => {
     vi.useRealTimers();
   });
 
-  it("GitHub 排第一，电脑备用地址取主机根、去重、跳过 relay 与坏地址", () => {
+  it("电脑地址取主机根、去重、跳过 relay 与坏地址", () => {
     expect(
-      apkManifestUrls(
-        [
-          direct("https://host.example.ts.net/"),
-          direct("https://host.example.ts.net/some/base"),
-          direct("http://192.168.1.20:3773"),
-          {
-            httpBaseUrl: "https://relay.example.com/env/1",
-            target: { _tag: "RelayConnectionTarget" },
-          },
-          direct("not a url"),
-          direct("file:///data/x"),
-        ],
-        true,
-      ),
-    ).toEqual([RELEASE_MANIFEST_URL, COMPUTER_URL, "http://192.168.1.20:3773/apk/latest.json"]);
-    expect(apkManifestUrls([], true)).toEqual([RELEASE_MANIFEST_URL]);
-  });
-
-  it("非品牌版不查 GitHub，只用已连接电脑", () => {
-    expect(apkManifestUrls([direct("https://host.example.ts.net/")], false)).toEqual([
-      COMPUTER_URL,
-    ]);
-    expect(apkManifestUrls([], false)).toEqual([]);
+      computerManifestUrls([
+        direct("https://host.example.ts.net/"),
+        direct("https://host.example.ts.net/some/base"),
+        direct("http://192.168.1.20:3773"),
+        {
+          httpBaseUrl: "https://relay.example.com/env/1",
+          target: { _tag: "RelayConnectionTarget" },
+        },
+        direct("not a url"),
+        direct("file:///data/x"),
+      ]),
+    ).toEqual([COMPUTER_URL, "http://192.168.1.20:3773/apk/latest.json"]);
+    expect(computerManifestUrls([])).toEqual([]);
   });
 
   it("电脑清单兼容旧格式，带了大小和摘要就必须都合法", () => {
@@ -114,12 +106,11 @@ describe("App 内更新 APK", () => {
   });
 
   it("按 versionCode 数值比较，本机读不出时当作可更新", () => {
-    const manifest = { file: "x.apk", versionCode: 26120612, integrity: null };
-    expect(isApkNewer(manifest, "26120518")).toBe(true);
-    expect(isApkNewer(manifest, "26120612")).toBe(false);
-    expect(isApkNewer(manifest, "26120700")).toBe(false);
-    expect(isApkNewer(manifest, null)).toBe(true);
-    expect(isApkNewer(manifest, "dev")).toBe(true);
+    expect(isApkNewer(26120612, "26120518")).toBe(true);
+    expect(isApkNewer(26120612, "26120612")).toBe(false);
+    expect(isApkNewer(26120612, "26120700")).toBe(false);
+    expect(isApkNewer(26120612, null)).toBe(true);
+    expect(isApkNewer(26120612, "dev")).toBe(true);
   });
 
   it("进度百分比在缺总长时为空", () => {
@@ -189,214 +180,83 @@ describe("App 内更新 APK", () => {
   });
 });
 
-describe("按来源顺序找更新", () => {
-  const published = { size: 3, sha256: SHA256 };
-  type Listed = { readonly versionCode: number; readonly integrity?: ApkManifest["integrity"] };
-
-  function run(
-    sources: { readonly github: number | null; readonly computer: Listed | null },
-    download: (url: string, manifest: ApkManifest) => Promise<ApkDownload> = async (
-      url,
-      manifest,
-    ) => ({ kind: "ready", uri: url, manifest }),
-    request = new AbortController(),
-  ) {
-    const asked: string[] = [];
-    const outcome = findApkUpdate({
-      urls: [RELEASE_MANIFEST_URL, COMPUTER_URL],
-      installedBuild: "100",
-      signal: request.signal,
-      loadManifest: async (url) => {
-        asked.push(url);
-        const listed =
-          url !== RELEASE_MANIFEST_URL
-            ? sources.computer
-            : sources.github === null
-              ? null
-              : { versionCode: sources.github, integrity: published };
-        return listed === null
-          ? null
-          : {
-              file: `yuezhan-${listed.versionCode}.apk`,
-              versionCode: listed.versionCode,
-              integrity: listed.integrity ?? null,
-            };
-      },
-      download,
-    });
-    return { asked, outcome };
-  }
-
-  const computerApk = "https://host.example.ts.net/apk/yuezhan-101.apk";
-  const githubDrops = () =>
-    vi.fn(async (url: string, manifest: ApkManifest): Promise<ApkDownload> =>
-      url.startsWith("https://github.com/")
-        ? { kind: "download-failed" }
-        : { kind: "ready", uri: url, manifest },
-    );
-
-  it("GitHub 有清单时只认它，已是最新显示本机版本号，也不再问电脑", async () => {
-    const newer = run({ github: 101, computer: { versionCode: 102 } });
-    await expect(newer.outcome).resolves.toMatchObject({ kind: "ready" });
-    expect(newer.asked).toEqual([RELEASE_MANIFEST_URL]);
-    const current = run({ github: 99, computer: { versionCode: 102 } });
-    await expect(current.outcome).resolves.toEqual({ kind: "current", versionCode: 100 });
-    expect(current.asked).toEqual([RELEASE_MANIFEST_URL]);
+describe("拿清单决定当前目标的去留", () => {
+  const found = (versionCode: number, fields: Partial<ApkTarget> = {}) => ({
+    versionCode,
+    integrity: { size: 3, sha256: SHA256 },
+    source: "github" as const,
+    url: `https://x.example/yuezhan-${versionCode}.apk`,
+    ...fields,
   });
+  const base = {
+    installedBuild: "100",
+    clicked: false,
+    autoUpdate: true,
+    dismissed: 0,
+  };
+  const auto = { ...found(101), manual: false };
+  const computer = { ...found(102, { source: "computer" }), manual: true };
+  const other = { size: 3, sha256: "b".repeat(64) };
 
-  it("GitHub 清单拿不到时照常用电脑旧清单，都拿不到时报连不上", async () => {
-    const download = vi.fn(async (url: string, manifest: ApkManifest): Promise<ApkDownload> => {
-      return { kind: "ready", uri: url, manifest };
-    });
-    await expect(
-      run({ github: null, computer: { versionCode: 101 } }, download).outcome,
-    ).resolves.toMatchObject({ kind: "ready", uri: computerApk });
-    expect(download.mock.calls[0]?.[1].integrity).toBeNull();
-    await expect(run({ github: null, computer: null }).outcome).resolves.toEqual({
-      kind: "unreachable",
-    });
-  });
-
-  it("下载内容校验不过就停，不换下一个来源", async () => {
-    const corrupt = run({ github: 101, computer: { versionCode: 101 } }, async () => ({
-      kind: "corrupt",
-    }));
-    await expect(corrupt.outcome).resolves.toEqual({ kind: "corrupt" });
-    expect(corrupt.asked).toEqual([RELEASE_MANIFEST_URL]);
-  });
-
-  it("GitHub 下载断了，电脑上的同版本沿用 GitHub 的大小和摘要", async () => {
-    for (const integrity of [null, { size: 9, sha256: "b".repeat(64) }]) {
-      const download = githubDrops();
-      await run({ github: 101, computer: { versionCode: 101, integrity } }, download).outcome;
-      expect(download.mock.calls[1]?.[1].integrity).toEqual(published);
+  it.each([
+    ["读不到什么都不改", null, auto, {}, "keep"],
+    ["没有新版", found(100), auto, {}, "drop"],
+    ["不降级", found(99), null, { clicked: true }, "drop"],
+    ["三项都相同", found(101), auto, { autoUpdate: false }, "keep"],
+    ["摘要变了", found(101, { integrity: other }), auto, {}, "aim"],
+    ["大小变了", found(101, { integrity: { ...other, sha256: SHA256, size: 4 } }), auto, {}, "aim"],
+    ["版本变了", found(103), auto, {}, "aim"],
+    ["换版时开关关着", found(103), { ...auto, manual: true }, { autoUpdate: false }, "drop"],
+    ["换成取消过的版本", found(103), auto, { dismissed: 103 }, "drop"],
+    ["退回比取消过的更低的版本", found(102), auto, { dismissed: 103 }, "drop"],
+    [
+      "用户点了就不管开关和取消过",
+      found(103),
+      null,
+      { clicked: true, autoUpdate: false, dismissed: 103 },
+      "aim",
+    ],
+    ["电脑的包比 GitHub 新", found(101), computer, {}, "keep"],
+    ["电脑的包，GitHub 没有新版", found(100), computer, {}, "keep"],
+    ["电脑的包和 GitHub 一样", found(102), computer, {}, "confirm"],
+    ["电脑的包和 GitHub 同版不同摘要", found(102, { integrity: other }), computer, {}, "aim"],
+    ["电脑的包没有摘要", found(102), { ...computer, integrity: null }, {}, "aim"],
+    ["电脑的包，GitHub 更高", found(103), computer, {}, "aim"],
+  ] as const)("%s", (_name, manifest, current, fields, kind) => {
+    const plan = planApkUpdate({ ...base, found: manifest, current, ...fields });
+    expect(plan.kind).toBe(kind);
+    if (plan.kind === "aim") {
+      expect(plan.target).toEqual({ ...manifest, manual: "clicked" in fields });
     }
-    const other = githubDrops();
-    await expect(
-      run({ github: 102, computer: { versionCode: 101 } }, other).outcome,
-    ).resolves.toMatchObject({ kind: "ready", uri: computerApk });
-    expect(other.mock.calls[1]?.[1].integrity).toBeNull();
   });
 
-  it("已知有新版时，电脑上的旧版本不能算已是最新，也不会装回去", async () => {
-    const download = githubDrops();
-    await expect(
-      run({ github: 102, computer: { versionCode: 99 } }, download).outcome,
-    ).resolves.toEqual({ kind: "download-failed" });
-    expect(download).toHaveBeenCalledTimes(1);
+  it("系统任务的身份标记能原样读回，别的格式都不认", () => {
+    expect(parseApkJobTag(apkJobTag(computer))).toEqual(computer);
+    for (const tag of ["", "t3-apk-update", "t3-apk-update:wifi", "t3-apk-update/1 {"]) {
+      expect(parseApkJobTag(tag)).toBeNull();
+    }
   });
 
-  it("取消后不再换来源", async () => {
-    const request = new AbortController();
-    const download = vi.fn(async (): Promise<ApkDownload> => {
-      request.abort();
-      return { kind: "download-failed" };
-    });
-    const cancelled = run({ github: 102, computer: { versionCode: 101 } }, download, request);
-    await expect(cancelled.outcome).resolves.toEqual({ kind: "cancelled" });
-    expect(cancelled.asked).toEqual([RELEASE_MANIFEST_URL]);
+  it("内容不同的同版本用不同的文件名", () => {
+    const names = [auto, { ...auto, integrity: other }, { ...auto, integrity: null }].map(
+      apkPackageName,
+    );
+    expect(new Set(names).size).toBe(3);
+    for (const name of names) expect(name).toMatch(/^[\w.-]+\.apk$/);
   });
 });
 
-describe("下载与交给安装器", () => {
-  const manifest = {
-    file: "yuezhan-101.apk",
-    versionCode: 101,
-    integrity: { size: 3, sha256: SHA256 },
-  };
-
-  /** 缓存目录里的一个包：`written` 是下载器写进去的内容摘要，空表示没有文件。 */
-  function cache(written: string | null = null, remove: () => void = () => {}) {
-    const store = { digest: written };
-    const file = vi.fn((name: string) => ({
-      uri: `file:///cache/${name}`,
-      size: 3,
-      get exists() {
-        return store.digest !== null;
-      },
-      digest: async () => store.digest ?? "",
-      delete: () => {
-        remove();
-        store.digest = null;
-      },
-    }));
-    return { store, file };
-  }
-
-  function download(
-    cached: ReturnType<typeof cache>,
-    fetchFile = vi.fn(async (_name: string): Promise<"done" | "failed" | "cancelled"> => {
-      cached.store.digest = SHA256;
-      return "done";
-    }),
-    signal = new AbortController().signal,
-  ) {
-    return {
-      fetchFile,
-      result: downloadApkPackage({
-        manifest,
-        signal,
-        file: cached.file,
-        fetchFile,
-        onVerifying: () => {},
-      }),
-    };
-  }
-
-  it("下好且核对通过的包直接用，不再下载", async () => {
-    const { fetchFile, result } = download(cache(SHA256));
-    await expect(result).resolves.toEqual({
-      kind: "ready",
-      uri: "file:///cache/101.apk",
-      manifest,
+describe("核对与交给安装器", () => {
+  it("核对不过就删掉，删不掉也是同一结论", async () => {
+    const remove = vi.fn(() => {
+      throw new Error("UnableToDeleteException");
     });
-    expect(fetchFile).not.toHaveBeenCalled();
-  });
-
-  it("缓存的包核对不过就删掉重下", async () => {
-    const { fetchFile, result } = download(cache("b".repeat(64)));
-    await expect(result).resolves.toMatchObject({ kind: "ready" });
-    expect(fetchFile).toHaveBeenCalledTimes(1);
-  });
-
-  it("下到的内容不对报校验失败并删掉，删不掉也一样", async () => {
-    for (const remove of [
-      () => {},
-      () => {
-        throw new Error("UnableToDeleteException");
-      },
-    ]) {
-      const cached = cache(null, remove);
-      const fetchFile = vi.fn(async (): Promise<"done"> => {
-        cached.store.digest = "b".repeat(64);
-        return "done";
-      });
-      await expect(download(cached, fetchFile).result).resolves.toEqual({ kind: "corrupt" });
-    }
-  });
-
-  it("本机错误照常抛出，不算下载失败", async () => {
-    const fetchFile = vi.fn(async () => Promise.reject(new Error("no space left")));
-    await expect(download(cache(), fetchFile).result).rejects.toThrow("no space left");
-  });
-
-  it("下载器失败算下载失败，取消算取消", async () => {
-    for (const [fetchFile, kind] of [
-      [vi.fn(async () => "failed" as const), "download-failed"],
-      [vi.fn(async () => "cancelled" as const), "cancelled"],
-    ] as const) {
-      await expect(download(cache(), fetchFile).result).resolves.toEqual({ kind });
-    }
-  });
-
-  it("装载原生模块期间已取消的请求不动缓存", async () => {
-    const cached = cache();
-    const request = new AbortController();
-    request.abort();
-    await expect(download(cached, undefined, request.signal).result).resolves.toEqual({
-      kind: "cancelled",
-    });
-    expect(cached.file).not.toHaveBeenCalled();
+    const file = { uri: "x", exists: true, size: 3, digest: async () => SHA256, delete: remove };
+    await expect(verifiedApk(file, { size: 3, sha256: SHA256 })).resolves.toBe(true);
+    await expect(verifiedApk({ ...file, exists: false }, null)).resolves.toBe(false);
+    expect(remove).not.toHaveBeenCalled();
+    await expect(verifiedApk(file, { size: 4, sha256: SHA256 })).resolves.toBe(false);
+    expect(remove).toHaveBeenCalledTimes(1);
   });
 
   it("用安装包类型打开安装器", async () => {

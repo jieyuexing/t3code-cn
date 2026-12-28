@@ -1,18 +1,22 @@
 import {
-  type ApkDownload,
   type ApkFile,
-  type ApkIntegrity,
   type ApkManifest,
-  type ApkUpdateOutcome,
+  type ApkSource,
+  type ApkTarget,
+  apkDownloadUrl,
   apkPackageName,
-  downloadApkPackage,
-  findApkUpdate,
   isApkNewer,
+  parseApkJobTag,
+  planApkUpdate,
+  RELEASE_MANIFEST_URL,
   verifiedApk,
 } from "./apkUpdate.cn";
 
 /** 离开应用后等这么久还没回来才装：切出去复制一句话不该让应用重启。 */
 export const INSTALL_GRACE_MS = 30_000;
+const RECHECK_MS = 30 * 60_000;
+/** 离开后系统很快断网，所以这么久以内读过的清单直接作数。 */
+const FRESH_MS = 5 * 60_000;
 
 export interface ApkProgress {
   readonly bytes: number;
@@ -21,334 +25,355 @@ export interface ApkProgress {
   readonly waiting: "wifi" | "network" | null;
 }
 
-export interface ApkReady {
-  readonly versionCode: number;
-  readonly integrity: ApkIntegrity | null;
+export interface ApkUpdateOutcome {
+  readonly kind: "ready" | "current" | "unreachable" | "download-failed" | "corrupt" | "cancelled";
 }
 
-/** 落盘的部分。 */
+/** 落盘的部分。下载中的目标不在这里：它的身份写在系统任务上。 */
 export interface ApkUpdateSaved {
   readonly autoUpdate: boolean;
-  readonly ready: ApkReady | null;
-  /** 见过的大小和摘要：旧格式清单和重启都冲不掉。 */
-  readonly trusted: ApkReady | null;
-  /** 用户点过要下的版本：关开关不删它的任务，重启后接着显示进度。 */
-  readonly requested: number | null;
-  /** 试过免确认安装的版本：没装成就只等用户点，不反复尝试。 */
-  readonly attempted: number | null;
-  /** 用户点取消的版本：自动更新不再下它，也不装它。 */
-  readonly dismissed: number | null;
+  /** 已经下完的目标，装之前都会再核对一遍内容。 */
+  readonly ready: ApkTarget | null;
+  /** 试过免确认安装的最高版本：它和更低的都只等用户点。 */
+  readonly attempted: number;
+  /** 用户取消过的最高版本：自动更新不再下、不再装它和更低的。 */
+  readonly dismissed: number;
 }
 
 export const DEFAULT_SAVED: ApkUpdateSaved = {
   autoUpdate: true,
   ready: null,
-  trusted: null,
-  requested: null,
-  attempted: null,
-  dismissed: null,
+  attempted: 0,
+  dismissed: 0,
 };
 
-/** 下好的版本还会不会自己装上；界面文案和安装前的核对共用。没有可信摘要的包只能手动装。 */
-export function willAutoInstall({ autoUpdate, ready, attempted, dismissed }: ApkUpdateSaved) {
-  return (
-    autoUpdate &&
-    ready !== null &&
-    ready.integrity !== null &&
-    attempted !== ready.versionCode &&
-    dismissed !== ready.versionCode
-  );
+/** 设置读不出来时不自动下载和安装，等用户再打开开关。 */
+export function parseSaved(text: string): ApkUpdateSaved {
+  try {
+    const value = JSON.parse(text);
+    if (typeof value?.autoUpdate === "boolean") return { ...DEFAULT_SAVED, ...value };
+  } catch {
+    // 和内容不对一样处理。
+  }
+  return { ...DEFAULT_SAVED, autoUpdate: false };
 }
 
-export interface ApkUpdateState extends ApkUpdateSaved {
-  readonly activity: "idle" | "checking" | "downloading" | "verifying" | "installing";
+export interface ApkUpdateState extends Omit<ApkUpdateSaved, "ready"> {
+  readonly target: ApkTarget | null;
+  /** 没有目标时才是 `idle`。 */
+  readonly phase: "idle" | "downloading" | "verifying" | "ready" | "installing";
   readonly progress: ApkProgress | null;
+  /** 正在读清单，且值得让用户看见。 */
+  readonly checking: boolean;
+  /** 上次读到的清单没有新版时，本机的版本号。 */
   readonly current: number | null;
 }
 
-export interface ApkNetwork {
-  readonly allowMetered: boolean;
-  /** 只等 Wi-Fi 的任务已经下了一部分时也丢掉重下；系统改不了已有任务的网络限制。 */
-  readonly replaceMetered: boolean;
-}
-
 export interface ApkUpdatePlatform {
+  /** 只有自建品牌版查 GitHub；不查就没有自动更新。 */
+  readonly releases: boolean;
+  readonly computerUrls: () => ReadonlyArray<string>;
   readonly installedBuild: () => string | null;
-  readonly urls: () => ReadonlyArray<string>;
   readonly loadManifest: (url: string, signal: AbortSignal) => Promise<ApkManifest | null>;
   readonly packageFile: (name: string) => ApkFile;
-  /** 系统下载器：同名任务接着下，别的版本丢掉。本机写盘等错误抛出，`failed` 只代表网络。 */
+  /** 系统里属于本功能的下载任务，逐个给出身份标记。 */
+  readonly jobs: () => ReadonlyArray<string>;
+  /** 只留这个目标的系统任务和缓存包，其余全部移除。 */
+  readonly prune: (keep: ApkTarget | null) => Promise<void>;
+  /** 同身份的任务接着下，否则新建；连不上时一直等。`failed` 是网络下不来，本机错误抛出。 */
   readonly download: (
-    url: string,
-    name: string,
-    network: ApkNetwork,
+    target: ApkTarget,
     onProgress: (progress: ApkProgress) => void,
   ) => Promise<"done" | "failed" | "cancelled">;
-  readonly cancelDownload: () => Promise<void>;
-  readonly discardPackages: () => Promise<void>;
-  readonly isForeground: () => boolean;
+  /** 界面还看得见，包括分屏时焦点在另一侧。 */
+  readonly isVisible: () => boolean;
   /** 安装会结束进程，有会被打断的工作时不装。 */
   readonly isBusy: () => boolean;
+  /** 系统支持免确认安装，且已允许本应用安装未知应用。 */
+  readonly canAutoInstall: () => boolean;
   readonly delay: (milliseconds: number) => Promise<void>;
   /** 草稿和发件箱落盘；写不下就抛错。 */
   readonly flushPendingWrites: () => Promise<void>;
-  /** 把包写进安装会话；系统要求用户确认时返回 null。 */
-  readonly prepareInstall: (uri: string) => Promise<number | null>;
-  /** 装上时进程直接结束，返回的都是没装成。 */
+  /** 把包写进安装会话。 */
+  readonly prepareInstall: (uri: string) => Promise<number>;
+  /** 装上时进程直接结束，返回的都是没装成；`foreground` 是还没提交。 */
   readonly commitInstall: (session: number) => Promise<"needs-user" | "foreground" | "failed">;
   readonly abandonInstall: (session: number) => Promise<void>;
   readonly load: () => ApkUpdateSaved;
-  readonly save: (saved: ApkUpdateSaved) => void;
+  /** 按调用顺序落盘；写不下就抛错。 */
+  readonly save: (saved: ApkUpdateSaved) => Promise<void>;
 }
 
-interface Run {
+interface Reading {
+  clicked: boolean;
   readonly request: AbortController;
-  readonly manual: boolean;
-  versionCode: number | null;
-  outcome: Promise<ApkUpdateOutcome>;
+  done: Promise<"read" | "unreachable" | "cancelled">;
 }
 
-/** 下载和安装的唯一状态源，不随任何页面卸载。 */
+const CANCELLED: ApkUpdateOutcome = { kind: "cancelled" };
+
+/** 更新的唯一状态源，不随任何页面卸载。 */
 export function createApkUpdateController(platform: ApkUpdatePlatform) {
   let state: ApkUpdateState = {
-    ...DEFAULT_SAVED,
-    activity: "idle",
+    autoUpdate: true,
+    attempted: 0,
+    dismissed: 0,
+    target: null,
+    phase: "idle",
     progress: null,
+    checking: false,
     current: null,
   };
-  let loaded = false;
   const listeners = new Set<() => void>();
-  let run: Run | null = null;
+  let restored = false;
+  let reading: Reading | null = null;
+  /** 当前目标的下载结果。 */
+  let transfer: Promise<ApkUpdateOutcome> = Promise.resolve(CANCELLED);
+  /** 换一次目标加一，还在路上的步骤据此知道自己作废了。 */
+  let epoch = 0;
   let departures = 0;
+  /** 上次读到 GitHub 清单的时间。 */
+  let checkedAt = 0;
 
-  function update(next: Partial<ApkUpdateState>) {
-    load();
+  function change(next: Partial<ApkUpdateState>) {
     state = { ...state, ...next };
     for (const listener of listeners) listener();
   }
 
-  function persist(next: Partial<ApkUpdateSaved>) {
-    update(next);
-    const { autoUpdate, ready, trusted, requested, attempted, dismissed } = state;
-    platform.save({ autoUpdate, ready, trusted, requested, attempted, dismissed });
+  function commit(next: Partial<ApkUpdateState>): Promise<void> {
+    change(next);
+    const { autoUpdate, target, phase, attempted, dismissed } = state;
+    const ready = phase === "downloading" ? null : target;
+    const saved = platform.save({ autoUpdate, ready, attempted, dismissed });
+    // 存不下只影响重启后的记忆；要靠它的只有安装前那一次。
+    saved.catch(() => {});
+    return saved;
   }
 
-  function load() {
-    if (loaded) return;
-    loaded = true;
-    state = { ...state, ...platform.load() };
+  const unfinished = () => state.phase === "downloading" || state.phase === "verifying";
+  const checkedWithin = (milliseconds: number) => Math.abs(Date.now() - checkedAt) < milliseconds;
+
+  /** 换目标：旧目标的任务、缓存和还在路上的步骤一起作废。 */
+  function aim(target: ApkTarget | null, otherwise: ApkUpdateOutcome = CANCELLED) {
+    epoch += 1;
+    void commit({ target, phase: target ? "downloading" : "idle", progress: null });
+    const pruned = platform.prune(target);
+    track(target ? fetchPackage(target, pruned) : pruned.then(() => otherwise));
   }
 
-  /** 已装到这个版本或更新时丢掉缓存的包。 */
-  async function restore() {
-    load();
-    const { ready } = state;
-    if (ready === null) return;
-    const manifest = { file: apkPackageName(ready.versionCode), ...ready };
-    const usable =
-      isApkNewer(manifest, platform.installedBuild()) &&
-      (await verifiedApk(platform.packageFile(manifest.file), ready.integrity));
-    // 核对要几秒，期间开始的检查说了算。
-    if (usable || run || state.ready !== ready) return;
-    persist({ ready: null });
-    await platform.discardPackages();
+  function track(next: Promise<ApkUpdateOutcome>) {
+    transfer = next;
+    // 自动流程没人等结果；手动的错误由 `check` 交给界面。
+    next.catch(() => {});
   }
 
-  function findIn(
-    urls: ReadonlyArray<string>,
-    signal: AbortSignal,
-    download: (url: string, manifest: ApkManifest) => Promise<ApkDownload>,
-  ) {
-    return findApkUpdate({
-      urls,
-      installedBuild: platform.installedBuild(),
-      signal,
-      known: [state.ready, state.trusted],
-      loadManifest: platform.loadManifest,
-      download,
-    });
-  }
-
-  /** 只读清单不下载：现在发布的是什么。 */
-  function published() {
-    return findIn(platform.urls(), new AbortController().signal, async (_url, manifest) => ({
-      kind: "ready",
-      uri: "",
-      manifest,
-    }));
-  }
-
-  async function find(
-    urls: ReadonlyArray<string>,
-    request: AbortController,
-    manual: boolean,
-    replaceMetered: boolean,
-  ): Promise<ApkUpdateOutcome> {
-    // 取消过的请求不再改界面，免得盖掉后一次的状态。
-    const show = (next: Partial<ApkUpdateState>) => {
-      if (!request.signal.aborted) update(next);
+  async function fetchPackage(target: ApkTarget, pruned: Promise<void>): Promise<ApkUpdateOutcome> {
+    const mine = epoch;
+    const stale = () => epoch !== mine;
+    /** 没下成就什么都不留，尤其是系统任务。 */
+    const giveUp = async (outcome: ApkUpdateOutcome) => {
+      if (stale()) return CANCELLED;
+      void commit({ target: null, phase: "idle", progress: null });
+      await platform.prune(null);
+      return outcome;
     };
-    show({ activity: "checking", progress: null, current: null });
-    const outcome = await findIn(urls, request.signal, async (url, manifest) => {
-      const { versionCode, integrity } = manifest;
-      if (run?.request === request) run.versionCode = versionCode;
-      if (!manual) {
-        if (versionCode === state.dismissed) return { kind: "cancelled" };
-        // 开关关着只接着下用户点过的版本；发布方换了版就连旧任务一起丢掉。
-        if (!state.autoUpdate && versionCode !== state.requested) {
-          persist({ ready: null, requested: null });
-          await platform.discardPackages();
-          return { kind: "cancelled" };
-        }
+    try {
+      await pruned;
+      if (stale()) return CANCELLED;
+      const file = platform.packageFile(apkPackageName(target));
+      if (file.exists) void commit({ phase: "verifying" });
+      // 没有摘要的旧包认不出是不是同一个，不复用。
+      if (target.integrity === null || !(await verifiedApk(file, target.integrity))) {
+        if (stale()) return CANCELLED;
+        void commit({ phase: "downloading" });
+        const result = await platform.download(target, (progress) => {
+          if (!stale()) change({ progress });
+        });
+        if (result === "failed") return giveUp({ kind: "download-failed" });
+        if (result === "cancelled") return giveUp(CANCELLED);
+        if (stale()) return CANCELLED;
+        // 系统任务已经移走，核对期间进程没了也要记得这个目标。
+        void commit({ phase: "verifying", progress: null });
+        if (!(await verifiedApk(file, target.integrity))) return giveUp({ kind: "corrupt" });
       }
-      persist({
-        ready: state.ready?.versionCode === versionCode ? state.ready : null,
-        trusted: integrity ? { versionCode, integrity } : state.trusted,
-        requested: manual || state.requested === versionCode ? versionCode : null,
-      });
-      show({ activity: "downloading", progress: null });
-      return downloadApkPackage({
-        manifest,
-        signal: request.signal,
-        file: platform.packageFile,
-        fetchFile: (name) =>
-          platform.download(url, name, { allowMetered: manual, replaceMetered }, (progress) =>
-            show({ progress }),
-          ),
-        onVerifying: () => show({ activity: "verifying", progress: null }),
-      });
-    });
-    if (request.signal.aborted) return { kind: "cancelled" };
-    if (outcome.kind === "ready") {
-      const { versionCode, integrity } = outcome.manifest;
-      persist({ ready: { versionCode, integrity }, requested: null });
-    } else if (outcome.kind === "corrupt") {
-      persist({ ready: null, requested: null });
-    } else if (outcome.kind === "current") {
-      show({ current: outcome.versionCode });
-      persist({ ready: null, requested: null });
-      // 发布方撤回时，系统里可能还挂着任务、缓存里还留着包。
-      await platform.discardPackages();
+      if (stale()) return CANCELLED;
+      void commit({ phase: "ready" });
+      if (!platform.isVisible()) void leave().catch(() => {});
+      return { kind: "ready" };
+    } catch (error) {
+      if (stale()) return CANCELLED;
+      await giveUp(CANCELLED).catch(() => {});
+      throw error;
     }
-    return outcome;
   }
 
-  function start(manual: boolean, replaceMetered: boolean): Promise<ApkUpdateOutcome> {
-    const request = new AbortController();
-    const current: Run = {
-      request,
-      manual,
-      versionCode: null,
-      outcome: Promise.resolve({ kind: "cancelled" }),
+  /** 进程启动后第一次用到时对账：以系统任务为准，认不出或不该有的移除。 */
+  function restore() {
+    if (restored) return;
+    restored = true;
+    const { ready, ...saved } = platform.load();
+    change(saved);
+    const usable = (target: ApkTarget | null): target is ApkTarget =>
+      target !== null &&
+      (platform.releases || target.source !== "github") &&
+      isApkNewer(target.versionCode, platform.installedBuild());
+    const tags = platform.jobs();
+    const job = tags
+      .map(parseApkJobTag)
+      .filter(usable)
+      .find((t) => t.manual || (saved.autoUpdate && t.versionCode > saved.dismissed));
+    if (job) {
+      aim(job);
+    } else if (usable(ready) && platform.packageFile(apkPackageName(ready)).exists) {
+      change({ target: ready, phase: "ready" });
+      track(platform.prune(ready).then(() => ({ kind: "ready" })));
+    } else if (ready || tags.length > 0) {
+      aim(null);
+    }
+  }
+
+  /** 静默安装的状态条件，不含「试过没有」：发起安装的那一步会先把自己记成试过。 */
+  function mayAutoInstall() {
+    const { autoUpdate, target, phase, dismissed } = state;
+    return (
+      autoUpdate &&
+      phase === "ready" &&
+      target?.source === "github" &&
+      target.versionCode > dismissed &&
+      platform.canAutoInstall()
+    );
+  }
+
+  /** 离开应用后会不会自己装；界面文案也用它。 */
+  const willAutoInstall = () => mayAutoInstall() && state.target!.versionCode > state.attempted;
+
+  /** 读一次清单，读到就用这一次的内容改状态。同时只有一次在读，点击会并进来。 */
+  function read(clicked: boolean): Reading["done"] {
+    const mine: Reading = reading ?? {
+      clicked,
+      request: new AbortController(),
+      done: Promise.resolve("cancelled"),
     };
-    const readyBefore = state.ready?.versionCode;
-    run = current;
-    current.outcome = Promise.resolve()
-      .then(async () => {
-        const tried = platform.urls();
-        const outcome = await find(tried, request, manual, replaceMetered);
-        // 查的途中电脑才连上：为新来的备用来源补查这一次。
-        const missed =
-          (outcome.kind === "unreachable" || outcome.kind === "download-failed") &&
-          platform.urls().some((url) => !tried.includes(url));
-        return missed ? find(platform.urls(), request, manual, replaceMetered) : outcome;
-      })
-      .finally(() => {
-        // 取消过的请求已经交出界面，后面可能开了新的一次。
-        if (run?.request !== request) return;
-        run = null;
-        update({ activity: "idle", progress: null });
-        // 只为这次新下好的版本接着安装；安装流程里也会发起检查，不能互相触发下去。
-        const fresh = state.ready && state.ready.versionCode !== readyBefore;
-        if (fresh && !platform.isForeground()) void installWhenAway();
-      });
-    return current.outcome;
-  }
-
-  /** 旧任务还在等时清单可能已换版或撤回：变了才放下旧请求，系统任务留给下一次认领。 */
-  async function recheck(observed: Run): Promise<ApkUpdateOutcome> {
-    const latest = await published();
-    const unchanged =
-      latest.kind === "unreachable" ||
-      (latest.kind === "ready" && latest.manifest.versionCode === observed.versionCode);
-    if (unchanged || run !== observed) return (run ?? observed).outcome;
-    stop();
-    return start(observed.manual, false);
-  }
-
-  /** `manual` 由用户点击发起：不限网络，也重试取消过的版本。 */
-  function check(manual: boolean): Promise<ApkUpdateOutcome> {
-    load();
-    if (run) return !manual && run.versionCode !== null ? recheck(run) : run.outcome;
-    // 开关关着时，只为用户点过、还没下完的版本跑。
-    if (!manual && !state.autoUpdate && state.requested === null) {
-      return Promise.resolve({ kind: "cancelled" });
+    mine.clicked ||= clicked;
+    change({ checking: mine.clicked || state.target === null });
+    if (mine !== reading) {
+      reading = mine;
+      mine.done = settle(mine);
     }
-    if (manual && state.dismissed !== null) persist({ dismissed: null });
-    return start(manual, false);
+    return mine.done;
   }
 
-  function stop() {
-    const stopped = run;
-    run = null;
-    stopped?.request.abort();
-    update({ activity: "idle", progress: null });
-    return stopped;
+  async function settle(mine: Reading) {
+    const { signal } = mine.request;
+    const load = async (url: string, source: ApkSource) => {
+      const manifest = await platform.loadManifest(url, signal).catch(() => null);
+      if (manifest === null) return null;
+      const { file, versionCode, integrity } = manifest;
+      return { versionCode, integrity, source, url: apkDownloadUrl(url, file) };
+    };
+    let found = platform.releases ? await load(RELEASE_MANIFEST_URL, "github") : null;
+    // 电脑只在用户点了、GitHub 用不了、手上也没有目标时才问。
+    if (found === null && mine.clicked && state.target === null) {
+      for (const url of platform.computerUrls()) {
+        if (signal.aborted || found !== null) break;
+        found = await load(url, "computer");
+      }
+    }
+    if (signal.aborted) return "cancelled";
+    reading = null;
+    if (found) apply(found, mine.clicked);
+    change({ checking: false });
+    return found ? "read" : "unreachable";
   }
 
-  /** 用户点取消：丢掉已下的部分，自动更新也不再下、不装这个版本。 */
+  function apply(found: Omit<ApkTarget, "manual">, clicked: boolean) {
+    const installedBuild = platform.installedBuild();
+    const { target, autoUpdate, dismissed } = state;
+    const newer = isApkNewer(found.versionCode, installedBuild);
+    if (found.source === "github") checkedAt = Date.now();
+    change({ current: newer ? null : Number(installedBuild) });
+    // 用户又点了一次，就当没取消过。
+    if (clicked && found.versionCode <= dismissed) void commit({ dismissed: 0 });
+    const plan = planApkUpdate({
+      found,
+      installedBuild,
+      current: target,
+      clicked,
+      autoUpdate,
+      dismissed,
+    });
+    if (plan.kind === "aim") aim(plan.target);
+    else if (plan.kind === "drop") aim(null, newer ? CANCELLED : { kind: "current" });
+    else if (plan.kind === "confirm") void commit({ target: { ...target!, source: "github" } });
+  }
+
+  /** `clicked` 由用户点击发起：不限网络，也重试取消过的版本。 */
+  async function check(clicked: boolean): Promise<ApkUpdateOutcome> {
+    restore();
+    if (!clicked && !(platform.releases && (state.autoUpdate || unfinished()))) return CANCELLED;
+    const result = await read(clicked);
+    if (result === "cancelled") return CANCELLED;
+    if (result === "unreachable" && state.target === null) return { kind: "unreachable" };
+    return transfer;
+  }
+
+  /** 回到前台：手上有目标，或距上次读到清单够久，才重读。 */
+  async function enter() {
+    if (state.target !== null || !checkedWithin(RECHECK_MS)) await check(false);
+  }
+
+  /** 用户点取消：没下完的丢掉，下好的留着等用户点；自动流程都不再碰这个版本。 */
   async function cancel() {
-    const stopped = stop();
-    if (!stopped) return;
-    persist({ requested: null, dismissed: stopped.versionCode ?? state.dismissed });
-    await platform.cancelDownload();
+    restore();
+    reading?.request.abort();
+    reading = null;
+    void commit({
+      checking: false,
+      dismissed: Math.max(state.dismissed, state.target?.versionCode ?? 0),
+    });
+    if (!unfinished()) return;
+    aim(null);
+    await transfer;
   }
 
-  /** 用户要求现在就用当前网络下，丢掉只等 Wi-Fi 的任务。 */
-  function downloadNow(): Promise<ApkUpdateOutcome> {
-    stop();
-    return start(true, true);
+  /**
+   * 用户要现在就拿到 `target`：不等 Wi-Fi 改用流量，或待装的包坏了重新下（没坏就直接用）。
+   * 期间已换目标或已经在下就不动。
+   */
+  async function downloadNow(target: ApkTarget): Promise<ApkUpdateOutcome> {
+    if (state.target !== target) return CANCELLED;
+    if (state.progress?.waiting === "wifi" || state.phase === "ready")
+      aim({ ...target, manual: true });
+    return transfer;
   }
 
   async function setAutoUpdate(autoUpdate: boolean) {
-    persist({ autoUpdate });
+    restore();
+    void commit({ autoUpdate });
     if (autoUpdate) {
       await check(false);
-      return;
+    } else if (unfinished() && !state.target?.manual) {
+      aim(null);
+      await transfer;
     }
-    // 用户点过的下载留着；其余系统任务都是自动发起的，控制器已经脱手的也要清。
-    if (state.requested !== null || run?.manual) return;
-    stop();
-    await platform.cancelDownload();
   }
 
   /** 应用离开前台时调用。 */
-  async function installWhenAway() {
-    load();
-    const target = state.ready;
-    if (!target || !willAutoInstall(state)) return;
+  async function leave() {
+    restore();
     const departure = ++departures;
-    /** 这次安装还算不算数：每个异步步骤之后都问一遍，旧的离开自动作废。 */
+    const mine = epoch;
+    const { target } = state;
+    if (target === null || !willAutoInstall()) return;
+    /** 每个异步步骤之后都问一遍；读到别的清单、取消、关开关、再次离开都会让它变假。 */
     const valid = () =>
       departure === departures &&
-      willAutoInstall(state) &&
-      state.ready?.versionCode === target.versionCode &&
-      state.ready.integrity?.sha256 === target.integrity?.sha256 &&
-      !platform.isForeground() &&
+      epoch === mine &&
+      mayAutoInstall() &&
+      !platform.isVisible() &&
       !platform.isBusy();
 
-    // 装之前看一眼清单：读不到就下次再说，撤回或换版走一次正常检查。
-    // Android 15 起应用离开几秒后系统就断它的网，宽限期满时读不到，所以一离开就读。
-    const latest = await published();
-    if (departure !== departures || latest.kind === "unreachable") return;
-    if (
-      latest.kind !== "ready" ||
-      latest.manifest.versionCode !== target.versionCode ||
-      latest.manifest.integrity?.sha256 !== target.integrity?.sha256
-    ) {
-      await check(false);
-      return;
-    }
+    if (!checkedWithin(FRESH_MS) && (await read(false)) !== "read") return;
     await platform.delay(INSTALL_GRACE_MS);
     if (!valid()) return;
     try {
@@ -357,50 +382,54 @@ export function createApkUpdateController(platform: ApkUpdatePlatform) {
       return;
     }
     if (!valid()) return;
-    const file = platform.packageFile(apkPackageName(target.versionCode));
+    const file = platform.packageFile(apkPackageName(target));
     if (!(await verifiedApk(file, target.integrity))) {
-      if (state.ready?.versionCode === target.versionCode) persist({ ready: null });
+      if (epoch === mine) aim(null);
       return;
     }
     if (!valid()) return;
-    let session: number | null;
-    try {
-      session = await platform.prepareInstall(file.uri);
-    } catch {
-      // 被后来的离开顶掉会话也会抛错，只有最新的这次能记「试过」。
-      if (departure === departures) persist({ attempted: target.versionCode });
-      return;
-    }
-    // 复制整包要几秒，提交前再问一次。
+    const session = await platform.prepareInstall(file.uri).catch(() => null);
+    const before = state.attempted;
+    const attempted = target.versionCode;
+    // 先确认记住了再提交：记不住的话，没装成时每次离开都会重试。写不成会话也算试过。
+    const remembered = await commit({ attempted }).then(
+      () => platform.load().attempted === attempted,
+      () => false,
+    );
     if (!valid()) {
-      if (session !== null) await platform.abandonInstall(session);
+      void commit({ attempted: before });
+    } else if (session !== null && remembered) {
+      if ((await install(session)) === "foreground") void commit({ attempted: before });
       return;
     }
-    // 先记下再提交：装不成、甚至进程中途没了，都不会一遍遍重试。
-    persist({ attempted: target.versionCode });
-    if (session === null) return;
-    update({ activity: "installing" });
+    if (session !== null) await platform.abandonInstall(session);
+  }
+
+  async function install(session: number) {
+    const mine = epoch;
+    change({ phase: "installing" });
     try {
-      if ((await platform.commitInstall(session)) === "foreground") persist({ attempted: null });
+      return await platform.commitInstall(session);
     } finally {
-      if (state.activity === "installing") update({ activity: "idle" });
+      if (epoch === mine) change({ phase: "ready" });
     }
   }
 
   return {
     getState: (): ApkUpdateState => {
-      load();
+      restore();
       return state;
     },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    restore,
+    willAutoInstall,
     check,
+    enter,
+    leave,
     cancel,
     downloadNow,
     setAutoUpdate,
-    installWhenAway,
   };
 }

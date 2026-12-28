@@ -19,16 +19,17 @@ export interface ApkManifest {
   readonly integrity: ApkIntegrity | null;
 }
 
-export type ApkDownload =
-  | { readonly kind: "ready"; readonly uri: string; readonly manifest: ApkManifest }
-  | { readonly kind: "download-failed" }
-  | { readonly kind: "corrupt" }
-  | { readonly kind: "cancelled" };
+export type ApkSource = "github" | "computer";
 
-export type ApkUpdateOutcome =
-  | ApkDownload
-  | { readonly kind: "current"; readonly versionCode: number }
-  | { readonly kind: "unreachable" };
+/** 正在追的那个包；同一时间只有一个。 */
+export interface ApkTarget {
+  readonly versionCode: number;
+  readonly integrity: ApkIntegrity | null;
+  readonly source: ApkSource;
+  readonly url: string;
+  /** 用户点出来的：可用流量，开关关着也下。 */
+  readonly manual: boolean;
+}
 
 export interface ApkFile {
   readonly uri: string;
@@ -43,15 +44,9 @@ interface ConnectionAddress {
   readonly target: { readonly _tag: string };
 }
 
-/**
- * `includeRelease` 时 GitHub 在前，只给自建品牌版开；出包目录经 tailscale serve 挂在电脑的 `/apk` 下，
- * relay 主机不是用户自己的电脑。
- */
-export function apkManifestUrls(
-  connections: ReadonlyArray<ConnectionAddress>,
-  includeRelease: boolean,
-): string[] {
-  const urls = new Set<string>(includeRelease ? [RELEASE_MANIFEST_URL] : []);
+/** 出包目录经 tailscale serve 挂在电脑的 `/apk` 下；relay 主机不是用户自己的电脑。 */
+export function computerManifestUrls(connections: ReadonlyArray<ConnectionAddress>): string[] {
+  const urls = new Set<string>();
   for (const connection of connections) {
     if (connection.target._tag === "RelayConnectionTarget") continue;
     const origin = httpOrigin(connection.httpBaseUrl);
@@ -130,9 +125,9 @@ export function apkDownloadUrl(manifestUrl: string, file: string): string {
 }
 
 /** 本机版本号读不出来时当作可更新，免得装不上新包。 */
-export function isApkNewer(manifest: ApkManifest, installedBuild: string | null): boolean {
+export function isApkNewer(versionCode: number, installedBuild: string | null): boolean {
   const installed = Number(installedBuild);
-  return !installedBuild || !Number.isSafeInteger(installed) || manifest.versionCode > installed;
+  return !installedBuild || !Number.isSafeInteger(installed) || versionCode > installed;
 }
 
 export function apkDownloadPercent(bytesWritten: number, totalBytes: number): number | null {
@@ -152,48 +147,73 @@ export async function matchesApkIntegrity(
   }
 }
 
-/** 同一版本在各来源是同一个文件，按版本号认领，换来源也能接着下。 */
-export function apkPackageName(versionCode: number): string {
-  return `${versionCode}.apk`;
+/** 文件名带上大小和摘要：同版本重新发布时，新旧两个包不会互相顶替。 */
+export function apkPackageName({ versionCode, integrity }: ApkTarget): string {
+  const content = integrity ? `${integrity.size}-${integrity.sha256.slice(0, 16)}` : "unverified";
+  return `${versionCode}-${content}.apk`;
 }
 
-/** 下好且核对通过的包直接用；核对不过的删掉，不留到下次。 */
+/** 写进系统下载任务的身份；格式变了就改版本号，旧任务会因认不出而被移除。 */
+const JOB_TAG = "t3-apk-update/1 ";
+
+export function apkJobTag({ versionCode, integrity, source, url, manual }: ApkTarget): string {
+  return JOB_TAG + JSON.stringify({ versionCode, integrity, source, url, manual });
+}
+
+export function parseApkJobTag(tag: string): ApkTarget | null {
+  if (!tag.startsWith(JOB_TAG)) return null;
+  try {
+    return JSON.parse(tag.slice(JOB_TAG.length)) as ApkTarget;
+  } catch {
+    return null;
+  }
+}
+
+export type ApkUpdatePlan =
+  | { readonly kind: "keep" | "drop" }
+  /** 从电脑拿的包和 GitHub 发布的一模一样，改记为 GitHub 来源。 */
+  | { readonly kind: "confirm" }
+  | { readonly kind: "aim"; readonly target: ApkTarget };
+
+/** 读到清单后拿当前目标怎么办。手动权限只跟着用户点的那个包，换版后按自动规则。 */
+export function planApkUpdate(input: {
+  /** 读不到清单时为 `null`。 */
+  readonly found: Omit<ApkTarget, "manual"> | null;
+  readonly installedBuild: string | null;
+  readonly current: ApkTarget | null;
+  readonly clicked: boolean;
+  readonly autoUpdate: boolean;
+  readonly dismissed: number;
+}): ApkUpdatePlan {
+  const { found, current, clicked } = input;
+  if (found === null) return { kind: "keep" };
+  if (
+    current?.versionCode === found.versionCode &&
+    current.integrity?.size === found.integrity?.size &&
+    current.integrity?.sha256 === found.integrity?.sha256
+  ) {
+    return { kind: current.source === found.source ? "keep" : "confirm" };
+  }
+  // 用户从电脑拿的包可以比 GitHub 新；GitHub 没有同版或更高的版本就管不着它。
+  if (current?.source === "computer" && found.versionCode < current.versionCode) {
+    return { kind: "keep" };
+  }
+  const wanted =
+    isApkNewer(found.versionCode, input.installedBuild) &&
+    (clicked || (input.autoUpdate && found.versionCode > input.dismissed));
+  return wanted ? { kind: "aim", target: { ...found, manual: clicked } } : { kind: "drop" };
+}
+
+/** 核对不过的删掉，不留到下次。 */
 export async function verifiedApk(file: ApkFile, integrity: ApkIntegrity | null): Promise<boolean> {
   if (!file.exists) return false;
   if (await matchesApkIntegrity(file, integrity)) return true;
   try {
     file.delete();
   } catch {
-    // 删不掉也不能改变结论；下次下载前原生侧还会清旧包。
+    // 删不掉也不能改变结论。
   }
   return false;
-}
-
-/**
- * 取得一个版本的包：缓存里核对通过就直接用，否则下载（系统下载器负责续传）再核对。
- * 下载器只用 `failed` 表示网络下不来（可以换来源）；本机错误抛出，不换来源。
- */
-export async function downloadApkPackage(input: {
-  readonly manifest: ApkManifest;
-  readonly signal: AbortSignal;
-  readonly file: (name: string) => ApkFile;
-  readonly fetchFile: (name: string) => Promise<"done" | "failed" | "cancelled">;
-  readonly onVerifying: () => void;
-}): Promise<ApkDownload> {
-  // 调用前要先装载原生模块，期间可能已取消，旧请求不能再动缓存。
-  if (input.signal.aborted) return { kind: "cancelled" };
-  const name = apkPackageName(input.manifest.versionCode);
-  const file = input.file(name);
-  const ready: ApkDownload = { kind: "ready", uri: file.uri, manifest: input.manifest };
-  if (file.exists) input.onVerifying();
-  if (await verifiedApk(file, input.manifest.integrity)) return ready;
-  // 核对旧缓存期间可能已取消或关掉开关，不能再发起下载。
-  if (input.signal.aborted) return { kind: "cancelled" };
-  const result = await input.fetchFile(name);
-  if (result === "cancelled") return { kind: "cancelled" };
-  if (result === "failed") return { kind: "download-failed" };
-  input.onVerifying();
-  return (await verifiedApk(file, input.manifest.integrity)) ? ready : { kind: "corrupt" };
 }
 
 export async function openApkInstaller(
@@ -208,51 +228,4 @@ export async function openApkInstaller(
   } finally {
     endHandoff();
   }
-}
-
-/**
- * 按来源顺序取第一个可用的清单；有新版但下载断了才试下一个来源，下到的内容校验不过就停。
- * 同版本的大小和摘要以 GitHub 为先，其次是以前见过的和前面来源公布的。
- */
-export async function findApkUpdate(input: {
-  readonly urls: ReadonlyArray<string>;
-  readonly installedBuild: string | null;
-  readonly signal: AbortSignal;
-  /** 以前见过的版本摘要。 */
-  readonly known?: ReadonlyArray<{
-    readonly versionCode: number;
-    readonly integrity: ApkIntegrity | null;
-  } | null>;
-  readonly loadManifest: (url: string, signal: AbortSignal) => Promise<ApkManifest | null>;
-  readonly download: (url: string, manifest: ApkManifest) => Promise<ApkDownload>;
-}): Promise<ApkUpdateOutcome> {
-  const published = new Map<number, ApkIntegrity>();
-  for (const entry of input.known ?? []) {
-    if (entry?.integrity) published.set(entry.versionCode, entry.integrity);
-  }
-  let downloadFailed = false;
-  for (const url of input.urls) {
-    const manifest = await input.loadManifest(url, input.signal);
-    if (input.signal.aborted) return { kind: "cancelled" };
-    if (manifest === null) continue;
-    if (!isApkNewer(manifest, input.installedBuild)) {
-      // 前面的来源已经报过有新版时，这个旧版本号不能当作「已是最新」。
-      if (downloadFailed) continue;
-      // 走到这里本机版本号一定读得出；远端可能更旧，界面要显示本机的。
-      return { kind: "current", versionCode: Number(input.installedBuild) };
-    }
-    const integrity =
-      (url === RELEASE_MANIFEST_URL ? manifest.integrity : null) ??
-      published.get(manifest.versionCode) ??
-      manifest.integrity;
-    if (integrity) published.set(manifest.versionCode, integrity);
-    const result = await input.download(apkDownloadUrl(url, manifest.file), {
-      ...manifest,
-      integrity,
-    });
-    if (input.signal.aborted) return { kind: "cancelled" };
-    if (result.kind !== "download-failed") return result;
-    downloadFailed = true;
-  }
-  return { kind: downloadFailed ? "download-failed" : "unreachable" };
 }

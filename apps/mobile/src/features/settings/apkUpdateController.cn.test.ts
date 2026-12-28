@@ -1,758 +1,1311 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { type ApkManifest, RELEASE_MANIFEST_URL } from "./apkUpdate.cn";
 import {
+  type ApkIntegrity,
+  apkJobTag,
+  type ApkManifest,
+  apkPackageName,
+  type ApkTarget,
+  RELEASE_MANIFEST_URL,
+} from "./apkUpdate.cn";
+import {
+  type ApkProgress,
   type ApkUpdatePlatform,
   type ApkUpdateSaved,
   createApkUpdateController,
   DEFAULT_SAVED,
   INSTALL_GRACE_MS,
+  parseSaved,
 } from "./apkUpdateController.cn";
 
-const SHA256 = "a".repeat(64);
-const URL = "https://host.example.ts.net/apk/latest.json";
-const integrity = { size: 3, sha256: SHA256 };
+const COMPUTER = "https://host.example.ts.net/apk/latest.json";
+const MINUTE = 60_000;
 
-/** 假手机：缓存目录、系统下载器、安装器和落盘设置；`restart` 模拟进程重启。 */
-function phone(saved: Partial<ApkUpdateSaved> = {}) {
-  const files = new Map<string, string>();
+const integrity = (letter = "a", size = 3): ApkIntegrity => ({ size, sha256: letter.repeat(64) });
+const release = (versionCode: number, content: ApkIntegrity | null = integrity()): ApkManifest => ({
+  file: `yuezhan-${versionCode}.apk`,
+  versionCode,
+  integrity: content,
+});
+const target = (versionCode: number, fields: Partial<ApkTarget> = {}): ApkTarget => ({
+  versionCode,
+  integrity: integrity(),
+  source: "github",
+  url: RELEASE_MANIFEST_URL.replace("latest.json", `yuezhan-${versionCode}.apk`),
+  manual: false,
+  ...fields,
+});
+
+// oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- 不是等时间：假手机的步骤全是微任务，到下一个宏任务就全部落定
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+type Step = "read" | "digest" | "flush" | "prepare" | "save" | "commit";
+
+interface Job {
+  readonly target: ApkTarget;
+  watcher: {
+    readonly end: (result: "done" | "failed" | "cancelled" | Error) => void;
+    readonly progress: (progress: ApkProgress) => void;
+  } | null;
+}
+
+/**
+ * 假手机：系统下载任务、缓存、设置文件和装好的版本都在进程外，`boot` 换一个新进程。
+ * `hold` 让某一步停在半路，用来插进别的事件。
+ */
+function createPhone(saved: Partial<ApkUpdateSaved> | string | null = null) {
   const world = {
-    installed: "100",
-    published: 101,
-    foreground: true,
+    releases: true,
+    installed: 100,
+    github: release(101) as ApkManifest | null,
+    computers: new Map<string, ApkManifest | null>(),
+    visible: true,
     busy: false,
-    saved: { ...DEFAULT_SAVED, ...saved } as ApkUpdateSaved,
-    files,
-    /** 下载器下次写进缓存的内容摘要。 */
-    payload: SHA256,
-    urls: [URL] as string[],
-    /** 清单带的大小和摘要；旧格式清单是 null。 */
-    integrity: integrity as ApkManifest["integrity"],
-    /** 系统下载器里还挂着的任务。 */
-    job: null as string | null,
-    /** Android 15 起应用离开几秒后系统就断它的网；回到前台恢复。 */
-    offline: false,
+    permitted: true,
+    saves: true,
+    disk:
+      typeof saved === "string" || saved === null
+        ? saved
+        : JSON.stringify({ ...DEFAULT_SAVED, ...saved }),
+    jobs: new Map<string, Job>(),
+    files: new Map<string, ApkIntegrity>(),
+    commit: "needs-user" as "needs-user" | "failed" | "installed" | Error,
+    asked: [] as string[],
+    enqueued: [] as ApkTarget[],
+    prepared: 0,
+    submitted: [] as number[],
+    abandoned: [] as number[],
+    flush: async () => {},
+    onRead: (_url: string, _manifest: ApkManifest | null) => {},
+    onEnqueue: (_target: ApkTarget) => {},
+    onPrepare: () => {},
+    onSubmit: (_content: ApkIntegrity, _versionCode: number) => {},
   };
-  const finishers: Array<(result: "done" | "failed" | "cancelled") => void> = [];
-  const waits: Array<() => void> = [];
-  /** 原生侧任务被删掉时，盯着它的轮询都返回 `cancelled`。 */
-  const removeJob = () => {
-    world.job = null;
-    finishers.splice(0).forEach((finish) => finish("cancelled"));
-  };
-  const platform = {
-    installedBuild: () => world.installed,
-    urls: () => world.urls,
-    loadManifest: vi.fn<ApkUpdatePlatform["loadManifest"]>(async () =>
-      world.offline && !world.foreground
-        ? null
-        : {
-            file: `yuezhan-${world.published}.apk`,
-            versionCode: world.published,
-            integrity: world.integrity,
-          },
-    ),
-    packageFile: (name: string) => ({
-      uri: `file:///cache/${name}`,
-      size: 3,
-      get exists() {
-        return files.has(name);
-      },
-      digest: async () => files.get(name) ?? "",
-      delete: () => void files.delete(name),
-    }),
-    download: vi.fn<ApkUpdatePlatform["download"]>(
-      (_url, name) =>
-        new Promise((resolve) => {
-          if (world.job !== name) removeJob();
-          world.job = name;
-          finishers.push((result) => {
-            if (result !== "failed") world.job = null;
-            if (result === "done") files.set(name, world.payload);
-            resolve(result);
-          });
-        }),
-    ),
-    cancelDownload: vi.fn(async () => removeJob()),
-    discardPackages: vi.fn(async () => {
-      removeJob();
-      files.clear();
-    }),
-    isForeground: () => world.foreground,
-    isBusy: () => world.busy,
-    delay: vi.fn((_milliseconds: number) => new Promise<void>((resolve) => waits.push(resolve))),
-    flushPendingWrites: vi.fn(async () => {}),
-    prepareInstall: vi.fn(async (_uri: string): Promise<number | null> => 7),
-    commitInstall: vi.fn(
-      async (_session: number): Promise<"needs-user" | "foreground" | "failed"> => "needs-user",
-    ),
-    abandonInstall: vi.fn(async (_session: number) => {}),
-    load: () => world.saved,
-    save: (next: ApkUpdateSaved) => {
-      world.saved = next;
-    },
-  } satisfies ApkUpdatePlatform;
+  const held = new Map<Step, { readonly wait: Promise<void>; readonly release: () => void }>();
+  let graces: Array<() => void> = [];
+  let process = { alive: false };
 
-  /** 宽限期满：计时器挂上后放行，这时早已断网。 */
-  const wake = async () => {
-    await vi.waitFor(() => expect(waits.length).toBeGreaterThan(0));
-    world.offline = true;
-    waits.splice(0).forEach((resume) => resume());
-  };
-  /** 离开应用：刚离开时还联得上网。 */
-  const leave = (controller: ReturnType<typeof createApkUpdateController>) => {
-    world.foreground = false;
-    world.offline = false;
-    return controller.installWhenAway();
-  };
+  function boot() {
+    process.alive = false;
+    const mine: typeof process = { alive: true };
+    process = mine;
+    for (const job of world.jobs.values()) job.watcher = null;
+    graces = [];
+    /** 进程没了，路上的步骤就停在原地。 */
+    const alive = <T>(work: Promise<T>) =>
+      new Promise<T>((resolve, reject) => {
+        work.then(
+          (value) => void (mine.alive && resolve(value)),
+          (error) => void (mine.alive && reject(error)),
+        );
+      });
+    const step = (name: Step) => held.get(name)?.wait ?? Promise.resolve();
+    let queue: Promise<unknown> = Promise.resolve();
+    /** 原生调用按先后顺序执行。 */
+    const native = <T>(work: () => T): Promise<T> => {
+      const next = queue.then(() => (mine.alive ? work() : new Promise<never>(() => {})));
+      queue = next.catch(() => {});
+      return next;
+    };
+    /** 会话里装的是复制那一刻的内容。 */
+    const prepared = new Map<number, { uri: string; content: ApkIntegrity }>();
+
+    const platform: ApkUpdatePlatform = {
+      releases: world.releases,
+      computerUrls: () => [...world.computers.keys()],
+      installedBuild: () => String(world.installed),
+      loadManifest: (url, signal) => {
+        const manifest = url === RELEASE_MANIFEST_URL ? world.github : world.computers.get(url);
+        world.asked.push(url);
+        return alive(
+          step("read").then(() => {
+            if (signal.aborted || !mine.alive) return null;
+            world.onRead(url, manifest ?? null);
+            return manifest ?? null;
+          }),
+        );
+      },
+      packageFile: (name) => ({
+        uri: name,
+        get exists() {
+          return world.files.has(name);
+        },
+        get size() {
+          return world.files.get(name)?.size ?? 0;
+        },
+        digest: () => {
+          const content = world.files.get(name);
+          return alive(step("digest").then(() => content?.sha256 ?? ""));
+        },
+        delete: () => void world.files.delete(name),
+      }),
+      jobs: () => [...world.jobs.keys()],
+      prune: (keep) =>
+        alive(
+          native(() => {
+            for (const [tag, job] of world.jobs) {
+              if (keep && tag === apkJobTag(keep)) continue;
+              world.jobs.delete(tag);
+              job.watcher?.end("cancelled");
+            }
+            for (const name of world.files.keys()) {
+              if (!keep || name !== apkPackageName(keep)) world.files.delete(name);
+            }
+          }),
+        ),
+      download: (wanted, progress) =>
+        alive(
+          native(() => {
+            const tag = apkJobTag(wanted);
+            if (!world.jobs.has(tag)) {
+              world.onEnqueue(wanted);
+              world.enqueued.push(wanted);
+              world.jobs.set(tag, { target: wanted, watcher: null });
+            }
+            // 包一层，免得排队的下一个调用等到下载结束。
+            const ended = new Promise<"done" | "failed" | "cancelled">((resolve, reject) => {
+              world.jobs.get(tag)!.watcher = {
+                end: (result) => (result instanceof Error ? reject(result) : resolve(result)),
+                progress,
+              };
+            });
+            return { ended };
+          }).then(({ ended }) => ended),
+        ),
+      isVisible: () => world.visible,
+      isBusy: () => world.busy,
+      canAutoInstall: () => world.permitted,
+      delay: (milliseconds) => {
+        expect(milliseconds).toBe(INSTALL_GRACE_MS);
+        return alive(new Promise<void>((resolve) => graces.push(resolve)));
+      },
+      flushPendingWrites: () => alive(step("flush").then(world.flush)),
+      prepareInstall: (uri) => {
+        world.onPrepare();
+        const content = world.files.get(uri)!;
+        return alive(
+          step("prepare").then(() => {
+            world.prepared += 1;
+            prepared.set(world.prepared, { uri, content });
+            return world.prepared;
+          }),
+        );
+      },
+      commitInstall: (session) =>
+        alive(
+          (async () => {
+            if (world.visible) return "foreground" as const;
+            const { uri, content } = prepared.get(session)!;
+            const versionCode = Number(uri.split("-")[0]);
+            world.onSubmit(content, versionCode);
+            world.submitted.push(versionCode);
+            await step("commit");
+            if (world.commit instanceof Error) throw world.commit;
+            if (world.commit !== "installed") return world.commit;
+            world.installed = versionCode;
+            mine.alive = false;
+            return "failed" as const;
+          })(),
+        ),
+      abandonInstall: (session) => alive(native(() => void world.abandoned.push(session))),
+      load: () => (world.disk === null ? DEFAULT_SAVED : parseSaved(world.disk)),
+      save: (next) =>
+        alive(
+          step("save").then(() => {
+            if (!world.saves) throw new Error("disk full");
+            world.disk = JSON.stringify(next);
+          }),
+        ),
+    };
+    return createApkUpdateController(platform);
+  }
 
   return {
     world,
-    platform,
-    wake,
-    leave,
-    restart: () => createApkUpdateController(platform),
-    /** 等下载器收到任务后让它结束。 */
-    async finish(result: "done" | "failed" | "cancelled" = "done") {
-      await vi.waitFor(() => expect(finishers.length).toBeGreaterThan(0));
-      finishers.shift()!(result);
+    boot,
+    isAlive: () => process.alive,
+    saved: () => (world.disk === null ? DEFAULT_SAVED : parseSaved(world.disk)),
+    job: () => [...world.jobs.values()].map((job) => job.target),
+    hold(name: Step) {
+      let release = () => {};
+      const wait = new Promise<void>((resolve) => (release = resolve));
+      held.set(name, { wait, release });
+      return release;
     },
-    async leaveFor(controller: ReturnType<typeof createApkUpdateController>) {
-      let settled = false;
-      const installing = leave(controller).finally(() => {
-        settled = true;
-      });
-      // 有的离开在读完清单后就结束，不会进宽限期。
-      await vi.waitFor(() => expect(settled || waits.length > 0).toBe(true));
-      if (!settled) await wake();
-      await installing;
+    async release(name: Step) {
+      const gate = held.get(name);
+      held.delete(name);
+      gate?.release();
+      await settle();
+    },
+    holding: () => [...held.keys()],
+    /** 系统把唯一的任务下完；进程不在时等下一个进程来收。 */
+    async finish(result: "done" | "failed" | Error = "done", content?: ApkIntegrity) {
+      const [entry] = world.jobs;
+      if (!entry?.[1].watcher) throw new Error("没有正在盯着的下载任务");
+      const [tag, job] = entry;
+      if (result === "done") {
+        world.files.set(
+          apkPackageName(job.target),
+          content ?? job.target.integrity ?? integrity("z"),
+        );
+      }
+      // 复制失败时系统任务还在。
+      if (!(result instanceof Error)) world.jobs.delete(tag);
+      job.watcher!.end(result);
+      await settle();
+    },
+    async progress(progress: ApkProgress) {
+      for (const job of world.jobs.values()) job.watcher?.progress(progress);
+      await settle();
+    },
+    /** 宽限期满。 */
+    async elapse() {
+      graces.splice(0).forEach((resume) => resume());
+      await settle();
     },
   };
 }
 
-/** 下好一个待装的版本。 */
-async function downloaded(device: ReturnType<typeof phone>) {
-  const controller = device.restart();
-  const check = controller.check(false);
-  await device.finish();
-  await check;
+type Phone = ReturnType<typeof createPhone>;
+type Controller = ReturnType<Phone["boot"]>;
+
+/** 离开应用；默认一直不回来，等宽限期满。 */
+async function leave(phone: Phone, controller: Controller, elapse = true) {
+  phone.world.visible = false;
+  void controller.leave().catch(() => {});
+  await settle();
+  if (elapse) await phone.elapse();
+}
+
+async function comeBack(phone: Phone, controller: Controller) {
+  phone.world.visible = true;
+  void controller.enter().catch(() => {});
+  await settle();
+}
+
+/** 自动检查到新版，正在下。 */
+async function downloading(phone: Phone, clicked = false) {
+  const controller = phone.boot();
+  const checked = controller.check(clicked);
+  checked.catch(() => {});
+  await settle();
+  return { controller, checked };
+}
+
+/** 已经下好、待装。 */
+async function downloaded(phone: Phone, clicked = false) {
+  const { controller, checked } = await downloading(phone, clicked);
+  await phone.finish();
+  await expect(checked).resolves.toEqual({ kind: "ready" });
   return controller;
 }
 
-describe("自动更新", () => {
-  it("页面离开（退订）不取消下载，回来读到真实进度，只有取消才停", async () => {
-    const device = phone();
-    const controller = device.restart();
-    const leave = controller.subscribe(() => {});
-    void controller.check(true);
-    await vi.waitFor(() => expect(device.platform.download).toHaveBeenCalled());
-    const report = device.platform.download.mock.calls[0]![3];
-    report({ bytes: 20, total: 100, waiting: null });
-    leave();
-    report({ bytes: 57, total: 100, waiting: null });
-    expect(device.platform.cancelDownload).not.toHaveBeenCalled();
-    expect(controller.getState()).toMatchObject({
-      activity: "downloading",
-      progress: { bytes: 57 },
-    });
-    await controller.cancel();
-    expect(device.platform.cancelDownload).toHaveBeenCalledTimes(1);
-  });
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-28T00:00:00Z") });
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
-  it("自动下载只走不计费网络，手动点不限", async () => {
-    for (const manual of [false, true]) {
-      const device = phone();
-      const check = device.restart().check(manual);
-      await device.finish();
-      await check;
-      expect(device.platform.download.mock.calls[0]?.[2]).toEqual({
-        allowMetered: manual,
-        replaceMetered: false,
+const pass = (milliseconds: number) => vi.setSystemTime(Date.now() + milliseconds);
+
+describe("下载", () => {
+  it("页面离开不影响下载，回来读到真实进度；自动只走不计费网络，手动不限", async () => {
+    for (const clicked of [false, true]) {
+      const phone = createPhone();
+      const { controller, checked } = await downloading(phone, clicked);
+      const leavePage = controller.subscribe(() => {});
+      leavePage();
+      await phone.progress({ bytes: 57, total: 100, waiting: null });
+      expect(controller.getState()).toMatchObject({
+        phase: "downloading",
+        progress: { bytes: 57 },
       });
+      expect(phone.job()).toEqual([target(101, { manual: clicked })]);
+      await phone.finish();
+      await expect(checked).resolves.toEqual({ kind: "ready" });
+      expect(phone.saved().ready).toEqual(target(101, { manual: clicked }));
     }
   });
 
-  it("进程重启后用同一个任务名接着下，不清掉已下的部分", async () => {
-    const device = phone();
-    void device.restart().check(false);
-    await vi.waitFor(() => expect(device.platform.download).toHaveBeenCalledTimes(1));
-    void device.restart().check(false);
-    await vi.waitFor(() => expect(device.platform.download).toHaveBeenCalledTimes(2));
-    const names = device.platform.download.mock.calls.map((call) => call[1]);
-    expect(names).toEqual(["101.apk", "101.apk"]);
-    expect(device.platform.cancelDownload).not.toHaveBeenCalled();
-    expect(device.platform.discardPackages).not.toHaveBeenCalled();
+  it("进程重启后接着同一个任务下，下好的包重启后直接可装", async () => {
+    const phone = createPhone();
+    await downloading(phone);
+    const second = phone.boot();
+    void second.check(false);
+    await settle();
+    expect(phone.world.enqueued).toHaveLength(1);
+    await phone.finish();
+    const third = phone.boot();
+    expect(third.getState()).toMatchObject({ phase: "ready", target: { versionCode: 101 } });
+    await expect(third.check(false)).resolves.toEqual({ kind: "ready" });
+    expect(phone.world.enqueued).toHaveLength(1);
   });
 
-  it("下好的包重启后直接可装，再查一次也不重复下载", async () => {
-    const device = phone();
-    await downloaded(device);
-    const restarted = device.restart();
-    await restarted.restore();
-    expect(restarted.getState().ready?.versionCode).toBe(101);
-    await expect(restarted.check(false)).resolves.toMatchObject({ kind: "ready" });
-    expect(device.platform.download).toHaveBeenCalledTimes(1);
+  it("内容核对不过不进待装状态，也不留下包和任务", async () => {
+    for (const content of [integrity("b"), integrity("a", 2)]) {
+      const phone = createPhone();
+      const { controller, checked } = await downloading(phone);
+      await phone.finish("done", content);
+      await expect(checked).resolves.toEqual({ kind: "corrupt" });
+      expect(controller.getState()).toMatchObject({ phase: "idle", target: null });
+      expect(phone.world.files.size + phone.world.jobs.size).toBe(0);
+    }
   });
 
-  it("清单换了新版本时丢掉旧包，下新的", async () => {
-    const device = phone();
-    const controller = await downloaded(device);
-    device.world.published = 102;
-    const check = controller.check(false);
-    await vi.waitFor(() => expect(controller.getState().activity).toBe("downloading"));
-    expect(controller.getState().ready).toBeNull();
-    await device.finish();
-    await check;
-    expect(controller.getState().ready?.versionCode).toBe(102);
-    expect(device.platform.download.mock.calls[1]?.[1]).toBe("102.apk");
+  it("网络下不来报下载失败，系统任务不留下", async () => {
+    const phone = createPhone();
+    const { controller, checked } = await downloading(phone);
+    await phone.finish("failed");
+    await expect(checked).resolves.toEqual({ kind: "download-failed" });
+    expect(controller.getState().target).toBeNull();
+    expect(phone.world.jobs.size).toBe(0);
   });
 
-  it("发布方撤回已下好的版本后不再装它", async () => {
-    const device = phone();
-    const controller = await downloaded(device);
-    device.world.published = 100;
-    await expect(controller.check(false)).resolves.toMatchObject({ kind: "current" });
-    expect(controller.getState().ready).toBeNull();
-    expect(device.platform.discardPackages).toHaveBeenCalled();
+  it("[H] 本机写盘失败直接报错，不换来源，系统任务也移除", async () => {
+    const phone = createPhone();
+    phone.world.computers.set(COMPUTER, release(101));
+    const { controller, checked } = await downloading(phone, true);
+    await phone.finish(new Error("no space left"));
+    await expect(checked).rejects.toThrow("no space left");
+    expect(phone.world.asked).toEqual([RELEASE_MANIFEST_URL]);
+    expect(phone.world.jobs.size).toBe(0);
+    expect(controller.getState()).toMatchObject({ phase: "idle", target: null });
   });
 
-  it("已经装到这个版本时丢掉缓存的包", async () => {
-    const device = phone();
-    await downloaded(device);
-    device.world.installed = "101";
-    const restarted = device.restart();
-    await restarted.restore();
-    expect(restarted.getState().ready).toBeNull();
-    expect(device.platform.discardPackages).toHaveBeenCalled();
+  it("[B] 一个字节没下到、系统在等重试时继续盯着，可以取消，关开关也清掉", async () => {
+    for (const stop of ["cancel", "off"] as const) {
+      const phone = createPhone();
+      const { controller, checked } = await downloading(phone);
+      await phone.progress({ bytes: 0, total: -1, waiting: "network" });
+      expect(controller.getState().progress?.waiting).toBe("network");
+      await (stop === "cancel" ? controller.cancel() : controller.setAutoUpdate(false));
+      await expect(checked).resolves.toEqual({ kind: "cancelled" });
+      expect(phone.world.jobs.size).toBe(0);
+    }
   });
 
-  it("大小或摘要不符不进待装状态，也不安装", async () => {
-    const device = phone();
-    device.world.payload = "b".repeat(64);
-    const controller = device.restart();
-    const check = controller.check(false);
-    await device.finish();
-    await expect(check).resolves.toEqual({ kind: "corrupt" });
-    expect(controller.getState().ready).toBeNull();
-    await device.leaveFor(controller);
-    expect(device.platform.commitInstall).not.toHaveBeenCalled();
+  it("等 Wi-Fi 时用户同意用流量，换成不限网络的任务；期间换了版或已等到 Wi-Fi 就不动", async () => {
+    const phone = createPhone();
+    const { controller } = await downloading(phone);
+    const asked = controller.getState().target!;
+    await phone.progress({ bytes: 1, total: 3, waiting: null });
+    void controller.downloadNow(asked);
+    await settle();
+    expect(phone.job()).toEqual([target(101)]);
+
+    await phone.progress({ bytes: 1, total: 3, waiting: "wifi" });
+    void controller.downloadNow(asked);
+    await settle();
+    expect(phone.job()).toEqual([target(101, { manual: true })]);
+
+    await expect(controller.downloadNow(asked)).resolves.toEqual({ kind: "cancelled" });
   });
 
-  it("下好后缓存的包被改过，安装前核对不过就丢掉", async () => {
-    const device = phone();
-    const controller = await downloaded(device);
-    device.world.files.set("101.apk", "b".repeat(64));
-    await device.leaveFor(controller);
-    expect(device.platform.commitInstall).not.toHaveBeenCalled();
-    expect(controller.getState().ready).toBeNull();
+  it("用户点安装时缓存包坏了就重新下，没坏直接用", async () => {
+    const phone = createPhone();
+    const controller = await downloaded(phone);
+    const again = () => controller.downloadNow(controller.getState().target!);
+    await expect(again()).resolves.toEqual({ kind: "ready" });
+    expect(phone.world.enqueued).toHaveLength(1);
+    phone.world.files.set(apkPackageName(target(101)), integrity("b"));
+    void again();
+    await settle();
+    expect(phone.job()).toEqual([target(101, { manual: true })]);
   });
 
-  it("在前台或有进行中的工作时不装，离开且空闲才装", async () => {
-    const device = phone();
-    const controller = await downloaded(device);
-    const installing = controller.installWhenAway();
-    await device.wake();
-    await installing;
-    expect(device.platform.commitInstall).not.toHaveBeenCalled();
-
-    device.world.busy = true;
-    await device.leaveFor(controller);
-    expect(device.platform.commitInstall).not.toHaveBeenCalled();
-
-    device.world.busy = false;
-    await device.leaveFor(controller);
-    expect(device.platform.flushPendingWrites).toHaveBeenCalledTimes(1);
-    expect(device.platform.prepareInstall).toHaveBeenCalledWith("file:///cache/101.apk");
+  it("下完正在核对时进程被杀，重启后仍记得用户点的目标", async () => {
+    const phone = createPhone({ autoUpdate: false });
+    await downloading(phone, true);
+    phone.hold("digest");
+    await phone.finish();
+    expect(phone.boot().getState()).toMatchObject({ phase: "ready", target: { manual: true } });
   });
 
-  it("宽限期里回来就不装；又离开一次以后一次起算", async () => {
-    const device = phone();
-    const controller = await downloaded(device);
-    device.world.foreground = false;
-    const first = device.leave(controller);
-    const second = device.leave(controller);
-    await device.wake();
-    expect(device.platform.delay).toHaveBeenCalledWith(INSTALL_GRACE_MS);
-    await Promise.all([first, second]);
-    expect(device.platform.commitInstall).toHaveBeenCalledTimes(1);
+  it("[F] 核对坏缓存途中关开关，不再发起下载", async () => {
+    const phone = createPhone();
+    phone.world.files.set(apkPackageName(target(101)), integrity("b"));
+    phone.hold("digest");
+    const { controller } = await downloading(phone);
+    expect(controller.getState().phase).toBe("verifying");
+    await controller.setAutoUpdate(false);
+    await phone.release("digest");
+    expect(phone.world.enqueued).toEqual([]);
+  });
+});
 
-    const other = phone();
-    const returned = await downloaded(other);
-    other.world.foreground = false;
-    const pending = other.leave(returned);
-    other.world.foreground = true;
-    await other.wake();
-    await pending;
-    expect(other.platform.commitInstall).not.toHaveBeenCalled();
+describe("读到清单就直接改状态", () => {
+  it("[A][M][P][AA] 等待时读到撤回，这一次就清掉，后面读失败也不影响", async () => {
+    for (const clicked of [false, true]) {
+      const phone = createPhone();
+      const { controller, checked } = await downloading(phone, clicked);
+      phone.world.github = release(100);
+      await comeBack(phone, controller);
+      phone.world.github = null;
+      await comeBack(phone, controller);
+      await expect(checked).resolves.toEqual({ kind: "cancelled" });
+      expect(controller.getState()).toMatchObject({ phase: "idle", target: null, current: 100 });
+      expect(phone.world.jobs.size).toBe(0);
+      await leave(phone, controller);
+      expect(phone.world.submitted).toEqual([]);
+    }
   });
 
-  it("下载在离开应用时完成，接着走安装", async () => {
-    const device = phone();
-    const controller = device.restart();
-    const check = controller.check(false);
-    await vi.waitFor(() => expect(device.platform.download).toHaveBeenCalled());
-    device.world.foreground = false;
-    await device.finish();
-    await check;
-    await vi.waitFor(() => expect(device.platform.delay).toHaveBeenCalled());
-    await device.wake();
-    await vi.waitFor(() => expect(device.platform.commitInstall).toHaveBeenCalled());
+  it("[P] 撤回的清单在下完之后才读到，也作废", async () => {
+    const phone = createPhone();
+    const { controller } = await downloading(phone);
+    phone.world.github = release(100);
+    phone.hold("read");
+    await comeBack(phone, controller);
+    await phone.finish();
+    await phone.release("read");
+    expect(controller.getState().target).toBeNull();
+    expect(phone.world.files.size).toBe(0);
   });
 
-  it("离开几秒后就断网：清单一离开就读，宽限期满照样装", async () => {
-    const device = phone();
-    const controller = await downloaded(device);
-    await device.leaveFor(controller);
-    expect(device.platform.commitInstall).toHaveBeenCalledTimes(1);
+  it("[C] 重启后系统里挂着旧任务而清单已撤回，清掉", async () => {
+    const phone = createPhone();
+    await downloading(phone);
+    phone.world.github = release(100);
+    await expect(phone.boot().check(false)).resolves.toEqual({ kind: "current" });
+    expect(phone.world.jobs.size).toBe(0);
   });
 
-  it("下载在断网以后才完成：这次不装，下次离开再装", async () => {
-    const device = phone();
-    const controller = device.restart();
-    const check = controller.check(false);
-    await vi.waitFor(() => expect(device.platform.download).toHaveBeenCalled());
-    device.world.foreground = false;
-    device.world.offline = true;
-    await device.finish();
-    await check;
-    await reached(device.platform.loadManifest, 2);
-    expect(device.platform.delay).not.toHaveBeenCalled();
-    expect(controller.getState()).toMatchObject({ attempted: null, ready: { versionCode: 101 } });
-    device.world.foreground = true;
-    await device.leaveFor(controller);
-    expect(device.platform.commitInstall).toHaveBeenCalledTimes(1);
+  it("[Z] 版本、大小、摘要任何一项变了都换目标；没变和读不到就照旧", async () => {
+    for (const next of [
+      release(102),
+      release(101, integrity("b")),
+      release(101, integrity("a", 4)),
+    ]) {
+      const phone = createPhone();
+      const { controller } = await downloading(phone);
+      await comeBack(phone, controller);
+      phone.world.github = null;
+      await comeBack(phone, controller);
+      expect(phone.world.enqueued).toHaveLength(1);
+      phone.world.github = next;
+      await comeBack(phone, controller);
+      phone.world.github = null;
+      await comeBack(phone, controller);
+      expect(phone.job()).toMatchObject([
+        { versionCode: next.versionCode, integrity: next.integrity },
+      ]);
+    }
   });
 
-  it("系统要求确认时只试一次，之后等用户点，重启也一样", async () => {
-    const device = phone();
-    const controller = await downloaded(device);
-    await device.leaveFor(controller);
-    await device.leaveFor(controller);
-    const restarted = device.restart();
-    await restarted.restore();
-    await device.leaveFor(restarted);
-    expect(device.platform.commitInstall).toHaveBeenCalledTimes(1);
-    expect(restarted.getState()).toMatchObject({ attempted: 101, ready: { versionCode: 101 } });
-  });
-
-  it("提交前回到前台不算试过，下次离开再装", async () => {
-    const device = phone();
-    device.platform.commitInstall.mockResolvedValueOnce("foreground");
-    const controller = await downloaded(device);
-    await device.leaveFor(controller);
-    await device.leaveFor(controller);
-    expect(device.platform.commitInstall).toHaveBeenCalledTimes(2);
-  });
-
-  it("取消丢掉下载任务，自动更新不再下这个版本，手动点可以", async () => {
-    const device = phone();
-    const controller = device.restart();
-    const check = controller.check(false);
-    await vi.waitFor(() => expect(device.platform.download).toHaveBeenCalled());
+  it("[N] 取消过 102 之后，再公布 102 或退回 101 都不自动下", async () => {
+    const phone = createPhone();
+    phone.world.github = release(102);
+    const { controller } = await downloading(phone);
     await controller.cancel();
-    await expect(check).resolves.toEqual({ kind: "cancelled" });
-    expect(device.platform.cancelDownload).toHaveBeenCalled();
-    expect(controller.getState()).toMatchObject({ activity: "idle", dismissed: 101 });
-    await expect(controller.check(false)).resolves.toEqual({ kind: "cancelled" });
-    expect(device.platform.download).toHaveBeenCalledTimes(1);
-
-    const manual = controller.check(true);
-    await device.finish();
-    await expect(manual).resolves.toMatchObject({ kind: "ready" });
+    for (const versionCode of [102, 101]) {
+      phone.world.github = release(versionCode);
+      await controller.check(false);
+    }
+    expect(phone.world.jobs.size).toBe(0);
+    expect(phone.world.enqueued).toHaveLength(1);
   });
 
-  it("等 Wi-Fi 时要求现在下，换成不限网络且不丢任务", async () => {
-    const device = phone();
-    const controller = device.restart();
-    void controller.check(false);
-    await vi.waitFor(() => expect(device.platform.download).toHaveBeenCalled());
-    void controller.downloadNow();
-    await vi.waitFor(() => expect(device.platform.download).toHaveBeenCalledTimes(2));
-    expect(device.platform.download.mock.calls[1]?.[2]).toEqual({
-      allowMetered: true,
-      replaceMetered: true,
-    });
-    expect(device.platform.cancelDownload).not.toHaveBeenCalled();
-  });
-
-  it("开关关掉后不自动检查、下载和安装，手动仍可用", async () => {
-    const device = phone();
-    const controller = await downloaded(device);
-    await controller.setAutoUpdate(false);
-    device.platform.loadManifest.mockClear();
-    await controller.check(false);
-    expect(device.platform.loadManifest).not.toHaveBeenCalled();
-    await device.leaveFor(controller);
-    expect(device.platform.commitInstall).not.toHaveBeenCalled();
-    device.world.foreground = true;
-    await expect(controller.check(true)).resolves.toMatchObject({ kind: "ready" });
-    expect(device.world.saved.autoUpdate).toBe(false);
-  });
-
-  it("下载途中关掉开关，停掉自动任务", async () => {
-    const device = phone();
-    const controller = device.restart();
-    void controller.check(false);
-    await vi.waitFor(() => expect(device.platform.download).toHaveBeenCalled());
-    await controller.setAutoUpdate(false);
-    expect(device.platform.cancelDownload).toHaveBeenCalled();
-    expect(controller.getState().activity).toBe("idle");
-  });
-});
-
-/** 让某个模拟函数下一次停住，返回放行函数。 */
-function hold<T>(
-  mock: { mockImplementationOnce: (fn: () => Promise<T>) => unknown },
-  value: T,
-): () => void {
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  mock.mockImplementationOnce(() => gate.then(() => value));
-  return release;
-}
-
-/** 等到控制器走到这一步。 */
-const reached = (mock: ReturnType<typeof vi.fn>, times = 1) =>
-  vi.waitFor(() => expect(mock).toHaveBeenCalledTimes(times));
-
-/** 缓存文件的摘要算得慢。 */
-function slowDigest(device: ReturnType<typeof phone>): () => void {
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const real = device.platform.packageFile;
-  const digest = vi.fn();
-  Object.assign(device.platform, {
-    packageFile: (name: string) => {
-      const file = real(name);
-      return Object.assign(file, {
-        digest: () => {
-          digest();
-          // 已经打开的文件删掉后照样读得完。
-          const content = device.world.files.get(name) ?? "";
-          return gate.then(() => content);
-        },
-      });
-    },
-  });
-  return Object.assign(release, { digest });
-}
-
-describe("可信摘要", () => {
-  it("同版本的旧格式清单冲不掉已知摘要，重启后也一样", async () => {
-    const device = phone();
-    await downloaded(device);
-    device.world.integrity = null;
-    const restarted = device.restart();
-    await restarted.restore();
-    await expect(restarted.check(false)).resolves.toMatchObject({ kind: "ready" });
-    expect(restarted.getState().ready?.integrity).toEqual(integrity);
-  });
-
-  it("缓存包和已知摘要不符时，旧格式清单放不过它", async () => {
-    const device = phone();
-    const controller = await downloaded(device);
-    device.world.integrity = null;
-    device.world.files.set("101.apk", "b".repeat(64));
-    const check = controller.check(false);
-    await device.finish();
-    await check;
-    expect(device.platform.download).toHaveBeenCalledTimes(2);
-    expect(controller.getState().ready?.integrity).toEqual(integrity);
-  });
-
-  it("GitHub 的摘要盖过以前从电脑记下的", async () => {
-    const device = phone({
-      trusted: { versionCode: 101, integrity: { size: 3, sha256: "c".repeat(64) } },
-    });
-    device.world.urls = [RELEASE_MANIFEST_URL];
-    await downloaded(device);
-    expect(device.world.saved.trusted?.integrity).toEqual(integrity);
-    expect(device.world.saved.ready?.integrity).toEqual(integrity);
-  });
-
-  it("没有任何可信摘要的包不自动安装", async () => {
-    const device = phone();
-    device.world.integrity = null;
-    const controller = await downloaded(device);
-    expect(controller.getState().ready).toMatchObject({ versionCode: 101, integrity: null });
-    await device.leaveFor(controller);
-    expect(device.platform.prepareInstall).not.toHaveBeenCalled();
-  });
-});
-
-describe("等待期间换版和撤回", () => {
-  it("旧任务还在等时回到前台，撤回后连系统任务一起丢掉", async () => {
-    const device = phone();
-    const controller = device.restart();
-    const waiting = controller.check(false);
-    await reached(device.platform.download);
-    device.world.published = 100;
-    await expect(controller.check(false)).resolves.toMatchObject({ kind: "current" });
-    await expect(waiting).resolves.toEqual({ kind: "cancelled" });
-    expect(device.world.job).toBeNull();
-    expect(controller.getState()).toMatchObject({ activity: "idle", ready: null });
-  });
-
-  it("旧任务还在等时换了版本，改下新版；没换就接着原任务", async () => {
-    const device = phone();
-    const controller = device.restart();
-    const waiting = controller.check(false);
-    await reached(device.platform.download);
-    void controller.check(false);
-    await reached(device.platform.loadManifest, 2);
-    expect(device.platform.download).toHaveBeenCalledTimes(1);
-
-    device.world.published = 102;
-    void controller.check(false);
-    await reached(device.platform.download, 2);
-    expect(device.platform.download.mock.calls[1]?.[1]).toBe("102.apk");
-    expect(device.platform.cancelDownload).not.toHaveBeenCalled();
-    await expect(waiting).resolves.toEqual({ kind: "cancelled" });
-  });
-
-  it("重启后系统里挂着旧任务而清单已撤回，没有待装记录也清掉", async () => {
-    const device = phone();
-    device.world.published = 100;
-    device.world.job = "101.apk";
-    await device.restart().check(false);
-    expect(device.world.job).toBeNull();
+  it("[L][W] 手动目标换版：开关关着就停，开着只走不计费网络", async () => {
+    for (const autoUpdate of [false, true]) {
+      const phone = createPhone({ autoUpdate });
+      const { controller } = await downloading(phone, true);
+      phone.world.github = release(102);
+      await leave(phone, controller);
+      await comeBack(phone, controller);
+      expect(phone.job()).toEqual(autoUpdate ? [target(102)] : []);
+    }
   });
 });
 
 describe("取消和开关", () => {
-  it("下载器让出等待后关开关，脱手的自动任务也清掉", async () => {
-    const device = phone();
-    const controller = device.restart();
-    const check = controller.check(false);
-    await device.finish("failed");
-    await check;
-    expect(device.world.job).toBe("101.apk");
-    await controller.setAutoUpdate(false);
-    expect(device.world.job).toBeNull();
-  });
-
-  it("关开关不删用户手动发起的下载", async () => {
-    const device = phone();
-    const controller = device.restart();
-    void controller.check(true);
-    await reached(device.platform.download);
-    await controller.setAutoUpdate(false);
-    expect(device.platform.cancelDownload).not.toHaveBeenCalled();
-    expect(controller.getState().activity).toBe("downloading");
-  });
-
-  it("开关关着时进程被杀，重开后接回手动下载，能看进度也能取消", async () => {
-    const device = phone({ autoUpdate: false });
-    void device.restart().check(true);
-    await reached(device.platform.download);
-    const restarted = device.restart();
-    void restarted.check(false);
-    await reached(device.platform.download, 2);
-    expect(device.platform.download.mock.calls[1]?.[2]).toEqual({
-      allowMetered: false,
-      replaceMetered: false,
-    });
-    expect(restarted.getState().activity).toBe("downloading");
-    await restarted.cancel();
-    expect(device.world.job).toBeNull();
-    expect(device.world.saved.requested).toBeNull();
-  });
-
-  it("开关关着时手动下过的版本被换掉，不替用户下新版", async () => {
-    const device = phone({ autoUpdate: false, requested: 101 });
-    device.world.published = 102;
-    device.world.job = "101.apk";
-    await expect(device.restart().check(false)).resolves.toEqual({ kind: "cancelled" });
-    expect(device.platform.download).not.toHaveBeenCalled();
-    expect(device.world.job).toBeNull();
-  });
-
-  it("核对旧缓存途中关开关，不再发起下载", async () => {
-    const device = phone();
-    device.world.files.set("101.apk", "b".repeat(64));
-    const release = slowDigest(device) as (() => void) & { digest: ReturnType<typeof vi.fn> };
-    const controller = device.restart();
-    const check = controller.check(false);
-    await reached(release.digest);
-    await controller.setAutoUpdate(false);
-    release();
-    await check;
-    expect(device.platform.download).not.toHaveBeenCalled();
-  });
-
-  it("复查缓存途中取消，这个版本不自动装", async () => {
-    const device = phone();
-    await downloaded(device);
-    const controller = device.restart();
-    const release = slowDigest(device) as (() => void) & { digest: ReturnType<typeof vi.fn> };
-    const check = controller.check(false);
-    await reached(release.digest);
+  it("取消后自动更新不再下这个版本，手动点可以", async () => {
+    const phone = createPhone();
+    const { controller, checked } = await downloading(phone);
     await controller.cancel();
-    release();
-    await check;
-    await device.leaveFor(controller);
-    expect(device.platform.prepareInstall).not.toHaveBeenCalled();
+    await expect(checked).resolves.toEqual({ kind: "cancelled" });
+    await controller.check(false);
+    expect(phone.world.enqueued).toHaveLength(1);
+    void controller.check(true);
+    await settle();
+    expect(phone.job()).toEqual([target(101, { manual: true })]);
+    expect(phone.saved().dismissed).toBe(0);
+  });
+
+  it("[G] 复查清单途中取消已下好的版本：包留着等用户点，不自动装", async () => {
+    const phone = createPhone();
+    const controller = await downloaded(phone);
+    phone.hold("read");
+    void controller.check(false);
+    await controller.cancel();
+    await phone.release("read");
+    await leave(phone, controller);
+    expect(phone.world.prepared).toBe(0);
+    expect(controller.getState()).toMatchObject({ phase: "ready", dismissed: 101 });
+  });
+
+  it("读清单途中取消，迟到的新版本不再开始下载", async () => {
+    const phone = createPhone();
+    const { controller } = await downloading(phone);
+    phone.world.github = release(102);
+    phone.hold("read");
+    await comeBack(phone, controller);
+    await controller.cancel();
+    await phone.release("read");
+    expect(phone.world.jobs.size).toBe(0);
+  });
+
+  it("关掉开关停掉自动任务、留下手动任务，之后不再自动检查和安装", async () => {
+    const auto = createPhone();
+    const { controller } = await downloading(auto);
+    await controller.setAutoUpdate(false);
+    expect(auto.world.jobs.size).toBe(0);
+    auto.world.asked = [];
+    await comeBack(auto, controller);
+    expect(auto.world.asked).toEqual([]);
+
+    const manual = createPhone();
+    const clicked = (await downloading(manual, true)).controller;
+    await clicked.setAutoUpdate(false);
+    expect(manual.job()).toEqual([target(101, { manual: true })]);
+    await manual.finish();
+    await leave(manual, clicked);
+    expect(manual.world.prepared).toBe(0);
+    expect(clicked.getState().phase).toBe("ready");
+  });
+
+  it("[X] 存下关开关后、删任务前进程被杀，重启时删掉", async () => {
+    const phone = createPhone();
+    await downloading(phone);
+    phone.world.disk = JSON.stringify({ ...DEFAULT_SAVED, autoUpdate: false });
+    void phone.boot().check(false);
+    await settle();
+    expect(phone.world.jobs.size).toBe(0);
+  });
+
+  it("[Q] 手动任务的身份在系统任务上：什么都没存下，重启也接得回来、能取消", async () => {
+    const phone = createPhone({ autoUpdate: false });
+    phone.world.saves = false;
+    await downloading(phone, true);
+    const restarted = phone.boot();
+    void restarted.check(false);
+    await settle();
+    await phone.progress({ bytes: 1, total: 3, waiting: null });
+    expect(restarted.getState()).toMatchObject({ phase: "downloading", progress: { bytes: 1 } });
+    expect(phone.world.enqueued).toHaveLength(1);
+    await restarted.cancel();
+    expect(phone.world.jobs.size).toBe(0);
+  });
+
+  it("重启时移除认不出的系统任务", async () => {
+    const phone = createPhone();
+    phone.world.github = null;
+    for (const tag of ["t3-apk-update:wifi", "t3-apk-update/1 {"]) {
+      phone.world.jobs.set(tag, { target: target(101), watcher: null });
+    }
+    void phone.boot().check(false);
+    await settle();
+    expect(phone.world.jobs.size).toBe(0);
+  });
+
+  it("设置读不出来时不自动下载，等用户再打开；首次安装没有设置则默认开", async () => {
+    const phone = createPhone("{");
+    phone.world.jobs.set(apkJobTag(target(101)), { target: target(101), watcher: null });
+    const { controller } = await downloading(phone);
+    expect(controller.getState().autoUpdate).toBe(false);
+    expect(phone.world.jobs.size).toBe(0);
+    void controller.setAutoUpdate(true);
+    await settle();
+    expect(phone.job()).toEqual([target(101)]);
+    expect((await downloading(createPhone())).controller.getState().autoUpdate).toBe(true);
   });
 });
 
-describe("安装前的最后核对", () => {
-  it("安装前清单已撤回就不装，并丢掉缓存", async () => {
-    const device = phone();
-    const controller = await downloaded(device);
-    device.world.published = 100;
-    await device.leaveFor(controller);
-    expect(device.platform.prepareInstall).not.toHaveBeenCalled();
-    expect(controller.getState().ready).toBeNull();
-    expect(device.world.files.size).toBe(0);
+describe("电脑来源", () => {
+  const fromComputer = (versionCode: number, content: ApkIntegrity | null = integrity()) =>
+    target(versionCode, {
+      integrity: content,
+      source: "computer",
+      url: COMPUTER.replace("latest.json", `yuezhan-${versionCode}.apk`),
+      manual: true,
+    });
+
+  /** GitHub 用不了，用户点了检查，从电脑下。 */
+  async function clickedComputer(content: ApkIntegrity | null = integrity(), saved = {}) {
+    const phone = createPhone(saved);
+    phone.world.github = null;
+    phone.world.computers.set(COMPUTER, release(101, content));
+    return { phone, ...(await downloading(phone, true)) };
+  }
+
+  it("只在用户点了且 GitHub 用不了时才问，下好后不静默安装", async () => {
+    const quiet = createPhone();
+    quiet.world.github = null;
+    quiet.world.computers.set(COMPUTER, release(101));
+    await expect(quiet.boot().check(false)).resolves.toEqual({ kind: "unreachable" });
+    expect(quiet.world.asked).toEqual([RELEASE_MANIFEST_URL]);
+
+    const { phone, controller } = await clickedComputer();
+    expect(phone.job()).toEqual([fromComputer(101)]);
+    await phone.finish();
+    expect(controller.willAutoInstall()).toBe(false);
+    await leave(phone, controller);
+    expect(phone.world.prepared).toBe(0);
   });
 
-  it("安装前读不到清单就这次不装，下次离开再装", async () => {
-    const device = phone();
-    const controller = await downloaded(device);
-    device.platform.loadManifest.mockResolvedValueOnce(null);
-    await device.leaveFor(controller);
-    expect(device.platform.commitInstall).not.toHaveBeenCalled();
-    expect(controller.getState().attempted).toBeNull();
-    await device.leaveFor(controller);
-    expect(device.platform.commitInstall).toHaveBeenCalledTimes(1);
+  it("[I] 等 GitHub 超时期间电脑才连上，这次点击也用得上", async () => {
+    const phone = createPhone();
+    phone.world.github = null;
+    phone.hold("read");
+    const controller = phone.boot();
+    void controller.check(false);
+    void controller.check(true);
+    phone.world.computers.set(COMPUTER, release(101));
+    await phone.release("read");
+    expect(phone.job()).toEqual([fromComputer(101)]);
   });
 
-  it("核对缓存途中撤回，不提交安装", async () => {
-    const device = phone();
-    const controller = await downloaded(device);
-    const release = slowDigest(device) as (() => void) & { digest: ReturnType<typeof vi.fn> };
-    device.world.foreground = false;
-    const installing = device.leave(controller);
-    await device.wake();
-    await reached(release.digest);
-    device.world.published = 100;
-    device.world.offline = false;
-    await controller.check(true);
-    release();
-    await installing;
-    expect(device.platform.prepareInstall).not.toHaveBeenCalled();
-    expect(controller.getState().ready).toBeNull();
+  it("[D][J] 手上有 GitHub 的包时不问电脑，旧格式清单冲不掉摘要；坏缓存装前丢掉", async () => {
+    const phone = createPhone();
+    const controller = await downloaded(phone);
+    phone.world.github = null;
+    phone.world.computers.set(COMPUTER, release(101, null));
+    await expect(controller.check(true)).resolves.toEqual({ kind: "ready" });
+    expect(phone.world.asked).not.toContain(COMPUTER);
+    expect(controller.getState().target?.integrity).toEqual(integrity());
+
+    phone.world.files.set(apkPackageName(target(101)), integrity("b"));
+    await leave(phone, controller);
+    expect(phone.world.prepared).toBe(0);
+    expect(controller.getState().target).toBeNull();
   });
 
-  it("落盘途中回来又离开，新的宽限期没满不装，之后只装一次", async () => {
-    const device = phone();
-    const controller = await downloaded(device);
-    const release = hold(device.platform.flushPendingWrites, undefined);
-    device.world.foreground = false;
-    const first = device.leave(controller);
-    await device.wake();
-    await reached(device.platform.flushPendingWrites);
-    const second = device.leave(controller);
-    release();
-    await first;
-    expect(device.platform.prepareInstall).not.toHaveBeenCalled();
-    await device.wake();
-    await second;
-    expect(device.platform.commitInstall).toHaveBeenCalledTimes(1);
+  it("[V] GitHub 的新版下不来时不改下电脑上的旧版，离开也不反复重下", async () => {
+    const phone = createPhone();
+    phone.world.github = release(102);
+    phone.world.computers.set(COMPUTER, release(101));
+    const { controller, checked } = await downloading(phone, true);
+    await phone.finish("failed");
+    await expect(checked).resolves.toEqual({ kind: "download-failed" });
+    for (let i = 0; i < 3; i += 1) await leave(phone, controller);
+    expect(phone.world.enqueued.map((item) => item.versionCode)).toEqual([102]);
+    expect(phone.world.asked).not.toContain(COMPUTER);
+  });
+
+  it("GitHub 没有新版或版本更旧时，留着用户从电脑拿的包", async () => {
+    const { phone, controller } = await clickedComputer();
+    for (const versionCode of [99, 100]) {
+      phone.world.github = release(versionCode);
+      await comeBack(phone, controller);
+      expect(phone.job()).toEqual([fromComputer(101)]);
+    }
+    await phone.finish();
+    await comeBack(phone, controller);
+    expect(controller.getState()).toMatchObject({ phase: "ready", target: fromComputer(101) });
+  });
+
+  it("GitHub 有一模一样的包时改记为 GitHub 来源，不重下，之后可以静默安装", async () => {
+    const { phone, controller } = await clickedComputer();
+    phone.world.github = release(101);
+    await comeBack(phone, controller);
+    await phone.finish();
+    expect(phone.world.enqueued).toHaveLength(1);
+    expect(phone.saved().ready).toMatchObject({ source: "github", manual: true });
+    await leave(phone, controller);
+    expect(phone.world.submitted).toEqual([101]);
+  });
+
+  it("[T][U] GitHub 同版本摘要不同或版本更高：作废，按自动规则换；开关关着就停", async () => {
+    for (const content of [integrity("b"), null]) {
+      for (const autoUpdate of [true, false]) {
+        for (const versionCode of [101, 102]) {
+          const { phone, controller, checked } = await clickedComputer(content, { autoUpdate });
+          phone.world.github = release(versionCode);
+          await comeBack(phone, controller);
+          await expect(checked).resolves.toEqual({ kind: "cancelled" });
+          expect(phone.job()).toEqual(autoUpdate ? [target(versionCode)] : []);
+        }
+      }
+    }
+  });
+
+  it("没有摘要的旧包不复用：再点一次重新下", async () => {
+    const { phone } = await clickedComputer(null);
+    await phone.finish();
+    phone.world.disk = null;
+    const again = phone.boot();
+    void again.check(true);
+    await settle();
+    expect(phone.world.enqueued).toHaveLength(2);
+  });
+
+  it("非品牌构建从不请求 GitHub，手动下载同样续传，不自动更新", async () => {
+    const phone = createPhone();
+    phone.world.releases = false;
+    phone.world.computers.set(COMPUTER, release(101));
+    phone.world.jobs.set(apkJobTag(target(101)), { target: target(101), watcher: null });
+    const first = phone.boot();
+    await first.check(false);
+    expect(phone.world.jobs.size).toBe(0);
+    void first.check(true);
+    await settle();
+    const second = phone.boot();
+    await comeBack(phone, second);
+    await leave(phone, second);
+    await phone.finish();
+    expect(second.getState()).toMatchObject({ phase: "ready", target: fromComputer(101) });
+    expect(phone.world.enqueued).toHaveLength(1);
+    expect(phone.world.asked).toEqual([COMPUTER]);
+    expect(phone.world.prepared).toBe(0);
+  });
+});
+
+describe("静默安装", () => {
+  it("离开满 30 秒、空闲才装；中途回来不装，写会话时变忙就放弃", async () => {
+    const phone = createPhone();
+    const controller = await downloaded(phone);
+    await leave(phone, controller, false);
+    await comeBack(phone, controller);
+    await phone.elapse();
+    expect(phone.world.prepared).toBe(0);
+
+    phone.hold("prepare");
+    await leave(phone, controller);
+    phone.world.busy = true;
+    await phone.release("prepare");
+    expect(phone.world.abandoned).toEqual([1]);
+    phone.world.busy = false;
+    expect(phone.world.submitted).toEqual([]);
+
+    await comeBack(phone, controller);
+    await leave(phone, controller);
+    expect(phone.world.submitted).toEqual([101]);
+  });
+
+  it("分屏时界面还看得见，焦点在另一侧再久也不装", async () => {
+    const phone = createPhone();
+    const controller = await downloaded(phone);
+    void controller.leave();
+    await settle();
+    await phone.elapse();
+    expect(phone.world.prepared).toBe(0);
+  });
+
+  it("没给安装权限时不写会话、不记试过；补开后同一版本照样装", async () => {
+    const phone = createPhone();
+    phone.world.permitted = false;
+    const controller = await downloaded(phone);
+    expect(controller.willAutoInstall()).toBe(false);
+    await leave(phone, controller);
+    expect(phone.world.prepared).toBe(0);
+    expect(controller.getState().attempted).toBe(0);
+    await comeBack(phone, controller);
+    phone.world.permitted = true;
+    expect(controller.willAutoInstall()).toBe(true);
+    await leave(phone, controller);
+    expect(phone.world.submitted).toEqual([101]);
+  });
+
+  it("下载在离开后完成，接着走安装", async () => {
+    const phone = createPhone();
+    const { controller } = await downloading(phone);
+    await leave(phone, controller);
+    await phone.finish();
+    await phone.elapse();
+    expect(phone.world.submitted).toEqual([101]);
+  });
+
+  it("5 分钟内读过清单就不再读，断网也能装；更久以前读的要重读，读不到就下次", async () => {
+    const phone = createPhone();
+    const controller = await downloaded(phone);
+    phone.world.github = null;
+    pass(6 * MINUTE);
+    await leave(phone, controller);
+    expect(phone.world.prepared).toBe(0);
+    phone.world.github = release(101);
+    await comeBack(phone, controller);
+    phone.world.github = null;
+    phone.world.asked = [];
+    pass(4 * MINUTE);
+    await leave(phone, controller);
+    expect(phone.world.asked).toEqual([]);
+    expect(phone.world.submitted).toEqual([101]);
+  });
+
+  it("手上有包时每次回到前台都读清单；没有时隔 30 分钟", async () => {
+    const phone = createPhone();
+    phone.world.github = release(100);
+    const controller = phone.boot();
+    await controller.check(false);
+    await comeBack(phone, controller);
+    expect(phone.world.asked).toHaveLength(1);
+    pass(31 * MINUTE);
+    phone.world.github = release(101);
+    await comeBack(phone, controller);
+    await phone.finish();
+    await comeBack(phone, controller);
+    await comeBack(phone, controller);
+    expect(phone.world.asked).toHaveLength(4);
+  });
+
+  it("[O][S] 离开时读到不同的清单不装；宽限期里得到新清单也作废，没读到就照装", async () => {
+    for (const next of [release(100), release(101, integrity("a", 4)), release(102)]) {
+      const before = createPhone();
+      const left = await downloaded(before);
+      pass(6 * MINUTE);
+      before.world.github = next;
+      await leave(before, left);
+      expect(before.world.submitted).toEqual([]);
+
+      const during = createPhone();
+      const waiting = await downloaded(during);
+      await leave(during, waiting, false);
+      during.world.github = next;
+      void waiting.check(false);
+      await settle();
+      await during.elapse();
+      expect(during.world.submitted).toEqual([]);
+    }
+    const unread = createPhone();
+    const controller = await downloaded(unread);
+    await leave(unread, controller, false);
+    unread.world.github = release(100);
+    await unread.elapse();
+    expect(unread.world.submitted).toEqual([101]);
+  });
+
+  it("[E] 核对缓存途中读到撤回，不提交", async () => {
+    const phone = createPhone();
+    const controller = await downloaded(phone);
+    phone.hold("digest");
+    await leave(phone, controller);
+    phone.world.github = release(100);
+    await controller.check(false);
+    await phone.release("digest");
+    expect(phone.world.prepared).toBe(0);
+    expect(controller.getState().target).toBeNull();
+  });
+
+  it("宽限期里、写会话时关开关或取消，都不提交", async () => {
+    for (const stop of ["off", "cancel"] as const) {
+      for (const moment of ["grace", "prepare", "save"] as const) {
+        const phone = createPhone();
+        const controller = await downloaded(phone);
+        if (moment !== "grace") phone.hold(moment);
+        await leave(phone, controller, moment !== "grace");
+        void (stop === "off" ? controller.setAutoUpdate(false) : controller.cancel());
+        if (moment === "grace") await phone.elapse();
+        else await phone.release(moment);
+        expect(phone.world.submitted).toEqual([]);
+      }
+    }
+  });
+
+  it("[K] 落盘途中回来又离开，以后一次起算，只装一次", async () => {
+    const phone = createPhone();
+    const controller = await downloaded(phone);
+    phone.hold("flush");
+    await leave(phone, controller);
+    await leave(phone, controller, false);
+    await phone.release("flush");
+    expect(phone.world.prepared).toBe(0);
+    await phone.elapse();
+    expect(phone.world.submitted).toEqual([101]);
+  });
+
+  it("前一次离开卡在写会话，后一次已经提交过：前一次醒来不抹掉「试过」", async () => {
+    const phone = createPhone();
+    const controller = await downloaded(phone);
+    const wake = phone.hold("prepare");
+    await leave(phone, controller);
+    phone.hold("prepare");
+    await phone.release("prepare");
+    await leave(phone, controller);
+    expect(phone.world.submitted).toEqual([101]);
+    wake();
+    await settle();
+    expect(phone.saved().attempted).toBe(101);
   });
 
   it("草稿或发件箱写不下就不装", async () => {
-    const device = phone();
-    const controller = await downloaded(device);
-    device.platform.flushPendingWrites.mockRejectedValueOnce(new Error("disk full"));
-    await device.leaveFor(controller);
-    expect(device.platform.prepareInstall).not.toHaveBeenCalled();
-    expect(controller.getState().attempted).toBeNull();
+    const phone = createPhone();
+    phone.world.flush = async () => Promise.reject(new Error("disk full"));
+    const controller = await downloaded(phone);
+    await leave(phone, controller);
+    expect(phone.world.prepared).toBe(0);
+    expect(controller.getState().attempted).toBe(0);
   });
 
-  it("写安装会话途中开始忙就放弃这次会话，空下来再装", async () => {
-    const device = phone();
-    const controller = await downloaded(device);
-    const release = hold<number | null>(device.platform.prepareInstall, 7);
-    device.world.foreground = false;
-    const installing = device.leave(controller);
-    await device.wake();
-    await reached(device.platform.prepareInstall);
-    device.world.busy = true;
-    release();
-    await installing;
-    expect(device.platform.commitInstall).not.toHaveBeenCalled();
-    expect(device.platform.abandonInstall).toHaveBeenCalledWith(7);
-    expect(controller.getState().attempted).toBeNull();
+  it("[Y] 没装成只试一次，之后等用户点，重启也一样；提交时又看得见则不算试过", async () => {
+    for (const result of ["needs-user", "failed", new Error("commit throws")] as const) {
+      const phone = createPhone();
+      phone.world.commit = result;
+      const controller = await downloaded(phone);
+      await leave(phone, controller);
+      await leave(phone, controller);
+      expect(controller.getState()).toMatchObject({ phase: "ready", attempted: 101 });
+      expect(controller.willAutoInstall()).toBe(false);
+      await leave(phone, phone.boot());
+      expect(phone.world.submitted).toEqual([101]);
+    }
   });
 
-  it("装前发现换了取消过的版本，不装也不自己反复重试", async () => {
-    const device = phone({ dismissed: 102 });
-    const controller = await downloaded(device);
-    device.world.published = 102;
-    await device.leaveFor(controller);
-    await vi.waitFor(() => expect(controller.getState().activity).toBe("idle"));
-    expect(device.platform.delay).not.toHaveBeenCalled();
-    expect(device.platform.prepareInstall).not.toHaveBeenCalled();
+  it("试过 102 之后 GitHub 退回 101，试过的 101 不会再静默提交", async () => {
+    const phone = createPhone();
+    const controller = await downloaded(phone);
+    await leave(phone, controller);
+    for (const versionCode of [102, 101]) {
+      phone.world.github = release(versionCode);
+      await comeBack(phone, controller);
+      await phone.finish();
+      await leave(phone, controller);
+    }
+    expect(phone.world.submitted).toEqual([101, 102]);
+    expect(controller.getState()).toMatchObject({ phase: "ready", target: { versionCode: 101 } });
   });
 
-  it("旧的会话被新一次离开顶掉而出错，不挡住新的安装", async () => {
-    const device = phone();
-    const controller = await downloaded(device);
-    let fail!: (error: Error) => void;
-    device.platform.prepareInstall.mockImplementationOnce(
-      () =>
-        new Promise((_resolve, reject) => {
-          fail = reject;
-        }),
-    );
-    let release!: () => void;
-    const flushed = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    device.world.foreground = false;
-    const first = device.leave(controller);
-    await device.wake();
-    await reached(device.platform.prepareInstall);
-    device.platform.flushPendingWrites.mockImplementationOnce(() => flushed);
-    const second = device.leave(controller);
-    await device.wake();
-    await reached(device.platform.flushPendingWrites, 2);
-    fail(new Error("session abandoned"));
-    await first;
-    release();
-    await second;
-    expect(device.platform.commitInstall).toHaveBeenCalledTimes(1);
-  });
-
-  it("系统不给免确认时记为试过，不反复写会话", async () => {
-    const device = phone();
-    const controller = await downloaded(device);
-    device.platform.prepareInstall.mockResolvedValue(null);
-    await device.leaveFor(controller);
-    await device.leaveFor(controller);
-    expect(device.platform.prepareInstall).toHaveBeenCalledTimes(1);
-    expect(device.platform.commitInstall).not.toHaveBeenCalled();
-    expect(controller.getState().attempted).toBe(101);
+  it("[R] 「试过」存不下就不提交，重启后也不会反复装", async () => {
+    const phone = createPhone();
+    const controller = await downloaded(phone);
+    phone.world.saves = false;
+    await leave(phone, controller);
+    await leave(phone, phone.boot());
+    expect(phone.world.submitted).toEqual([]);
+    expect(phone.world.abandoned).toEqual([1, 2]);
   });
 });
 
-describe("换来源", () => {
-  const backup = "https://backup.example.ts.net/apk/latest.json";
+/** 固定种子的伪随机数（mulberry32），同一个种子永远走出同一串事件。 */
+function createRandom(seed: number) {
+  let a = seed;
+  const next = () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+  };
+  return {
+    chance: (odds: number) => next() < odds,
+    pick: <T>(items: ReadonlyArray<T>): T => items[Math.floor(next() * items.length)]!,
+  };
+}
 
-  it("本机写盘失败直接报错，不换来源", async () => {
-    const device = phone();
-    device.world.urls = [URL, backup];
-    device.platform.download.mockRejectedValueOnce(new Error("no space left"));
-    await expect(device.restart().check(true)).rejects.toThrow("no space left");
-    expect(device.platform.loadManifest).toHaveBeenCalledTimes(1);
-  });
+const RUNS = 3000;
+const STEPS = 60;
 
-  it("查的途中电脑连上，为它补查一次且只一次", async () => {
-    const device = phone();
-    device.platform.loadManifest.mockImplementation(async () => {
-      device.world.urls = [URL, backup];
-      return null;
-    });
-    await expect(device.restart().check(false)).resolves.toEqual({ kind: "unreachable" });
-    expect(device.platform.loadManifest.mock.calls.map((call) => call[0])).toEqual([
-      URL,
-      URL,
-      backup,
-    ]);
+/** 同一份内容：版本、大小、摘要都一样。 */
+const contentOf = (item: { versionCode: number; integrity: ApkIntegrity | null }) =>
+  `${item.versionCode}/${item.integrity?.size}/${item.integrity?.sha256[0]}`;
+
+/** 跑一串随机事件，每步都核对不变量；返回这一轮走到过哪些情形。 */
+async function replay(seed: number): Promise<Set<string>> {
+  const random = createRandom(seed);
+  const phone = createPhone();
+  const { world } = phone;
+  const reached = new Set<string>();
+  const trace: string[] = [];
+  /** 回调里抛的错会被控制器当成下载失败接住，所以先记下，每步结束再抛。 */
+  const broken: string[] = [];
+  const fail = (rule: string) => void broken.push(rule);
+  const verify = () => {
+    if (broken.length === 0) return;
+    throw new Error(
+      `种子 ${seed}，第 ${trace.length} 步：${broken.join("；")}\n${trace.join(" → ")}`,
+    );
+  };
+
+  /** 旁观者自己记的账，不看控制器怎么想。 */
+  let known: ApkManifest | null = null;
+  /** 还没有结果的点击。 */
+  const clicks = new Set<symbol>();
+  let on = true;
+  /** 取消过的最高版本。 */
+  let cancelled = 0;
+  const clicked = new Set<string>();
+  const submitted = new Set<number>();
+  /** 下载过、之后没有任何理由作废的包。 */
+  const valid = new Set<string>();
+  /** 这一步有没有允许电脑目标消失的理由。 */
+  let excused = false;
+  /** 这个进程里读到过 GitHub 清单。 */
+  let informed = false;
+  /** 最近一次离开之后，宽限期满过。 */
+  let waited = false;
+  /** 下到的内容或缓存已经坏了，迟早会在核对时被丢掉。 */
+  let spoiled = false;
+  let unsaved = false;
+  let fromComputer: ApkTarget | null = null;
+
+  world.onRead = (url, manifest) => {
+    if (manifest === null) return;
+    if (clicks.size > 0) {
+      clicked.add(contentOf(manifest));
+      if (manifest.versionCode <= cancelled) cancelled = 0;
+    }
+    if (!valid.has(contentOf(manifest))) valid.clear();
+    if (url !== RELEASE_MANIFEST_URL) return;
+    known = manifest;
+    informed = true;
+    if (fromComputer && manifest.versionCode >= fromComputer.versionCode) {
+      excused ||= contentOf(manifest) !== contentOf(fromComputer);
+    }
+  };
+  world.onEnqueue = (wanted) => {
+    const content = contentOf(wanted);
+    if (wanted.manual && !clicked.has(content)) fail(`没点过的 ${content} 用了流量`);
+    if (!wanted.manual && !on) fail("开关关着时自动下载");
+    if (!wanted.manual && wanted.versionCode <= cancelled) fail("自动下载取消过的版本");
+    if (!wanted.manual && wanted.source !== "github") fail("自动下载电脑来源的包");
+    if (valid.has(content)) fail(`${content} 没有失效却重复下载`);
+    valid.add(content);
+    reached.add(wanted.manual ? "手动下载" : "自动下载");
+  };
+  world.onPrepare = () => {
+    if (world.visible || world.busy || !world.permitted) fail("看得见、忙着或没权限时写安装会话");
+  };
+  world.onSubmit = (content, versionCode) => {
+    if (!waited) fail("最近一次离开还没满 30 秒就安装");
+    if (!known || contentOf({ versionCode, integrity: content }) !== contentOf(known)) {
+      fail("装了和最新已知 GitHub 清单不符的包");
+    }
+    if (!on) fail("开关关着时静默安装");
+    if (versionCode <= cancelled) fail("静默安装取消过的版本");
+    if (world.busy || !world.permitted) fail("忙着或没权限时安装");
+    if (submitted.has(versionCode)) fail(`${versionCode} 静默提交了两次`);
+    submitted.add(versionCode);
+    reached.add("静默提交");
+  };
+
+  let controller = phone.boot();
+  const background = (work: Promise<unknown>) =>
+    void work.then(
+      () => {},
+      () => {},
+    );
+  const start = () => {
+    controller = phone.boot();
+    informed = false;
+    clicks.clear();
+    on = phone.saved().autoUpdate;
+    cancelled = phone.saved().dismissed;
+    if (unsaved) {
+      valid.clear();
+      excused = true;
+    }
+    unsaved = false;
+    background(controller.check(false));
+  };
+  const manifests = [100, 101, 102, 103].flatMap((versionCode) => [
+    release(world.installed + versionCode - 100),
+    release(world.installed + versionCode - 100, integrity("b")),
+    release(world.installed + versionCode - 100, integrity("a", 4)),
+  ]);
+
+  const events: Record<string, () => unknown> = {
+    换清单: () => {
+      world.github = random.pick(manifests);
+    },
+    GitHub断: () => {
+      world.github = null;
+    },
+    换电脑清单: () => {
+      world.computers.clear();
+      const manifest = random.pick(manifests);
+      if (random.chance(0.8)) {
+        world.computers.set(
+          COMPUTER,
+          random.chance(0.2) ? { ...manifest, integrity: null } : manifest,
+        );
+      }
+    },
+    点检查: () => {
+      const click = Symbol("click");
+      clicks.add(click);
+      background(controller.check(true).finally(() => clicks.delete(click)));
+    },
+    点取消: () => {
+      const { target: current, phase } = controller.getState();
+      clicks.clear();
+      if (current) cancelled = Math.max(cancelled, current.versionCode);
+      if (phase !== "ready") {
+        excused = true;
+        valid.clear();
+      }
+      background(controller.cancel());
+    },
+    用流量下: () => {
+      const { target: current, progress, phase } = controller.getState();
+      if (!current) return;
+      if (phase === "ready") {
+        // 界面只在缓存包核对不过时才这样做；没有摘要的包只要还在就算过。
+        if (current.integrity === null) return;
+        clicked.add(contentOf(current));
+      }
+      if (progress?.waiting === "wifi") {
+        valid.clear();
+        clicked.add(contentOf(current));
+        reached.add("改用流量");
+      }
+      background(controller.downloadNow(current));
+    },
+    拨开关: () => {
+      on = !on;
+      if (!on && !controller.getState().target?.manual) valid.clear();
+      background(controller.setAutoUpdate(on));
+    },
+    离开: () => {
+      world.visible = false;
+      waited = false;
+      background(controller.leave());
+    },
+    分屏失焦: () => {
+      waited = false;
+      background(controller.leave());
+    },
+    回来: () => {
+      world.visible = true;
+      waited = false;
+      background(controller.enter());
+    },
+    宽限期满: () => {
+      waited = true;
+      return phone.elapse();
+    },
+    过几分钟: () => pass(random.pick([1, 4, 31]) * MINUTE),
+    忙闲: () => {
+      world.busy = random.chance(0.2);
+    },
+    安装权限: () => {
+      world.permitted = random.chance(0.8);
+    },
+    下载进度: () =>
+      phone.progress({ bytes: 1, total: 3, waiting: random.pick([null, "wifi", "network"]) }),
+    下完: async () => {
+      if (![...world.jobs.values()][0]?.watcher) return;
+      if (random.chance(0.75)) return phone.finish();
+      excused = true;
+      valid.clear();
+      const result = random.pick(["bad", "failed", "local"] as const);
+      reached.add(`下载${result}`);
+      spoiled ||= result === "bad";
+      if (result === "bad") return phone.finish("done", integrity("x"));
+      return phone.finish(result === "failed" ? "failed" : new Error("no space left"));
+    },
+    缓存损坏: () => {
+      // 核对和复制之间那一瞬的损坏由系统安装器的签名校验兜底，不在这里管。
+      if (phone.holding().includes("digest")) return;
+      for (const name of world.files.keys()) world.files.set(name, integrity("y"));
+      spoiled = true;
+      valid.clear();
+    },
+    写盘好坏: () => {
+      world.saves = random.chance(0.8);
+    },
+    卡住一步: () =>
+      phone.hold(random.pick(["read", "digest", "flush", "prepare", "save", "commit"] as const)),
+    放行: async () => {
+      for (const step of phone.holding()) await phone.release(step);
+    },
+    安装结果: () => {
+      world.commit = random.pick(["needs-user", "failed", "installed", new Error("commit")]);
+    },
+    设置损坏: () => {
+      world.disk = "{";
+      unsaved = true;
+      // 「试过」也跟着没了；用户重新打开开关后可以再试一次。
+      submitted.clear();
+      start();
+    },
+    杀进程: start,
+  };
+  // 多走「下完、离开、满 30 秒」这条主线，否则很少真的走到安装。
+  const often = { 换清单: 2, 下完: 4, 离开: 4, 宽限期满: 5, 回来: 3, 放行: 3 };
+  const names = Object.keys(events).flatMap((name) =>
+    Array.from({ length: often[name as keyof typeof often] ?? 1 }, () => name),
+  );
+
+  start();
+  for (let step = 0; step < STEPS; step += 1) {
+    const name = random.pick(names);
+    trace.push(name);
+    await events[name]!();
+    await settle();
+    if (!phone.isAlive()) {
+      // 装上了，系统结束了进程；用户再打开是新版本。
+      reached.add("装上");
+      trace.push("装上后重开");
+      excused = true;
+      world.visible = true;
+      start();
+      await settle();
+    }
+    if (!world.saves || phone.holding().includes("save")) unsaved = true;
+
+    const { target: current, phase } = controller.getState();
+    if ((current === null) !== (phase === "idle")) fail(`目标和阶段对不上：${phase}`);
+    const expected = phase === "downloading" && current ? [contentOf(current)] : [];
+    const jobs = phone.job();
+    if (jobs.length > 1 || jobs.some((job) => !expected.includes(contentOf(job)))) {
+      fail(`有没人管的系统任务：${jobs.map(contentOf).join()}，阶段 ${phase}`);
+    }
+    if (jobs.some((job) => job.manual !== current?.manual)) fail("系统任务的手动标记和目标不符");
+    if (jobs.some((job) => !job.manual) && !on) fail("开关关着还留着自动任务");
+    if (informed && current?.source === "github" && contentOf(current) !== contentOf(known!)) {
+      fail("目标和最新已知 GitHub 清单不符");
+    }
+    const kept = current && fromComputer && contentOf(current) === contentOf(fromComputer);
+    if (fromComputer && !kept && !excused && !spoiled) fail("用户从电脑拿的包没了");
+    if (!kept) spoiled = false;
+    fromComputer = current?.source === "computer" ? current : null;
+    if (fromComputer) reached.add("电脑目标");
+    excused = false;
+    verify();
+  }
+
+  // 收尾：一切恢复正常后，新版一定装得上。
+  trace.push("恢复正常");
+  for (const step of phone.holding()) await phone.release(step);
+  Object.assign(world, { saves: true, busy: false, permitted: true, visible: true });
+  world.commit = "installed";
+  world.github = release(999, integrity("c"));
+  start();
+  await settle();
+  if (!on) {
+    on = true;
+    background(controller.setAutoUpdate(true));
+  }
+  background(controller.enter());
+  await settle();
+  if (phone.job()[0]?.versionCode !== 999) fail("恢复正常后没有下载新版");
+  verify();
+  await phone.finish();
+  waited = true;
+  await leave(phone, controller);
+  if (world.installed !== 999) fail("恢复正常后没有装上新版");
+  verify();
+  return reached;
+}
+
+describe("随机事件顺序", () => {
+  it(`${RUNS} 轮、每轮 ${STEPS} 步，每步都守住不变量`, async () => {
+    const reached = new Set<string>();
+    for (let seed = 1; seed <= RUNS; seed += 1) {
+      for (const item of await replay(seed)) reached.add(item);
+    }
+    // 走不到这些情形，上面的不变量就白查了。
+    expect([...reached].toSorted()).toEqual(
+      [
+        "自动下载",
+        "手动下载",
+        "改用流量",
+        "电脑目标",
+        "下载bad",
+        "下载failed",
+        "下载local",
+        "静默提交",
+        "装上",
+      ].toSorted(),
+    );
   });
 });

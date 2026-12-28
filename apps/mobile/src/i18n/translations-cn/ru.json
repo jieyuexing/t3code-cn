@@ -173,10 +173,13 @@
   "b2998b80b6373ef6": ["Version ", ["versionCode"], " is downloaded, tap to install"],
   "d4e8db4fe7606e3b": "Download new versions on Wi-Fi and install them while you are away from the app",
   "bb13948928f4ce11": "Installing…",
-  "380ec9fe52504565": "Waiting for Wi-Fi, tap to download now",
   "760188cd540218bb": "Waiting for the network, tap to cancel",
-  "54505c0724bfb449": ["Download about ", ["megabytes"], " MB again on mobile data?"],
   "b3c57dfa7e2557a1": "What has been downloaded can only continue on Wi-Fi.",
   "2a0f3a6da283f667": "Keep waiting",
-  "598d3fac7647c261": "Download again"
+  "405d50667b15790b": "Waiting for Wi-Fi, tap for options",
+  "cda6ee01daea34a4": ["Download about ", ["megabytes"], " MB on mobile data"],
+  "5a9b76584d1ef9ad": "Cancel this download?",
+  "d437f03c6388ad47": "What has been downloaded will be deleted.",
+  "810a339cc8bad476": "Keep downloading",
+  "f31aeae456c8e92b": "Waiting for Wi-Fi"
 }
