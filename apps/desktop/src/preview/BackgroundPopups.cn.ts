@@ -38,7 +38,7 @@ export const quietPopupOptions = (
 
 /**
  * 没人在看或 Agent 正在操作的标签先不弹原生框，轮到用户时还没人回应再补弹；Agent 弹的小窗同理。
- * T3 窗口最小化或隐藏也算没人在看。macOS 锁屏时 Electron 不发 `show`，解锁后才补弹。
+ * T3 窗口最小化或隐藏也算没人在看。
  */
 export const keepPopupsQuiet = (webContents: Electron.WebContents, tab: Watching) => {
   const hostWindow = hostWindowOf(webContents);
