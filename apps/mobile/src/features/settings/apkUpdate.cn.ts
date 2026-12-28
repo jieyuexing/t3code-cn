@@ -29,7 +29,12 @@ export interface ApkTarget {
   readonly url: string;
   /** 用户点出来的：可用流量，开关关着也下。 */
   readonly manual: boolean;
+  /** GitHub 的包改从电脑下时，这次点击已经问过的电脑；跟着系统任务走，重启后也不重复试。 */
+  readonly tried?: ReadonlyArray<string>;
 }
+
+/** 清单里写的那个包。 */
+export type ApkFound = Omit<ApkTarget, "manual" | "tried">;
 
 export interface ApkFile {
   readonly uri: string;
@@ -156,8 +161,15 @@ export function apkPackageName({ versionCode, integrity }: ApkTarget): string {
 /** 写进系统下载任务的身份；格式变了就改版本号，旧任务会因认不出而被移除。 */
 const JOB_TAG = "t3-apk-update/1 ";
 
-export function apkJobTag({ versionCode, integrity, source, url, manual }: ApkTarget): string {
-  return JOB_TAG + JSON.stringify({ versionCode, integrity, source, url, manual });
+export function apkJobTag({
+  versionCode,
+  integrity,
+  source,
+  url,
+  manual,
+  tried,
+}: ApkTarget): string {
+  return JOB_TAG + JSON.stringify({ versionCode, integrity, source, url, manual, tried });
 }
 
 export function parseApkJobTag(tag: string): ApkTarget | null {
@@ -175,10 +187,21 @@ export type ApkUpdatePlan =
   | { readonly kind: "confirm" }
   | { readonly kind: "aim"; readonly target: ApkTarget };
 
+const sameContent = (one: ApkIntegrity | null, other: ApkIntegrity | null) =>
+  one?.size === other?.size && one?.sha256 === other?.sha256;
+
+/** 电脑上的是不是同一个包；没写摘要的先当是，下完仍按 `target` 的摘要核对。 */
+export function isSameApk(found: ApkFound, target: ApkTarget): boolean {
+  return (
+    found.versionCode === target.versionCode &&
+    (found.integrity === null || sameContent(found.integrity, target.integrity))
+  );
+}
+
 /** 读到清单后拿当前目标怎么办。手动权限只跟着用户点的那个包，换版后按自动规则。 */
 export function planApkUpdate(input: {
   /** 读不到清单时为 `null`。 */
-  readonly found: Omit<ApkTarget, "manual"> | null;
+  readonly found: ApkFound | null;
   readonly installedBuild: string | null;
   readonly current: ApkTarget | null;
   readonly clicked: boolean;
@@ -189,8 +212,7 @@ export function planApkUpdate(input: {
   if (found === null) return { kind: "keep" };
   if (
     current?.versionCode === found.versionCode &&
-    current.integrity?.size === found.integrity?.size &&
-    current.integrity?.sha256 === found.integrity?.sha256
+    sameContent(current.integrity, found.integrity)
   ) {
     return { kind: current.source === found.source ? "keep" : "confirm" };
   }

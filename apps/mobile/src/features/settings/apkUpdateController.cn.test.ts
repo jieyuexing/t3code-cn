@@ -19,6 +19,9 @@ import {
 } from "./apkUpdateController.cn";
 
 const COMPUTER = "https://host.example.ts.net/apk/latest.json";
+const LAPTOP = "https://laptop.example.ts.net/apk/latest.json";
+/** 有网却连不上，系统在等重试。 */
+const STUCK = { bytes: 0, total: -1, waiting: "retry" } as const;
 const MINUTE = 60_000;
 
 const integrity = (letter = "a", size = 3): ApkIntegrity => ({ size, sha256: letter.repeat(64) });
@@ -681,7 +684,7 @@ describe("电脑来源", () => {
     expect(controller.getState().target).toBeNull();
   });
 
-  it("[V] GitHub 的新版下不来时不改下电脑上的旧版，离开也不反复重下", async () => {
+  it("[V] GitHub 的新版下不来时，电脑上的旧版不拿来顶替，离开也不反复重下", async () => {
     const phone = createPhone();
     phone.world.github = release(102);
     phone.world.computers.set(COMPUTER, release(101));
@@ -690,7 +693,6 @@ describe("电脑来源", () => {
     await expect(checked).resolves.toEqual({ kind: "download-failed" });
     for (let i = 0; i < 3; i += 1) await leave(phone, controller);
     expect(phone.world.enqueued.map((item) => item.versionCode)).toEqual([102]);
-    expect(phone.world.asked).not.toContain(COMPUTER);
   });
 
   it("GitHub 没有新版或版本更旧时，留着用户从电脑拿的包", async () => {
@@ -758,6 +760,166 @@ describe("电脑来源", () => {
     expect(phone.world.enqueued).toHaveLength(1);
     expect(phone.world.asked).toEqual([COMPUTER]);
     expect(phone.world.prepared).toBe(0);
+  });
+});
+
+describe("用户点的 GitHub 包下不来时改从电脑下", () => {
+  const backup = (manifestUrl = COMPUTER, tried = [COMPUTER]) =>
+    target(101, {
+      url: manifestUrl.replace("latest.json", "yuezhan-101.apk"),
+      manual: true,
+      tried,
+    });
+  const STOPS = ["下载失败", "等重试"] as const;
+
+  /** 点了检查，GitHub 清单读得到、包下不来。 */
+  async function blocked(
+    stop: (typeof STOPS)[number],
+    computers: Record<string, ApkManifest | null>,
+    clicked = true,
+  ) {
+    const phone = createPhone();
+    for (const [url, manifest] of Object.entries(computers)) {
+      phone.world.computers.set(url, manifest);
+    }
+    const started = await downloading(phone, clicked);
+    await (stop === "等重试" ? phone.progress(STUCK) : phone.finish("failed"));
+    return { phone, ...started };
+  }
+
+  it("下载失败或 0 字节等重试都改从电脑下，仍记 GitHub 来源，这次点击等到的是新地址的结果", async () => {
+    for (const stop of STOPS) {
+      for (const content of [integrity(), null]) {
+        const { phone, controller, checked } = await blocked(stop, {
+          [COMPUTER]: release(101, content),
+        });
+        expect(phone.job()).toEqual([backup()]);
+        expect(controller.getState()).toMatchObject({ phase: "downloading", target: backup() });
+        await phone.finish();
+        await expect(checked).resolves.toEqual({ kind: "ready" });
+        await leave(phone, controller);
+        expect(phone.world.submitted).toEqual([101]);
+      }
+    }
+  });
+
+  it("电脑清单没写摘要时，下到的内容仍按 GitHub 的核对", async () => {
+    const { phone, checked } = await blocked("下载失败", { [COMPUTER]: release(101, null) });
+    await phone.finish("done", integrity("b"));
+    await expect(checked).resolves.toEqual({ kind: "corrupt" });
+    expect(phone.world.files.size + phone.world.jobs.size).toBe(0);
+  });
+
+  it("电脑版本不同、摘要不同、读不到或没有电脑：失败照报，等重试的接着等、可以取消", async () => {
+    for (const manifest of [
+      release(102),
+      release(100),
+      release(101, integrity("b")),
+      release(101, integrity("a", 4)),
+      null,
+      undefined,
+    ]) {
+      const computers: Record<string, ApkManifest | null> =
+        manifest === undefined ? {} : { [COMPUTER]: manifest };
+      const failed = await blocked("下载失败", computers);
+      await expect(failed.checked).resolves.toEqual({ kind: "download-failed" });
+      expect(failed.phone.world.jobs.size).toBe(0);
+
+      const waiting = await blocked("等重试", computers);
+      await waiting.phone.progress(STUCK);
+      expect(waiting.phone.job()).toEqual([target(101, { manual: true })]);
+      await waiting.controller.cancel();
+      await expect(waiting.checked).resolves.toEqual({ kind: "cancelled" });
+      expect(waiting.phone.world.jobs.size).toBe(0);
+      for (const { phone } of [failed, waiting]) {
+        expect(phone.world.enqueued).toHaveLength(1);
+        expect(phone.world.asked.filter((url) => url === COMPUTER).length).toBeLessThanOrEqual(1);
+      }
+    }
+  });
+
+  it("等重试期间电脑才连上，也用得上", async () => {
+    const { phone } = await blocked("等重试", {});
+    phone.world.computers.set(COMPUTER, release(101));
+    await phone.progress(STUCK);
+    expect(phone.job()).toEqual([backup()]);
+  });
+
+  it("换源途中取消：迟到的电脑清单不再开始下载", async () => {
+    for (const stop of STOPS) {
+      const phone = createPhone();
+      phone.world.computers.set(COMPUTER, release(101));
+      const { controller, checked } = await downloading(phone, true);
+      phone.hold("read");
+      await (stop === "等重试" ? phone.progress(STUCK) : phone.finish("failed"));
+      await controller.cancel();
+      await phone.release("read");
+      await expect(checked).resolves.toEqual({ kind: "cancelled" });
+      expect(controller.getState()).toMatchObject({ phase: "idle", target: null });
+      expect(phone.world.enqueued).toHaveLength(1);
+      expect(phone.world.jobs.size).toBe(0);
+    }
+  });
+
+  it("问电脑期间 GitHub 那边开始下了就不换，之后断网也接着续传；真失败了再用上问到的地址", async () => {
+    const phone = createPhone();
+    phone.world.computers.set(COMPUTER, release(101));
+    await downloading(phone, true);
+    phone.hold("read");
+    await phone.progress(STUCK);
+    await phone.progress({ bytes: 1, total: 3, waiting: null });
+    await phone.release("read");
+    for (const waiting of ["retry", "network"] as const) {
+      await phone.progress({ bytes: 1, total: 3, waiting });
+      expect(phone.job()).toEqual([target(101, { manual: true })]);
+    }
+    await phone.finish("failed");
+    expect(phone.job()).toEqual([backup()]);
+    expect(phone.world.asked.filter((url) => url === COMPUTER)).toHaveLength(1);
+  });
+
+  it("只是没有网络时不问电脑", async () => {
+    const phone = createPhone();
+    phone.world.computers.set(COMPUTER, release(101));
+    await downloading(phone, true);
+    await phone.progress({ bytes: 0, total: -1, waiting: "network" });
+    expect(phone.world.asked).toEqual([RELEASE_MANIFEST_URL]);
+  });
+
+  it("换源后杀进程，重启接回同一个任务；每台电脑最多试一次，都失败就不留任务", async () => {
+    for (const stop of STOPS) {
+      const { phone } = await blocked(stop, {
+        [COMPUTER]: release(101),
+        [LAPTOP]: release(101),
+      });
+      expect(phone.job()).toEqual([backup()]);
+      const again = async (fails: () => Promise<void>) => {
+        const controller = phone.boot();
+        const checked = controller.check(false);
+        await settle();
+        await fails();
+        return { controller, checked };
+      };
+      await again(() => (stop === "等重试" ? phone.progress(STUCK) : phone.finish("failed")));
+      expect(phone.job()).toEqual([backup(LAPTOP, [COMPUTER, LAPTOP])]);
+      const last = await again(() => phone.finish("failed"));
+      await expect(last.checked).resolves.toEqual({ kind: "download-failed" });
+      expect(last.controller.getState()).toMatchObject({ phase: "idle", target: null });
+      expect(phone.world.jobs.size).toBe(0);
+      expect(phone.world.enqueued.map((item) => item.url)).toEqual([
+        target(101).url,
+        backup().url,
+        backup(LAPTOP).url,
+      ]);
+    }
+  });
+
+  it("自动下载不改用电脑", async () => {
+    for (const stop of STOPS) {
+      const { phone } = await blocked(stop, { [COMPUTER]: release(101) }, false);
+      expect(phone.world.asked).toEqual([RELEASE_MANIFEST_URL]);
+      expect(phone.world.enqueued).toEqual([target(101)]);
+    }
   });
 });
 
@@ -991,6 +1153,7 @@ function createRandom(seed: number) {
   };
 }
 
+const GITHUB = RELEASE_MANIFEST_URL.replace("latest.json", "");
 const RUNS = 3000;
 const STEPS = 60;
 
@@ -1036,9 +1199,16 @@ async function replay(seed: number): Promise<Set<string>> {
   let spoiled = false;
   let unsaved = false;
   let fromComputer: ApkTarget | null = null;
+  /** GitHub 的任务一个字节都没下到、在等重试。 */
+  let stuck = false;
+  /** 同一次点击里已经下载过的电脑地址；目标换了就是新的一次。 */
+  const used = new Set<string>();
+  let usedFor: string | null = null;
 
   world.onRead = (url, manifest) => {
     if (manifest === null) return;
+    // 替 GitHub 的包找备用地址，不改变该追哪个包。
+    if (url !== RELEASE_MANIFEST_URL && controller.getState().target) return;
     if (clicks.size > 0) {
       clicked.add(contentOf(manifest));
       if (manifest.versionCode <= cancelled) cancelled = 0;
@@ -1057,7 +1227,17 @@ async function replay(seed: number): Promise<Set<string>> {
     if (!wanted.manual && !on) fail("开关关着时自动下载");
     if (!wanted.manual && wanted.versionCode <= cancelled) fail("自动下载取消过的版本");
     if (!wanted.manual && wanted.source !== "github") fail("自动下载电脑来源的包");
-    if (valid.has(content)) fail(`${content} 没有失效却重复下载`);
+    const backup = wanted.source === "github" && !wanted.url.startsWith(GITHUB);
+    if (valid.has(content) && !(backup && stuck)) fail(`${content} 没有失效却重复下载`);
+    if (backup) {
+      if (!wanted.manual) fail("自动下载改用了电脑");
+      if (known && content !== contentOf(known)) fail("从电脑下的不是 GitHub 的那个包");
+      if (used.has(wanted.url)) fail(`同一次点击里 ${wanted.url} 下了两次`);
+      used.add(wanted.url);
+      reached.add(stuck ? "等重试时改从电脑下" : "失败后改从电脑下");
+    }
+    if (world.jobs.size > 0) fail("旧任务还在就新建任务");
+    stuck = false;
     valid.add(content);
     reached.add(wanted.manual ? "手动下载" : "自动下载");
   };
@@ -1066,6 +1246,7 @@ async function replay(seed: number): Promise<Set<string>> {
   };
   world.onSubmit = (content, versionCode) => {
     if (!waited) fail("最近一次离开还没满 30 秒就安装");
+    if (controller.getState().target?.source !== "github") fail("静默安装纯电脑来源的包");
     if (!known || contentOf({ versionCode, integrity: content }) !== contentOf(known)) {
       fail("装了和最新已知 GitHub 清单不符的包");
     }
@@ -1111,12 +1292,11 @@ async function replay(seed: number): Promise<Set<string>> {
     },
     换电脑清单: () => {
       world.computers.clear();
-      const manifest = random.pick(manifests);
-      if (random.chance(0.8)) {
-        world.computers.set(
-          COMPUTER,
-          random.chance(0.2) ? { ...manifest, integrity: null } : manifest,
-        );
+      for (const url of [COMPUTER, LAPTOP]) {
+        // 一半情况和 GitHub 发布的一样，才走得到备用下载。
+        const manifest = (random.chance(0.5) && world.github) || random.pick(manifests);
+        if (random.chance(0.3)) continue;
+        world.computers.set(url, random.chance(0.2) ? { ...manifest, integrity: null } : manifest);
       }
     },
     点检查: () => {
@@ -1137,6 +1317,8 @@ async function replay(seed: number): Promise<Set<string>> {
     用流量下: () => {
       const { target: current, progress, phase } = controller.getState();
       if (!current) return;
+      // 用户又点了一次。
+      used.clear();
       if (phase === "ready") {
         // 界面只在缓存包核对不过时才这样做；没有摘要的包只要还在就算过。
         if (current.integrity === null) return;
@@ -1179,13 +1361,24 @@ async function replay(seed: number): Promise<Set<string>> {
     安装权限: () => {
       world.permitted = random.chance(0.8);
     },
-    下载进度: () =>
-      phone.progress({ bytes: 1, total: 3, waiting: random.pick([null, "wifi", "network"]) }),
+    下载进度: () => {
+      stuck = false;
+      return phone.progress({
+        bytes: 1,
+        total: 3,
+        waiting: random.pick([null, "wifi", "network", "retry"]),
+      });
+    },
+    连不上: () => {
+      stuck = true;
+      return phone.progress(STUCK);
+    },
     下完: async () => {
       if (![...world.jobs.values()][0]?.watcher) return;
       if (random.chance(0.75)) return phone.finish();
       excused = true;
       valid.clear();
+      stuck = false;
       const result = random.pick(["bad", "failed", "local"] as const);
       reached.add(`下载${result}`);
       spoiled ||= result === "bad";
@@ -1250,6 +1443,9 @@ async function replay(seed: number): Promise<Set<string>> {
       fail(`有没人管的系统任务：${jobs.map(contentOf).join()}，阶段 ${phase}`);
     }
     if (jobs.some((job) => job.manual !== current?.manual)) fail("系统任务的手动标记和目标不符");
+    const chasing = current && contentOf(current);
+    if (chasing !== usedFor) used.clear();
+    usedFor = chasing;
     if (jobs.some((job) => !job.manual) && !on) fail("开关关着还留着自动任务");
     if (informed && current?.source === "github" && contentOf(current) !== contentOf(known!)) {
       fail("目标和最新已知 GitHub 清单不符");
@@ -1300,6 +1496,8 @@ describe("随机事件顺序", () => {
         "手动下载",
         "改用流量",
         "电脑目标",
+        "失败后改从电脑下",
+        "等重试时改从电脑下",
         "下载bad",
         "下载failed",
         "下载local",

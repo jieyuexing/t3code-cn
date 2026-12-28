@@ -141,7 +141,7 @@ function AndroidApkUpdateRow() {
         return gt`Installing…`;
       case "downloading": {
         if (progress?.waiting === "wifi") return gt`Waiting for Wi-Fi, tap for options`;
-        if (progress?.waiting === "network") return gt`Waiting for the network, tap to cancel`;
+        if (progress?.waiting) return gt`Waiting for the network, tap to cancel`;
         const percent = progress ? apkDownloadPercent(progress.bytes, progress.total) : null;
         return percent === null
           ? gt`Downloaded ${{ megabytes: megabytes(progress?.bytes ?? 0) }} MB, tap to cancel`

@@ -98,7 +98,7 @@ internal class ApkDownload(private val context: Context) {
   ): String {
     var job = find(id)
     while (job != null && job.status !in ENDED) {
-      onProgress(job.bytes, job.total, waitingFor(job.status, allowMetered))
+      onProgress(job.bytes, job.total, waitingFor(job, allowMetered))
       delay(POLL_MS)
       job = find(id)
     }
@@ -118,13 +118,14 @@ internal class ApkDownload(private val context: Context) {
 
   private fun find(id: Long) = jobs().firstOrNull { it.id == id }
 
-  private fun waitingFor(status: Int, allowMetered: Boolean): String? = when {
-    status == DownloadManager.STATUS_RUNNING -> null
+  private fun waitingFor(job: Job, allowMetered: Boolean): String? = when {
+    job.status == DownloadManager.STATUS_RUNNING -> null
     // 一个网络都没有时系统也报“计费”，要先排除。
     !hasUsableNetwork() -> "network"
     !allowMetered && connectivity.isActiveNetworkMetered -> "wifi"
-    status == DownloadManager.STATUS_PAUSED -> "network"
-    else -> null
+    job.status != DownloadManager.STATUS_PAUSED -> null
+    job.reason == DownloadManager.PAUSED_WAITING_TO_RETRY -> "retry"
+    else -> "network"
   }
 
   // 系统下载器只在验证过能上网的网络上开工，没验证过的网络等同断网。

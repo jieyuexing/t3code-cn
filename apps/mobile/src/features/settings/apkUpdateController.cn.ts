@@ -1,11 +1,13 @@
 import {
   type ApkFile,
+  type ApkFound,
   type ApkManifest,
   type ApkSource,
   type ApkTarget,
   apkDownloadUrl,
   apkPackageName,
   isApkNewer,
+  isSameApk,
   parseApkJobTag,
   planApkUpdate,
   RELEASE_MANIFEST_URL,
@@ -21,8 +23,8 @@ const FRESH_MS = 5 * 60_000;
 export interface ApkProgress {
   readonly bytes: number;
   readonly total: number;
-  /** 暂停原因：等不计费网络，或等网络恢复。 */
-  readonly waiting: "wifi" | "network" | null;
+  /** 暂停原因：等不计费网络、等网络恢复，或有网但连不上、等系统重试。 */
+  readonly waiting: "wifi" | "network" | "retry" | null;
 }
 
 export interface ApkUpdateOutcome {
@@ -167,41 +169,88 @@ export function createApkUpdateController(platform: ApkUpdatePlatform) {
     next.catch(() => {});
   }
 
+  async function readManifest(
+    url: string,
+    source: ApkSource,
+    signal: AbortSignal,
+  ): Promise<ApkFound | null> {
+    const manifest = await platform.loadManifest(url, signal).catch(() => null);
+    if (manifest === null) return null;
+    const { file, versionCode, integrity } = manifest;
+    return { versionCode, integrity, source, url: apkDownloadUrl(url, file) };
+  }
+
+  /** 用户点的 GitHub 包下不来时，在没问过的电脑上找同一个包；身份和摘要仍是 GitHub 的。 */
+  async function findBackup(target: ApkTarget, tried: string[]): Promise<ApkTarget | null> {
+    if (!target.manual || target.source !== "github") return null;
+    for (const url of platform.computerUrls()) {
+      if (tried.includes(url)) continue;
+      tried.push(url);
+      const found = await readManifest(url, "computer", new AbortController().signal);
+      if (found && isSameApk(found, target)) return { ...target, url: found.url, tried };
+    }
+    return null;
+  }
+
   async function fetchPackage(target: ApkTarget, pruned: Promise<void>): Promise<ApkUpdateOutcome> {
     const mine = epoch;
     const stale = () => epoch !== mine;
+    /** 作废后交出去的结果；换了地址就是新地址的结果。 */
+    let moved: Promise<ApkUpdateOutcome> = Promise.resolve(CANCELLED);
+    const moveTo = (backup: ApkTarget) => {
+      aim(backup);
+      moved = transfer;
+      return moved;
+    };
+    const tried = [...(target.tried ?? [])];
+    let seeking: Promise<ApkTarget | null> = Promise.resolve(null);
+    /** 一次只问一台；找到过就不再问。 */
+    const seek = () => {
+      seeking = seeking.then((backup) => backup ?? (stale() ? null : findBackup(target, tried)));
+      return seeking;
+    };
+    /** 有网却一个字节都没下到。已经下到一部分的留着续传。 */
+    const stuck = () => state.progress?.waiting === "retry" && state.progress.bytes === 0;
     /** 没下成就什么都不留，尤其是系统任务。 */
     const giveUp = async (outcome: ApkUpdateOutcome) => {
-      if (stale()) return CANCELLED;
+      if (stale()) return moved;
       void commit({ target: null, phase: "idle", progress: null });
       await platform.prune(null);
       return outcome;
     };
     try {
       await pruned;
-      if (stale()) return CANCELLED;
+      if (stale()) return moved;
       const file = platform.packageFile(apkPackageName(target));
       if (file.exists) void commit({ phase: "verifying" });
       // 没有摘要的旧包认不出是不是同一个，不复用。
       if (target.integrity === null || !(await verifiedApk(file, target.integrity))) {
-        if (stale()) return CANCELLED;
+        if (stale()) return moved;
         void commit({ phase: "downloading" });
         const result = await platform.download(target, (progress) => {
-          if (!stale()) change({ progress });
+          if (stale()) return;
+          change({ progress });
+          if (!stuck()) return;
+          void seek().then((backup) => {
+            if (backup && !stale() && stuck()) void moveTo(backup);
+          });
         });
-        if (result === "failed") return giveUp({ kind: "download-failed" });
+        if (result === "failed") {
+          const backup = await seek();
+          return backup && !stale() ? moveTo(backup) : giveUp({ kind: "download-failed" });
+        }
         if (result === "cancelled") return giveUp(CANCELLED);
-        if (stale()) return CANCELLED;
+        if (stale()) return moved;
         // 系统任务已经移走，核对期间进程没了也要记得这个目标。
         void commit({ phase: "verifying", progress: null });
         if (!(await verifiedApk(file, target.integrity))) return giveUp({ kind: "corrupt" });
       }
-      if (stale()) return CANCELLED;
+      if (stale()) return moved;
       void commit({ phase: "ready" });
       if (!platform.isVisible()) void leave().catch(() => {});
       return { kind: "ready" };
     } catch (error) {
-      if (stale()) return CANCELLED;
+      if (stale()) return moved;
       await giveUp(CANCELLED).catch(() => {});
       throw error;
     }
@@ -265,18 +314,14 @@ export function createApkUpdateController(platform: ApkUpdatePlatform) {
 
   async function settle(mine: Reading) {
     const { signal } = mine.request;
-    const load = async (url: string, source: ApkSource) => {
-      const manifest = await platform.loadManifest(url, signal).catch(() => null);
-      if (manifest === null) return null;
-      const { file, versionCode, integrity } = manifest;
-      return { versionCode, integrity, source, url: apkDownloadUrl(url, file) };
-    };
-    let found = platform.releases ? await load(RELEASE_MANIFEST_URL, "github") : null;
-    // 电脑只在用户点了、GitHub 用不了、手上也没有目标时才问。
+    let found = platform.releases
+      ? await readManifest(RELEASE_MANIFEST_URL, "github", signal)
+      : null;
+    // 清单只在用户点了、GitHub 读不到、手上也没有目标时才改问电脑。
     if (found === null && mine.clicked && state.target === null) {
       for (const url of platform.computerUrls()) {
         if (signal.aborted || found !== null) break;
-        found = await load(url, "computer");
+        found = await readManifest(url, "computer", signal);
       }
     }
     if (signal.aborted) return "cancelled";
@@ -286,7 +331,7 @@ export function createApkUpdateController(platform: ApkUpdatePlatform) {
     return found ? "read" : "unreachable";
   }
 
-  function apply(found: Omit<ApkTarget, "manual">, clicked: boolean) {
+  function apply(found: ApkFound, clicked: boolean) {
     const installedBuild = platform.installedBuild();
     const { target, autoUpdate, dismissed } = state;
     const newer = isApkNewer(found.versionCode, installedBuild);
@@ -362,16 +407,11 @@ export function createApkUpdateController(platform: ApkUpdatePlatform) {
   async function leave() {
     restore();
     const departure = ++departures;
-    const mine = epoch;
     const { target } = state;
     if (target === null || !willAutoInstall()) return;
-    /** 每个异步步骤之后都问一遍；读到别的清单、取消、关开关、再次离开都会让它变假。 */
+    /** 每个异步步骤之后都问一遍。换了目标要么不再是已下好，要么下好时算又一次离开，都会变假。 */
     const valid = () =>
-      departure === departures &&
-      epoch === mine &&
-      mayAutoInstall() &&
-      !platform.isVisible() &&
-      !platform.isBusy();
+      departure === departures && mayAutoInstall() && !platform.isVisible() && !platform.isBusy();
 
     if (!checkedWithin(FRESH_MS) && (await read(false)) !== "read") return;
     await platform.delay(INSTALL_GRACE_MS);
@@ -384,7 +424,7 @@ export function createApkUpdateController(platform: ApkUpdatePlatform) {
     if (!valid()) return;
     const file = platform.packageFile(apkPackageName(target));
     if (!(await verifiedApk(file, target.integrity))) {
-      if (epoch === mine) aim(null);
+      if (state.target === target) aim(null);
       return;
     }
     if (!valid()) return;
