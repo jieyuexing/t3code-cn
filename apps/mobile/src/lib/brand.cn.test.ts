@@ -13,12 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { withOwnAppName } from "../features/connection/connectionSelfName.cn";
 import { buildSubscriptionUsageSnapshot } from "../widgets/subscriptionUsageSnapshot";
-import {
-  YUEZHAN_COLORS,
-  YUEZHAN_MARK,
-  YUEZHAN_NOTIFICATION_VIEWPORT,
-  yuezhanNameFor,
-} from "./brand.cn";
+import { YUEZHAN_COLORS, YUEZHAN_MARK, YUEZHAN_NOTIFICATION_VIEWPORT } from "./brand.cn";
 
 const mobileRoot = NodeURL.fileURLToPath(new URL("../../", import.meta.url));
 const NOTIFICATION_PLUGIN = "./plugins/withAndroidYuezhanNotificationIcon.cjs";
@@ -60,7 +55,7 @@ function nativeFallbacks(config: Awaited<ReturnType<typeof loadConfig>>) {
   ];
 }
 
-describe("月栈独立品牌的构建配置", () => {
+describe("J3 Code 独立品牌的构建配置", () => {
   it("不设品牌开关时沿用上游名称和图标", async () => {
     const config = await loadConfig("production");
     expect(config.name).toBe("T3 Code");
@@ -76,11 +71,8 @@ describe("月栈独立品牌的构建配置", () => {
   it("正式版启用品牌时换名称和安卓图标，保留可覆盖安装的标识", async () => {
     const upstream = await loadConfig("production");
     const config = await loadConfig("production", "yuezhan");
-    expect(config.name).toBe("Yuezhan");
-    expect(Object.keys(config.locales ?? {})).toEqual(["zh", "zh-Hant", "zh-TW", "zh-HK", "zh-MO"]);
-    for (const locale of Object.values(config.locales ?? {})) {
-      expect(locale).toEqual({ android: { app_name: "月栈" } });
-    }
+    expect(config.name).toBe("J3 Code");
+    expect(config.locales).toBeUndefined();
     expect(config.extra?.brand).toBe("yuezhan");
     expect(config.android?.package).toBe("com.t3tools.t3code");
     expect([config.scheme, config.slug]).toEqual([upstream.scheme, upstream.slug]);
@@ -214,14 +206,10 @@ describe("月栈独立品牌的构建配置", () => {
 });
 
 describe("应用内名称", () => {
-  it("中文界面叫月栈，其他语言叫 Yuezhan", () => {
-    expect(["zh", "en", "ja"].map(yuezhanNameFor)).toEqual(["月栈", "Yuezhan", "Yuezhan"]);
-  });
-
   it("小组件文案使用传入的应用名，默认仍是 T3", () => {
     const textFor = (app?: string) =>
       buildSubscriptionUsageSnapshot(new Map(), "t3code://usage", 6, mSource, app).text?.openApp;
-    expect([textFor(), textFor("月栈")]).toEqual(["Open T3", "Open 月栈"]);
+    expect([textFor(), textFor("J3 Code")]).toEqual(["Open T3", "Open J3 Code"]);
   });
 });
 
@@ -238,7 +226,7 @@ describe("连接诊断里的自称", () => {
         lastFailure: failure as ConnectionAttemptError | null,
       },
     });
-    return withOwnAppName(diagnosis!, mSource, "月栈").steps;
+    return withOwnAppName(diagnosis!, mSource, "J3 Code").steps;
   };
 
   // 上游改了原句时这里会失败，提醒同步 connectionSelfName.cn.ts。
@@ -251,7 +239,7 @@ describe("连接诊断里的自称", () => {
       { hop: "relay", failureCause: "relay_error" },
       { hop: "device" },
     ].flatMap(stepsFor);
-    expect(steps.filter((step) => step.includes("月栈"))).toHaveLength(7);
+    expect(steps.filter((step) => step.includes("J3 Code"))).toHaveLength(7);
     expect(steps.filter((step) => step.includes("T3 Code"))).toEqual([]);
   });
 

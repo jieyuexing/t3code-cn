@@ -1,20 +1,16 @@
 /**
- * fork 自建安卓发行版的独立品牌「月栈」。构建配置、运行时和图标生成脚本共用，不依赖原生模块。
+ * fork 自建安卓发行版的独立品牌「J3 Code」。构建配置、运行时和图标生成脚本共用，不依赖原生模块。
+ * 标识符沿用首发时的代号 yuezhan：已装客户端按 `yuezhan-<versionCode>.apk` 校验更新包名，不随显示名改。
  * 只有 `APP_VARIANT=production` 且 `T3CODE_MOBILE_BRAND=yuezhan` 时启用。
  */
 export const YUEZHAN_BRAND = "yuezhan";
-export const YUEZHAN_APP_NAME = "Yuezhan";
-export const YUEZHAN_APP_NAME_ZH = "月栈";
+export const YUEZHAN_APP_NAME = "J3 Code";
 
 /** 构建期判定，app.config 与 Metro 共用；不设 `APP_VARIANT` 按正式版算。 */
 export function isYuezhanBuild(env: Readonly<Record<string, string | undefined>>): boolean {
   return (
     (env.APP_VARIANT ?? "production") === "production" && env.T3CODE_MOBILE_BRAND === YUEZHAN_BRAND
   );
-}
-
-export function yuezhanNameFor(locale: string): string {
-  return locale.startsWith("zh") ? YUEZHAN_APP_NAME_ZH : YUEZHAN_APP_NAME;
 }
 
 /** 商店条目和评分页属于上游应用；只有自建安卓发行版没有自己的条目。 */

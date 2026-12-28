@@ -4,7 +4,6 @@ import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 import {
   YUEZHAN_APP_NAME,
-  YUEZHAN_APP_NAME_ZH,
   YUEZHAN_BRAND,
   YUEZHAN_COLORS,
   YUEZHAN_MARK,
@@ -275,17 +274,6 @@ const config: ExpoConfig = {
     policy: runtimeVersionPolicy,
   },
   orientation: "portrait",
-  // 繁体地区不会回退到 `zh`（脚本不同），需要单独给 `zh-Hant`。
-  ...(isYuezhan
-    ? {
-        locales: Object.fromEntries(
-          ["zh", "zh-Hant", "zh-TW", "zh-HK", "zh-MO"].map((locale) => [
-            locale,
-            { android: { app_name: YUEZHAN_APP_NAME_ZH } },
-          ]),
-        ),
-      }
-    : {}),
   icon: variant.assets.appIcon,
   userInterfaceStyle: "automatic",
   updates: {

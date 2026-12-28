@@ -189,7 +189,7 @@ while [ $# -gt 1 ]; do [ "$1" != --out ] || out="$2"; shift; done
           inspect: () => ({
             badging: [
               `package: name='com.t3tools.t3code' versionCode='${VC}'`,
-              "application-label:'Yuezhan'",
+              "application-label:'J3 Code'",
               "native-code: 'arm64-v8a'",
               "",
             ].join("\n"),

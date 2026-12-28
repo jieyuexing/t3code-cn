@@ -12,13 +12,13 @@ const NEXT = 26122709;
 const COMMIT = "d1c939e8db8c5097fa59b5ca11f09ecf54c97d15";
 const SHORT = COMMIT.slice(0, 11);
 const DESKTOP_TAG = "cn-v0.1.19-nightly.20261226.6820";
-const TITLE = "月栈 Yuezhan 安卓版（非官方）";
+const TITLE = "J3 Code 安卓版（非官方）";
 
 // 取自本机 build-tools 37 对现役 APK 的实际输出格式。
 const inspection = (versionCode, over = {}) => {
   const {
     name = "com.t3tools.t3code",
-    label = "月栈",
+    label = "J3 Code",
     cert = CERT_SHA256,
     extra = "",
     abis = "'arm64-v8a'",
@@ -26,7 +26,7 @@ const inspection = (versionCode, over = {}) => {
   return {
     badging: [
       `package: name='${name}' versionCode='${versionCode}' versionName='2.6.3' platformBuildVersionName='17'`,
-      "application-label:'Yuezhan'",
+      `application-label:'${label}'`,
       `application-label-zh-CN:'${label}'`,
       extra,
       `native-code: ${abis}`,
@@ -790,6 +790,16 @@ NodeTest.test("rollback re-verifies the downloaded APK and writes nothing when i
     for (const github of [fake, corrupted, wrongVersion, unsigned]) {
       NodeAssert.deepEqual(github.writes, []);
       NodeAssert.equal(github.manifest().versionCode, NEW);
+    }
+  }),
+);
+
+NodeTest.test("rollback accepts packages published under the old app names", () =>
+  withFixture(({ roll, released }) => {
+    for (const label of ["月栈", "Yuezhan"]) {
+      const github = released();
+      roll(github, OLD, { over: { label } });
+      NodeAssert.equal(github.manifest().versionCode, OLD);
     }
   }),
 );
