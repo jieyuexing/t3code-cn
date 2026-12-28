@@ -8,6 +8,7 @@ import {
   YUEZHAN_BRAND,
   YUEZHAN_COLORS,
   YUEZHAN_MARK,
+  YUEZHAN_NOTIFICATION_VIEWPORT,
   isYuezhanBuild,
 } from "./src/lib/brand.cn.ts";
 
@@ -85,11 +86,11 @@ const YUEZHAN_ASSETS = {
   ...RELEASE_ASSETS,
   appIcon: "./assets/brand-yuezhan/icon.png",
   androidAdaptiveForeground: "./assets/brand-yuezhan/adaptive-foreground.png",
-  androidAdaptiveBackgroundColor: YUEZHAN_COLORS.nightBottom,
+  androidAdaptiveBackgroundColor: YUEZHAN_COLORS.background,
   androidAdaptiveBackgroundImage: "./assets/brand-yuezhan/adaptive-background.png",
   androidMonochromeIcon: "./assets/brand-yuezhan/monochrome.png",
   androidNotificationIcon: "./assets/brand-yuezhan/notification-icon.png",
-  androidNotificationColor: YUEZHAN_COLORS.nightTop,
+  androidNotificationColor: YUEZHAN_COLORS.notificationAccent,
 } as const;
 
 const VARIANT_CONFIG = {
@@ -482,7 +483,7 @@ const config: ExpoConfig = {
       {
         backgroundColor: "#ffffff",
         dark: {
-          backgroundColor: isYuezhan ? YUEZHAN_COLORS.nightBottom : "#0a0a0a",
+          backgroundColor: isYuezhan ? YUEZHAN_COLORS.background : "#0a0a0a",
         },
         // The welcome animation starts from this exact frame (WelcomeIntro). The legacy
         // full-screen mode is the only way to fit it to the screen width.
@@ -539,8 +540,8 @@ const config: ExpoConfig = {
           "./plugins/withAndroidYuezhanSourcePaths.cjs",
           [
             "./plugins/withAndroidYuezhanNotificationIcon.cjs",
-            { paths: [YUEZHAN_MARK.moon, ...YUEZHAN_MARK.layers] },
-          ] satisfies [string, { paths: string[] }],
+            { pathData: YUEZHAN_MARK.path, viewport: YUEZHAN_NOTIFICATION_VIEWPORT },
+          ] satisfies [string, { pathData: string; viewport: { size: number; offset: number } }],
         ]
       : []),
     ...(isIosPersonalTeamBuild ? ["./plugins/withoutIosPersonalTeamCapabilities.cjs"] : []),

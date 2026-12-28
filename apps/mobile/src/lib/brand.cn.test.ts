@@ -13,7 +13,12 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { withOwnAppName } from "../features/connection/connectionSelfName.cn";
 import { buildSubscriptionUsageSnapshot } from "../widgets/subscriptionUsageSnapshot";
-import { YUEZHAN_COLORS, yuezhanNameFor } from "./brand.cn";
+import {
+  YUEZHAN_COLORS,
+  YUEZHAN_MARK,
+  YUEZHAN_NOTIFICATION_VIEWPORT,
+  yuezhanNameFor,
+} from "./brand.cn";
 
 const mobileRoot = NodeURL.fileURLToPath(new URL("../../", import.meta.url));
 const NOTIFICATION_PLUGIN = "./plugins/withAndroidYuezhanNotificationIcon.cjs";
@@ -80,7 +85,10 @@ describe("月栈独立品牌的构建配置", () => {
     expect(config.android?.package).toBe("com.t3tools.t3code");
     expect([config.scheme, config.slug]).toEqual([upstream.scheme, upstream.slug]);
     expect(config.ios).toEqual(upstream.ios);
-    expect(pluginNamed(config.plugins, NOTIFICATION_PLUGIN)).toBeDefined();
+    expect(pluginNamed(config.plugins, NOTIFICATION_PLUGIN)).toEqual([
+      NOTIFICATION_PLUGIN,
+      { pathData: YUEZHAN_MARK.path, viewport: YUEZHAN_NOTIFICATION_VIEWPORT },
+    ]);
     expect(pluginNamed(config.plugins, SOURCE_PATHS_PLUGIN)).toBeDefined();
     expect(JSON.stringify([config.icon, config.android, config.plugins])).not.toMatch(
       /android-icon-(foreground|mark)|android-notification-icon|assets\/prod/,
@@ -89,8 +97,10 @@ describe("月栈独立品牌的构建配置", () => {
     const adaptive = config.android?.adaptiveIcon;
     const [, notifications] = pluginNamed(config.plugins, "expo-notifications") as [
       string,
-      { icon: string },
+      { icon: string; color: string },
     ];
+    expect(adaptive?.backgroundColor).toBe("#000000");
+    expect(notifications.color).toBe(YUEZHAN_COLORS.notificationAccent);
     expect(
       [
         config.android?.icon,
@@ -102,6 +112,40 @@ describe("月栈独立品牌的构建配置", () => {
     ).toEqual(["1024x1024", "432x432", "432x432", "432x432", "96x96"]);
   });
 
+  it("实际生成的自适应前景四角在安全圆内，单色图标保留完整形状", () => {
+    const require = NodeModule.createRequire(
+      new URL("../../../../scripts/package.json", import.meta.url),
+    );
+    const { PNG } = require("pngjs") as {
+      PNG: { sync: { read: (input: Buffer) => { width: number; height: number; data: Buffer } } };
+    };
+    const assets = NodePath.join(mobileRoot, "assets/brand-yuezhan");
+    const foreground = NodeFS.readFileSync(NodePath.join(assets, "adaptive-foreground.png"));
+    const monochrome = NodeFS.readFileSync(NodePath.join(assets, "monochrome.png"));
+    expect(monochrome.equals(foreground)).toBe(true);
+
+    const { width, height, data } = PNG.sync.read(foreground);
+    let minX = width;
+    let minY = height;
+    let maxX = 0;
+    let maxY = 0;
+    for (let offset = 3; offset < data.length; offset += 4) {
+      if (data[offset] === 0) continue;
+      const pixel = (offset - 3) / 4;
+      const x = pixel % width;
+      const y = Math.floor(pixel / width);
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x + 1);
+      maxY = Math.max(maxY, y + 1);
+    }
+    expect(maxX - minX).toBe(maxY - minY);
+    expect(maxX - minX).toBeGreaterThan(0);
+    const x = Math.max(width / 2 - minX, maxX - width / 2);
+    const y = Math.max(height / 2 - minY, maxY - height / 2);
+    expect(Math.hypot(x, y)).toBeLessThanOrEqual((width * 33) / 108);
+  });
+
   it("小组件内置兜底和深色启动底色只在品牌版替换", async () => {
     expect(nativeFallbacks(await loadConfig("production"))).toEqual([
       "./src/widgets/SubscriptionUsage.android.tsx",
@@ -110,7 +154,7 @@ describe("月栈独立品牌的构建配置", () => {
     const [layout, background] = nativeFallbacks(await loadConfig("production", "yuezhan"));
     expect([layout, background]).toEqual([
       "./src/widgets/SubscriptionUsage.yuezhan.tsx",
-      YUEZHAN_COLORS.nightBottom,
+      "#000000",
     ]);
     expect(NodeFS.existsSync(NodePath.join(mobileRoot, layout!))).toBe(true);
   });

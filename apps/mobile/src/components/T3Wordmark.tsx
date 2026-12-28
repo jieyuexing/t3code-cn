@@ -14,22 +14,20 @@ export function T3Wordmark(props: {
 }) {
   const aspectRatio = 94.3941 / 56.96;
   if (isYuezhanBrand) {
+    const { x, y, size } = YUEZHAN_MARK.ink;
     return (
       <Svg
         accessibilityLabel={appName()}
         height={props.height}
-        width={props.height * (68 / 82)}
-        viewBox="16 8 68 82"
+        width={props.height}
+        viewBox={`${x} ${y} ${size} ${size}`}
       >
-        {[YUEZHAN_MARK.moon, ...YUEZHAN_MARK.layers].map((d) => (
-          <ThemedPath
-            key={d}
-            d={d}
-            color={props.color}
-            colorClassName={props.colorClassName}
-            fill="currentColor"
-          />
-        ))}
+        <ThemedPath
+          d={YUEZHAN_MARK.path}
+          color={props.color}
+          colorClassName={props.colorClassName}
+          fill="currentColor"
+        />
       </Svg>
     );
   }
