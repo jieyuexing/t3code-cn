@@ -338,6 +338,10 @@ describe("固定目录：状态变化不挪位置", () => {
   it("面板里固定目录默认开，只对「工作中」起作用的开关写明不生效", async () => {
     using stack = new DisposableStack();
     stack.use(memoryLocalStorage(realUseLocalStorage, { [OFF_KEY]: [] }));
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
     await using screen = await render(<SidebarListOptionsSection />);
     const option = (id: string) =>
       screen.container.querySelector<HTMLElement>(`[data-sidebar-list-option="${id}"]`)!;
@@ -353,6 +357,11 @@ describe("固定目录：状态变化不挪位置", () => {
       expect(option(id).textContent, id).toContain("No effect while Fixed directory is on.");
     }
     expect(option("ungroupedFirst").textContent).not.toContain("Fixed directory");
+    const disabled = (id: string) =>
+      option(id).querySelector("[role=switch]")!.hasAttribute("data-disabled");
+    expect(disabled("workingSoloRow")).toBe(true);
+    await userEvent.click(option("fixedTree").querySelector("[role=switch]")!);
+    expect(disabled("workingSoloRow")).toBe(false);
   });
 });
 
@@ -470,7 +479,6 @@ describe("固定目录：缩进加竖线", () => {
       ["hand", "planet", "Thread planet"],
       ["sub", "boot", "Thread boot"],
       ["deep", "board", `${LONG} 2`],
-      ["iconed", "badge", "Thread badge"],
     ] as const) {
       const text = titleOf(shown.row(id), title);
       const offset = rect(text).left - rect(headingParts(shown.heading(groupId)).name).left;
@@ -478,6 +486,11 @@ describe("固定目录：缩进加竖线", () => {
       expect(offset, `${id} title offset`).toBeLessThanOrEqual(6);
       expect(rect(text).width, `${id} title width`).toBeGreaterThan(60);
     }
+
+    // 组头带图标时组员不再右移，和其他组的组员左对齐。
+    const left = (id: string) => rect(titleOf(shown.row(id), `Thread ${id}`)).left;
+    expect(headingParts(shown.heading("iconed")).name).toBeTruthy();
+    expect(left("badge")).toBeCloseTo(left("eng"), 1);
 
     // 单项目的组不画项目图标；跨项目的组保留，且不落在组箭头那一列。
     const projectIcon = (id: string) => shown.row(id).querySelector("[data-sidebar-tree-icon]");

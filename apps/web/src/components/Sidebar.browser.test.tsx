@@ -1553,6 +1553,9 @@ describe("sidebar thread card layout", () => {
   it("shows the running subagents badge on a Working thread with no pending background tasks", async () => {
     await using _viewport = await useDesktopViewport();
     using stack = new DisposableStack();
+    // fork(cn)：这条验「工作中」分区，先关掉默认打开的固定目录。
+    localStorage.setItem("t3code.cn.sidebarListOptionsOff", '["fixedTree"]');
+    stack.defer(() => localStorage.removeItem("t3code.cn.sidebarListOptionsOff"));
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
     __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
@@ -2033,6 +2036,9 @@ describe("sidebar nested thread groups", () => {
   it("offers no subgroup under a fifth level in Working, which draws no tree", async () => {
     await using _viewport = await useDesktopViewport();
     using stack = new DisposableStack();
+    // fork(cn)：这条验「工作中」分区，先关掉默认打开的固定目录。
+    localStorage.setItem("t3code.cn.sidebarListOptionsOff", '["fixedTree"]');
+    stack.defer(() => localStorage.removeItem("t3code.cn.sidebarListOptionsOff"));
     resetFolds(stack);
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));

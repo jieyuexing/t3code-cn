@@ -70,10 +70,10 @@ describe("「侧边栏线程行」面板里的 fork 定制", () => {
     expect(document.querySelectorAll("[data-sidebar-thread-tags]")).toHaveLength(0);
 
     const options = document.querySelectorAll("[data-sidebar-list-option]");
-    expect(options).toHaveLength(8);
+    expect(options).toHaveLength(9);
     expect(
       document.querySelectorAll("[data-sidebar-list-option] [data-cn-custom-tag]"),
-    ).toHaveLength(8);
+    ).toHaveLength(9);
     const filterBar = document.querySelector<HTMLElement>(
       "[data-sidebar-list-option=tagFilterBar] [role=switch]",
     )!;

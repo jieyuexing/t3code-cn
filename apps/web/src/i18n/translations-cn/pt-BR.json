@@ -635,7 +635,6 @@
     ]
   ],
   "57a6248d42e32b31": "Hover buttons float over the end of a row, so its height never changes.",
-  "ac19784b44c0e94b": "Group rows draw no connector line. In Working, a group is a small grey caption above its rows.",
   "39d413fcb8e03dcf": "Group rows follow the hidden items and title wrapping above, and put Tags at the right when the layout does.",
   "bd2816b3190e6784": "Major tags, such as ETECH, have their own color and come first.",
   "91e8b20a2380c446": "Lists and groups",
@@ -768,5 +767,6 @@
   "2365b22195b7a3ae": "No effect while Fixed directory is on. Running threads move to the Working section in the simple sidebar too.",
   "239d720d37e14d9d": "No effect while Fixed directory is on. When a thread in a group moves into Working, the whole group moves with it under a small group caption, and returns when none of them is running. Off, groups stay in place while their threads run.",
   "c0f2f586ef6bdc91": "Fixed directory",
-  "4b481558257fef2a": "Threads keep their place and group when their status changes, and group rows are indented along a line. There is no Working section, including the one in Settings › General."
+  "4b481558257fef2a": "Threads keep their place and group when their status changes, and group rows are indented along a line. There is no Working section, including the one in Settings › General.",
+  "4ce4ee419d766c5a": "With Fixed directory off, group rows draw no connector line, and in Working a group is a small grey caption above its rows."
 }

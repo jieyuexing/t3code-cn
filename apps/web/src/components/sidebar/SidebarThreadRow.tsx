@@ -29,8 +29,8 @@ import { ResearchThreadRows } from "../../cn/researchThreads/ResearchThreadRows.
 import {
   SidebarTreeLines,
   TREE_ROW_CLASS_NAME,
-  treeResearchIndentClassName,
-  treeRowPaddingClassName,
+  TREE_ROW_PADDING_CLASS_NAME,
+  TREE_RESEARCH_INDENT_CLASS_NAME,
   type SidebarTreeRow,
 } from "./sidebarFixedTree.cn";
 import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
@@ -1378,7 +1378,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <ResearchThreadRows
       main={thread}
       threads={props.researchThreads}
-      indentClassName={props.tree && treeResearchIndentClassName(props.tree)}
+      indentClassName={props.tree && TREE_RESEARCH_INDENT_CLASS_NAME}
       onOpen={onThreadActivate}
       onContextMenu={onContextMenu}
     />
@@ -2031,7 +2031,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   ? props.dragInGroup === false
                     ? "ps-3"
                     : props.tree
-                      ? treeRowPaddingClassName(props.tree)
+                      ? TREE_ROW_PADDING_CLASS_NAME
                       : "ps-6.5"
                   : inFolder && "ps-9",
               )}

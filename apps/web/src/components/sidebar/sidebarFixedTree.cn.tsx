@@ -6,17 +6,14 @@ import { cn } from "~/lib/utils";
 
 import type { SidebarGroupOutline } from "./sidebarGroupOutlines.cn";
 
-/** 组员行的缩进和项目图标。只有下面四个对象，memo 过的行才能保持相等。 */
+/** 组员行要不要画项目图标。只有下面两个对象，memo 过的行才能保持相等。 */
 export interface SidebarTreeRow {
-  /** 组名前有自定义图标，标题要跟着组名右移。 */
-  readonly iconedGroup: boolean;
   /** 整个组跨项目，行首保留项目图标。 */
   readonly projectIcon: boolean;
 }
 
-const TREE_ROWS = [false, true].map((iconedGroup) =>
-  [false, true].map((projectIcon): SidebarTreeRow => ({ iconedGroup, projectIcon })),
-);
+const PLAIN_ROW: SidebarTreeRow = { projectIcon: false };
+const PROJECT_ICON_ROW: SidebarTreeRow = { projectIcon: true };
 
 const physicalKey = (ref: Pick<EnvironmentThreadShell, "environmentId" | "projectId">) =>
   `${ref.environmentId}:${ref.projectId}`;
@@ -42,15 +39,13 @@ export function sidebarTreeRow(
   const keys = outline.root.members.map(
     (thread) => projectKeys.get(physicalKey(thread)) ?? physicalKey(thread),
   );
-  const projectIcon = keys.some((key) => key !== keys[0]);
-  return TREE_ROWS[outline.group.icon ? 1 : 0]![projectIcon ? 1 : 0]!;
+  return keys.some((key) => key !== keys[0]) ? PROJECT_ICON_ROW : PLAIN_ROW;
 }
 
-/** 组员行里的缩进：标题停在组名右侧 6px，主会话的研究线再缩一层。 */
-export const treeRowPaddingClassName = (tree: SidebarTreeRow) =>
-  tree.iconedGroup ? "ps-14" : "ps-8";
-export const treeResearchIndentClassName = (tree: SidebarTreeRow) =>
-  tree.iconedGroup ? "ms-12" : "ms-6";
+/** 组员标题停在没有图标的组名右侧 6px。组头有图标时不再右移，各组的组员左边缘保持一致。 */
+export const TREE_ROW_PADDING_CLASS_NAME = "ps-8";
+/** 主会话的研究线再缩一层。 */
+export const TREE_RESEARCH_INDENT_CLASS_NAME = "ms-6";
 
 /** 会话行的行框连同列表的 1px 间隙一起占住：content-visibility 会裁掉伸出行框的竖线。 */
 export const TREE_ROW_CLASS_NAME = "-mt-px pt-px";
