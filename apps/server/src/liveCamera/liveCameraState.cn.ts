@@ -2,8 +2,6 @@
 const LIVE_CAMERA_IDLE_MS = 10_000;
 export const LIVE_CAMERA_MAX_RECORDING_SECONDS = 600;
 const MAX_RECORDING_MS = LIVE_CAMERA_MAX_RECORDING_SECONDS * 1000;
-/** 手机的请求最多在路上 8 秒；这么久没动静，就不会再有旧请求要拒绝。 */
-const FORGET_AFTER_MS = 60_000;
 /** 停掉的手机会话和已收尾的录制，各只记最近几个。 */
 const MAX_REMEMBERED = 32;
 const MAX_SAMPLED_FRAMES = 8;
@@ -40,11 +38,9 @@ interface LiveSession {
 export interface Camera {
   readonly live: LiveSession | null;
   readonly retired: ReadonlyArray<string>;
-  /** 手机最近一次改动状态的时间。 */
-  readonly changedAt: number;
 }
 
-export const emptyCamera: Camera = { live: null, retired: [], changedAt: 0 };
+export const emptyCamera: Camera = { live: null, retired: [] };
 
 const retire = (retired: ReadonlyArray<string>, sessionId: string) =>
   [...retired.filter((id) => id !== sessionId), sessionId].slice(-MAX_REMEMBERED);
@@ -82,14 +78,6 @@ export const settleIn = <Id>(cameras: Map<Id, Camera>, threadId: Id, now: number
   return settled;
 };
 
-/** 结算所有会话，没有画面又许久没动静的整条忘掉。 */
-export const releaseIdle = <Id>(cameras: Map<Id, Camera>, now: number): void => {
-  for (const threadId of cameras.keys()) {
-    const { live, changedAt } = settleIn(cameras, threadId, now);
-    if (!live?.frame && now - changedAt >= FORGET_AFTER_MS) cameras.delete(threadId);
-  }
-};
-
 export interface FrameWrite {
   readonly recordingId: string;
   readonly offsetMs: number;
@@ -124,12 +112,12 @@ export const acceptFrame = (
   };
   const { recording } = live;
   if (recording === null || recording.recordingId !== recordingId) {
-    return { camera: { live, retired, changedAt: now }, write: null };
+    return { camera: { live, retired }, write: null };
   }
   const offsetMs = Math.max(now - recording.startedAt, recording.lastOffsetMs + 1);
   const extended = { ...recording, frameCount: recording.frameCount + 1, lastOffsetMs: offsetMs };
   return {
-    camera: { live: { ...live, recording: extended }, retired, changedAt: now },
+    camera: { live: { ...live, recording: extended }, retired },
     write: { recordingId, offsetMs },
   };
 };
@@ -143,7 +131,7 @@ export const startRecording = (
 ): Camera | null => {
   if (camera.live?.sessionId !== sessionId) return null;
   const recording = { recordingId, startedAt: now, frameCount: 0, lastOffsetMs: -1 };
-  return { ...camera, live: { ...finish(camera.live, now), recording }, changedAt: now };
+  return { ...camera, live: { ...finish(camera.live, now), recording } };
 };
 
 /** 只结束指定的那一段。返回 null 表示 sessionId 不是当前实况；summary 为 null 表示没有这一段。 */
@@ -157,16 +145,15 @@ export const stopRecording = (
   const live =
     camera.live.recording?.recordingId === recordingId ? finish(camera.live, now) : camera.live;
   const summary = live.finished.find((other) => other.recordingId === recordingId) ?? null;
-  return { camera: { ...camera, live, changedAt: now }, summary };
+  return { camera: { ...camera, live }, summary };
 };
 
 /** 结束实况。还没传过帧的新 sessionId 也记为结束，晚到的首帧不会重新打开它。 */
-export const stopLive = (camera: Camera, sessionId: string, now: number): Camera | null => {
+export const stopLive = (camera: Camera, sessionId: string): Camera | null => {
   if (camera.retired.includes(sessionId)) return null;
   return {
     live: camera.live?.sessionId === sessionId ? null : camera.live,
     retired: retire(camera.retired, sessionId),
-    changedAt: now,
   };
 };
 

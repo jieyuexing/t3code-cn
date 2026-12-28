@@ -463,12 +463,19 @@ describe("live camera", () => {
     await second();
     expect(claims()).toEqual([null, "r1", null, null, null]);
 
-    // 手机自己到时限结束时没有「停止中」这一步，同样立刻不认领。
-    await camera.startRecording(LIMITS);
+    // 开录前取的帧到开录后才压好，不算进新的这一段。
+    const beforeStart = Promise.withResolvers<LiveCameraFrame>();
+    device.captureFrame.mockReturnValueOnce(beforeStart.promise);
     await second();
+    await camera.startRecording(LIMITS);
+    beforeStart.resolve({ jpeg: new Uint8Array(3), capturedAt: 9_000 });
+    await second();
+    expect(claims().slice(5)).toEqual([null, "r2"]);
+
+    // 手机自己到时限结束时没有「停止中」这一步，同样立刻不认领。
     finishRecording();
     await second();
-    expect(claims().slice(5)).toEqual(["r2", null]);
+    expect(claims().slice(7)).toEqual([null]);
     expect(uplink.stopRecording.mock.calls).toEqual([["r1"], ["r2"]]);
   });
 
@@ -620,6 +627,10 @@ describe("live camera clips", () => {
     const save = vi.fn(async () => void calls.push("save"));
     const copy = vi.fn(async (clip: LiveCameraClip): Promise<string | null> => clip.id);
     const discardCopy = vi.fn(async () => {});
+    const insert = vi.fn((draftKey: string, attachment: string) => {
+      drafts.set(draftKey, attachment);
+      return true;
+    });
     const clips = createLiveCameraClips<string>({
       recordings: {
         list: async () => [CLIP],
@@ -630,16 +641,13 @@ describe("live camera clips", () => {
         holds: (id) => [...drafts.values()].includes(id),
         copy,
         discardCopy,
-        insert: (draftKey, attachment) => {
-          drafts.set(draftKey, attachment);
-          return true;
-        },
+        insert,
         save,
       },
       threadExists: async () => (options.exists === undefined ? true : options.exists),
       now: () => options.now ?? CLIP.startedAt,
     });
-    return { ...clips, calls, drafts, save, copy, discardCopy };
+    return { ...clips, calls, drafts, save, copy, discardCopy, insert };
   };
 
   it("deletes the original only once the draft holding it is on disk", async () => {
@@ -658,6 +666,13 @@ describe("live camera clips", () => {
     expect(await leftover()).toEqual([]);
     await vi.advanceTimersByTimeAsync(0);
     expect(calls).toEqual(["save", "remove clip-1", "save", "remove clip-1"]);
+  });
+
+  it("keeps the original when the draft took it for a file it already has", async () => {
+    const { attach, calls, insert } = setupClips();
+    insert.mockReturnValueOnce(true);
+    expect(await attach(CLIP)).toBe(false);
+    expect(calls).toEqual([]);
   });
 
   it("does not bring back the draft of a deleted chat, and keeps the recording", async () => {

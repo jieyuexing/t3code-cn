@@ -173,7 +173,7 @@ const make = Effect.gen(function* () {
     sessionId,
   ) {
     const now = yield* Clock.currentTimeMillis;
-    const stopped = State.stopLive(settled(threadId, now), sessionId, now);
+    const stopped = State.stopLive(settled(threadId, now), sessionId);
     if (stopped === null) return yield* new LiveCameraStaleSession();
     cameras.set(threadId, stopped);
   }, lock.withPermits(1));
@@ -233,7 +233,8 @@ const make = Effect.gen(function* () {
 
   const removeExpired: LiveCamera["Service"]["removeExpired"] = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
-    State.releaseIdle(cameras, now);
+    // 只放掉画面，不忘掉停用过的手机：断网很久的旧手机重连时仍要拒绝。
+    for (const threadId of cameras.keys()) settled(threadId, now);
     yield* Effect.tryPromise({
       try: async () => {
         for (const thread of await realDirectories(root, THREAD_DIRECTORY)) {

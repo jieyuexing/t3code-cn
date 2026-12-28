@@ -259,6 +259,9 @@ export function createLiveCamera(dependencies: LiveCameraDependencies) {
     return released;
   };
 
+  const claimedRecording = () =>
+    state.recording === "recording" ? (recording?.recordingId ?? null) : null;
+
   const sendFrame = async (current: Session) => {
     const { lens } = current;
     const { signal } = lens.closed;
@@ -266,10 +269,11 @@ export function createLiveCamera(dependencies: LiveCameraDependencies) {
     if (!device || signal.aborted || lens.sending) return;
     lens.sending = true;
     try {
+      const claimed = claimedRecording();
       const frame = await device.captureFrame();
       if (signal.aborted) return;
-      // 点停止或自动结束的那一刻起不再认领，停止请求丢了电脑也不会多存。
-      const recordingId = state.recording === "recording" ? (recording?.recordingId ?? null) : null;
+      // 取帧前后都在录同一段才认领：开录前的画面不进这一段，停止请求丢了电脑也不会多存。
+      const recordingId = claimedRecording() === claimed ? claimed : null;
       const status = await current.target.uplink
         .putFrame(frame, { recordingId, signal })
         .catch(() => null);

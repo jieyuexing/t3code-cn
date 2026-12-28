@@ -49,7 +49,10 @@ export function createLiveCameraClips<Attachment>(dependencies: {
         await drafts.discardCopy(attachment);
         return false;
       }
-      return drafts.insert(operation.draftKey(), attachment, operation.addition);
+      // 草稿会把同名同大小的文件当成重复的丢掉，看到它真在里面才算放好。
+      return (
+        drafts.insert(operation.draftKey(), attachment, operation.addition) && drafts.holds(clip.id)
+      );
     } finally {
       operation.finish();
     }

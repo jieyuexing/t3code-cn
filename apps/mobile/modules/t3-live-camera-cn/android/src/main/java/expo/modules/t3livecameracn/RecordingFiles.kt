@@ -74,7 +74,8 @@ internal class RecordingFiles(context: Context) {
   fun list(): List<Map<String, Any>> {
     val names = directory.list().orEmpty().toSet()
     names.filter { it.endsWith(NOTE_SUFFIX) }.map { it.removeSuffix(NOTE_SUFFIX) }
-      .filter { it + VIDEO_SUFFIX !in names && it !in unfinished }
+      // 列目录之后可能刚好录完，要看此刻有没有视频。
+      .filter { it !in unfinished && !videoOf(it).exists() }
       .forEach(::remove)
     return names.filter { it.endsWith(VIDEO_SUFFIX) }.map { it.removeSuffix(VIDEO_SUFFIX) }
       .filter { it !in unfinished }

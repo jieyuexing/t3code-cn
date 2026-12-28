@@ -414,28 +414,32 @@ describe("liveCameraHttp", () => {
     }),
   );
 
-  it("lets go of a dropped phone's last frame and forgets threads that went quiet", () => {
+  it("lets go of a dropped phone's last frame", () => {
     const frame = { jpeg: jpeg(64, 48), width: 64, height: 48, capturedAt: START };
-    const cameras = new Map(
-      ["quiet", "open"].map((threadId) => [
-        threadId,
-        State.acceptFrame(State.emptyCamera, PHONE, null, frame, START)!.camera,
-      ]),
-    );
+    const cameras = new Map([
+      ["quiet", State.acceptFrame(State.emptyCamera, PHONE, null, frame, START)!.camera],
+    ]);
     expect(State.settleIn(cameras, "quiet", START + 9_999).live?.frame).toBe(frame);
     State.settleIn(cameras, "quiet", START + 10_000);
     expect(cameras.get("quiet")?.live?.frame).toBe(null);
     expect(cameras.get("quiet")?.live?.sessionId).toBe(PHONE);
 
-    const later = START + 60_000;
-    cameras.set("open", State.acceptFrame(cameras.get("open")!, PHONE, null, frame, later)!.camera);
-    State.releaseIdle(cameras, later);
-    expect([...cameras.keys()]).toEqual(["open"]);
-    expect(cameras.get("open")?.live?.frame).toBe(frame);
-
-    State.settleIn(cameras, "never-opened", later);
+    State.settleIn(cameras, "never-opened", START);
     expect(cameras.size).toBe(1);
   });
+
+  it.effect("still refuses a replaced phone after hours without a camera", () =>
+    Effect.gen(function* () {
+      const { send, putFrame, camera } = yield* setup;
+      yield* putFrame(jpeg(64, 48));
+      yield* putFrame(jpeg(64, 48, 1), { sessionId: NEXT_PHONE });
+      yield* send("POST", "/stop", { sessionId: NEXT_PHONE });
+      yield* TestClock.adjust("2 hours");
+      yield* camera.removeExpired;
+      expect((yield* putFrame(jpeg(64, 48, 2))).status).toBe(409);
+      expect((yield* putFrame(jpeg(64, 48, 3), { sessionId: NEXT_PHONE })).status).toBe(409);
+    }),
+  );
 
   it.effect("says the latest recording is empty instead of showing an older one", () =>
     Effect.gen(function* () {
