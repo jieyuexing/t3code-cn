@@ -17,37 +17,56 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 private const val ACTION_STATUS = "expo.modules.t3apkupdatecn.INSTALL_STATUS"
 
 /**
- * 免确认安装自己的新版。装上后系统直接结束进程，走到返回值的都是没装成：
- * `needs-user` 系统要用户确认，`foreground` 应用又回到前台，`failed` 系统拒绝。
+ * 把包写进免确认安装会话，返回会话号；系统要用户确认时返回 null。
+ * 写入要几秒，和提交分开，调用方在提交前还能反悔。
  */
-internal suspend fun installSilently(context: Context, apk: File): String =
+internal fun prepareInstall(context: Context, apk: File): Int? =
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
     context.packageManager.canRequestPackageInstalls()
   ) {
-    install(context, apk)
+    writeSession(context, apk)
   } else {
-    "needs-user"
+    null
   }
 
 @RequiresApi(Build.VERSION_CODES.S)
-private suspend fun install(context: Context, apk: File): String {
+private fun writeSession(context: Context, apk: File): Int {
   val installer = context.packageManager.packageInstaller
   // 上次中断留下的会话占着空间。
-  installer.mySessions.forEach { runCatching { installer.abandonSession(it.sessionId) } }
+  installer.mySessions.forEach { abandonInstall(context, it.sessionId) }
   val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
   params.setAppPackageName(context.packageName)
   params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
   val id = installer.createSession(params)
-  val outcome = installer.openSession(id).use { session ->
-    apk.inputStream().use { input ->
-      session.openWrite("base.apk", 0, apk.length()).use { output ->
-        input.copyTo(output)
-        session.fsync(output)
+  val written = runCatching {
+    installer.openSession(id).use { session ->
+      apk.inputStream().use { input ->
+        session.openWrite("base.apk", 0, apk.length()).use { output ->
+          input.copyTo(output)
+          session.fsync(output)
+        }
       }
     }
+  }
+  if (written.isFailure) abandonInstall(context, id)
+  written.getOrThrow()
+  return id
+}
+
+internal fun abandonInstall(context: Context, id: Int) {
+  runCatching { context.packageManager.packageInstaller.abandonSession(id) }
+}
+
+/**
+ * 提交安装会话。装上后系统直接结束进程，走到返回值的都是没装成：
+ * `needs-user` 系统要用户确认，`foreground` 应用又回到前台，`failed` 系统拒绝。
+ */
+internal suspend fun commitInstall(context: Context, id: Int): String {
+  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return "failed"
+  val outcome = context.packageManager.packageInstaller.openSession(id).use { session ->
     if (isForeground()) "foreground" else commit(context, session, id)
   }
-  if (outcome != "installed") runCatching { installer.abandonSession(id) }
+  if (outcome != "installed") abandonInstall(context, id)
   return outcome
 }
 

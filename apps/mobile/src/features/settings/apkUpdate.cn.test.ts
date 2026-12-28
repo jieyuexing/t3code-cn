@@ -156,6 +156,16 @@ describe("App 内更新 APK", () => {
     await expect(result).resolves.toBeNull();
   });
 
+  it("后台时按原生计时放弃挂住的清单请求", async () => {
+    const hanging: typeof fetch = (_url, init) =>
+      new Promise((_resolve, reject) =>
+        init!.signal!.addEventListener("abort", () => reject(new Error("aborted"))),
+      );
+    await expect(
+      fetchApkManifest(RELEASE_MANIFEST_URL, new AbortController().signal, hanging, async () => {}),
+    ).resolves.toBeNull();
+  });
+
   it("大小或摘要不符即不通过，旧清单不算摘要", async () => {
     const digest = vi.fn(async () => SHA256);
     const integrity = { size: 3, sha256: SHA256 };
@@ -365,10 +375,14 @@ describe("下载与交给安装器", () => {
     }
   });
 
-  it("下载器失败或抛错算下载失败，取消算取消", async () => {
+  it("本机错误照常抛出，不算下载失败", async () => {
+    const fetchFile = vi.fn(async () => Promise.reject(new Error("no space left")));
+    await expect(download(cache(), fetchFile).result).rejects.toThrow("no space left");
+  });
+
+  it("下载器失败算下载失败，取消算取消", async () => {
     for (const [fetchFile, kind] of [
       [vi.fn(async () => "failed" as const), "download-failed"],
-      [vi.fn(async () => Promise.reject(new Error("reset"))), "download-failed"],
       [vi.fn(async () => "cancelled" as const), "cancelled"],
     ] as const) {
       await expect(download(cache(), fetchFile).result).resolves.toEqual({ kind });

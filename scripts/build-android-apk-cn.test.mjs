@@ -289,6 +289,23 @@ NodeTest.test("unsigned build followed by M3 signing carries the record over", (
   }),
 );
 
+NodeTest.test("the computer manifest carries the signed APK's size and digest", () =>
+  withRepo((r) => {
+    r.buildUnsigned();
+    r.sign();
+    const body = NodeFS.readFileSync(r.signed, "utf8");
+    NodeAssert.deepEqual(
+      JSON.parse(NodeFS.readFileSync(NodePath.join(r.out, "latest.json"), "utf8")),
+      {
+        file: NodePath.basename(r.signed),
+        versionCode: Number(VC),
+        size: Buffer.byteLength(body),
+        sha256: sha256(body),
+      },
+    );
+  }),
+);
+
 NodeTest.test("signing drops records that do not match the input", () => {
   withRepo((r) => {
     r.dirty();

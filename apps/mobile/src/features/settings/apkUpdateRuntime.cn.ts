@@ -12,10 +12,10 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { composerAttachmentUploadsAtom } from "../../state/composer-attachment-uploads";
 import { environmentPresentations } from "../../state/presentation";
 import { environmentSession } from "../../state/session";
-import { flushComposerDrafts } from "../../state/use-composer-drafts";
 import { dispatchingQueuedMessageIdsAtom } from "../../state/use-thread-outbox";
 import { cameraLease, microphoneLease } from "../liveCamera/captureLease.cn";
 import { voiceConversation } from "../voiceAssistant/voiceConversation.cn";
+import { defaultFlushPendingWrites } from "../updates/app-updates";
 import { voiceInputAtom } from "../voice-input/VoiceInputProvider";
 import {
   apkManifestUrls,
@@ -37,11 +37,14 @@ interface ApkUpdateNative {
     url: string,
     name: string,
     allowMetered: boolean,
+    replaceMetered: boolean,
   ): Promise<"done" | "failed" | "cancelled">;
   cancel(): Promise<void>;
   discard(): Promise<void>;
   delay(milliseconds: number): Promise<void>;
-  installSilently(uri: string): Promise<"needs-user" | "foreground" | "failed">;
+  prepareInstall(uri: string): Promise<number | null>;
+  commitInstall(session: number): Promise<"needs-user" | "foreground" | "failed">;
+  abandonInstall(session: number): Promise<void>;
   addListener(event: "onProgress", listener: (progress: ApkProgress) => void): { remove(): void };
 }
 
@@ -96,12 +99,13 @@ function isBusy(): boolean {
 export const apkUpdate = createApkUpdateController({
   installedBuild: () => Application.nativeBuildVersion,
   urls: () => appAtomRegistry.get(manifestUrlsAtom),
-  loadManifest: fetchApkManifest,
+  loadManifest: (url, signal) =>
+    fetchApkManifest(url, signal, fetch, (milliseconds) => native().delay(milliseconds)),
   packageFile,
-  download: async (url, name, allowMetered, onProgress) => {
+  download: async (url, name, { allowMetered, replaceMetered }, onProgress) => {
     const subscription = native().addListener("onProgress", onProgress);
     try {
-      return await native().download(url, name, allowMetered);
+      return await native().download(url, name, allowMetered, replaceMetered);
     } finally {
       subscription.remove();
     }
@@ -111,8 +115,10 @@ export const apkUpdate = createApkUpdateController({
   isForeground: () => AppState.currentState === "active",
   isBusy,
   delay: (milliseconds) => native().delay(milliseconds),
-  beforeInstall: flushComposerDrafts,
-  installSilently: (uri) => native().installSilently(uri),
+  flushPendingWrites: defaultFlushPendingWrites,
+  prepareInstall: (uri) => native().prepareInstall(uri),
+  commitInstall: (session) => native().commitInstall(session),
+  abandonInstall: (session) => native().abandonInstall(session),
   load: () => {
     try {
       const file = settingsFile();
@@ -134,22 +140,22 @@ export const apkUpdate = createApkUpdateController({
 export function installApkAutoUpdate(): () => void {
   if (Platform.OS !== "android" || __DEV__) return () => {};
   let checkedAt = 0;
-  // 自动流程不弹任何提示，失败等下一次机会。
+  // 缓存核对完再检查；自动流程不弹任何提示，失败等下一次机会。
+  const restored = apkUpdate.restore().catch(() => {});
   const check = () =>
-    void apkUpdate.check(false).then(
-      (outcome) => {
-        if (outcome.kind === "current" || outcome.kind === "ready") checkedAt = Date.now();
-      },
-      () => {},
-    );
+    void restored
+      .then(() => apkUpdate.check(false))
+      .then(
+        (outcome) => {
+          if (outcome.kind === "current" || outcome.kind === "ready") checkedAt = Date.now();
+        },
+        () => {},
+      );
   const appState = AppState.addEventListener("change", (next) => {
     if (next === "background") void apkUpdate.installWhenAway().catch(() => {});
     else if (next === "active" && Date.now() - checkedAt > RECHECK_MS) check();
   });
-  void apkUpdate
-    .restore()
-    .catch(() => {})
-    .then(check);
+  check();
   // 电脑来源要等连上后才有地址，之前没查成的补查一次。
   const unsubscribe = appAtomRegistry.subscribe(manifestUrlsAtom, (urls) => {
     if (checkedAt === 0 && urls.length > 0) check();

@@ -23,9 +23,17 @@ class T3ApkUpdateModule : Module() {
       Uri.fromFile(ApkDownload(context).packageFile(name)).toString()
     }
 
-    AsyncFunction("download").Coroutine { url: String, name: String, allowMetered: Boolean ->
+    AsyncFunction("download").Coroutine {
+        url: String,
+        name: String,
+        allowMetered: Boolean,
+        replaceMetered: Boolean
+      ->
+      val downloader = ApkDownload(context)
+      // 认领要和随后的取消保持调用顺序，只有轮询和复制换到 IO 线程。
+      val id = downloader.claim(url, name, allowMetered, replaceMetered)
       withContext(Dispatchers.IO) {
-        ApkDownload(context).run(url, name, allowMetered) { bytes, total, waiting ->
+        downloader.watch(id, name) { bytes, total, waiting ->
           sendEvent("onProgress", mapOf("bytes" to bytes, "total" to total, "waiting" to waiting))
         }
       }
@@ -38,8 +46,14 @@ class T3ApkUpdateModule : Module() {
     // 后台时 JS 定时器停摆，宽限期只能在这里等。
     AsyncFunction("delay").Coroutine { milliseconds: Long -> delay(milliseconds) }
 
-    AsyncFunction("installSilently").Coroutine { uri: String ->
-      withContext(Dispatchers.IO) { installSilently(context, File(URI(uri))) }
+    AsyncFunction("prepareInstall").Coroutine { uri: String ->
+      withContext(Dispatchers.IO) { prepareInstall(context, File(URI(uri))) }
     }
+
+    AsyncFunction("commitInstall").Coroutine { session: Int ->
+      withContext(Dispatchers.IO) { commitInstall(context, session) }
+    }
+
+    AsyncFunction("abandonInstall") { session: Int -> abandonInstall(context, session) }
   }
 }

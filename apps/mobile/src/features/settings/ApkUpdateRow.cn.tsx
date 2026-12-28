@@ -8,7 +8,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { isYuezhanBrand, useAppName } from "../../lib/appBrand.cn";
 import { type ApkUpdateOutcome, apkDownloadPercent } from "./apkUpdate.cn";
-import type { ApkReady } from "./apkUpdateController.cn";
+import { type ApkReady, willAutoInstall } from "./apkUpdateController.cn";
 import { apkUpdate, manifestUrlsAtom, openReadyApk } from "./apkUpdateRuntime.cn";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
@@ -93,9 +93,26 @@ function AndroidApkUpdateRow() {
     if (!(await openReadyApk(ready))) await checkAndInstall(() => apkUpdate.check(true));
   }
 
+  // 只等 Wi-Fi 的任务改用流量要从头下，已经下了一部分时先问。
+  function downloadOnMobileData(bytes: number, total: number) {
+    if (bytes <= 0) {
+      void checkAndInstall(apkUpdate.downloadNow);
+      return;
+    }
+    const size = total > 0 ? total : (state.trusted?.integrity?.size ?? 0);
+    const megabytes = Math.round(size / 1_048_576);
+    void Dialog.confirm({
+      title: gt`Download about ${{ megabytes }} MB again on mobile data?`,
+      message: gt`What has been downloaded can only continue on Wi-Fi.`,
+      cancelText: gt`Keep waiting`,
+      confirmText: gt`Download again`,
+      onConfirm: () => void checkAndInstall(apkUpdate.downloadNow),
+    });
+  }
+
   function handlePress() {
     if (state.progress?.waiting === "wifi") {
-      void checkAndInstall(apkUpdate.downloadNow);
+      downloadOnMobileData(state.progress.bytes, state.progress.total);
     } else if (state.activity !== "idle") {
       // 检查或下载中再点一次就取消。
       void apkUpdate.cancel().catch(() => {});
@@ -125,7 +142,7 @@ function AndroidApkUpdateRow() {
       }
     }
     if (ready) {
-      return state.autoUpdate && state.attempted !== ready.versionCode
+      return willAutoInstall(state)
         ? gt`Version ${{ versionCode: ready.versionCode }} is downloaded and installs after you leave the app. Tap to install now`
         : gt`Version ${{ versionCode: ready.versionCode }} is downloaded, tap to install`;
     }

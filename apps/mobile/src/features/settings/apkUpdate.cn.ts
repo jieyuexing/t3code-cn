@@ -101,10 +101,13 @@ export async function fetchApkManifest(
   url: string,
   signal: AbortSignal,
   request: typeof fetch = fetch,
+  /** 安卓后台时 JS 定时器停摆，限时要靠原生计时。 */
+  deadline?: (milliseconds: number) => Promise<void>,
 ): Promise<ApkManifest | null> {
   const attempt = new AbortController();
   const abort = () => attempt.abort();
   const timeout = setTimeout(abort, MANIFEST_TIMEOUT_MS);
+  void deadline?.(MANIFEST_TIMEOUT_MS).then(abort);
   signal.addEventListener("abort", abort);
   try {
     const response = await request(url, {
@@ -168,7 +171,7 @@ export async function verifiedApk(file: ApkFile, integrity: ApkIntegrity | null)
 
 /**
  * 取得一个版本的包：缓存里核对通过就直接用，否则下载（系统下载器负责续传）再核对。
- * 只有下载这一步出错算 `download-failed`；读缓存目录的本机错误照常抛出。
+ * 下载器只用 `failed` 表示网络下不来（可以换来源）；本机错误抛出，不换来源。
  */
 export async function downloadApkPackage(input: {
   readonly manifest: ApkManifest;
@@ -184,12 +187,9 @@ export async function downloadApkPackage(input: {
   const ready: ApkDownload = { kind: "ready", uri: file.uri, manifest: input.manifest };
   if (file.exists) input.onVerifying();
   if (await verifiedApk(file, input.manifest.integrity)) return ready;
-  let result: "done" | "failed" | "cancelled";
-  try {
-    result = await input.fetchFile(name);
-  } catch {
-    return { kind: "download-failed" };
-  }
+  // 核对旧缓存期间可能已取消或关掉开关，不能再发起下载。
+  if (input.signal.aborted) return { kind: "cancelled" };
+  const result = await input.fetchFile(name);
   if (result === "cancelled") return { kind: "cancelled" };
   if (result === "failed") return { kind: "download-failed" };
   input.onVerifying();
@@ -212,16 +212,24 @@ export async function openApkInstaller(
 
 /**
  * 按来源顺序取第一个可用的清单；有新版但下载断了才试下一个来源，下到的内容校验不过就停。
- * 前面来源公布的大小和摘要同样约束后面来源的同版本包。
+ * 同版本的大小和摘要以 GitHub 为先，其次是以前见过的和前面来源公布的。
  */
 export async function findApkUpdate(input: {
   readonly urls: ReadonlyArray<string>;
   readonly installedBuild: string | null;
   readonly signal: AbortSignal;
+  /** 以前见过的版本摘要。 */
+  readonly known?: ReadonlyArray<{
+    readonly versionCode: number;
+    readonly integrity: ApkIntegrity | null;
+  } | null>;
   readonly loadManifest: (url: string, signal: AbortSignal) => Promise<ApkManifest | null>;
   readonly download: (url: string, manifest: ApkManifest) => Promise<ApkDownload>;
 }): Promise<ApkUpdateOutcome> {
   const published = new Map<number, ApkIntegrity>();
+  for (const entry of input.known ?? []) {
+    if (entry?.integrity) published.set(entry.versionCode, entry.integrity);
+  }
   let downloadFailed = false;
   for (const url of input.urls) {
     const manifest = await input.loadManifest(url, input.signal);
@@ -233,7 +241,10 @@ export async function findApkUpdate(input: {
       // 走到这里本机版本号一定读得出；远端可能更旧，界面要显示本机的。
       return { kind: "current", versionCode: Number(input.installedBuild) };
     }
-    const integrity = published.get(manifest.versionCode) ?? manifest.integrity;
+    const integrity =
+      (url === RELEASE_MANIFEST_URL ? manifest.integrity : null) ??
+      published.get(manifest.versionCode) ??
+      manifest.integrity;
     if (integrity) published.set(manifest.versionCode, integrity);
     const result = await input.download(apkDownloadUrl(url, manifest.file), {
       ...manifest,

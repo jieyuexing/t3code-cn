@@ -56,15 +56,22 @@ internal class ApkDownload(private val context: Context) {
   private fun remove(jobs: List<Job>) = jobs.forEach { manager.remove(it.id) }
 
   /** 接上同名的旧任务或新建一个；旧版本的任务和包一并丢掉。 */
-  private fun claim(url: String, name: String, allowMetered: Boolean): Long {
-    packageFile(name).parentFile?.listFiles()?.filter { it.name != name }?.forEach { it.delete() }
+  fun claim(url: String, name: String, allowMetered: Boolean, replaceMetered: Boolean): Long {
+    // 同名的临时文件可能正在复制，留着。
+    packageFile(name).parentFile?.listFiles()
+      ?.filterNot { it.name.startsWith(name) }
+      ?.forEach { it.delete() }
     val jobs = jobs()
     val kept = jobs.firstOrNull { job ->
       job.name == name &&
         job.status != DownloadManager.STATUS_FAILED &&
-        // 换了来源而旧来源一个字节都没下到，或用户要求用流量而旧任务只等 Wi-Fi。
+        // 换了来源而旧来源一个字节都没下到。
         !(job.url != url && job.bytes <= 0) &&
-        !(allowMetered && job.wifiOnly && connectivity.isActiveNetworkMetered)
+        // 要用流量而旧任务只等 Wi-Fi：没下到东西，或用户确认丢掉已下部分时才换。
+        !(
+          allowMetered && job.wifiOnly && connectivity.isActiveNetworkMetered &&
+            (replaceMetered || job.bytes <= 0)
+          )
     }
     remove(jobs.filter { it !== kept })
     if (kept != null) return kept.id
@@ -78,21 +85,23 @@ internal class ApkDownload(private val context: Context) {
     )
   }
 
-  /** 返回 `done`、`failed` 或 `cancelled`。 */
-  suspend fun run(
-    url: String,
+  /**
+   * 盯着认领到的任务直到结束：`done`、`cancelled`，或代表网络下不来的 `failed`。
+   * 空间不足、写盘失败等本机错误抛出，免得被当成换来源的理由。
+   */
+  suspend fun watch(
+    id: Long,
     name: String,
-    allowMetered: Boolean,
     onProgress: (bytes: Long, total: Long, waiting: String?) -> Unit
   ): String {
-    val id = claim(url, name, allowMetered)
     var result: String? = null
     while (result == null) {
       val job = jobs().firstOrNull { it.id == id }
       result = when {
-        job == null -> "cancelled"
+        // 同一任务的另一处轮询可能已经挪走了包。
+        job == null -> if (packageFile(name).isFile) "done" else "cancelled"
         job.status == DownloadManager.STATUS_SUCCESSFUL -> collect(job)
-        job.status == DownloadManager.STATUS_FAILED -> "failed".also { remove(listOf(job)) }
+        job.status == DownloadManager.STATUS_FAILED -> fail(job)
         // 连都连不上时让调用方换来源；任务留着，没有别的来源就由系统自己重试。
         job.status == DownloadManager.STATUS_PAUSED &&
           job.reason == DownloadManager.PAUSED_WAITING_TO_RETRY &&
@@ -105,6 +114,12 @@ internal class ApkDownload(private val context: Context) {
       }
     }
     return result
+  }
+
+  private fun fail(job: Job): String {
+    remove(listOf(job))
+    check(job.reason !in LOCAL_ERRORS) { "download failed locally: ${job.reason}" }
+    return "failed"
   }
 
   private fun waitingFor(job: Job): String? = when {
@@ -123,17 +138,22 @@ internal class ApkDownload(private val context: Context) {
 
   private fun collect(job: Job): String {
     val target = packageFile(job.name)
-    target.parentFile?.mkdirs()
+    val directory = checkNotNull(target.parentFile)
+    check(directory.isDirectory || directory.mkdirs()) { "cannot create $directory" }
     // 先写临时文件再改名：正式文件名下只会是完整的包。
-    val partial = File(target.path + ".partial")
-    val copied = runCatching {
+    val partial = File.createTempFile(job.name, ".partial", directory)
+    val moved = runCatching {
       val source = checkNotNull(manager.getUriForDownloadedFile(job.id))
       checkNotNull(context.contentResolver.openInputStream(source)).use { input ->
         partial.outputStream().use { input.copyTo(it) }
       }
+      check(partial.renameTo(target)) { "cannot move $partial" }
     }
+    partial.delete()
+    // 复制失败时任务留着，下次直接再挪，不用重下。
+    if (!target.isFile) moved.getOrThrow()
     remove(listOf(job))
-    return if (copied.isSuccess && partial.renameTo(target)) "done" else "failed"
+    return "done"
   }
 
   fun cancel() = remove(jobs())
@@ -147,5 +167,11 @@ internal class ApkDownload(private val context: Context) {
     const val TAG = "t3-apk-update"
     const val WIFI_ONLY = "$TAG:wifi"
     const val POLL_MS = 500L
+    val LOCAL_ERRORS = setOf(
+      DownloadManager.ERROR_INSUFFICIENT_SPACE,
+      DownloadManager.ERROR_DEVICE_NOT_FOUND,
+      DownloadManager.ERROR_FILE_ERROR,
+      DownloadManager.ERROR_FILE_ALREADY_EXISTS
+    )
   }
 }
