@@ -10,7 +10,6 @@ import * as TestClock from "effect/testing/TestClock";
 import * as NodeEvents from "node:events";
 import { vi } from "vite-plus/test";
 
-import { quietPopupOptions } from "./BackgroundPopups.cn.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(DesktopBrowserEvent));
@@ -1332,78 +1331,6 @@ describe("DesktopBrowserHost", () => {
         expect(dialogEvents.slice(4)).toEqual(["Opening", "Closed"]);
         expect(debuggee.methods).not.toContain("Page.handleJavaScriptDialog");
       }).pipe(Effect.scoped),
-  );
-
-  it.effect.each([
-    { name: "only the agent acted", person: "nobody", again: true, window: "destroyed" },
-    { name: "a person acted, then the agent", person: "here", again: true, window: "shown" },
-    { name: "a person acted through a viewer", person: "viewer", again: true, window: "shown" },
-    { name: "a person acted last", person: "here", again: false, window: "shown" },
-    { name: "a person acted last turn", person: "last turn", again: true, window: "destroyed" },
-  ] as const)("a late popup belongs to the agent only if nobody else acted: $name", (row) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const host = yield* makeDrawnHost;
-        const { tab } = makeDebuggee({ answer: () => ({}) });
-        const page = tab.webContents as unknown as NodeEvents.EventEmitter;
-        host.attach(key, tab);
-        host.setShown(key, true);
-        const replies = yield* watchReplies(host);
-        const turn = (active: boolean) =>
-          host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
-        const send = (id: number, method: string, params: object, sessionId?: string) =>
-          host.handleCommandLine(
-            encodeJson({
-              type: "cdp",
-              ...key,
-              message: encodeJson({ id, method, params, ...(sessionId ? { sessionId } : {}) }),
-            }),
-          );
-        const input = (id: number, sessionId = "t3-preview-page") =>
-          send(id, "Input.dispatchMouseEvent", { type: "mousePressed", x: 1, y: 1 }, sessionId);
-        const personHere = Effect.sync(() =>
-          page.emit("before-mouse-event", {}, { type: "mouseDown" }),
-        );
-
-        yield* turn(true);
-        yield* input(1);
-        yield* Queue.take(replies);
-        if (row.person === "last turn") {
-          yield* personHere;
-          yield* turn(false);
-          yield* turn(true);
-        }
-        if (row.person === "here") yield* personHere;
-        if (row.person === "viewer") {
-          yield* send(3, "Target.attachToTarget", { targetId: "GUEST" });
-          yield* Queue.take(replies);
-          yield* send(4, "Page.startScreencast", {}, "t3-preview-page-1");
-          yield* Queue.take(replies);
-          yield* input(5, "t3-preview-page-1");
-          yield* Queue.take(replies);
-        }
-        host.setShown(key, false);
-        if (row.again) {
-          yield* input(2);
-          yield* Queue.take(replies);
-        }
-        let visible = quietPopupOptions(tab.webContents).show !== false;
-        const destroy = vi.fn();
-        const popup = Object.assign(new NodeEvents.EventEmitter(), {
-          isVisible: () => visible,
-          showInactive: () => {
-            visible = true;
-          },
-          destroy,
-        });
-        page.emit("did-create-window", popup);
-        yield* turn(false);
-        host.detach(key);
-        expect(destroy.mock.calls.length > 0 ? "destroyed" : visible ? "shown" : "hidden").toBe(
-          row.window,
-        );
-      }),
-    ),
   );
 
   it.effect("a new backend shows the dialogs the old one never answered", () =>

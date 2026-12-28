@@ -7,7 +7,7 @@ import { answersWindowHidden, keepPopupsQuiet, quietPopupOptions } from "./Backg
 
 const RUN_DIALOG = "-run-dialog";
 
-const makePage = (state: { shown: boolean; agentActing: boolean; personActed?: boolean }) => {
+const makePage = (state: { shown: boolean; agentActing: boolean }) => {
   const events = new NodeEvents.EventEmitter();
   const native = vi.fn();
   events.on(RUN_DIALOG, native);
@@ -27,7 +27,6 @@ const makePage = (state: { shown: boolean; agentActing: boolean; personActed?: b
   const popups = keepPopupsQuiet(page, {
     shown: () => state.shown,
     agentActing: () => state.agentActing,
-    personActed: () => state.personActed === true,
   });
   const alert = () => {
     const answer = vi.fn();
@@ -83,19 +82,15 @@ it.each([
   ["隐藏", { visible: false, minimized: false }, "show"],
 ] as const)("T3 窗口%s时继续暂扣，窗口回来才补弹", (_name, hidden, back) => {
   const page = makePage({ shown: true, agentActing: true });
-  const popup = makeWindow();
   Object.assign(page.windowState, hidden);
   page.alert();
-  page.events.emit("did-create-window", popup);
   page.state.agentActing = false;
   page.popups.showWaiting();
   expect(page.native).not.toHaveBeenCalled();
-  expect(popup.showInactive).not.toHaveBeenCalled();
 
   Object.assign(page.windowState, { visible: true, minimized: false });
   page.window.emit(back);
   expect(page.native).toHaveBeenCalledTimes(1);
-  expect(popup.showInactive).toHaveBeenCalledTimes(1);
   page.popups.dispose();
   expect(page.window.listenerCount(back)).toBe(0);
 });
@@ -111,34 +106,24 @@ const makeWindow = () => {
   });
 };
 
-it("Agent 操作时弹出的小窗先藏着，标签显示后再显示且不激活；从没显示过才关掉", () => {
-  const page = makePage({ shown: false, agentActing: true });
+it.each([
+  ["标签在后台", { shown: false, agentActing: false }],
+  ["Agent 正在操作", { shown: true, agentActing: true }],
+  ["标签在后台、Agent 正在操作", { shown: false, agentActing: true }],
+] as const)("%s时弹出的小窗不激活地显示，之后不藏也不关", (_name, state) => {
+  const page = makePage(state);
   expect(quietPopupOptions(page.page)).toEqual({ show: false });
-  const seen = makeWindow();
-  page.events.emit("did-create-window", seen);
-  expect(seen.showInactive).not.toHaveBeenCalled();
-  page.state.shown = true;
+  const popup = makeWindow();
+  page.events.emit("did-create-window", popup);
+  expect(popup.showInactive).toHaveBeenCalledTimes(1);
   page.popups.showWaiting();
-  expect(seen.showInactive).toHaveBeenCalledTimes(1);
-
-  page.state.shown = false;
-  const unseen = makeWindow();
-  page.events.emit("did-create-window", unseen);
   page.popups.dispose();
-  expect(unseen.destroy).toHaveBeenCalledTimes(1);
-  expect(seen.destroy).not.toHaveBeenCalled();
+  expect(popup.isVisible()).toBe(true);
+  expect(popup.destroy).not.toHaveBeenCalled();
 });
 
-it.each([
-  ["用户自己打开的", { agentActing: false }],
-  ["同一回合两边都动过手、分不清谁打开的", { agentActing: true, personActed: true }],
-])("%s小窗不藏也不关，哪怕弹出时正好切走了标签", (_name, acting) => {
-  const page = makePage({ shown: false, ...acting });
-  const login = makeWindow();
-  page.events.emit("did-create-window", login);
-  expect(login.showInactive).toHaveBeenCalledTimes(1);
-  page.popups.dispose();
-  expect(login.destroy).not.toHaveBeenCalled();
+it("用户自己浏览时弹出的小窗照常打开", () => {
+  expect(quietPopupOptions(makePage({ shown: true, agentActing: false }).page)).toEqual({});
 });
 
 it.each([

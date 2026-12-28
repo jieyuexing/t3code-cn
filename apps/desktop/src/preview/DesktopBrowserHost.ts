@@ -171,8 +171,6 @@ interface AttachedTab {
   agentLedAt: number;
   /** The agent drove the page and no person has since, so what it still does is the agent's. */
   agentOwnsPage: boolean;
-  /** A person also acted this turn, so a window that opens late may be theirs. */
-  personActed: boolean;
   /**
    * Relayed presses sent and not answered. Electron reports each as a press before its answer,
    * but over some cross-site frames, such as a rounded one, only after the send has returned.
@@ -614,11 +612,6 @@ export const make = Effect.gen(function* () {
     releaseFocusWhenIdle(tab);
   };
 
-  const personActs = (tab: AttachedTab) => {
-    tab.agentOwnsPage = false;
-    if (agentTurns.has(tab.key.threadId)) tab.personActed = true;
-  };
-
   /**
    * A command the server stopped waiting on, such as a timed-out screenshot or evaluation,
    * may never settle; the turn's end ends every focus hold. The agent also sends on its own extra
@@ -633,7 +626,6 @@ export const make = Effect.gen(function* () {
       for (const waiting of tab.waitingScreenshots) waiting.held = false;
       dropFocusHolds(tab);
       tab.popups.showWaiting();
-      tab.personActed = false;
     }
   };
 
@@ -765,7 +757,7 @@ export const make = Effect.gen(function* () {
               tab.agentLedAt = performance.now();
             } else if (method.startsWith("Input.") && !POINTER_TRAVEL.has(params["type"])) {
               tab.agentLedAt = Number.NEGATIVE_INFINITY;
-              personActs(tab);
+              tab.agentOwnsPage = false;
             }
           }
           // Waits for focus emulation; insertText and other non-CDP input would not queue behind it.
@@ -955,15 +947,13 @@ export const make = Effect.gen(function* () {
       agentInputAt: Number.NEGATIVE_INFINITY,
       agentLedAt: Number.NEGATIVE_INFINITY,
       agentOwnsPage: false,
-      personActed: false,
       relayedPresses: 0,
       onLocalInput: (_event, input) => {
-        if (LOCAL_PRESS.has(input.type) && tab.relayedPresses === 0) personActs(tab);
+        if (LOCAL_PRESS.has(input.type) && tab.relayedPresses === 0) tab.agentOwnsPage = false;
       },
       popups: keepPopupsQuiet(debuggee.webContents, {
         shown: () => shownTabs.get(id) === true,
         agentActing: () => tab.agentOwnsPage && agentTurns.has(key.threadId),
-        personActed: () => tab.personActed,
       }),
       focusEmulated: false,
       focusChange: null,
@@ -1171,7 +1161,7 @@ export const make = Effect.gen(function* () {
 
   const personTookPage = (source: Electron.WebContents) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
-    if (tab) personActs(tab);
+    if (tab) tab.agentOwnsPage = false;
   };
 
   const agentLedPage = (source: Electron.WebContents) => {
