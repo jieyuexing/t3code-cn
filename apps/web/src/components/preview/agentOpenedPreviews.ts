@@ -174,12 +174,16 @@ function freshlyRevealedServerTabs(
   });
 }
 
-/** An agent moved its tab to the background: take away the float, but never a panel tab. */
+/**
+ * An agent moved its tab to the background: take away the float and the panel tab it left
+ * behind, so the next reveal floats again. A tab the user has open in the panel stays there.
+ */
 function closeConcealedFloats(
   threadRef: ScopedThreadRef,
   previous: ThreadPreviewState,
   next: ThreadPreviewState,
 ): void {
+  dockFloatingPreviewInPanel(threadRef);
   const hostRef = rightPanelHostRef(threadRef);
   for (const floatRef of hostRef === threadRef ? [threadRef] : [threadRef, hostRef]) {
     const miniPlayer = usePreviewMiniPlayerStore.getState();
@@ -190,7 +194,9 @@ function closeConcealedFloats(
     const concealed =
       previous.sessions[source.tabId]?.reveal === true &&
       next.sessions[source.tabId]?.reveal === false;
-    if (concealed) miniPlayer.close(floatRef);
+    if (!concealed) continue;
+    miniPlayer.close(floatRef);
+    useRightPanelStore.getState().closeSurface(threadRef, `browser:${source.tabId}`);
   }
 }
 
