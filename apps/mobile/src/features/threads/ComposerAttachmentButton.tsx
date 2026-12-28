@@ -7,6 +7,7 @@ import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSi
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
 import type { ComposerMediaSource } from "../../lib/composerImages";
+import { captureWithCamera } from "../liveCamera/captureBusyAlert.cn";
 import { useComposerCamera } from "./ComposerCamera";
 
 const MEDIA_MENU_ACTIONS: MenuAction[] = [
@@ -75,7 +76,9 @@ export function ComposerAttachmentButton(props: {
           }))}
           onPressAction={({ nativeEvent }) => {
             if (nativeEvent.event === "camera") {
-              void props.onPickMedia({ captureMedia });
+              void props.onPickMedia({
+                captureMedia: (maxBytes) => captureWithCamera(() => captureMedia(maxBytes)),
+              });
             } else if (nativeEvent.event === "photos") {
               void props.onPickMedia("library");
             } else if (nativeEvent.event === "files") {

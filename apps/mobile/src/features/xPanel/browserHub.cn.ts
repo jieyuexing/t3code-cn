@@ -61,6 +61,10 @@ export async function hubRequest(
   init: {
     readonly method?: string;
     readonly body?: unknown;
+    /** 原样发出的二进制内容，代替 `body`。 */
+    readonly bytes?: Uint8Array<ArrayBuffer>;
+    readonly headers?: Record<string, string>;
+    readonly query?: Record<string, string>;
     readonly timeoutMs?: number;
     /** 调用方取消：已取消不再发请求，在途请求立刻断开，不重试。 */
     readonly signal?: AbortSignal;
@@ -71,7 +75,7 @@ export async function hubRequest(
     if (init.signal?.aborted) return null;
     const access = await readAccess(environmentId, renew);
     if (access === null || init.signal?.aborted) return null;
-    const search = new URLSearchParams(Object.entries(access.query)).toString();
+    const search = new URLSearchParams({ ...access.query, ...init.query }).toString();
     const url = `${access.httpBase}${path}${search ? `?${search}` : ""}`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), init.timeoutMs ?? 15_000);
@@ -81,9 +85,15 @@ export async function hubRequest(
       method: init.method ?? "GET",
       credentials: access.credentials ? "include" : "same-origin",
       signal: controller.signal,
-      ...(init.body === undefined
-        ? {}
-        : { headers: { "content-type": "application/json" }, body: JSON.stringify(init.body) }),
+      headers: {
+        ...(init.body === undefined ? {} : { "content-type": "application/json" }),
+        ...init.headers,
+      },
+      ...(init.bytes
+        ? { body: init.bytes }
+        : init.body === undefined
+          ? {}
+          : { body: JSON.stringify(init.body) }),
     })
       .then(async (result) => ({ status: result.status, text: await result.text() }))
       .catch(() => null)

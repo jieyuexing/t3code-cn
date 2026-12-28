@@ -1,0 +1,31 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.t3tools.livecameracn'
+version = '0.0.0'
+
+android {
+  namespace 'expo.modules.t3livecameracn'
+  defaultConfig {
+    versionCode 1
+    versionName '0.0.0'
+  }
+}
+
+// 与 expo-camera 相同：CameraX 编译要用真正的 ListenableFuture 类，Guava 会把它换成空包。
+configurations.configureEach {
+  resolutionStrategy.force 'com.google.guava:listenablefuture:1.0'
+}
+
+dependencies {
+  // 跟 expo-camera 的 CameraX 版本，两者共用同一个 ProcessCameraProvider。
+  def cameraxVersion = '1.6.0'
+  implementation "androidx.camera:camera-core:${cameraxVersion}"
+  implementation "androidx.camera:camera-camera2:${cameraxVersion}"
+  implementation "androidx.camera:camera-lifecycle:${cameraxVersion}"
+  implementation "androidx.camera:camera-video:${cameraxVersion}"
+  implementation "androidx.camera:camera-view:${cameraxVersion}"
+  implementation 'androidx.appcompat:appcompat:1.7.1'
+}

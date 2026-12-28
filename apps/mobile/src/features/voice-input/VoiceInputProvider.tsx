@@ -21,6 +21,7 @@ import {
 import { getLocalVoiceTranscriber } from "../../native/voiceTranscription";
 import { createVoiceRecorder } from "../../native/voiceRecorder";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { acquireDictationMicrophone } from "../liveCamera/captureBusyAlert.cn";
 import { getNativeShowcaseScene } from "../showcase/nativeShowcaseScene";
 import {
   resolveVoiceInputState,
@@ -133,6 +134,7 @@ export const voiceInputAtom = Atom.make((get) => {
   );
   let keepAwakeSequence = 0;
   let audioToken: ReturnType<typeof acquireAudioSession> | null = null;
+  let releaseMicrophone = () => {};
   let recordingMicrophoneOrder: ReadonlyArray<MicrophoneEntry> | null = null;
   const permission = createVoiceRecordingPermission(() => {
     void session.controller.appMovedToBackground();
@@ -181,6 +183,7 @@ export const voiceInputAtom = Atom.make((get) => {
     },
     requestPermission: permission.requestPermission,
     configureRecording: async () => {
+      releaseMicrophone = await acquireDictationMicrophone();
       const token = acquireAudioSession("recording");
       audioToken = token;
       try {
@@ -203,11 +206,13 @@ export const voiceInputAtom = Atom.make((get) => {
           mixWithOthers: Platform.OS === "ios",
         });
       } catch (error) {
+        releaseMicrophone();
         await releaseAudioSession(token).catch(() => {});
         throw error;
       }
     },
     releaseRecording: async () => {
+      releaseMicrophone();
       if (audioToken) await releaseAudioSession(audioToken);
       audioToken = null;
     },

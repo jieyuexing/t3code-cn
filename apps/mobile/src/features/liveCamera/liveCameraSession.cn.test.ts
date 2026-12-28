@@ -1,0 +1,276 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "@effect/vitest";
+
+import {
+  createLiveCamera,
+  FRAME_INTERVAL_MS,
+  RECORDING_GAP_MS,
+  type LiveCameraDevice,
+  type LiveCameraFrame,
+  type LiveCameraUplink,
+  type NativeRecordingResult,
+} from "./liveCameraSession.cn";
+
+const CLIP = { uri: "file:///clip.mp4", durationMs: 4_000, sizeBytes: 9_000, hasAudio: true };
+const MAX_BYTES = 50_000_000;
+
+function setup() {
+  const held = { camera: false, microphone: false, awake: false };
+  const granted = { camera: true, microphone: true };
+  const lease = (name: "camera" | "microphone") => () => {
+    if (held[name]) return null;
+    held[name] = true;
+    return () => {
+      held[name] = false;
+    };
+  };
+  let interrupted: (reason: string) => void = () => {};
+  let finished: (result: NativeRecordingResult) => void = () => {};
+  const frame: LiveCameraFrame = { jpeg: new Uint8Array(3), capturedAt: 1_234 };
+  const device = {
+    start: vi.fn<LiveCameraDevice["start"]>(async () => {}),
+    stop: vi.fn(async () => {}),
+    captureFrame: vi.fn(async () => frame),
+    startRecording: vi.fn(async () => ({ framesPaused: false })),
+    stopRecording: vi.fn(async () => {}),
+    onInterrupted: (listener) => {
+      interrupted = listener;
+    },
+    onRecordingFinished: (listener) => {
+      finished = listener;
+    },
+  } satisfies LiveCameraDevice;
+  const uplink = {
+    putFrame: vi.fn<LiveCameraUplink["putFrame"]>(async () => 204),
+    startRecording: vi.fn<LiveCameraUplink["startRecording"]>(async () => ({
+      status: 200,
+      maxSeconds: 180,
+    })),
+    stopRecording: vi.fn(async () => {}),
+    stop: vi.fn(async () => {}),
+  } satisfies LiveCameraUplink;
+  const camera = createLiveCamera({
+    device,
+    requestCameraPermission: async () => granted.camera,
+    requestMicrophonePermission: async () => granted.microphone,
+    acquireCamera: lease("camera"),
+    acquireMicrophone: lease("microphone"),
+    keepAwake: () => {
+      held.awake = true;
+      return () => {
+        held.awake = false;
+      };
+    },
+    now: Date.now,
+  });
+  const target = { threadKey: "mac:t1", uplink };
+  return {
+    camera,
+    /** 开实况并等第一帧送到。 */
+    goLive: async () => {
+      await camera.start(target);
+      await vi.advanceTimersByTimeAsync(0);
+    },
+    device,
+    uplink,
+    held,
+    granted,
+    target,
+    interrupt: (reason: string) => interrupted(reason),
+    finishRecording: (result: NativeRecordingResult = CLIP) => finished(result),
+  };
+}
+
+describe("live camera", () => {
+  beforeEach(() => void vi.useFakeTimers({ now: 5_000 }));
+  afterEach(() => void vi.useRealTimers());
+
+  it("drops new frames while one is still uploading", async () => {
+    const { camera, device, uplink, target } = setup();
+    const slow = Promise.withResolvers<number>();
+    uplink.putFrame.mockReturnValueOnce(slow.promise);
+    await camera.start(target);
+    await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS * 3);
+    expect(device.captureFrame).toHaveBeenCalledTimes(1);
+    expect(camera.get()).toMatchObject({ phase: "live", uplink: "connecting" });
+
+    slow.resolve(204);
+    await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS);
+    expect(device.captureFrame).toHaveBeenCalledTimes(2);
+    expect(camera.get()).toMatchObject({ uplink: "online", lastFrameAt: 1_234 });
+  });
+
+  it("shows a failing uplink, keeps the camera on and recovers", async () => {
+    const { camera, uplink, target } = setup();
+    uplink.putFrame.mockResolvedValueOnce(null).mockResolvedValueOnce(500);
+    await camera.start(target);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(camera.get()).toMatchObject({ phase: "live", uplink: "failing" });
+    await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS);
+    expect(camera.get().uplink).toBe("failing");
+    await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS);
+    expect(camera.get().uplink).toBe("online");
+  });
+
+  it.each([
+    [409, "superseded"],
+    [403, "forbidden"],
+  ] as const)("stops when the computer answers a frame with %i", async (status, error) => {
+    const { camera, device, uplink, held, target } = setup();
+    uplink.putFrame.mockResolvedValueOnce(status);
+    await camera.start(target);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(camera.get()).toMatchObject({ phase: "idle", error });
+    expect(device.stop).toHaveBeenCalled();
+    expect(held).toEqual({ camera: false, microphone: false, awake: false });
+  });
+
+  it("records alongside frames and hands the clip over", async () => {
+    const { camera, device, uplink, held, goLive, finishRecording } = setup();
+    await goLive();
+    await camera.startRecording(MAX_BYTES);
+    expect(camera.get()).toMatchObject({ recording: "recording", recordingStartedAt: 5_000 });
+    expect(device.startRecording).toHaveBeenCalledWith(MAX_BYTES, 180_000);
+    const before = uplink.putFrame.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS * 2);
+    expect(uplink.putFrame.mock.calls.length).toBe(before + 2);
+
+    const stopped = camera.stopRecording();
+    expect(camera.get().recording).toBe("stopping");
+    finishRecording();
+    expect(await stopped).toEqual({ ...CLIP, threadKey: "mac:t1" });
+    expect(camera.get()).toMatchObject({ phase: "live", recording: "idle" });
+    expect(uplink.stopRecording).toHaveBeenCalledTimes(1);
+    expect(held).toEqual({ camera: true, microphone: false, awake: true });
+    camera.takeClip(CLIP.uri);
+    expect(camera.get().clips).toEqual([]);
+  });
+
+  it("does not record until the computer has a frame", async () => {
+    const { camera, device, uplink, held, target } = setup();
+    uplink.putFrame.mockResolvedValue(null);
+    await camera.start(target);
+    await vi.advanceTimersByTimeAsync(0);
+    await camera.startRecording(MAX_BYTES);
+    expect(camera.get()).toMatchObject({ recording: "idle", error: "offline" });
+    expect(uplink.startRecording).not.toHaveBeenCalled();
+    expect(device.startRecording).not.toHaveBeenCalled();
+    expect(held.microphone).toBe(false);
+  });
+
+  it.each([
+    [{ status: 409 }, "idle", "superseded"],
+    [{ status: null }, "live", "offline"],
+    [{ status: 403 }, "idle", "forbidden"],
+  ] as const)("does not record when the computer answers %o", async (answer, phase, error) => {
+    const { camera, device, uplink, held, goLive } = setup();
+    uplink.startRecording.mockResolvedValueOnce(answer);
+    await goLive();
+    await camera.startRecording(MAX_BYTES);
+    expect(camera.get()).toMatchObject({ phase, error, recording: "idle" });
+    expect(device.startRecording).not.toHaveBeenCalled();
+    expect(held.microphone).toBe(false);
+  });
+
+  it("ends the local recording when frames stop arriving, and keeps the clip", async () => {
+    const { camera, device, uplink, goLive, finishRecording } = setup();
+    await goLive();
+    await camera.startRecording(MAX_BYTES);
+    uplink.putFrame.mockResolvedValue(null);
+    await vi.advanceTimersByTimeAsync(RECORDING_GAP_MS - FRAME_INTERVAL_MS);
+    expect(device.stopRecording).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS);
+    expect(device.stopRecording).toHaveBeenCalledTimes(1);
+    finishRecording();
+    expect(camera.get()).toMatchObject({
+      phase: "live",
+      recording: "idle",
+      error: "recording-interrupted",
+      clips: [{ uri: CLIP.uri }],
+    });
+
+    uplink.putFrame.mockResolvedValue(204);
+    await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS);
+    expect(camera.get()).toMatchObject({ uplink: "online", recording: "idle" });
+  });
+
+  it("keeps recording without frames on a phone that cannot run three streams", async () => {
+    const { camera, device, goLive, finishRecording } = setup();
+    device.startRecording.mockResolvedValueOnce({ framesPaused: true });
+    await goLive();
+    await camera.startRecording(MAX_BYTES);
+    expect(camera.get()).toMatchObject({ recording: "recording", framesPaused: true });
+    const before = device.captureFrame.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(RECORDING_GAP_MS * 2);
+    expect(device.captureFrame.mock.calls.length).toBe(before);
+    expect(device.stopRecording).not.toHaveBeenCalled();
+
+    finishRecording();
+    await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS);
+    expect(device.captureFrame.mock.calls.length).toBe(before + 1);
+  });
+
+  it("releases everything in the background and still keeps the clip", async () => {
+    const { camera, held, goLive, interrupt, finishRecording } = setup();
+    await goLive();
+    await camera.startRecording(MAX_BYTES);
+    interrupt("background");
+    expect(camera.get()).toMatchObject({
+      phase: "idle",
+      recording: "stopping",
+      error: "background",
+    });
+    finishRecording();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(held).toEqual({ camera: false, microphone: false, awake: false });
+    expect(camera.get()).toMatchObject({
+      recording: "idle",
+      clips: [{ ...CLIP, threadKey: "mac:t1" }],
+    });
+  });
+
+  it("closes a camera that opens after it was stopped", async () => {
+    const { camera, device, held, target } = setup();
+    const opening = Promise.withResolvers<void>();
+    device.start.mockReturnValueOnce(opening.promise);
+    const starting = camera.start(target);
+    await vi.advanceTimersByTimeAsync(0);
+    await camera.stop("mac:t1");
+    device.stop.mockClear();
+    opening.resolve();
+    await starting;
+    expect(device.stop).toHaveBeenCalledTimes(1);
+    expect(camera.get().phase).toBe("idle");
+    expect(held).toEqual({ camera: false, microphone: false, awake: false });
+  });
+
+  it.each([
+    ["camera", "camera-busy"],
+    ["microphone", "microphone-busy"],
+  ] as const)("reports a %s already in use and leaves it alone", async (name, error) => {
+    const { camera, held, goLive } = setup();
+    held[name] = true;
+    await goLive();
+    await camera.startRecording(MAX_BYTES);
+    expect(camera.get()).toMatchObject({ error, recording: "idle" });
+    expect(held[name]).toBe(true);
+  });
+
+  it.each([
+    ["camera", "camera-permission", "idle"],
+    ["microphone", "microphone-permission", "live"],
+  ] as const)("reports a denied %s permission", async (name, error, phase) => {
+    const { camera, held, granted, goLive } = setup();
+    granted[name] = false;
+    await goLive();
+    await camera.startRecording(MAX_BYTES);
+    expect(camera.get()).toMatchObject({ error, phase, recording: "idle" });
+    expect(held[name]).toBe(false);
+  });
+
+  it("does not stop the live camera of another thread", async () => {
+    const { camera, target } = setup();
+    await camera.start(target);
+    await camera.stop("mac:t2");
+    expect(camera.get().phase).toBe("live");
+  });
+});

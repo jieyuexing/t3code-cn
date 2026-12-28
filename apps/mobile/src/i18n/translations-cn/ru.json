@@ -126,5 +126,9 @@
     "Skipped: ",
     ["threads"],
     ". The group is now under a parent group with more than one name or icon. Choose their group again."
-  ]
+  ],
+  "c4c306332dc2e8a8": "Camera in use",
+  "a882336d32458133": "The live camera is using it. Stop the live camera, then try again.",
+  "e357953646be61a6": "Microphone in use",
+  "19116476b8912e97": "The live camera is recording. Stop the recording, then try again."
 }
