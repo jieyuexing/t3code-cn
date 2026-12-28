@@ -66,52 +66,52 @@ const quote = (text: string) =>
     .join("\n");
 
 const EN: ResearchCopy = {
-  menu: "Research threads",
+  menu: "Child threads",
   createInherit: "New with this thread's context",
   createBrief: "New with a brief only",
   createBlank: "New blank",
   addExisting: "Add existing threads…",
   attach: "Put under a main thread…",
-  summarize: "Summarize research…",
+  summarize: "Summarize child threads…",
   openMain: "Open main thread",
   unlink: "Remove from main thread",
 
-  rowsLabel: (count) => `Research ${count}`,
-  rowsOf: (title) => `Research threads of ${title}`,
+  rowsLabel: (count) => `Child threads ${count}`,
+  rowsOf: (title) => `Child threads of ${title}`,
   summarizeShort: "Summarize",
 
-  createFailed: "Could not create the research thread",
+  createFailed: "Could not create the child thread",
   nothingToInherit:
     "This thread has no finished turn to inherit yet. Start blank, or try again when the turn ends.",
   createdUnseen:
-    "Research thread created. Wait for its settings to sync before sending. Any requested brief was skipped.",
-  linkFailed: "Could not change the research link",
+    "Child thread created. Wait for its settings to sync before sending. Any requested brief was skipped.",
+  linkFailed: "Could not change the child thread link",
   listChanged: "The thread list just changed. Choose again.",
   unknownError: "An error occurred.",
   notPermitted: "This connection cannot change threads.",
-  linkedTo: (title) => `Research thread of “${title}”`,
-  linkedCount: (count, title) => `${count} research threads of “${title}”`,
+  linkedTo: (title) => `Child thread of “${title}”`,
+  linkedCount: (count, title) => `${count} child threads of “${title}”`,
   unlinked: "Removed from its main thread",
   undo: "Undo",
   problems: {
-    self: "A thread cannot be its own research thread.",
+    self: "A thread cannot be its own child thread.",
     environment: "Both threads must be on the same machine.",
     unavailable: "Archived threads, side chats, and subagents cannot be linked.",
-    "has-children": "This thread has research threads of its own. Remove them first.",
-    "main-is-child": "That thread is already a research thread. Pick its main thread instead.",
+    "has-children": "This thread has child threads of its own. Remove them first.",
+    "main-is-child": "That thread is already a child thread. Pick its main thread instead.",
     linked: "It is already there.",
   },
 
   pickMainTitle: "Put under a main thread",
   pickMainDescription: "Only the link changes. History and permissions stay as they are.",
-  pickChildrenTitle: "Add research threads",
+  pickChildrenTitle: "Add child threads",
   pickChildrenDescription: (title) => `They will list under “${title}”.`,
   search: "Search threads",
   noMatches: "No threads can be linked here",
   cancel: "Cancel",
   link: "Link",
 
-  summaryTitle: "Summarize research",
+  summaryTitle: "Summarize child threads",
   summaryDescription:
     "Adds a request and links to the chosen threads to this thread's draft. Nothing is sent until you send it.",
   summaryEmpty: "No messages yet",
@@ -126,14 +126,14 @@ const EN: ResearchCopy = {
 
   briefPrompt: ({ main, requests, answer }) =>
     [
-      `This is a research thread of ${main}. Below are excerpts copied from it, not a full history; read that thread if you need more.`,
+      `This is a child thread of ${main}. Below are excerpts copied from it, not a full history; read that thread if you need more.`,
       ...(requests.length > 0 ? ["Recent requests:", ...requests.map(quote)] : []),
       ...(answer ? ["Latest reply:", quote(answer)] : []),
       "What I want to research:",
     ].join("\n\n") + "\n",
   summaryPrompt: (threads) =>
     [
-      "Summarize these research threads. Read each one with t3_thread_read before you write:",
+      "Summarize these child threads. Read each one with t3_thread_read before you write:",
       threads
         .map(
           ({ reference, running }, index) =>
@@ -146,23 +146,23 @@ const EN: ResearchCopy = {
 };
 
 const ZH: ResearchCopy = {
-  menu: "研究子会话",
+  menu: "子会话",
   createInherit: "新建：继承当前上下文",
   createBrief: "新建：仅带摘要",
   createBlank: "新建：空白",
   addExisting: "关联已有会话…",
   attach: "挂到主会话…",
-  summarize: "汇总研究线…",
+  summarize: "汇总子会话…",
   openMain: "打开主会话",
   unlink: "解除关联",
 
-  rowsLabel: (count) => `研究线 ${count}`,
-  rowsOf: (title) => `「${title}」的研究线`,
+  rowsLabel: (count) => `子会话 ${count}`,
+  rowsOf: (title) => `「${title}」的子会话`,
   summarizeShort: "汇总",
 
-  createFailed: "没能新建研究子会话",
+  createFailed: "没能新建子会话",
   nothingToInherit: "这个会话还没有已完成的回合可以继承。可以先新建空白的，或等这一轮结束再试。",
-  createdUnseen: "研究子会话已创建，请等设置同步后再发送。若选择了摘要，本次未写入。",
+  createdUnseen: "子会话已创建，请等设置同步后再发送。若选择了摘要，本次未写入。",
   linkFailed: "没能修改关联",
   listChanged: "会话列表刚刚有变化，请重新选择。",
   unknownError: "发生错误。",
@@ -175,8 +175,8 @@ const ZH: ResearchCopy = {
     self: "不能挂到自己下面。",
     environment: "两个会话必须在同一台机器上。",
     unavailable: "已归档的会话、侧聊和子代理不能关联。",
-    "has-children": "这个会话自己带着研究线，先把它们解除关联。",
-    "main-is-child": "对方已经是研究子会话，请选它的主会话。",
+    "has-children": "这个会话自己带着子会话，先把它们解除关联。",
+    "main-is-child": "对方已经是子会话，请选它的主会话。",
     linked: "已经在这里了。",
   },
 
@@ -189,7 +189,7 @@ const ZH: ResearchCopy = {
   cancel: "取消",
   link: "关联",
 
-  summaryTitle: "汇总研究线",
+  summaryTitle: "汇总子会话",
   summaryDescription:
     "把汇总要求和所选会话的引用加到本会话的草稿里。你点发送之前不会发出任何内容。",
   summaryEmpty: "还没有消息",
@@ -200,18 +200,18 @@ const ZH: ResearchCopy = {
   draftFailed: "没能加到草稿",
   draftFull: "草稿里的引用已经太多，删掉一些再试。",
   draftProtected:
-    "选中的研究线带公司资料，而这个主会话没有公司标记，所以什么都没加。请先给主会话加上公司标签，或不选那条研究线。",
+    "选中的子会话带公司资料，而这个主会话没有公司标记，所以什么都没加。请先给主会话加上公司标签，或不选那个子会话。",
 
   briefPrompt: ({ main, requests, answer }) =>
     [
-      `这是围绕 ${main} 的研究子会话。下面是从主会话原文摘录的片段，不是完整历史；需要更多时请读取该会话。`,
+      `这是 ${main} 的子会话。下面是从主会话原文摘录的片段，不是完整历史；需要更多时请读取该会话。`,
       ...(requests.length > 0 ? ["最近的要求：", ...requests.map(quote)] : []),
       ...(answer ? ["最近一次回复：", quote(answer)] : []),
       "我想研究的问题：",
     ].join("\n\n") + "\n",
   summaryPrompt: (threads) =>
     [
-      "请汇总下面这些研究线。先逐条用 t3_thread_read 读取实际内容，再动笔：",
+      "请汇总下面这些子会话。先逐个用 t3_thread_read 读取实际内容，再动笔：",
       threads
         .map(
           ({ reference, running }, index) =>
@@ -219,7 +219,7 @@ const ZH: ResearchCopy = {
         )
         .join("\n"),
       "按这三项写：\n- 共识\n- 分歧\n- 未解问题",
-      "每一点都注明来自哪条研究线。有会话没读到就直接写明没读到，不要按标题推测。",
+      "每一点都注明来自哪个子会话。有会话没读到就直接写明没读到，不要按标题推测。",
     ].join("\n\n"),
 };
 

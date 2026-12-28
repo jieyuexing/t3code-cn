@@ -768,7 +768,7 @@ it("a research dialog ends for good when its main thread goes away, even if it c
   act(() =>
     openResearchDialog({ kind: "summary", threadRef: scopeThreadRef(ENVIRONMENT_ID, main.id) }),
   );
-  const dialog = page.getByRole("dialog", { name: "Summarize research" });
+  const dialog = page.getByRole("dialog", { name: "Summarize child threads" });
   await expect.element(dialog.getByRole("checkbox")).toBeChecked();
 
   using _hidden = installFakeEnvironment([child]);

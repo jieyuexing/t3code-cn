@@ -109,6 +109,36 @@ describe("buildThreadActionMenuItems", () => {
 });
 
 describe("buildSidebarThreadMenuItems", () => {
+  const research: NonNullable<ThreadActionMenuState["research"]> = [
+    { id: "research:attach", label: "Put under a main thread…", icon: "list-tree" },
+    {
+      id: "research",
+      label: "Child threads",
+      icon: "list-tree",
+      children: [{ id: "research:blank", label: "New blank" }],
+    },
+  ];
+
+  it("fork: keeps attaching on the first level of both menus and locks it for read-only", () => {
+    const sidebar = buildSidebarThreadMenuItems({
+      ...baseState,
+      canOperate: false,
+      confirmsDelete: false,
+      research,
+    });
+    const at = sidebar.findIndex((item) => item.id === "research:attach");
+    expect(sidebar[at]).toEqual({
+      id: "research:attach",
+      label: "Put under a main thread…",
+      disabled: true,
+    });
+    expect(sidebar[at + 1]?.id).toBe("research");
+    const header = buildThreadActionMenuItems({ ...baseState, canOperate: false, research });
+    const item = header.find((candidate) => candidate.id === "research:attach");
+    expect(item).toMatchObject({ icon: "list-tree", disabled: true });
+    expect(header[header.indexOf(item!) + 1]?.id).toBe("research");
+  });
+
   it("keeps guest sharing, copying and triage open to read-only clients", () => {
     const items = buildSidebarThreadMenuItems({
       ...baseState,
