@@ -154,6 +154,7 @@ import {
   ComposerDictationLevelPill,
 } from "../voice-input/ComposerDictationControl";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
+import { useLiveCameraLayout } from "../liveCamera/LiveCameraLayout.cn";
 import { rawAudioChoiceAtom } from "../voice-input/VoiceInputProvider";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { attachVoiceRecording } from "../voice-input/rawAudio";
@@ -480,6 +481,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const mayStorePastedSecret = useAtomValue(
     serverEnvironment.storePastedSecret.permissionAtom(props.environmentId),
   );
+  const liveCamera = useLiveCameraLayout();
   const canAddSecret = props.canOperateThread && mayStorePastedSecret && supportsPastedSecretFiles;
   const offerToSecurePastedKeys = useSecurePastedKeys({
     environmentId: props.environmentId,
@@ -1154,6 +1156,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 }
                 onPickMedia={props.onPickDraftMedia}
                 onPickFiles={props.onPickDraftFiles}
+                onOpenLiveCamera={liveCamera.open}
                 {...(canAddSecret
                   ? {
                       onAddSecret: () =>

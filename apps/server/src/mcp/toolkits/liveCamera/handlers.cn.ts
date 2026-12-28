@@ -46,6 +46,13 @@ const handlers = {
             : "This thread has no camera recording with that recordingId.",
         );
       }
+      if (clip.frameCount === 0) {
+        return yield* unavailable(
+          clip.recording
+            ? `Recording ${clip.recordingId} has just started and has no frames yet.`
+            : `Recording ${clip.recordingId} has no frames: the phone sent none while it was recording. The user's video may still arrive as an attachment.`,
+        );
+      }
       if (clip.frames.length === 0) {
         return yield* unavailable(`No frames in that range; the clip is ${clip.durationMs} ms.`);
       }

@@ -5,20 +5,19 @@ import { Camera } from "expo-camera";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { use, useEffect, useSyncExternalStore } from "react";
 
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { uuidv4 } from "../../lib/uuid";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useWorkspaceTabsSelector } from "../layout/workspace/WorkspaceTabsContext";
 import { cameraLease, microphoneLease } from "./captureLease.cn";
-import { createLiveCamera, type CameraFacing } from "./liveCameraSession.cn";
+import { attachLiveCameraClip } from "./liveCameraClips.cn";
+import { alertLiveCameraError } from "./liveCameraCopy.cn";
+import { recordingLimits } from "./liveCameraMetrics.cn";
+import { createLiveCamera, type LiveCameraError } from "./liveCameraSession.cn";
 import { createLiveCameraUplink } from "./liveCameraUplink.cn";
 import { nativeLiveCamera } from "./nativeLiveCamera.cn";
 
 const KEEP_AWAKE_TAG = "live-camera";
-const MIN_SIZE_RESERVE_BYTES = 1024 * 1024;
-
-/** 录制器只按写入的音画计数，文件尾的元数据另占几百 KB，所以除比例外还要留够固定余量。 */
-const recordingLimit = (maxVideoBytes: number) =>
-  Math.floor(maxVideoBytes - Math.max(maxVideoBytes * 0.05, MIN_SIZE_RESERVE_BYTES));
 
 const liveCamera = createLiveCamera({
   device: nativeLiveCamera,
@@ -32,17 +31,39 @@ const liveCamera = createLiveCamera({
     void awake.catch(() => {});
     return () => void awake.then(() => deactivateKeepAwake(KEEP_AWAKE_TAG)).catch(() => {});
   },
+  attachClip: attachLiveCameraClip,
   now: Date.now,
 });
 
-export function useLiveCamera(input: {
+export const liveCameraSupported = nativeLiveCamera !== null;
+
+interface LiveCameraThread {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  /** 当前连接的附件上限；电脑不收视频附件时为 undefined，此时只能看不能录。 */
-  readonly maxVideoBytes: number | undefined;
-}) {
-  const { environmentId, threadId, maxVideoBytes } = input;
-  const threadKey = `${environmentId}:${threadId}`;
+}
+
+/** 做完用户点的这一步；没做成就弹出原因，不再留在会话里。 */
+async function run(action: () => Promise<void>, expected: ReadonlyArray<LiveCameraError>) {
+  await action();
+  const { error } = liveCamera.get();
+  if (error === null || !expected.includes(error)) return;
+  liveCamera.dismissError();
+  await alertLiveCameraError(error);
+}
+
+/** 只在这个会话停留在屏幕上时调用；离开由 useLiveCamera 负责停。 */
+export const openLiveCamera = ({ environmentId, threadId }: LiveCameraThread) =>
+  run(
+    () =>
+      liveCamera.start({
+        threadKey: scopedThreadKey(environmentId, threadId),
+        uplink: createLiveCameraUplink({ environmentId, threadId, sessionId: uuidv4() }),
+      }),
+    ["unsupported", "camera-permission", "camera-busy", "camera-failed", "no-camera"],
+  );
+
+export function useLiveCamera({ environmentId, threadId }: LiveCameraThread) {
+  const threadKey = scopedThreadKey(environmentId, threadId);
   const state = useSyncExternalStore(liveCamera.subscribe, liveCamera.get);
   const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   const tab = useWorkspaceTabsSelector((tabs) => tabs.selectedTab);
@@ -51,21 +72,34 @@ export function useLiveCamera(input: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the camera and microphone must be released when this thread leaves the screen
   useEffect(() => {
     if (!present) return;
-    return () => void liveCamera.stop(threadKey);
+    return () => void liveCamera.stop(threadKey, "background");
   }, [present, threadKey]);
 
   return {
-    state,
+    /** 实况或它留下的说明不属于这个会话时为 null。 */
+    state: state.threadKey === threadKey ? state : null,
     clips: state.clips.filter((clip) => clip.threadKey === threadKey),
-    start: (facing?: CameraFacing) => {
-      if (!present) return Promise.resolve();
-      const uplink = createLiveCameraUplink({ environmentId, threadId, sessionId: uuidv4() });
-      return liveCamera.start({ threadKey, uplink }, facing);
-    },
-    stop: () => liveCamera.stop(threadKey),
-    switchCamera: liveCamera.switchCamera,
-    startRecording: () => liveCamera.startRecording(recordingLimit(maxVideoBytes ?? 0)),
-    stopRecording: liveCamera.stopRecording,
-    takeClip: liveCamera.takeClip,
   };
 }
+
+export const liveCameraActions = {
+  stop: (thread: LiveCameraThread) =>
+    liveCamera.stop(scopedThreadKey(thread.environmentId, thread.threadId)),
+  switchCamera: () => run(liveCamera.switchCamera, ["no-camera"]),
+  /** `maxVideoBytes` 是当前连接的附件上限；电脑不收视频附件时为 undefined。 */
+  startRecording: (maxVideoBytes: number | undefined) =>
+    run(
+      () => liveCamera.startRecording(recordingLimits(maxVideoBytes ?? 0)),
+      [
+        "microphone-permission",
+        "microphone-busy",
+        "recording-failed",
+        "recording-unavailable",
+        "offline",
+      ],
+    ),
+  stopRecording: () => void liveCamera.stopRecording(),
+  retryClips: (thread: LiveCameraThread) =>
+    void liveCamera.retryClips(scopedThreadKey(thread.environmentId, thread.threadId)),
+  dismissError: liveCamera.dismissError,
+};

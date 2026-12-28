@@ -282,35 +282,35 @@ describe("liveCameraHttp", () => {
     }),
   );
 
-  it.effect("records only while asked, caps at 180 seconds and samples 8 frames", () =>
+  it.effect("records only while asked, caps at 600 seconds and samples 8 frames", () =>
     Effect.gen(function* () {
       const { send, putFrame, callTool } = yield* setup;
       yield* putFrame(jpeg(64, 48, 99));
       const started = yield* send("POST", "/recording/start");
-      expect(started.body).toEqual({ recordingId: expect.any(String), maxSeconds: 180 });
-      // 每 9 秒一帧，最后一帧落在 198 秒。
-      for (let index = 1; index <= 22; index++) {
+      expect(started.body).toEqual({ recordingId: expect.any(String), maxSeconds: 600 });
+      // 每 9 秒一帧，最后一帧落在 612 秒。
+      for (let index = 1; index <= 68; index++) {
         yield* TestClock.adjust("9 seconds");
         expect((yield* putFrame(jpeg(64, 48, index))).status).toBe(204);
       }
       const stopped = yield* send("POST", "/recording/stop");
       expect(stopped).toEqual({
         status: 200,
-        body: { recordingId: started.body.recordingId, frameCount: 20, durationMs: 180_000 },
+        body: { recordingId: started.body.recordingId, frameCount: 66, durationMs: 600_000 },
       });
 
       const clip = yield* callTool("camera_recording");
       expect(clip.structured).toMatchObject({
         recording: false,
-        frameCount: 20,
-        durationMs: 180_000,
+        frameCount: 66,
+        durationMs: 594_000,
       });
       expect(frameTimes(clip)).toEqual([
-        9000, 36_000, 54_000, 81_000, 108_000, 135_000, 153_000, 180_000,
+        9000, 90_000, 180_000, 261_000, 342_000, 423_000, 513_000, 594_000,
       ]);
       // 每张图按时间标注，内容就是那一刻传的帧。
-      expect(clip.images.map((image) => image.data[19])).toEqual([1, 4, 6, 9, 12, 15, 17, 20]);
-      expect(clip.text.slice(1, 3)).toEqual(["+9.0s", "+36.0s"]);
+      expect(clip.images.map((image) => image.data[19])).toEqual([1, 10, 20, 29, 38, 47, 57, 66]);
+      expect(clip.text.slice(1, 3)).toEqual(["+9.0s", "+90.0s"]);
 
       const window = yield* callTool("camera_recording", {
         recordingId: started.body.recordingId,
@@ -346,6 +346,28 @@ describe("liveCameraHttp", () => {
         durationMs: 2000,
       });
       expect((yield* callTool("camera_recording")).structured.frameCount).toBe(1);
+    }),
+  );
+
+  it.effect("says the latest recording is empty instead of showing an older one", () =>
+    Effect.gen(function* () {
+      const { send, putFrame, callTool } = yield* setup;
+      yield* putFrame(jpeg(64, 48));
+      const older = yield* send("POST", "/recording/start");
+      yield* TestClock.adjust("1 second");
+      yield* putFrame(jpeg(64, 48, 1));
+      yield* send("POST", "/recording/stop");
+      yield* TestClock.adjust("1 second");
+      const empty = yield* send("POST", "/recording/start");
+      yield* send("POST", "/recording/stop");
+
+      const latest = yield* callTool("camera_recording");
+      expect(latest.isError).toBe(true);
+      expect(latest.images).toEqual([]);
+      expect(latest.text.join()).toContain(empty.body.recordingId);
+      expect(latest.text.join()).toContain("no frames");
+      const named = yield* callTool("camera_recording", { recordingId: older.body.recordingId });
+      expect(named.images.length).toBe(1);
     }),
   );
 

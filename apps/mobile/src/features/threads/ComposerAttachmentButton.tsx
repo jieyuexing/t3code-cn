@@ -14,6 +14,11 @@ const MEDIA_MENU_ACTIONS: MenuAction[] = [
   { id: "camera", title: msg("Take Photo"), image: "camera" },
   { id: "photos", title: msg("Photo Library"), image: "photo" },
 ];
+const LIVE_CAMERA_MENU_ACTION: MenuAction = {
+  id: "live-camera",
+  title: msg("Live camera"),
+  image: "eye",
+};
 const FILES_MENU_ACTION: MenuAction = { id: "files", title: msg("Choose Files"), image: "folder" };
 const SECRET_MENU_ACTION: MenuAction = { id: "secret", title: msg("Add Secret"), image: "lock" };
 
@@ -24,6 +29,7 @@ export function ComposerAttachmentButton(props: {
   readonly children?: ReactNode;
   readonly onPickMedia: (source: ComposerMediaSource) => Promise<void>;
   readonly onPickFiles?: () => Promise<void>;
+  readonly onOpenLiveCamera?: (() => void) | null;
   /** Present when the environment can keep a key out of chat. */
   readonly onAddSecret?: () => void;
 }) {
@@ -50,8 +56,11 @@ export function ComposerAttachmentButton(props: {
     </Pressable>
   );
 
+  const [cameraAction, ...pickerActions] = MEDIA_MENU_ACTIONS;
   const actions = [
-    ...MEDIA_MENU_ACTIONS,
+    cameraAction!,
+    ...(props.onOpenLiveCamera ? [LIVE_CAMERA_MENU_ACTION] : []),
+    ...pickerActions,
     ...(props.supportsFiles && props.onPickFiles ? [FILES_MENU_ACTION] : []),
     ...(props.onAddSecret ? [SECRET_MENU_ACTION] : []),
   ];
@@ -79,6 +88,8 @@ export function ComposerAttachmentButton(props: {
               void props.onPickMedia({
                 captureMedia: (maxBytes) => captureWithCamera(() => captureMedia(maxBytes)),
               });
+            } else if (nativeEvent.event === "live-camera") {
+              props.onOpenLiveCamera?.();
             } else if (nativeEvent.event === "photos") {
               void props.onPickMedia("library");
             } else if (nativeEvent.event === "files") {

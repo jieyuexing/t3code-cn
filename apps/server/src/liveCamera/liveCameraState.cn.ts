@@ -1,6 +1,6 @@
 /** 实况镜头一个会话的状态机。时间一律由调用方传入，这里不读时钟、不碰磁盘。 */
-export const LIVE_CAMERA_IDLE_MS = 10_000;
-export const LIVE_CAMERA_MAX_RECORDING_SECONDS = 180;
+const LIVE_CAMERA_IDLE_MS = 10_000;
+export const LIVE_CAMERA_MAX_RECORDING_SECONDS = 600;
 const MAX_RECORDING_MS = LIVE_CAMERA_MAX_RECORDING_SECONDS * 1000;
 // 防止停掉的旧手机会话复活，只需记住最近几个。
 const MAX_RETIRED_SESSIONS = 32;

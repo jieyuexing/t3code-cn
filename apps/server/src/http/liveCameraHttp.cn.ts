@@ -31,6 +31,11 @@ const tooLarge = refusal(413, "frame_too_large", "画面超过 1 MB。");
 
 const staleSession = refusal(409, "stale_session", "这个实况已经结束或被新的实况接管。");
 
+const storageFailed = (error: LiveCamera.LiveCameraStorageError) =>
+  Effect.logError("实况镜头保存画面失败", { cause: error }).pipe(
+    Effect.as(refusal(500, "storage_failed", error.message)),
+  );
+
 interface Target {
   readonly threadId: ThreadId;
   readonly sessionId: string;
@@ -99,10 +104,7 @@ export const liveCameraRouteLayer = HttpRouter.use(
         }).pipe(
           Effect.catchTags({
             LiveCameraStaleSession: () => Effect.succeed(staleSession),
-            LiveCameraStorageError: (error) =>
-              Effect.logError("实况镜头保存画面失败", { cause: error }).pipe(
-                Effect.as(refusal(500, "storage_failed", error.message)),
-              ),
+            LiveCameraStorageError: storageFailed,
           }),
         ),
       ),
@@ -114,7 +116,10 @@ export const liveCameraRouteLayer = HttpRouter.use(
       withTarget(({ threadId, sessionId }) =>
         camera.startRecording(threadId, sessionId).pipe(
           Effect.map((started) => jsonResponse(200, started)),
-          Effect.catchTags({ LiveCameraStaleSession: () => Effect.succeed(staleSession) }),
+          Effect.catchTags({
+            LiveCameraStaleSession: () => Effect.succeed(staleSession),
+            LiveCameraStorageError: storageFailed,
+          }),
         ),
       ),
     );

@@ -22,7 +22,8 @@ export const nativeLiveCamera: LiveCameraDevice | null = native && {
   start: (facing) => native.start(facing),
   stop: () => native.stop(),
   captureFrame: () => native.captureFrame(),
-  startRecording: (maxBytes, maxMillis) => native.startRecording(maxBytes, maxMillis),
+  startRecording: (maxBytes, maxMillis, height) =>
+    native.startRecording(maxBytes, maxMillis, height),
   stopRecording: () => native.stopRecording(),
   onInterrupted: (listener) => {
     native.addListener("onInterrupted", (event) => listener(event.reason));

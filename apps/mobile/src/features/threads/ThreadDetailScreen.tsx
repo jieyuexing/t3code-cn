@@ -6,6 +6,7 @@ import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatc
 import { watchShownPage } from "./threadForkNavigation";
 import { useForkFromRun } from "./useForkFromRun";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
+import { LiveCameraLayout, useLiveCameraLayout } from "../liveCamera/LiveCameraLayout.cn";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import {
@@ -562,12 +563,19 @@ export function ThreadDetailScreen(props: ThreadDetailScreenProps) {
     Record<string, BackgroundWorkStopRequest | undefined>
   >({});
   return (
-    <ThreadDetailBody
-      key={scopedThreadKey(props.environmentId, props.selectedThread.id)}
-      {...props}
-      statusRequests={statusRequests}
-      setStatusRequests={setStatusRequests}
-    />
+    <LiveCameraLayout
+      environmentId={props.environmentId}
+      threadId={props.selectedThread.id}
+      enabled={!props.draftMode && props.canOperateThread}
+      serverConfig={props.serverConfig}
+    >
+      <ThreadDetailBody
+        key={scopedThreadKey(props.environmentId, props.selectedThread.id)}
+        {...props}
+        statusRequests={statusRequests}
+        setStatusRequests={setStatusRequests}
+      />
+    </LiveCameraLayout>
   );
 }
 
@@ -719,6 +727,7 @@ function ThreadDetailBody(
   // each frame would re-render the whole screen for the length of the animation.
   const composerHeightSettle = useRef<ReturnType<typeof setTimeout> | null>(null);
   const liveComposerHeight = useSharedValue(0);
+  const liveCameraLayout = useLiveCameraLayout();
   const handleComposerHeightChange = (height: number) => {
     liveComposerHeight.set(height);
     setComposerHeight((current) => current ?? height);
@@ -726,6 +735,7 @@ function ThreadDetailBody(
     composerHeightSettle.current = setTimeout(() => {
       composerHeightSettle.current = null;
       setComposerHeight(height);
+      liveCameraLayout.setComposerHeight(height);
     }, COMPOSER_HEIGHT_SETTLE_MS);
   };
   const [anchorMessageId, setAnchorMessageId] = useState<MessageId | null>(null);

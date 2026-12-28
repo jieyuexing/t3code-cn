@@ -16,7 +16,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as ServerConfig from "../config.ts";
 import * as State from "./liveCameraState.cn.ts";
 
-export const LIVE_CAMERA_DIRECTORY = "live-camera";
+const LIVE_CAMERA_DIRECTORY = "live-camera";
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
 // 清理只认这两层命名；目录里别的东西一概不动。
@@ -64,7 +64,7 @@ export class LiveCamera extends Context.Service<
       sessionId: string,
     ) => Effect.Effect<
       { readonly recordingId: string; readonly maxSeconds: number },
-      LiveCameraStaleSession
+      LiveCameraStaleSession | LiveCameraStorageError
     >;
     readonly stopRecording: (
       threadId: ThreadId,
@@ -77,7 +77,7 @@ export class LiveCamera extends Context.Service<
     readonly latestFrame: (
       threadId: ThreadId,
     ) => Effect.Effect<(State.LiveFrame & { readonly ageMs: number }) | null>;
-    /** 省略 recordingId 时取最近一段；没有可看的画面返回 null。 */
+    /** 省略 recordingId 时取最近一段；找不到返回 null，没收到画面的那段 frameCount 为 0。 */
     readonly clip: (
       threadId: ThreadId,
       query: {
@@ -129,9 +129,8 @@ const make = Effect.gen(function* () {
       const directory = path.join(root, threadDirectoryName(threadId), accepted.write.recordingId);
       const file = path.join(directory, `${accepted.write.offsetMs}.jpg`);
       yield* fileSystem
-        .makeDirectory(directory, { recursive: true })
+        .writeFile(`${file}.part`, frame.jpeg)
         .pipe(
-          Effect.andThen(fileSystem.writeFile(`${file}.part`, frame.jpeg)),
           Effect.andThen(fileSystem.rename(`${file}.part`, file)),
           Effect.mapError(toStorageError),
         );
@@ -146,6 +145,12 @@ const make = Effect.gen(function* () {
     const recordingId = `${now}-${NodeCrypto.randomBytes(4).toString("hex")}`;
     const started = State.startRecording(settled(threadId, now), sessionId, recordingId, now);
     if (started === null) return yield* new LiveCameraStaleSession();
+    // 开录就建目录：一帧都没收到时，「最近一段」仍是这一段，而不是更早的录像。
+    yield* fileSystem
+      .makeDirectory(path.join(root, threadDirectoryName(threadId), started.recordingId), {
+        recursive: true,
+      })
+      .pipe(Effect.mapError(toStorageError));
     cameras.set(threadId, started.camera);
     return {
       recordingId: started.recordingId,

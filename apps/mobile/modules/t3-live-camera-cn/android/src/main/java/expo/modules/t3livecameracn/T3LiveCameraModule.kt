@@ -38,9 +38,11 @@ class T3LiveCameraModule : Module() {
       session.captureFrame()
     }
 
-    AsyncFunction("startRecording").Coroutine { maxBytes: Double, maxMillis: Double ->
+    AsyncFunction("startRecording").Coroutine { maxBytes: Double, maxMillis: Double, height: Int ->
       withContext(Dispatchers.Main) {
-        mapOf("framesPaused" to session.startRecording(maxBytes.toLong(), maxMillis.toLong()))
+        mapOf(
+          "framesPaused" to session.startRecording(maxBytes.toLong(), maxMillis.toLong(), height)
+        )
       }
     }
 

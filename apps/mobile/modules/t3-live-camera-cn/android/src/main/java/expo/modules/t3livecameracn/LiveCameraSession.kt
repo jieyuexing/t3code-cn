@@ -182,20 +182,12 @@ internal class LiveCameraSession(
 
   /** 返回录制期间采帧是否被停掉。 */
   @SuppressLint("MissingPermission")
-  suspend fun startRecording(maxBytes: Long, maxMillis: Long): Boolean {
+  suspend fun startRecording(maxBytes: Long, maxMillis: Long, height: Int): Boolean {
     val current = active ?: throw LiveCameraException("stopped", "The live camera is off.")
     if (recording != null) throw LiveCameraException("recording", "A recording is already running.")
-    val capture = VideoCapture.withOutput(
-      Recorder.Builder()
-        .setQualitySelector(
-          QualitySelector.from(Quality.HD, FallbackStrategy.lowerQualityOrHigherThan(Quality.HD))
-        )
-        .setAspectRatio(AspectRatio.RATIO_16_9)
-        .setTargetVideoEncodingBitRate(videoBitRate(maxBytes, maxMillis))
-        .build()
-    )
-    capture.targetRotation = analysis.targetRotation
-    val framesPaused = attachVideo(current, capture)
+    val (capture, framesPaused) = attachVideo(current, height) { quality ->
+      videoBitRate(maxBytes, maxMillis, if (quality == Quality.FHD) 10_000_000L else 4_000_000L)
+    }
     video = capture
 
     val started = CompletableDeferred<Unit>()
@@ -229,15 +221,42 @@ internal class LiveCameraSession(
     if (preview.surfaceProvider === surface) preview.surfaceProvider = null
   }
 
-  private fun attachVideo(current: Active, capture: VideoCapture<Recorder>): Boolean =
-    try {
+  /** 先要 1080p 与采帧同开，不行退到 720p 同开，再不行就停掉采帧只录像；返回录像一路和采帧是否停了。 */
+  private fun attachVideo(
+    current: Active,
+    height: Int,
+    bitRate: (Quality) -> Int
+  ): Pair<VideoCapture<Recorder>, Boolean> {
+    fun bind(quality: Quality, selector: QualitySelector): VideoCapture<Recorder> {
+      val capture = VideoCapture.withOutput(
+        Recorder.Builder()
+          .setQualitySelector(selector)
+          .setAspectRatio(AspectRatio.RATIO_16_9)
+          .setTargetVideoEncodingBitRate(bitRate(quality))
+          .build()
+      )
+      capture.targetRotation = analysis.targetRotation
       current.provider.bindToLifecycle(current.activity, current.selector, capture)
-      false
+      return capture
+    }
+    fun orNearest(quality: Quality) =
+      QualitySelector.from(quality, FallbackStrategy.lowerQualityOrHigherThan(quality))
+
+    val preferred = if (height >= 1080) Quality.FHD else Quality.HD
+    if (preferred == Quality.FHD) {
+      try {
+        return bind(preferred, QualitySelector.from(preferred)) to false
+      } catch (_: IllegalArgumentException) {
+        // 这台手机没有 1080p，或开不了 1080p 三路。
+      }
+    }
+    return try {
+      bind(Quality.HD, orNearest(Quality.HD)) to false
     } catch (_: IllegalArgumentException) {
       current.provider.unbind(analysis)
-      current.provider.bindToLifecycle(current.activity, current.selector, capture)
-      true
+      bind(preferred, orNearest(preferred)) to true
     }
+  }
 
   private fun detachVideo(capture: VideoCapture<Recorder>) {
     if (video !== capture) return
@@ -259,7 +278,9 @@ internal class LiveCameraSession(
     override fun accept(value: VideoRecordEvent) {
       if (!value.recordingStats.audioStats.hasAudio()) hasAudio = false
       when (value) {
-        is VideoRecordEvent.Start -> started.complete(Unit)
+        // 开始事件早于第一帧落盘；写进东西才算在录，否则马上停止会一段都留不下。
+        is VideoRecordEvent.Status ->
+          if (value.recordingStats.numBytesRecorded > 0) started.complete(Unit)
         is VideoRecordEvent.Finalize -> finish(value)
       }
     }
@@ -268,13 +289,17 @@ internal class LiveCameraSession(
       recording = null
       detachVideo(capture)
       val playable = event.error in PLAYABLE_ENDINGS && file.length() > 0
-      if (!playable) file.delete()
-      if (!started.isCompleted) {
-        started.completeExceptionally(
-          LiveCameraException("recording-failed", "Recording did not start (${event.error}).", event.cause)
-        )
+      if (playable) {
+        started.complete(Unit)
+      } else {
         file.delete()
-        return
+        val failure = LiveCameraException(
+          "recording-failed",
+          "Recording did not start (${event.error}).",
+          event.cause
+        )
+        // 还没开始就失败的，由开始录制那次调用报错。
+        if (started.completeExceptionally(failure)) return
       }
       onRecordingFinished(
         if (playable) {
@@ -305,8 +330,8 @@ private val PLAYABLE_ENDINGS = setOf(
 )
 
 /** 让整段时长装得进大小上限，画质够用后不再往上加。 */
-internal fun videoBitRate(maxBytes: Long, maxMillis: Long): Int {
+internal fun videoBitRate(maxBytes: Long, maxMillis: Long, ceiling: Long): Int {
   val audioBitRate = 128_000L
   val fitting = maxBytes * 8 * 1000 / maxMillis * 9 / 10 - audioBitRate
-  return fitting.coerceIn(1_000_000L, 4_000_000L).toInt()
+  return fitting.coerceIn(1_000_000L, ceiling).toInt()
 }
