@@ -32,9 +32,14 @@ const CONTROL_FAILURES: Readonly<Record<string, string>> = {
     "The phone did not answer, probably a lost connection. The action was withdrawn and will not run later.",
   unconfirmed:
     "The phone took the action but did not confirm it, so it may or may not have happened. Check with camera_look or camera_recording before trying again.",
-  closed: "The camera was closed on the phone before this was done.",
-  replaced: "Live camera was opened on another phone before this was done.",
+  closed: "The camera was closed on the phone before it confirmed this.",
+  replaced:
+    "Live camera was opened on another phone first. The action was withdrawn and will not run later.",
+  "replaced-unconfirmed":
+    "Live camera was opened on another phone before the first phone confirmed this, so it may or may not have happened there.",
   late: "The connection was too slow, so the phone ignored the action. It will not run later.",
+  "user-acted":
+    "The user started or stopped a recording on the phone after you asked, so this was not done. Start again only if they still want it.",
   "already-recording": "The phone is already recording.",
   "not-recording": "The phone is not recording.",
   "user-recording":
@@ -51,6 +56,9 @@ const CONTROL_FAILURES: Readonly<Record<string, string>> = {
     "The phone cannot switch cameras during a recording. It is still recording with the same camera. To change, stop, flip, then start a new video.",
   "camera-failed": "The phone camera stopped working. Ask the user to open live camera again.",
 };
+
+const UNCONFIRMED =
+  "The phone is out of reach or has not confirmed this recording. It may still be recording, or it may have finished and not sent the video yet.";
 
 const PROBLEM_NOTES: Readonly<Record<VideoProblem, string>> = {
   "recording-failed": "The phone could not record, so there is no video.",
@@ -117,13 +125,16 @@ const handlers = {
     Effect.gen(function* () {
       const camera = yield* LiveCamera.LiveCamera;
       const threadId = yield* callerThreadId;
-      const report = yield* camera
-        .control(threadId, yield* cameraAction(input))
-        .pipe(
-          Effect.mapError(({ reason }) =>
-            unavailable(CONTROL_FAILURES[reason] ?? `The phone refused: ${reason}.`),
-          ),
-        );
+      const report = yield* camera.control(threadId, yield* cameraAction(input)).pipe(
+        Effect.mapError(({ reason, recordingId }) => {
+          const message = CONTROL_FAILURES[reason] ?? `The phone refused: ${reason}.`;
+          return unavailable(
+            recordingId === null
+              ? message
+              : `${message} It may have started recording ${recordingId}; check that one with camera_recording.`,
+          );
+        }),
+      );
       if (input.action !== "stop_recording" || report.recordingId === undefined) return report;
       const video = yield* camera
         .awaitVideo(threadId, report.recordingId, VIDEO_WAIT)
@@ -144,7 +155,7 @@ const handlers = {
             : "This thread has no camera recording with that recordingId.",
         );
       }
-      const { video, frames, ...summary } = clip;
+      const { video, frames, unconfirmed, ...summary } = clip;
       if (video === null && clip.frameCount === 0) {
         return yield* unavailable(
           clip.recording
@@ -158,6 +169,7 @@ const handlers = {
       return {
         ...summary,
         ...(video === null ? {} : { video: describeVideo(video) }),
+        ...(unconfirmed ? { note: UNCONFIRMED } : {}),
         frames: frames.map(({ atMs, jpeg }) => ({
           atMs,
           data: Buffer.from(jpeg).toString("base64"),

@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- 在隔离临时目录里建符号链接，验证清理不越界。
 // oxlint-disable effecttsgo/global-fetch-in-effect -- 要走真实 HTTP 服务端收发二进制请求体。
 import * as NodeFSP from "node:fs/promises";
+import * as NodeModule from "node:module";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -39,6 +40,7 @@ const START = 1_800_000_000_000;
 const PHONE = "11111111-1111-4111-8111-111111111111";
 const NEXT_PHONE = "22222222-2222-4222-8222-222222222222";
 const THREAD = "thread:camera";
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** 只含帧头的最小 JPEG；tag 放在注释段里区分各帧。 */
 const jpeg = (width: number, height: number, tag = 0) =>
@@ -49,6 +51,35 @@ const jpeg = (width: number, height: number, tag = 0) =>
     0xff, 0xfe, 0, 3, tag,
     0xff, 0xd9,
   );
+
+/** 让下一次打开收到一半的视频停住，像慢盘那样；`release` 之后才接着写。 */
+const slowDisk = () => {
+  const disk = NodeModule.createRequire(import.meta.url)("node:fs/promises") as {
+    open: typeof NodeFSP.open;
+  };
+  const { open } = disk;
+  const entered = Promise.withResolvers<void>();
+  const resumed = Promise.withResolvers<void>();
+  const restore = () => {
+    disk.open = open;
+    NodeModule.syncBuiltinESMExports();
+  };
+  disk.open = async (...args) => {
+    if (!String(args[0]).endsWith("recording.mp4.part")) return open(...args);
+    restore();
+    entered.resolve();
+    await resumed.promise;
+    return open(...args);
+  };
+  NodeModule.syncBuiltinESMExports();
+  return {
+    entered: Effect.promise(() => entered.promise),
+    release: () => {
+      restore();
+      resumed.resolve();
+    },
+  };
+};
 
 const client = McpSchema.McpServerClient.of({
   clientId: 1,
@@ -117,7 +148,7 @@ const setup = Effect.gen(function* () {
       readonly headers?: Record<string, string>;
     } = {},
   ) =>
-    Effect.promise(async () => {
+    Effect.promise(async (signal) => {
       const query = new URLSearchParams({
         threadId: options.threadId ?? THREAD,
         sessionId: options.sessionId ?? PHONE,
@@ -132,6 +163,7 @@ const setup = Effect.gen(function* () {
           ...options.headers,
         },
         ...(options.body === undefined ? {} : { body: Buffer.from(options.body) }),
+        signal,
       });
       const text = await response.text();
       return { status: response.status, body: text === "" ? null : JSON.parse(text) };
@@ -205,14 +237,28 @@ const setup = Effect.gen(function* () {
     recordingId: string,
     bytes: Uint8Array,
     query: { offset: number; totalBytes: number; problem?: string },
-    threadId = THREAD,
   ) =>
     send("PUT", "/recording/video", {
-      threadId,
       recordingId,
       query: Object.fromEntries(Object.entries(query).map(([key, value]) => [key, `${value}`])),
       body: bytes,
     });
+
+  /** Agent 让手机开录，电脑已经批准，手机还没回报。 */
+  const approve = Effect.gen(function* () {
+    const starting = yield* control({ action: "start_recording" });
+    const { id } = (yield* putFrame(jpeg(64, 48))).body.command;
+    const started = yield* send("POST", "/recording/start", { query: { commandId: id } });
+    return { starting, id: id as string, recordingId: started.body.recordingId as string };
+  });
+
+  /** Agent 开录并得到确认，返回这一段的编号。 */
+  const record = Effect.gen(function* () {
+    const { starting, id, recordingId } = yield* approve;
+    yield* report(id, { ...READY, recordingId });
+    yield* starting;
+    return recordingId;
+  });
 
   const path = Context.get(services, Path.Path);
   const fs = Context.get(services, FileSystem.FileSystem);
@@ -226,6 +272,8 @@ const setup = Effect.gen(function* () {
     control,
     report,
     saveVideo,
+    approve,
+    record,
     camera,
     config,
     path,
@@ -670,19 +718,9 @@ describe("liveCameraHttp", () => {
 
   it.effect("says a video is still on its way, and takes it after the live camera is gone", () =>
     Effect.gen(function* () {
-      const { send, putFrame, control, report, saveVideo, callTool } = yield* setup;
+      const { send, putFrame, control, report, record, saveVideo, callTool } = yield* setup;
       yield* putFrame(jpeg(64, 48));
-      const record = Effect.fnUntraced(function* () {
-        const starting = yield* control({ action: "start_recording" });
-        const { id } = (yield* putFrame(jpeg(64, 48, 1))).body.command;
-        const { recordingId } = (yield* send("POST", "/recording/start", {
-          query: { commandId: id },
-        })).body;
-        yield* report(id, { ...READY, recordingId });
-        yield* starting;
-        return recordingId as string;
-      });
-      const recordingId = yield* record();
+      const recordingId = yield* record;
       const stopping = yield* control({ action: "stop_recording" });
       yield* report((yield* putFrame(jpeg(64, 48, 2))).body.command.id, { ...READY, recordingId });
       yield* TestClock.adjust("30 seconds");
@@ -715,14 +753,216 @@ describe("liveCameraHttp", () => {
       expect(result.structured.video.status).toBe("failed");
 
       const query = { offset: 0, totalBytes: 3 };
-      expect((yield* saveVideo("../../etc", bytes, query)).status).toBe(410);
+      expect(yield* saveVideo("../../etc", bytes, query)).toMatchObject({
+        status: 400,
+        body: { code: "bad_recording" },
+      });
       expect((yield* saveVideo(recordingId, bytes, { offset: 1, totalBytes: 3 })).status).toBe(400);
       expect(
         (yield* saveVideo(recordingId, new Uint8Array(), { offset: 0, totalBytes: 0 })).status,
       ).toBe(400);
-      const old = `${START - 8 * 24 * 60 * 60 * 1000}-00000000`;
-      const late = yield* saveVideo(old, bytes, query);
-      expect(late).toMatchObject({ status: 410, body: { code: "recording_expired" } });
+    }),
+  );
+
+  it.effect("finishes writing a cancelled chunk before it takes the retry", () =>
+    Effect.gen(function* () {
+      const { send, putFrame, record, saveVideo, callTool, fs } = yield* setup;
+      const video = Uint8Array.from({ length: 12 }, (_, index) => index + 1);
+      yield* putFrame(jpeg(64, 48));
+      // 第一块和最后一块各取消一次。
+      for (const cancelled of [0, 8]) {
+        const recordingId = yield* record;
+        yield* send("POST", "/recording/stop", { recordingId });
+        const put = (offset: number) =>
+          saveVideo(recordingId, video.subarray(offset, offset + 4), { offset, totalBytes: 12 });
+        for (let offset = 0; offset < cancelled; offset += 4) yield* put(offset);
+
+        const disk = slowDisk();
+        yield* Effect.addFinalizer(() => Effect.sync(disk.release));
+        const first = yield* put(cancelled).pipe(Effect.forkChild({ startImmediately: true }));
+        yield* disk.entered;
+        yield* Fiber.interrupt(first);
+        const retry = yield* put(cancelled).pipe(Effect.forkChild({ startImmediately: true }));
+        // 来回几次别的请求，给电脑留出察觉取消、让重试抢先写的时间。
+        for (let round = 0; round < 20; round++) yield* send("POST", "/stop", { token: null });
+        disk.release();
+        let answer = (yield* Fiber.join(retry)).body;
+        while (!answer.complete) answer = (yield* put(answer.receivedBytes)).body;
+
+        const saved = (yield* callTool("camera_recording", { recordingId })).structured.video;
+        expect(saved.status).toBe("ready");
+        expect([...(yield* fs.readFile(saved.path))]).toEqual([...video]);
+      }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("returns what the phone reported even when the wait runs out at that moment", () =>
+    Effect.gen(function* () {
+      const { putFrame, approve, saveVideo, camera } = yield* setup;
+      yield* putFrame(jpeg(64, 48));
+      const { starting, id, recordingId } = yield* approve;
+      yield* TestClock.adjust("4900 millis");
+      const disk = slowDisk();
+      yield* Effect.addFinalizer(() => Effect.sync(disk.release));
+      const blocking = yield* saveVideo(`${START}-11221122`, Uint8Array.of(1), {
+        offset: 0,
+        totalBytes: 3,
+      }).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* disk.entered;
+      // 回报先排队等锁，超时检查后排队。
+      const reported = yield* camera
+        .reportCommand(ThreadId.make(THREAD), PHONE, id, {
+          ...READY,
+          facing: "back",
+          recordingId,
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("200 millis");
+      disk.release();
+      yield* Fiber.join(blocking);
+      yield* Fiber.join(reported);
+      expect((yield* starting).structured).toMatchObject({ recordingId });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not queue a recording behind one the user is making", () =>
+    Effect.gen(function* () {
+      const { send, putFrame, control, record } = yield* setup;
+      yield* putFrame(jpeg(64, 48));
+      // 还没被取走的开录，用户自己先点了就撤掉。
+      const waiting = yield* control({ action: "start_recording" });
+      const mine = (yield* send("POST", "/recording/start")).body;
+      expect((yield* waiting).text.join()).toContain("already recording");
+      expect((yield* putFrame(jpeg(64, 48, 1), mine)).status).toBe(204);
+
+      const refused = yield* yield* control({ action: "start_recording" });
+      expect(refused.text.join()).toContain("already recording");
+      expect((yield* putFrame(jpeg(64, 48, 2), mine)).status).toBe(204);
+
+      // 用户停下之后的新指令照常执行。
+      yield* send("POST", "/recording/stop", mine);
+      expect(yield* record).not.toBe(mine.recordingId);
+    }),
+  );
+
+  it.effect(
+    "calls it recording until the phone says otherwise, and admits when it cannot know",
+    () =>
+      Effect.gen(function* () {
+        const { send, putFrame, record, saveVideo, callTool } = yield* setup;
+        yield* putFrame(jpeg(64, 48));
+        const look = Effect.fnUntraced(function* (recordingId: string) {
+          const { recording, video, note } = (yield* callTool("camera_recording", { recordingId }))
+            .structured;
+          return { recording, status: video?.status, note };
+        });
+        const unsure = expect.stringContaining("may still be recording");
+        const first = yield* record;
+        yield* putFrame(jpeg(64, 48, 1), { recordingId: first });
+        expect(yield* look(first)).toEqual({ recording: true, status: "recording" });
+        yield* TestClock.adjust("20 minutes");
+        expect(yield* look(first)).toEqual({ recording: true, status: "recording", note: unsure });
+        // 连回来仍认领这一段，就还是在录；不再认领，就是停了。
+        yield* putFrame(jpeg(64, 48, 2), { recordingId: first });
+        expect(yield* look(first)).toEqual({ recording: true, status: "recording" });
+        yield* putFrame(jpeg(64, 48, 3));
+        expect(yield* look(first)).toEqual({ recording: false, status: "uploading" });
+
+        // 停止请求没送到，但第一块到了。
+        const second = yield* record;
+        yield* putFrame(jpeg(64, 48, 4), { recordingId: second });
+        yield* saveVideo(second, Uint8Array.of(1), { offset: 0, totalBytes: 3 });
+        expect(yield* look(second)).toEqual({ recording: false, status: "uploading" });
+        yield* putFrame(jpeg(64, 48, 5));
+
+        // 用户自己录的没有上传可等，断线后最多算到最长时长。
+        const mine = (yield* send("POST", "/recording/start")).body.recordingId;
+        yield* putFrame(jpeg(64, 48, 6), { recordingId: mine });
+        yield* TestClock.adjust("30 seconds");
+        expect(yield* look(mine)).toEqual({ recording: true, note: unsure });
+        yield* TestClock.adjust("10 minutes");
+        expect(yield* look(mine)).toEqual({ recording: false });
+      }),
+  );
+
+  it.effect("says the first phone may still be recording when another one takes over", () =>
+    Effect.gen(function* () {
+      const { send, putFrame, approve, callTool } = yield* setup;
+      yield* putFrame(jpeg(64, 48));
+      const { starting, recordingId } = yield* approve;
+      yield* putFrame(jpeg(64, 48, 1), { sessionId: NEXT_PHONE });
+      const text = (yield* starting).text.join();
+      expect(text).toContain("may or may not have happened");
+      expect(text).toContain(recordingId);
+      expect((yield* callTool("camera_recording", { recordingId })).structured).toMatchObject({
+        recording: true,
+        note: expect.stringContaining("may still be recording"),
+      });
+      // 旧手机的停录请求虽然被拒，也说明它停了。
+      expect((yield* send("POST", "/recording/stop", { recordingId })).status).toBe(409);
+      expect((yield* callTool("camera_recording", { recordingId })).structured.recording).toBe(
+        false,
+      );
+    }),
+  );
+
+  it.effect("marks the recording failed when the phone never heard it was approved", () =>
+    Effect.gen(function* () {
+      const { putFrame, approve, record, report, callTool } = yield* setup;
+      yield* putFrame(jpeg(64, 48));
+      const { starting, id, recordingId } = yield* approve;
+      yield* report(id, { error: "offline" });
+      expect((yield* starting).isError).toBe(true);
+      expect((yield* callTool("camera_recording", { recordingId })).structured).toMatchObject({
+        recording: false,
+        video: { status: "failed" },
+      });
+      // 不挡着马上再录。
+      expect(yield* record).not.toBe(recordingId);
+    }),
+  );
+
+  it.effect("does not show a picture from before the recording as the current one", () =>
+    Effect.gen(function* () {
+      const { putFrame, record, beat, callTool } = yield* setup;
+      yield* putFrame(jpeg(64, 48));
+      const recordingId = yield* record;
+      expect((yield* callTool("camera_look")).isError).toBe(false);
+      yield* beat(recordingId);
+      const blind = yield* callTool("camera_look");
+      expect(blind.images).toEqual([]);
+      expect(blind.text.join()).toContain("while it is recording");
+    }),
+  );
+
+  it.effect("takes a video however late it comes, and repairs a broken note", () =>
+    Effect.gen(function* () {
+      const { putFrame, record, saveVideo, callTool, camera, fs, path, recordingsRoot } =
+        yield* setup;
+      const bytes = Uint8Array.of(1, 2, 3);
+      const part = (recordingId: string, offset: number) =>
+        saveVideo(recordingId, bytes.subarray(offset, offset + 1), { offset, totalBytes: 3 });
+      // 八天前开录，现在才传：只传到一半也不清，电脑清掉了就从头再收。
+      const old = `${START - WEEK_MS - 1000}-00000000`;
+      expect((yield* part(old, 0)).body).toEqual({ receivedBytes: 1, complete: false });
+      yield* camera.removeExpired;
+      expect((yield* part(old, 1)).body).toEqual({ receivedBytes: 2, complete: false });
+      const [threadDirectory] = yield* fs.readDirectory(recordingsRoot);
+      const directory = (recordingId: string) =>
+        path.join(recordingsRoot, threadDirectory!, recordingId);
+      yield* fs.remove(directory(old), { recursive: true });
+      expect((yield* part(old, 2)).body).toEqual({ receivedBytes: 0, complete: false });
+      for (const offset of [0, 1, 2]) yield* part(old, offset);
+      yield* camera.removeExpired;
+      expect((yield* callTool("camera_recording")).structured.video.status).toBe("ready");
+
+      yield* putFrame(jpeg(64, 48));
+      const recordingId = yield* record;
+      const note = path.join(directory(recordingId), "agent-video.json");
+      yield* fs.writeFileString(note, "");
+      expect((yield* callTool("camera_recording")).structured.video.status).toBe("recording");
+      expect((yield* part(recordingId, 0)).status).toBe(200);
+      expect(JSON.parse(yield* fs.readFileString(note))).toEqual({ problem: null });
     }),
   );
 
@@ -753,7 +993,11 @@ describe("liveCameraHttp", () => {
       yield* camera.removeExpired;
       expect((yield* fs.readDirectory(threadRoot)).length).toBe(2);
 
-      yield* TestClock.setTime(START + 7 * 24 * 60 * 60 * 1000 + 1);
+      // 从最后一张画面算起，不从开录算。
+      yield* TestClock.setTime(START + 1000 + WEEK_MS);
+      yield* camera.removeExpired;
+      expect((yield* callTool("camera_recording")).isError).toBe(false);
+      yield* TestClock.adjust("1 millis");
       expect((yield* callTool("camera_recording")).isError).toBe(true);
       yield* camera.removeExpired;
       expect(yield* fs.readDirectory(threadRoot)).toEqual(["2-00000000"]);

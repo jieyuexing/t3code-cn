@@ -93,7 +93,7 @@ export const CameraControlTool = Tool.make("camera_control", {
 
 export const CameraRecordingTool = Tool.make("camera_recording", {
   description:
-    "Check a live camera recording in this thread: up to 8 frames spread evenly over time, each with its offset from the start, no sound. For one you recorded, also the mp4's status and absolute path on this computer; it is deleted after 7 days, so copy it to keep it. durationMs covers only the frames, the mp4 can be longer. A recording you did not stop ended because the user stopped it or left the app.",
+    "Check a live camera recording in this thread: up to 8 frames spread evenly over time, each with its offset from the start, no sound. For one you recorded, also the mp4's status and absolute path on this computer; it is deleted 7 days after its last data arrived, so copy it to keep it. durationMs covers only the frames, the mp4 can be longer. recording stays true until the phone says it stopped; note tells you when that is unconfirmed. If you did not stop it, it reached its limit, or the user stopped it or left the app.",
   parameters: Schema.Struct({
     recordingId: Schema.optional(
       Schema.String.annotate({ description: "Defaults to the latest recording." }),
@@ -107,6 +107,7 @@ export const CameraRecordingTool = Tool.make("camera_recording", {
     durationMs: Schema.Int,
     frameCount: Schema.Int,
     video: Schema.optional(Video),
+    note: Schema.optional(Schema.String),
     frames: Schema.Array(Schema.Struct({ atMs: Schema.Int, data: Schema.String })),
   }),
   failure,

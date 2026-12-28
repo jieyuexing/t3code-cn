@@ -199,8 +199,8 @@ export const liveCameraRouteLayer = HttpRouter.use(
           return jsonResponse(200, yield* camera.saveVideo(threadId, recordingId, chunk));
         }).pipe(
           Effect.catchTags({
-            LiveCameraRecordingExpired: () =>
-              Effect.succeed(refusal(410, "recording_expired", "这一段已经超过保留时间。")),
+            LiveCameraBadRecording: () =>
+              Effect.succeed(refusal(400, "bad_recording", "recordingId 无效。")),
             LiveCameraStorageError: storageFailed,
           }),
         ),

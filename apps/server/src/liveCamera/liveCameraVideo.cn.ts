@@ -42,23 +42,37 @@ const sizeOf = async (file: string): Promise<number | null> => {
   }
 };
 
-export const markAgentVideo = (directory: string, problem: VideoProblem | null) =>
-  NodeFSP.writeFile(NodePath.join(directory, NOTE_FILE), JSON.stringify({ problem }));
+/** 写完整了才换上，中途断电或磁盘写满时旧的说明还在。 */
+export const markAgentVideo = async (directory: string, problem: VideoProblem | null) => {
+  const file = NodePath.join(directory, NOTE_FILE);
+  await NodeFSP.writeFile(`${file}.part`, JSON.stringify({ problem }), { flush: true });
+  await NodeFSP.rename(`${file}.part`, file);
+};
 
-const readProblem = async (directory: string): Promise<VideoProblem | null | undefined> => {
+/** 没有说明返回 undefined；说明坏了返回 `unreadable`，重传时按手机说的重写。 */
+const readProblem = async (
+  directory: string,
+): Promise<VideoProblem | "unreadable" | null | undefined> => {
+  let text: string;
   try {
-    const note = JSON.parse(await NodeFSP.readFile(NodePath.join(directory, NOTE_FILE), "utf8"));
-    return VIDEO_PROBLEMS.find((problem) => problem === note.problem) ?? null;
+    text = await NodeFSP.readFile(NodePath.join(directory, NOTE_FILE), "utf8");
   } catch (error) {
     if (missing(error)) return undefined;
     throw error;
+  }
+  try {
+    const note = JSON.parse(text);
+    return VIDEO_PROBLEMS.find((problem) => problem === note.problem) ?? null;
+  } catch {
+    return "unreadable";
   }
 };
 
 /** 这一段不是 Agent 录的返回 null：用户自己录的视频走输入框附件，不在这里。 */
 export const readAgentVideo = async (directory: string): Promise<AgentVideo | null> => {
-  const problem = await readProblem(directory);
-  if (problem === undefined) return null;
+  const noted = await readProblem(directory);
+  if (noted === undefined) return null;
+  const problem = noted === "unreadable" ? null : noted;
   if (problem === "recording-failed") {
     return { status: "failed", path: null, receivedBytes: 0, problem };
   }
