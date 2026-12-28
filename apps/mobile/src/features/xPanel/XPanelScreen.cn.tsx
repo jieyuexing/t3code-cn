@@ -40,7 +40,9 @@ import { StudySheet, type StudyRequest } from "./StudySheet.cn";
 import {
   appendVideoQuoteToDiscussion,
   createVideoDiscussionDraft,
+  deliverQuoteToChildThread,
   deliverQuoteToDraft,
+  type ChildQuoteTarget,
 } from "./browserAi.cn";
 import { isDubScript } from "./dubBridge.cn";
 import {
@@ -490,7 +492,7 @@ export function XPanelScreen() {
 
   const runAi = async (
     preset: Parameters<typeof deliverQuoteToDraft>[1],
-    target: Parameters<typeof deliverQuoteToDraft>[2],
+    target: Parameters<typeof deliverQuoteToDraft>[2] | ChildQuoteTarget,
     title: string,
   ) => {
     setAiBusy(true);
@@ -502,10 +504,18 @@ export function XPanelScreen() {
       Dialog.alert("先划选文字", "「解释选中文字」要先在网页里长按划选一段文字。");
       return;
     }
-    const draftKey = await deliverQuoteToDraft(quote, preset, target).catch((cause: unknown) => {
+    const failed = (cause: unknown) => {
       Dialog.alert("没能写进会话", cause instanceof Error ? cause.message : "稍后再试。");
       return null;
-    });
+    };
+    // 子会话由共用的新建流程打开；没建成时面板留着，引文还能再试。
+    if (target.kind === "child") {
+      const created = await deliverQuoteToChildThread(quote, preset, target.main).catch(failed);
+      setAiBusy(false);
+      if (created) setSheet(null);
+      return;
+    }
+    const draftKey = await deliverQuoteToDraft(quote, preset, target).catch(failed);
     setAiBusy(false);
     if (draftKey === null) return;
     setSheet(null);

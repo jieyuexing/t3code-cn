@@ -50,6 +50,13 @@ interface LinkChange {
   readonly after: string | null;
 }
 
+/** 调用方要放进新子会话的内容。会话一建好就写，设置还没同步到也写，内容才不会丢。 */
+export interface ResearchSeed {
+  readonly write: (target: ThreadRef) => Promise<unknown>;
+  /** 设置没同步到、没法替用户打开时的提示。 */
+  readonly unseen: string;
+}
+
 export interface ResearchHost {
   readonly registry: Parameters<typeof runAtomCommand>[0];
   readonly commands: Pick<ThreadCommands, "createResearch" | "readResearchBrief" | "setTag">;
@@ -145,7 +152,12 @@ export function createResearchActions(host: ResearchHost) {
     return false;
   };
 
-  const create = async (listed: Thread, start: "inherit" | "brief" | "blank") => {
+  /** 返回建好的子会话；没建成时返回空。 */
+  const create = async (
+    listed: Thread,
+    start: "inherit" | "brief" | "blank",
+    seed?: ResearchSeed,
+  ) => {
     const copy = host.copy();
     const mainRef = refOf(listed);
     const mainKey = keyOf(listed);
@@ -210,8 +222,12 @@ export function createResearchActions(host: ResearchHost) {
         return await fail(copy.createFailed, created, hint);
       }
       host.expand(mainKey);
+      await seed?.write(target);
       const ready = (shell: Thread) => isResearchThreadReady(shell, input.main);
-      if (!(await host.waitForThread(target, ready))) return host.notify(copy.createdUnseen);
+      if (!(await host.waitForThread(target, ready))) {
+        host.notify(seed?.unseen ?? copy.createdUnseen);
+        return target;
+      }
       if (brief) {
         await appendToDraft(target, () => {
           if (!host.canOperate(environmentId)) return copy.notPermitted;
@@ -228,6 +244,7 @@ export function createResearchActions(host: ResearchHost) {
         });
       }
       if (stillHere()) host.open(target, find(target)?.title ?? "");
+      return target;
     } finally {
       creating.delete(mainKey);
     }

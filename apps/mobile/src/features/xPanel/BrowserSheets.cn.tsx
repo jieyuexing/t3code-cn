@@ -1,21 +1,26 @@
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
 import { useAtomValue } from "@effect/atom-react";
+import { researchCopy } from "@t3tools/client-runtime/mobile-research/copy";
+import { keyOf, researchMenu } from "@t3tools/client-runtime/mobile-research/threads";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { useLocale } from "gt-react-native";
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, TextInput, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Sheet } from "../../components/ui/Sheet";
 import { cn } from "../../lib/cn";
+import { threadRowPermissionsAtom } from "../../state/thread-row-permissions-atom";
 import { steadyNavigationThreadShellsAtom } from "../../state/threads";
 import { threadOutboxManager } from "../../state/thread-outbox";
 import { composerDraftsAtom } from "../../state/use-composer-drafts";
+import { researchRolesAtom } from "../research/mobileResearch.cn";
 import type { BrowserBookmarksDocument } from "./browserBookmarks.cn";
 import { BROWSER_AI_PRESETS, type BrowserAiPreset } from "./browserQuote.cn";
 import type { BrowserTabsState } from "./browserTabs.cn";
 import { MAX_BROWSER_TABS } from "./browserTabs.cn";
-import type { QuoteTarget } from "./browserAi.cn";
+import type { ChildQuoteTarget, QuoteTarget } from "./browserAi.cn";
 import {
   VIDEO_DIRECTION_PRESETS,
   formatTimestamp,
@@ -35,7 +40,11 @@ function Row(props: {
   readonly subtitle?: string;
   readonly selected?: boolean;
   readonly onPress: () => void;
-  readonly trailing?: { readonly label: string; readonly onPress: () => void };
+  readonly trailing?: {
+    readonly label: string;
+    readonly accessibilityLabel?: string;
+    readonly onPress: () => void;
+  };
 }) {
   return (
     <View
@@ -57,6 +66,7 @@ function Row(props: {
       {props.trailing ? (
         <Pressable
           accessibilityRole="button"
+          accessibilityLabel={props.trailing.accessibilityLabel}
           onPress={props.trailing.onPress}
           className="h-8 items-center justify-center rounded-lg border border-foreground-muted/40 bg-secondary px-3 active:opacity-75"
         >
@@ -160,7 +170,11 @@ export function BrowserAiSheet(props: {
   readonly busy: boolean;
   readonly video?: VideoContextResolution | null;
   readonly videoLoading?: boolean;
-  readonly onRun: (preset: BrowserAiPreset | null, target: QuoteTarget, title: string) => void;
+  readonly onRun: (
+    preset: BrowserAiPreset | null,
+    target: QuoteTarget | ChildQuoteTarget,
+    title: string,
+  ) => void;
   readonly onStartVideoDiscussion?: (input: {
     readonly video: ActiveVideoContext;
     readonly direction: VideoDiscussionDirection;
@@ -184,6 +198,19 @@ export function BrowserAiSheet(props: {
   const drafts = useAtomValue(composerDraftsAtom);
   const queued = useAtomValue(threadOutboxManager.queuedMessagesByThreadKeyAtom);
   const threads = recentThreads(allThreads);
+  const research = researchCopy(useLocale());
+  const roles = useAtomValue(researchRolesAtom);
+  const permissions = useAtomValue(threadRowPermissionsAtom);
+  // 和会话菜单里的「新建：空白」同一个判断。
+  const childHosts = new Set(
+    threads.filter(
+      (thread) =>
+        permissions.get(thread.environmentId)?.canOperateThread === true &&
+        researchMenu(thread, roles.get(keyOf(thread)), research).some(
+          (item) => item.action === "blank",
+        ),
+    ),
+  );
   const preset = BROWSER_AI_PRESETS.find((item) => item.id === presetId) ?? null;
   const latest = threads[0];
   const activeVideo = props.video?.status === "ok" ? props.video.video : null;
@@ -336,6 +363,11 @@ export function BrowserAiSheet(props: {
           ))}
         </View>
         <Text className="pt-2 text-xs text-foreground-muted">发到哪个会话</Text>
+        {childHosts.size > 0 ? (
+          <Text className="text-xs text-foreground-muted">
+            点会话写进它的输入框；点「+ 子会话」在它下面新建一个子会话再写。
+          </Text>
+        ) : null}
         {latest ? (
           <Row
             title="+ 新建草稿"
@@ -366,6 +398,17 @@ export function BrowserAiSheet(props: {
                 thread.title,
               )
             }
+            {...(childHosts.has(thread)
+              ? {
+                  trailing: {
+                    label: "+ 子会话",
+                    accessibilityLabel: `在「${thread.title}」下新建子会话`,
+                    onPress: () =>
+                      !props.busy &&
+                      props.onRun(preset, { kind: "child", main: thread }, thread.title),
+                  },
+                }
+              : {})}
           />
         ))}
       </ScrollView>

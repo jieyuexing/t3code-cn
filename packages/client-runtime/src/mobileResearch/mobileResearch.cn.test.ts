@@ -239,6 +239,54 @@ describe("create", () => {
   });
 });
 
+describe("a blank child that takes the caller's own content", () => {
+  const main = thread("main", {
+    environmentId: EnvironmentId.make("desktop"),
+    projectId: ProjectId.make("main-project"),
+  });
+  const seed = (state: ReturnType<typeof world>) => ({
+    write: async ({ environmentId, threadId }: ThreadRef) => {
+      state.drafts.set(`${environmentId}:${threadId}`, { text: "引文", records: [] });
+    },
+    unseen: "引文已经放好",
+  });
+
+  it("goes under the chosen main thread, on its machine and project", async () => {
+    const state = world([thread("recent"), main]);
+    const child = await state.actions.create(main, "blank", seed(state));
+    expect(child).toEqual({ environmentId: "desktop", threadId: "new-1" });
+    expect(state.created).toMatchObject([
+      { start: "blank", main: { id: "main", projectId: "main-project" } },
+    ]);
+    expect([...state.drafts.keys()]).toEqual(["desktop:new-1"]);
+    expect(state.opened).toEqual(["new-1"]);
+  });
+
+  it("is not written anywhere when the child was not created", async () => {
+    const state = world([main], { createFails: true });
+    expect(await state.actions.create(main, "blank", seed(state))).toBeUndefined();
+    expect([state.drafts.size, state.opened, state.alerts]).toEqual([0, [], [copy.createFailed]]);
+  });
+
+  it("is kept in a child whose settings are late, which stays closed", async () => {
+    const marked = thread("marked", { tags: ["cn:company"] });
+    const bare = thread("bare", { main: "marked" }).source;
+    const state = world([marked], { arrives: [{ source: bare }] });
+    expect(await state.actions.create(marked, "blank", seed(state))).toBeDefined();
+    expect([state.drafts.size, state.opened]).toEqual([1, []]);
+    expect(state.notices).toMatchObject([{ message: "引文已经放好" }]);
+  });
+
+  it("creates one child for repeated taps", async () => {
+    const state = world([main]);
+    await Promise.all([
+      state.actions.create(main, "blank", seed(state)),
+      state.actions.create(main, "blank", seed(state)),
+    ]);
+    expect([state.created.length, state.drafts.size]).toEqual([1, 1]);
+  });
+});
+
 describe("a new thread whose settings arrive after it", () => {
   const main = thread("main", {
     interactionMode: "plan",

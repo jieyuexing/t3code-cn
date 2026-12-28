@@ -1,3 +1,4 @@
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 
@@ -10,6 +11,7 @@ import {
   setComposerDraftText,
   waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
+import { researchActions } from "../research/mobileResearch.cn";
 import { buildQuoteContext, type BrowserAiPreset, type PageQuote } from "./browserQuote.cn";
 
 import {
@@ -25,6 +27,12 @@ export type QuoteTarget =
   | { readonly kind: "thread"; readonly environmentId: EnvironmentId; readonly threadId: ThreadId }
   | { readonly kind: "new"; readonly environmentId: EnvironmentId; readonly projectId: ProjectId };
 
+/** 在某条会话下面新建子会话再写引文。 */
+export interface ChildQuoteTarget {
+  readonly kind: "child";
+  readonly main: EnvironmentThreadShell;
+}
+
 /** 引文写进目标会话的输入框末尾，预置指令接在后面；只写草稿，从不发送。 */
 export async function deliverQuoteToDraft(
   quote: PageQuote,
@@ -38,6 +46,22 @@ export async function deliverQuoteToDraft(
       ? scopedThreadKey(target.environmentId, target.threadId)
       : createNewTaskDraft({ environmentId: target.environmentId, projectId: target.projectId });
   return appendQuoteToDraftKey(draftKey, quote, promptOverride ?? preset?.prompt ?? null);
+}
+
+/**
+ * 在 `main` 下新建空白子会话，引文写进它的输入框后打开，不发送。
+ * 没建成时返回 false，失败原因已经弹给用户。
+ */
+export async function deliverQuoteToChildThread(
+  quote: PageQuote,
+  preset: BrowserAiPreset | null,
+  main: EnvironmentThreadShell,
+): Promise<boolean> {
+  const child = await researchActions.create(main, "blank", {
+    write: (ref) => deliverQuoteToDraft(quote, preset, { kind: "thread", ...ref }),
+    unseen: "子会话已建好，引文在它的输入框里。等设置同步后再打开发送。",
+  });
+  return child !== undefined;
 }
 
 export function appendQuoteToDraftKey(
