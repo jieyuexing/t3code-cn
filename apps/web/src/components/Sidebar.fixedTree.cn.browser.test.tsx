@@ -1498,15 +1498,39 @@ it("组过滤拖动：隐藏子组与父组一起移动并保留相对顺序", a
     "child",
     "active:c1",
   ]);
+});
 
+it("组过滤置顶：带上隐藏的组员，不带已搞定和稍后处理的", async () => {
+  using stack = new DisposableStack();
+  const parent = { id: "parent", name: "Parent" };
+  const child = { id: "child", name: "Child", parents: [parent] };
+  const threads = [
+    shell({ id: "p1", day: 5, group: parent }),
+    shell({ id: "c1", day: 4, group: child }),
+    shell({
+      id: "done",
+      day: 3,
+      group: parent,
+      extra: { settledOverride: "settled", settledAt: at(3) },
+    }),
+    shell({
+      id: "later",
+      day: 2,
+      group: parent,
+      extra: { snoozedAt: at(2), snoozedUntil: "2099-01-01T00:00:00.000Z" },
+    }),
+  ];
+  const write = allowDrag(stack, threads);
+  const shown = await renderSidebar(stack, { threads });
+  await using _shown = shown.screen;
   await page.elementLocator(shown.heading("child")).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Hide this group" }).click();
-  write.mockClear();
   await page.elementLocator(shown.heading("parent")).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Pin group" }).click();
+  // 从最后一个开始置顶；子组排在直接会话前面，和不过滤时一致。
   await expect
     .poll(() => write.mock.calls.map(([{ input }]) => input?.threadId))
-    .toEqual(["c1", "p1"]);
+    .toEqual(["p1", "c1"]);
 });
 
 it("组过滤待处理数：已搞定的研究子会话不计入", async () => {

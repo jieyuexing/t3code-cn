@@ -44,7 +44,6 @@ import {
 import {
   createMemoizedSettledThreadSorter,
   deriveThreadListShelves,
-  filterVisibleThreadListThreads,
   partitionThreadList,
   PROJECT_FOLDER_PREVIEW_COUNT,
   resolveOlderSettledScopes,
@@ -573,17 +572,6 @@ function threadShellKey(thread: Pick<SidebarThreadSummary, "environmentId" | "id
   return scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
 }
 
-function otherUnpinnedThreads(
-  threads: readonly EnvironmentThreadShell[],
-  activeThreads: readonly EnvironmentThreadShell[],
-  underParent: ReadonlySet<string>,
-) {
-  const activeKeys = new Set(activeThreads.map(threadShellKey));
-  return filterVisibleThreadListThreads(threads, { delegatedUnderParent: underParent }).filter(
-    (thread) => thread.pinnedAt == null && !activeKeys.has(threadShellKey(thread)),
-  );
-}
-
 const NO_DRAGGED_ORDER: readonly string[] = [];
 function resolveDraggedSettledOrder(
   drag: { readonly activeKey: string; readonly occurredAt: string },
@@ -821,6 +809,7 @@ function useSidebarThreads(input: {
     // 隐藏行的键仍参与分配，排序写入只从当前列表选目标。
     orderableActiveThreads: partition.activeThreads,
     orderablePinnedThreads: partition.pinnedThreads,
+    allWorkingThreads: partition.workingThreads,
     pinnedThreads,
     activeThreads,
     workingThreads,
@@ -1659,6 +1648,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     groupFilter,
     orderableActiveThreads,
     orderablePinnedThreads,
+    allWorkingThreads,
     groupTree,
     draggableThreadKeys,
     activeThreads,
@@ -1738,21 +1728,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     });
   const settledMoreCount = Math.min(hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT);
   const pinnedByGroup = pinnedThreadsByGroup(threads);
-  const unpinnedGroupMembers = groupFilter.active
-    ? threadGroupSubtrees(
-        [
-          ...orderableActiveThreads,
-          ...otherUnpinnedThreads(threads, orderableActiveThreads, research.underParent),
-        ],
-        groupTree,
-      )
-    : new Map<string, readonly EnvironmentThreadShell[]>();
+  // 隐藏的子组也跟着整组置顶，范围仍是组头所在的分区。
+  const groupMembersBySection = groupFilter.active
+    ? {
+        active: threadGroupSubtrees(orderableActiveThreads, groupTree),
+        working: threadGroupSubtrees(allWorkingThreads, groupTree),
+      }
+    : null;
   const groupPinTargets = (outline: Parameters<typeof SidebarThreadGroup>[0]["outline"]) =>
     threadGroupPinTargets(
       { section: outline.section, groupId: outline.group.id },
-      groupFilter.active && outline.section !== "pinned"
-        ? (unpinnedGroupMembers.get(outline.group.id) ?? [])
-        : outline.members,
+      (outline.section === "active" || outline.section === "working"
+        ? groupMembersBySection?.[outline.section].get(outline.group.id)
+        : undefined) ?? outline.members,
       pinnedByGroup,
     );
   // Ranked across environments as the palette ranks them, so one

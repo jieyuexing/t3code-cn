@@ -1,4 +1,5 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { researchLinks } from "@t3tools/client-runtime/state/research-threads";
 import {
@@ -58,8 +59,9 @@ export function resolveSidebarGroupFilter(
     return only ? path.some(({ id }) => id === only.id) : !path.some(({ id }) => hiddenIds.has(id));
   };
   const includesThread = (thread: Thread) => {
-    const key = keyOf(thread);
-    const main = delegatedUnderParent.has(key) ? links.get(key) : undefined;
+    const ref = scopeThreadRef(thread.environmentId, thread.id);
+    const key = scopedThreadKey(ref);
+    const main = delegatedUnderParent.has(threadKey(ref)) ? links.get(key) : undefined;
     return (
       key === openKey ||
       (main !== undefined && keyOf(main) === openKey) ||

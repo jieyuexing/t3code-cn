@@ -1,3 +1,4 @@
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { researchTagFor } from "@t3tools/client-runtime/state/research-threads";
 import { threadGroupTree } from "@t3tools/client-runtime/state/thread-group-tree";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -24,7 +25,9 @@ it("applies the parent's group to attached children, with an exception for the o
   const loose = makeThreadFixture({ id: ThreadId.make("loose") });
   const threads = [main, child, loose];
   const tree = threadGroupTree(threads);
-  const underParent = new Set([`${child.environmentId}:${child.id}`]);
+  const underParent = new Set([
+    threadKey({ environmentId: child.environmentId, threadId: child.id }),
+  ]);
   const scoped = (only: string | null, hidden: string[], openKey: string | null = null) =>
     resolveSidebarGroupFilter({ only, hidden }, tree, threads, threads, openKey, underParent);
   expect(threads.filter(scoped("parent", []).includesThread)).toEqual([main, child]);
