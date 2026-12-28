@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "@effect/vitest"
 import {
   createLiveCamera,
   FRAME_INTERVAL_MS,
-  RECORDING_GAP_MS,
   STALE_FRAME_MS,
   type LiveCameraDevice,
   type LiveCameraFrame,
@@ -13,6 +12,8 @@ import {
 
 const CLIP = { uri: "file:///clip.mp4", durationMs: 4_000, sizeBytes: 9_000, hasAudio: true };
 const LIMITS = { maxBytes: 50_000_000, maxSeconds: 180, height: 720 } as const;
+/** 比电脑那边 10 秒的断流判定长得多。 */
+const OUTAGE_MS = 30_000;
 
 function setup() {
   const held = { camera: false, microphone: false, awake: false };
@@ -219,26 +220,93 @@ describe("live camera", () => {
     expect(held.microphone).toBe(false);
   });
 
-  it("ends the local recording when frames stop arriving, and keeps the clip", async () => {
-    const { camera, device, uplink, attachClip, goLive, finishRecording } = setup();
+  it.each(["fail at once", "hang"])(
+    "keeps recording while frames %s, then recovers",
+    async (how) => {
+      const { camera, device, uplink, attachClip, goLive, finishRecording } = setup();
+      await goLive();
+      await camera.startRecording(LIMITS);
+      const stuck = Promise.withResolvers<null>();
+      uplink.putFrame.mockReturnValue(how === "hang" ? stuck.promise : Promise.resolve(null));
+      await vi.advanceTimersByTimeAsync(OUTAGE_MS);
+      expect(camera.get()).toMatchObject({
+        phase: "live",
+        recording: "recording",
+        recordingStartedAt: 5_000,
+        uplink: "failing",
+        error: null,
+      });
+
+      uplink.putFrame.mockResolvedValue(204);
+      stuck.resolve(null);
+      await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS);
+      expect(camera.get()).toMatchObject({
+        recording: "recording",
+        recordingStartedAt: 5_000,
+        uplink: "online",
+        error: null,
+      });
+      expect(device.startRecording).toHaveBeenCalledTimes(1);
+      expect(device.stopRecording).not.toHaveBeenCalled();
+      expect(attachClip).not.toHaveBeenCalled();
+
+      const durationMs = OUTAGE_MS + FRAME_INTERVAL_MS;
+      const stopped = camera.stopRecording();
+      finishRecording({ ...CLIP, durationMs });
+      expect(await stopped).toMatchObject({ durationMs, startedAt: 5_000 });
+      expect(attachClip).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(["the time limit", "the user"])(
+    "keeps the clip when %s ends a recording during an outage",
+    async (ending) => {
+      const { camera, uplink, attachClip, held, goLive, finishRecording } = setup();
+      await goLive();
+      await camera.startRecording(LIMITS);
+      uplink.putFrame.mockResolvedValue(null);
+      uplink.stopRecording.mockRejectedValue(new Error("offline"));
+      await vi.advanceTimersByTimeAsync(OUTAGE_MS);
+      expect(camera.get().recording).toBe("recording");
+
+      if (ending === "the user") void camera.stopRecording();
+      finishRecording();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(attachClip).toHaveBeenCalledTimes(1);
+      expect(camera.get()).toMatchObject({
+        phase: "live",
+        recording: "idle",
+        uplink: "failing",
+        error: null,
+        clips: [],
+      });
+      expect(held).toEqual({ camera: true, microphone: false, awake: true });
+    },
+  );
+
+  it.each([
+    ["the connection is refused", 401, "forbidden"],
+    ["the phone may not send files", 403, "forbidden"],
+    ["another device took over", 409, "superseded"],
+    ["the user left the chat", null, "background"],
+  ] as const)("stops at once and keeps the clip when %s", async (_, status, error) => {
+    const { camera, device, uplink, attachClip, held, goLive, finishRecording } = setup();
     await goLive();
     await camera.startRecording(LIMITS);
     uplink.putFrame.mockResolvedValue(null);
-    await vi.advanceTimersByTimeAsync(RECORDING_GAP_MS - FRAME_INTERVAL_MS);
-    expect(device.stopRecording).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS);
-    expect(device.stopRecording).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(OUTAGE_MS);
+    if (status === null) {
+      void camera.stop("mac:t1", "background");
+    } else {
+      uplink.putFrame.mockResolvedValue(status);
+      await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS);
+    }
+    expect(camera.get()).toMatchObject({ phase: "idle", recording: "stopping", error });
+    expect(device.stop).toHaveBeenCalledTimes(1);
     finishRecording();
-    expect(camera.get()).toMatchObject({
-      phase: "live",
-      recording: "idle",
-      error: "recording-interrupted",
-    });
+    await vi.advanceTimersByTimeAsync(0);
     expect(attachClip).toHaveBeenCalledTimes(1);
-
-    uplink.putFrame.mockResolvedValue(204);
-    await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS);
-    expect(camera.get()).toMatchObject({ uplink: "online", recording: "idle" });
+    expect(held).toEqual({ camera: false, microphone: false, awake: false });
   });
 
   it("keeps recording without frames on a phone that cannot run three streams", async () => {
@@ -248,7 +316,7 @@ describe("live camera", () => {
     await camera.startRecording(LIMITS);
     expect(camera.get()).toMatchObject({ recording: "recording", framesPaused: true });
     const before = device.captureFrame.mock.calls.length;
-    await vi.advanceTimersByTimeAsync(RECORDING_GAP_MS * 2);
+    await vi.advanceTimersByTimeAsync(OUTAGE_MS);
     expect(device.captureFrame.mock.calls.length).toBe(before);
     expect(device.stopRecording).not.toHaveBeenCalled();
 

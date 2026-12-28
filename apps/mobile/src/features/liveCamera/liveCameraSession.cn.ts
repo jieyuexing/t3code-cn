@@ -13,8 +13,6 @@ export type LiveCameraError =
   | "recording-failed"
   /** 连着的电脑不收视频附件，录了也送不出去。 */
   | "recording-unavailable"
-  /** 录制中断流，电脑那边已收尾；本地已录部分保留。 */
-  | "recording-interrupted"
   /** 电脑还没收到画面，不能开录。 */
   | "offline"
   /** 这个连接没有写文件的权限。 */
@@ -115,8 +113,6 @@ export interface LiveCameraTarget {
 }
 
 export const FRAME_INTERVAL_MS = 1_000;
-/** 电脑 10 秒收不到帧就结束录制且不会自动续；手机按确认时间算，提前 1 秒收住。 */
-export const RECORDING_GAP_MS = 9_000;
 /** 一帧卡在路上时请求迟迟不失败；这么久没有新画面送到，就不再说 Agent 看得到。 */
 export const STALE_FRAME_MS = 3_000;
 
@@ -156,7 +152,8 @@ interface Session {
   timer: ReturnType<typeof setInterval> | null;
   sending: boolean;
   switching: boolean;
-  lastDeliveredAt: number | null;
+  /** 最近一帧送到电脑的时间；uplink 为 online 时才有意义。 */
+  lastDeliveredAt: number;
 }
 
 interface ActiveRecording {
@@ -225,20 +222,14 @@ export function createLiveCamera(dependencies: LiveCameraDependencies) {
     }
   };
 
-  const isDelivering = (current: Session, within = RECORDING_GAP_MS) =>
-    current.lastDeliveredAt !== null && dependencies.now() - current.lastDeliveredAt < within;
-
+  // 断流只改状态：录像文件是主要成果，手机照常录下去，网络恢复后画面自己续上。
   const tick = (current: Session) => {
     if (
       state.uplink === "online" &&
       !state.framesPaused &&
-      !isDelivering(current, STALE_FRAME_MS)
+      dependencies.now() - current.lastDeliveredAt >= STALE_FRAME_MS
     ) {
       update({ uplink: "failing" });
-    }
-    if (state.recording === "recording" && !state.framesPaused && !isDelivering(current)) {
-      update({ error: "recording-interrupted" });
-      void stopRecording();
     }
     void sendFrame(current);
   };
@@ -261,7 +252,7 @@ export function createLiveCamera(dependencies: LiveCameraDependencies) {
       timer: null,
       sending: false,
       switching: false,
-      lastDeliveredAt: null,
+      lastDeliveredAt: 0,
     };
     const releaseAwake = dependencies.keepAwake();
     session = current;
@@ -329,7 +320,7 @@ export function createLiveCamera(dependencies: LiveCameraDependencies) {
     try {
       const granted = await dependencies.requestMicrophonePermission();
       if (!granted || session !== current) return await abandon("microphone-permission");
-      if (state.uplink !== "online" || !isDelivering(current)) return await abandon("offline");
+      if (state.uplink !== "online") return await abandon("offline");
       askedComputer = true;
       const { status, maxSeconds } = await current.target.uplink.startRecording();
       if (session !== current) return await abandon("recording-failed");

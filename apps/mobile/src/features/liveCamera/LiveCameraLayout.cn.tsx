@@ -19,6 +19,7 @@ export const useLiveCameraLayout = () => use(LiveCameraLayoutContext);
 export function LiveCameraLayout(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  /** 只管菜单入口；开着的实况由电脑的答复决定停不停。 */
   readonly enabled: boolean;
   readonly serverConfig: ServerConfig | null;
   readonly children: ReactNode;
@@ -39,17 +40,16 @@ export function LiveCameraLayout(props: {
           setSize({ width: Math.round(layout.width), height: Math.round(layout.height) })
         }
       >
-        {props.enabled ? (
-          <LiveCameraPanel
-            environmentId={environmentId}
-            threadId={threadId}
-            maxVideoBytes={
-              props.serverConfig?.environment.capabilities.fileAttachments?.maxUploadBytes
-            }
-            composerHeight={composerHeight}
-            {...size}
-          />
-        ) : null}
+        {/* 重连途中权限会短暂读不到，面板不能跟着卸掉，否则录制会被当成离开会话停掉。 */}
+        <LiveCameraPanel
+          environmentId={environmentId}
+          threadId={threadId}
+          maxVideoBytes={
+            props.serverConfig?.environment.capabilities.fileAttachments?.maxUploadBytes
+          }
+          composerHeight={composerHeight}
+          {...size}
+        />
         <View className="flex-1">{props.children}</View>
       </View>
     </LiveCameraLayoutContext>

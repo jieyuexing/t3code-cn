@@ -19,9 +19,6 @@ export const LIVE_CAMERA_ERRORS: Record<LiveCameraError, string> = {
   "recording-unavailable": msg(
     "This computer does not accept video attachments, so there is nowhere to put a recording.",
   ),
-  "recording-interrupted": msg(
-    "The connection dropped, so recording stopped. The part already recorded goes to the message box.",
-  ),
   offline: msg("The computer has not received the picture yet. Record once the agent can see it."),
   forbidden: msg("This phone is not allowed to send files to the computer."),
   superseded: msg("The live camera was opened for this chat on another device."),
