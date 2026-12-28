@@ -375,6 +375,16 @@ const T3_MCP_TOOL_DEFINITIONS = {
     "device",
   ),
   device_close: tool(["Close", "Closing", "Closed", "a device"], "device", "device"),
+  camera_look: tool(
+    ["Look through", "Looking through", "Looked through", "the phone camera"],
+    "device",
+    "device",
+  ),
+  camera_recording: tool(
+    ["Watch", "Watching", "Watched", "a camera recording"],
+    "device",
+    "device",
+  ),
   run_scheduled_task_now: tool(
     ["Run", "Running", "Requested a run of", "a scheduled task"],
     "schedule-run",

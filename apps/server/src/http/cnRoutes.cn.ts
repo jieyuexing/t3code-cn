@@ -1,5 +1,6 @@
 import * as Layer from "effect/Layer";
 
+import * as LiveCamera from "../liveCamera/LiveCamera.cn.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { autoTagReactorLayer } from "../orchestration-v2/autoTagReactor.cn.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -14,6 +15,7 @@ import { cnStatusRouteLayer } from "./cnStatusHttp.cn.ts";
 import { dockerStatusRouteLayer } from "./dockerStatusHttp.cn.ts";
 import { fileUploadRouteLayer } from "./fileUploadHttp.cn.ts";
 import { hostPowerRouteLayer } from "./hostPowerHttp.cn.ts";
+import { liveCameraRouteLayer } from "./liveCameraHttp.cn.ts";
 
 export const cnRouteLayer = Layer.mergeAll(
   fileUploadRouteLayer,
@@ -28,4 +30,6 @@ export const cnRouteLayer = Layer.mergeAll(
   dockerStatusRouteLayer.pipe(Layer.provide(ProcessRunner.layer)),
   autoTagRulesRouteLayer,
   autoTagReactorLayer.pipe(Layer.provide(ProjectionStore.layer)),
+  // 与 /mcp 的 camera_* 工具靠 layer 记忆化共用同一个实例。
+  liveCameraRouteLayer.pipe(Layer.provide(LiveCamera.layer)),
 );

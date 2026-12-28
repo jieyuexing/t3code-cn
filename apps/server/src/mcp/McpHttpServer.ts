@@ -129,6 +129,14 @@ import {
   DeviceStandardToolkit,
 } from "./toolkits/device/tools.ts";
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
+import * as LiveCamera from "../liveCamera/LiveCamera.cn.ts";
+import * as LiveCameraHandlers from "./toolkits/liveCamera/handlers.cn.ts";
+import { cameraLookResult, cameraRecordingResult } from "./toolkits/liveCamera/results.cn.ts";
+import {
+  CameraLookTool,
+  CameraRecordingTool,
+  LiveCameraToolkit,
+} from "./toolkits/liveCamera/tools.cn.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
@@ -1049,6 +1057,8 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
   >,
   operation: string,
   failureText: string | ((error: E) => string),
+  // fork: camera tools answer with JPEG frames instead of one PNG screenshot.
+  toResult?: (encodedResult: unknown) => McpSchema.CallToolResult,
 ) {
   const server = yield* McpServer.McpServer;
   yield* server.addTool({
@@ -1079,6 +1089,7 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
           Effect.matchCauseEffect({
             onFailure: imageToolFailure(tool.name, operation, failureText),
             onSuccess: ({ encodedResult }) => {
+              if (toResult !== undefined) return Effect.succeed(toResult(encodedResult));
               const { screenshot, ...rest } = encodedResult as ImageToolResult;
               const metadata = {
                 ...rest,
@@ -1172,6 +1183,29 @@ const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(funct
         ? error.message
         : "HTML preview failed.",
   );
+});
+
+const registerLiveCameraTools = Effect.fn("McpHttpServer.registerLiveCameraTools")(function* () {
+  const camera = yield* LiveCamera.LiveCamera;
+  const built = yield* decodeAsAdvertised(LiveCameraToolkit);
+  for (const [tool, toResult] of [
+    [CameraLookTool, cameraLookResult],
+    [CameraRecordingTool, cameraRecordingResult],
+  ] as const) {
+    yield* registerImageTool(
+      tool,
+      (payload) =>
+        built
+          .handle(tool.name, payload as never)
+          .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+      (effect) => effect.pipe(Effect.provideService(LiveCamera.LiveCamera, camera)),
+      "camera",
+      (error) =>
+        parameterValidationMessage(error) ??
+        (error instanceof Error ? error.message : "Camera tool failed."),
+      toResult,
+    );
+  }
 });
 
 /**
@@ -1760,6 +1794,11 @@ export const layerDeviceToolkit = Layer.mergeAll(
   layerDeviceScreenshotRegistration,
 );
 
+export const layerLiveCameraToolkit = imageToolRegistration(
+  registerLiveCameraTools(),
+  LiveCameraHandlers.layer,
+).pipe(Layer.provide(LiveCamera.layer));
+
 /**
  * `McpServer` for in-process calls, which provide `McpInvocationContext`
  * around `callTool` as the auth middleware does for each /mcp request.
@@ -1808,6 +1847,7 @@ export const layerTools = Layer.mergeAll(
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
+  layerLiveCameraToolkit,
 );
 
 const enabledWhenFallbackClient = {
