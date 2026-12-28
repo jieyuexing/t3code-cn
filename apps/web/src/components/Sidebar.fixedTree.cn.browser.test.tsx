@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { memoryLocalStorage } from "../../test/memoryLocalStorage.cn";
-import { render } from "../../test/render";
+import { act, render } from "../../test/render";
 import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -145,6 +145,7 @@ async function renderSidebar(
     settings?: Partial<typeof DEFAULT_CLIENT_SETTINGS>;
     collapsedGroups?: string[];
     width?: number;
+    route?: string;
   },
 ) {
   const previousSettings = getClientSettings();
@@ -164,7 +165,17 @@ async function renderSidebar(
   vi.mocked(useProjects).mockReturnValue([notes, device]);
   vi.mocked(useQuietThreadShells).mockReturnValue(input.threads);
   vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([notes.environmentId]));
-  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+  vi.mocked(useThreadRouteTarget).mockReturnValue(
+    input.route
+      ? {
+          kind: "server",
+          threadRef: {
+            environmentId: notes.environmentId,
+            threadId: ThreadId.make(input.route),
+          },
+        }
+      : null,
+  );
   vi.mocked(useNowMinute).mockReturnValue("2026-12-11T12:00");
   stack.defer(() => vi.mocked(useNowMinute).mockReset());
   vi.mocked(useHandleNewThread).mockReturnValue({
@@ -231,6 +242,25 @@ const ORDER_SPECS: Spec[] = [
   { id: "radar", day: 3, group: handheld },
 ];
 
+/** 让会话可以拖动，返回收到写操作的 mock。 */
+function allowDrag(stack: DisposableStack, threads: ReturnType<typeof shell>[]) {
+  const write = vi.fn(async (_call: { input?: { threadId: string; orderKey?: string } }) =>
+    AsyncResult.success(undefined),
+  );
+  const online = [
+    vi.mocked(readThreadShells).mockReturnValue(threads),
+    vi.mocked(readEnvironmentScope).mockReturnValue(true),
+    vi.mocked(threadTriagePermitted).mockReturnValue(true),
+    vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true),
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([notes.environmentId]),
+    vi.mocked(useEnvironmentScope).mockReturnValue(true),
+    vi.mocked(useEnvironmentsWithScope).mockReturnValue(new Set([notes.environmentId])),
+    vi.mocked(useOrchestrationCommand).mockReturnValue(write as never),
+  ];
+  stack.defer(() => online.forEach((mock) => mock.mockReset()));
+  return write;
+}
+
 describe("固定目录：状态变化不挪位置", () => {
   it("在跑、等待、完成、出错轮换时整列顺序和所在的组不变，没有「工作中」分区", async () => {
     using stack = new DisposableStack();
@@ -258,32 +288,48 @@ describe("固定目录：状态变化不挪位置", () => {
     }
   });
 
-  it("手动拖动排序照旧可用，拖完后状态变化不打回原位", async () => {
-    using stack = new DisposableStack();
-    const write = vi.fn(async () => AsyncResult.success(undefined));
-    const specs = ORDER_SPECS.slice(0, 2);
-    const threads = specs.map((spec) => shell(spec));
-    const online = [
-      vi.mocked(readThreadShells).mockReturnValue(threads),
-      vi.mocked(readEnvironmentScope).mockReturnValue(true),
-      vi.mocked(threadTriagePermitted).mockReturnValue(true),
-      vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true),
-      vi.mocked(useConnectedEnvironmentIds).mockReturnValue([notes.environmentId]),
-      vi.mocked(useEnvironmentScope).mockReturnValue(true),
-      vi.mocked(useEnvironmentsWithScope).mockReturnValue(new Set([notes.environmentId])),
-      vi.mocked(useOrchestrationCommand).mockReturnValue(write as never),
-    ];
-    stack.defer(() => online.forEach((mock) => mock.mockReset()));
-    const shown = await renderSidebar(stack, { threads });
-    await using _shown = shown.screen;
-    expect(shown.listed()).toEqual(["active:solo-a", "active:solo-b"]);
-    const surface = (id: string) => shown.row(id).querySelector<HTMLElement>("[data-sidebar-row]")!;
-    await userEvent.dragAndDrop(surface("solo-b"), surface("solo-a"), { steps: 8 });
-    await expect.poll(() => write.mock.calls.length).toBeGreaterThan(0);
-    expect(shown.listed()).toEqual(["active:solo-b", "active:solo-a"]);
-    await shown.update(specs.map((spec) => shell(spec, "running")));
-    expect(shown.listed()).toEqual(["active:solo-b", "active:solo-a"]);
-  });
+  it.each(["idle", "running"] as const)(
+    "手动拖动 %s 的会话照旧可用，写回后状态变化不打回原位",
+    async (status) => {
+      using stack = new DisposableStack();
+      const specs = ORDER_SPECS.slice(0, 2);
+      const threads = specs.map((spec) => shell(spec, status));
+      const write = allowDrag(stack, threads);
+      const shown = await renderSidebar(stack, { threads });
+      await using _shown = shown.screen;
+      expect(shown.listed()).toEqual(["active:solo-a", "active:solo-b"]);
+      const surface = (id: string) =>
+        shown.row(id).querySelector<HTMLElement>("[data-sidebar-row]")!;
+      await userEvent.dragAndDrop(surface("solo-b"), surface("solo-a"), { steps: 8 });
+      const saved = () =>
+        new Map(
+          write.mock.calls.flatMap(([call]) =>
+            call?.input?.orderKey ? [[call.input.threadId, call.input.orderKey] as const] : [],
+          ),
+        );
+      await expect.poll(() => saved().size).toBeGreaterThan(0);
+      // 把写下的排序键带回会话，拖放的临时顺序才会放手，后面看的是真实排序。
+      const landed = (next: Status, sent: string) =>
+        specs.map((spec) => {
+          const orderKey = saved().get(spec.id);
+          return shell(
+            orderKey
+              ? { ...spec, extra: { activeOrderKey: orderKey, activeOrderAt: at(11) } }
+              : spec,
+            next,
+            sent,
+          );
+        });
+      await shown.update(landed(status, at(11, 1)));
+      await shown.update(landed("running", at(11, 5)));
+      expect(shown.listed()).toEqual(["active:solo-b", "active:solo-a"]);
+      await shown.update(landed("done", at(11, 9)));
+      expect(shown.listed()).toEqual(["active:solo-b", "active:solo-a"]);
+      // 不带写回的键就是原来的顺序，说明上面没有被临时顺序罩住。
+      await shown.update(specs.map((spec) => shell(spec, "done", at(11, 10))));
+      expect(shown.listed()).toEqual(["active:solo-a", "active:solo-b"]);
+    },
+  );
 
   it("项目文件夹视图里发新消息和状态变化也不重排", async () => {
     using stack = new DisposableStack();
@@ -521,6 +567,67 @@ describe("固定目录：缩进加竖线", () => {
     expect(shown.row("solo").querySelector("[data-sidebar-row]")!.getAttribute("data-testid")).toBe(
       "sidebar-row-card",
     );
+  });
+
+  it("刚抓起、还没换位置时，其他行一律不动", async () => {
+    using stack = new DisposableStack();
+    const threads = TREE_SPECS.map((spec) => shell(spec));
+    allowDrag(stack, threads);
+    const shown = await renderSidebar(stack, { threads });
+    await using _shown = shown.screen;
+    // 行画出来之前只占预留高度，带研究线的那行画完会变高，等它定下来再量。
+    await vi.waitFor(() => expect(rect(shown.row("main")).height).toBeGreaterThan(100));
+    const items = () => [
+      ...shown.screen.container.querySelectorAll<HTMLElement>(
+        "[data-thread-item], li:has(> [data-sidebar-row^='group:'])",
+      ),
+    ];
+    const dragged = shown.row("eng");
+    const surface = dragged.querySelector<HTMLElement>("[data-sidebar-row]")!;
+    const { left, top } = rect(surface);
+    const pointer = (type: string, y: number, buttons: number) =>
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        isPrimary: true,
+        pointerId: 1,
+        button: 0,
+        buttons,
+        clientX: left + 60,
+        clientY: top + y,
+      });
+    await act(() => {
+      surface.dispatchEvent(pointer("pointerdown", 10, 1));
+    });
+    for (const y of [16, 18, 20]) {
+      await act(() => {
+        document.dispatchEvent(pointer("pointermove", y, 1));
+      });
+    }
+    // 抓起的行跟着指针走，确认拖动真的开始了。
+    await vi.waitFor(() => expect(dragged.style.transform).not.toBe(""));
+    const moved = items()
+      .filter(
+        (item) =>
+          item !== dragged && !["", "translate3d(0px, 0px, 0px)"].includes(item.style.transform),
+      )
+      .map((item) => [item.dataset.threadItem, item.style.transform]);
+    await act(() => {
+      document.dispatchEvent(pointer("pointerup", 20, 0));
+    });
+    expect(moved).toEqual([]);
+  });
+
+  it("外层组收起时，留着的当前会话只连到看得见的组头", async () => {
+    using stack = new DisposableStack();
+    const shown = await renderSidebar(stack, {
+      threads: TREE_SPECS.map((spec) => shell(spec)),
+      collapsedGroups: ["hand"],
+      route: "board",
+    });
+    await using _shown = shown.screen;
+    expect(shown.heading("sub")).toBeNull();
+    expect(shown.row("board").querySelectorAll("[data-sidebar-tree-line]")).toHaveLength(1);
   });
 
   it("悬停前后行高不变", async () => {

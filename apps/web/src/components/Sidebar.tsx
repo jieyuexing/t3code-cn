@@ -296,7 +296,11 @@ import {
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { useHiddenGroupTraits, workingSoloRow } from "./sidebar/groupRowLayout.cn";
-import { logicalProjectKeys, sidebarTreeRow } from "./sidebar/sidebarFixedTree.cn";
+import {
+  logicalProjectKeys,
+  sidebarTreeLevels,
+  sidebarTreeRow,
+} from "./sidebar/sidebarFixedTree.cn";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -443,16 +447,18 @@ function SidebarSortableContext({
 }: Required<
   Omit<
     Parameters<typeof createSidebarSortingStrategy>[0],
-    "cardHeight" | "slimHeight" | "ungroupedFirst"
+    "cardHeight" | "slimHeight" | "ungroupedFirst" | "treeRows"
   >
 > & {
   dragging: boolean;
   children: ReactNode;
 }) {
   const ungroupedFirst = useSidebarListOption("ungroupedFirst");
+  const treeRows = useSidebarListOption("fixedTree");
   const strategy = dragging
     ? createSidebarSortingStrategy({
         ungroupedFirst,
+        treeRows,
         items,
         enabled,
         settledOrder,
@@ -4298,6 +4304,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               ? sidebarTreeRow(outline, treeProjectKeys)
                               : undefined
                           }
+                          treeLevels={outline && sidebarTreeLevels(outline, groupOutlines)}
                           lastInGroup={outline?.root.lastRow === threadKey}
                           // A dragged row sits at the depth of the group a drop would give it.
                           groupDepth={sidebarGroupDepth(

@@ -902,6 +902,8 @@ type SidebarThreadRowProps = {
   groupDepth?: number | undefined;
   /** fork：固定目录里的组员行。 */
   tree?: SidebarTreeRow | undefined;
+  /** fork：固定目录里这一行画几条竖线。 */
+  treeLevels?: number | undefined;
   followsGroupDrag?: boolean | undefined;
   /** While this row is dragged: whether the drop puts it in a group. Null when it is not dragged. */
   dragInGroup?: boolean | null | undefined;
@@ -2267,7 +2269,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         {researchRows}
         {props.tree && !sortable?.isDragging ? (
           // 放在行面之后，选中和悬停的底色盖不住竖线。
-          <SidebarTreeLines levels={(props.groupDepth ?? 0) + 1} />
+          <SidebarTreeLines levels={props.treeLevels ?? 0} />
         ) : null}
       </li>
     );

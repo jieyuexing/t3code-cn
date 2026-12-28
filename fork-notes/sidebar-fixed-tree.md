@@ -28,7 +28,7 @@
 
 ## 同步上游时看这几处
 
-- 组内行带 `content-visibility: auto`，会裁掉越出行框的内容。所以每行自己画一段线，并用 `-mt-px pt-px` 盖住列表的 1px 间隙。上游改列表间隙、行内边距或组头箭头尺寸时，要重新对位。
+- 组内行带 `content-visibility: auto`，会裁掉越出行框的内容。所以每行自己画一段线，并用 `-mb-px pb-px` 盖住下方 1px 的列表间隙；拖动时 `Sidebar.drag.ts` 的 `treeRows` 扣掉同样的 1px，两处要一起改。上游改列表间隙、行内边距或组头箭头尺寸时，要重新对位。
 - 上游新增“按状态挪位置”的逻辑时，要在固定目录打开时一并停掉。现在停掉的入口是 `workingShelfEnabled` 和 `partitionSidebarThreads` 里的排序。
 - 默认开固定目录后，上游假定有「工作中」分区的浏览器测试要先把 `fixedTree` 记进关闭项。
 - 列表开关新增一项，数开关个数的测试要跟着改。

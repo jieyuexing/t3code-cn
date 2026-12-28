@@ -514,6 +514,45 @@ describe("sidebar drag projection", () => {
     expect(["a", "g1", "g2"].map((id) => lifted.get(id)?.y)).toEqual([111, -83, -83]);
   });
 
+  // fork：固定目录的组员行用负外边距盖住 1px 间隙，拖动时要扣掉，否则下面的行越偏越多。
+  it("keeps tree rows in place until the target changes", () => {
+    const member = (key: string): SidebarListItem => ({
+      kind: "thread",
+      key,
+      section: "active",
+      group: "G",
+    });
+    const items: SidebarListItem[] = [
+      pinnedHeader,
+      divider,
+      thread("a", "active"),
+      { kind: "group", key: "heading", section: "active", group: "G" },
+      member("g1"),
+      member("g2"),
+      member("g3"),
+      settledHeader,
+      marker("settled-placeholder"),
+    ];
+    const args = layout(items, "a", "a");
+    let covered = 0;
+    const rects = args.rects.map((rect, index) => {
+      const item = items[index]!;
+      const top = rect.top - covered;
+      if (item.kind === "thread" && item.group) covered += 1;
+      return { ...rect, top, bottom: top + rect.height };
+    });
+    const input = { items, settledOrder: [], settledExpanded: true, treeRows: true };
+    const strategy = createSidebarSortingStrategy(input);
+    expect(items.map((_, index) => strategy({ ...args, rects, index })?.y)).toEqual(
+      items.map(() => 0),
+    );
+    // 换到组里后，越过的组头和组员都只补上被拖那一行的高度。
+    const over = items.findIndex((item) => sidebarListItemId(item) === "g1");
+    expect(
+      [3, 4, 5, 6].map((index) => strategy({ ...args, rects, overIndex: over, index })?.y),
+    ).toEqual([-83, -83, 0, 0]);
+  });
+
   // regression: #52953 a group drag counted an empty shelf's hint and lifted the bottom shelves
   it("keeps bottom-pinned shelves in place while a group moves", () => {
     const items: SidebarListItem[] = [

@@ -200,6 +200,8 @@ export function createSidebarSortingStrategy(input: {
   cardHeight?: number;
   slimHeight?: number;
   ungroupedFirst?: boolean;
+  /** fork：固定目录的组员行用负外边距盖住列表的 1px 间隙。 */
+  treeRows?: boolean;
 }): SortingStrategy {
   if (input.enabled === false) return () => stationary;
   const { items } = input;
@@ -353,6 +355,10 @@ export function createSidebarSortingStrategy(input: {
       ) {
         // Each boundary cancels the list's 1px gap with a negative margin.
         return (rect?.height ?? 0) - 1;
+      }
+      const listed = index === undefined ? undefined : items[index];
+      if (input.treeRows && rect && !moved && listed?.kind === "thread" && listed.group) {
+        return rect.height - 1;
       }
       // A group drag shows no drop hints, so its placeholders keep their empty height.
       return item.kind === "marker" && item.marker.endsWith("placeholder")

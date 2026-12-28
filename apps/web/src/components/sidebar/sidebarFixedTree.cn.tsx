@@ -47,12 +47,26 @@ export const TREE_ROW_PADDING_CLASS_NAME = "ps-8";
 /** 主会话的研究线再缩一层。 */
 export const TREE_RESEARCH_INDENT_CLASS_NAME = "ms-6";
 
-/** 会话行的行框连同列表的 1px 间隙一起占住：content-visibility 会裁掉伸出行框的竖线。 */
-export const TREE_ROW_CLASS_NAME = "-mt-px pt-px";
+/** 一行画几条竖线：外层组收起时，只有当前打开的会话还留着，组头列到收起的那一层为止。 */
+export function sidebarTreeLevels(
+  outline: SidebarGroupOutline,
+  byId: ReadonlyMap<string, SidebarGroupOutline>,
+) {
+  const closed = outline.within.findIndex(
+    (groupId) => byId.get(`group:${outline.section}:${groupId}`)?.collapsed,
+  );
+  return (closed < 0 ? outline.within.length : closed) + 1;
+}
+
+/**
+ * 会话行的行框连同下方的 1px 列表间隙一起占住：content-visibility 会裁掉伸出行框的竖线。
+ * 拖动时 `createSidebarSortingStrategy` 的 `treeRows` 要扣掉同样的 1px。
+ */
+export const TREE_ROW_CLASS_NAME = "-mb-px pb-px";
 
 /**
  * 每层一条，对准那一层组头的箭头中心（`ps-1.5` 加半个 `size-3`，再按层缩进 3）。
- * 组头没有裁剪，自己往上伸过间隙。
+ * 组头没有裁剪，自己往下伸过间隙。
  */
 export function SidebarTreeLines(props: { readonly levels: number; readonly heading?: boolean }) {
   return Array.from({ length: props.levels }, (_, level) => (
@@ -61,8 +75,8 @@ export function SidebarTreeLines(props: { readonly levels: number; readonly head
       aria-hidden
       data-sidebar-tree-line
       className={cn(
-        "pointer-events-none absolute bottom-0 border-s border-sidebar-border",
-        props.heading ? "-top-px" : "top-0",
+        "pointer-events-none absolute top-0 border-s border-sidebar-border",
+        props.heading ? "-bottom-px" : "bottom-0",
       )}
       style={{ insetInlineStart: `calc(var(--spacing) * ${3 * level + 3} - 0.5px)` }}
     />
