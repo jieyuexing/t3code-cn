@@ -39,6 +39,7 @@ const storageFailed = (error: LiveCamera.LiveCameraStorageError) =>
 interface Target {
   readonly threadId: ThreadId;
   readonly sessionId: string;
+  readonly recordingId: string | null;
 }
 
 /** 鉴权后取出 query 里的会话与手机实况标识，再交给各路由。 */
@@ -55,7 +56,11 @@ const withTarget = <E, R>(
       if (threadId === "" || !UUID.test(sessionId)) {
         return refusal(400, "bad_request", "需要 threadId 和 UUID 格式的 sessionId。");
       }
-      return yield* handle({ threadId: ThreadId.make(threadId), sessionId });
+      return yield* handle({
+        threadId: ThreadId.make(threadId),
+        sessionId,
+        recordingId: url.value.searchParams.get("recordingId"),
+      });
     }),
   );
 
@@ -99,7 +104,8 @@ export const liveCameraRouteLayer = HttpRouter.use(
           if (Math.max(size.width, size.height) > MAX_FRAME_EDGE) {
             return refusal(413, "frame_too_large", "画面最长边超过 1280。");
           }
-          yield* camera.putFrame(threadId, sessionId, { jpeg, capturedAt, ...size });
+          const recordingId = request.headers["x-recording-id"] ?? null;
+          yield* camera.putFrame(threadId, sessionId, recordingId, { jpeg, capturedAt, ...size });
           return noContent;
         }).pipe(
           Effect.catchTags({
@@ -127,15 +133,17 @@ export const liveCameraRouteLayer = HttpRouter.use(
     yield* router.add(
       "POST",
       `${BASE_PATH}/recording/stop`,
-      withTarget(({ threadId, sessionId }) =>
-        camera.stopRecording(threadId, sessionId).pipe(
-          Effect.map((summary) => jsonResponse(200, summary)),
-          Effect.catchTags({
-            LiveCameraStaleSession: () => Effect.succeed(staleSession),
-            LiveCameraNoRecording: () =>
-              Effect.succeed(refusal(404, "no_recording", "这个实况没有录制过。")),
-          }),
-        ),
+      withTarget(({ threadId, sessionId, recordingId }) =>
+        recordingId === null
+          ? Effect.succeed(refusal(400, "bad_request", "需要 recordingId。"))
+          : camera.stopRecording(threadId, sessionId, recordingId).pipe(
+              Effect.map((summary) => jsonResponse(200, summary)),
+              Effect.catchTags({
+                LiveCameraStaleSession: () => Effect.succeed(staleSession),
+                LiveCameraNoRecording: () =>
+                  Effect.succeed(refusal(404, "no_recording", "这个实况没有录过这一段。")),
+              }),
+            ),
       ),
     );
 

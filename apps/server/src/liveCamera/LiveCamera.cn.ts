@@ -57,6 +57,7 @@ export class LiveCamera extends Context.Service<
     readonly putFrame: (
       threadId: ThreadId,
       sessionId: string,
+      recordingId: string | null,
       frame: State.LiveFrame,
     ) => Effect.Effect<void, LiveCameraStaleSession | LiveCameraStorageError>;
     readonly startRecording: (
@@ -69,6 +70,7 @@ export class LiveCamera extends Context.Service<
     readonly stopRecording: (
       threadId: ThreadId,
       sessionId: string,
+      recordingId: string,
     ) => Effect.Effect<State.RecordingSummary, LiveCameraStaleSession | LiveCameraNoRecording>;
     readonly stop: (
       threadId: ThreadId,
@@ -112,18 +114,18 @@ const make = Effect.gen(function* () {
   // 帧率约每秒一张，一把锁就够；它保证停止时的帧数与落盘一致。
   const lock = yield* Semaphore.make(1);
 
-  const settled = (threadId: ThreadId, now: number) =>
-    State.settle(cameras.get(threadId) ?? State.emptyCamera, now);
+  const settled = (threadId: ThreadId, now: number) => State.settleIn(cameras, threadId, now);
 
   const toStorageError = (cause: unknown) => new LiveCameraStorageError({ cause });
 
   const putFrame: LiveCamera["Service"]["putFrame"] = Effect.fn("LiveCamera.putFrame")(function* (
     threadId,
     sessionId,
+    recordingId,
     frame,
   ) {
     const now = yield* Clock.currentTimeMillis;
-    const accepted = State.acceptFrame(settled(threadId, now), sessionId, frame, now);
+    const accepted = State.acceptFrame(settled(threadId, now), sessionId, recordingId, frame, now);
     if (accepted === null) return yield* new LiveCameraStaleSession();
     if (accepted.write !== null) {
       const directory = path.join(root, threadDirectoryName(threadId), accepted.write.recordingId);
@@ -147,22 +149,19 @@ const make = Effect.gen(function* () {
     if (started === null) return yield* new LiveCameraStaleSession();
     // 开录就建目录：一帧都没收到时，「最近一段」仍是这一段，而不是更早的录像。
     yield* fileSystem
-      .makeDirectory(path.join(root, threadDirectoryName(threadId), started.recordingId), {
+      .makeDirectory(path.join(root, threadDirectoryName(threadId), recordingId), {
         recursive: true,
       })
       .pipe(Effect.mapError(toStorageError));
-    cameras.set(threadId, started.camera);
-    return {
-      recordingId: started.recordingId,
-      maxSeconds: State.LIVE_CAMERA_MAX_RECORDING_SECONDS,
-    };
+    cameras.set(threadId, started);
+    return { recordingId, maxSeconds: State.LIVE_CAMERA_MAX_RECORDING_SECONDS };
   }, lock.withPermits(1));
 
   const stopRecording: LiveCamera["Service"]["stopRecording"] = Effect.fn(
     "LiveCamera.stopRecording",
-  )(function* (threadId, sessionId) {
+  )(function* (threadId, sessionId, recordingId) {
     const now = yield* Clock.currentTimeMillis;
-    const stopped = State.stopRecording(settled(threadId, now), sessionId, now);
+    const stopped = State.stopRecording(settled(threadId, now), sessionId, recordingId, now);
     if (stopped === null) return yield* new LiveCameraStaleSession();
     cameras.set(threadId, stopped.camera);
     if (stopped.summary === null) return yield* new LiveCameraNoRecording();
@@ -174,7 +173,7 @@ const make = Effect.gen(function* () {
     sessionId,
   ) {
     const now = yield* Clock.currentTimeMillis;
-    const stopped = State.stopLive(settled(threadId, now), sessionId);
+    const stopped = State.stopLive(settled(threadId, now), sessionId, now);
     if (stopped === null) return yield* new LiveCameraStaleSession();
     cameras.set(threadId, stopped);
   }, lock.withPermits(1));
@@ -182,10 +181,9 @@ const make = Effect.gen(function* () {
   const latestFrame: LiveCamera["Service"]["latestFrame"] = Effect.fn("LiveCamera.latestFrame")(
     function* (threadId) {
       const now = yield* Clock.currentTimeMillis;
-      const camera = settled(threadId, now);
-      if (camera.live === null || camera.live.frame === null) return null;
-      cameras.set(threadId, camera);
-      return { ...camera.live.frame, ageMs: now - camera.live.lastFrameAt };
+      const { live } = settled(threadId, now);
+      if (live === null || live.frame === null) return null;
+      return { ...live.frame, ageMs: now - live.lastFrameAt };
     },
     lock.withPermits(1),
   );
@@ -235,6 +233,7 @@ const make = Effect.gen(function* () {
 
   const removeExpired: LiveCamera["Service"]["removeExpired"] = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
+    State.releaseIdle(cameras, now);
     yield* Effect.tryPromise({
       try: async () => {
         for (const thread of await realDirectories(root, THREAD_DIRECTORY)) {

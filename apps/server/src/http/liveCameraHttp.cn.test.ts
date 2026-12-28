@@ -25,6 +25,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as LiveCamera from "../liveCamera/LiveCamera.cn.ts";
+import * as State from "../liveCamera/liveCameraState.cn.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ToolFailures from "../mcp/ToolFailures.ts";
@@ -106,6 +107,7 @@ const setup = Effect.gen(function* () {
     options: {
       readonly threadId?: string;
       readonly sessionId?: string;
+      readonly recordingId?: string;
       readonly token?: string | null;
       readonly body?: Uint8Array;
       readonly headers?: Record<string, string>;
@@ -115,6 +117,7 @@ const setup = Effect.gen(function* () {
       const query = new URLSearchParams({
         threadId: options.threadId ?? THREAD,
         sessionId: options.sessionId ?? PHONE,
+        ...(options.recordingId === undefined ? {} : { recordingId: options.recordingId }),
       });
       const bearer = options.token === undefined ? token : options.token;
       const response = await fetch(`${origin}/api/cn/live-camera${subpath}?${query.toString()}`, {
@@ -139,6 +142,7 @@ const setup = Effect.gen(function* () {
       headers: {
         "content-type": "image/jpeg",
         "x-captured-at": options.capturedAt ?? String(START),
+        ...(options.recordingId === undefined ? {} : { "x-recording-id": options.recordingId }),
         ...options.headers,
       },
     });
@@ -261,21 +265,23 @@ describe("liveCameraHttp", () => {
     Effect.gen(function* () {
       const { send, putFrame, callTool } = yield* setup;
       yield* putFrame(jpeg(64, 48, 1));
-      const started = yield* send("POST", "/recording/start");
+      const { recordingId } = (yield* send("POST", "/recording/start")).body;
       yield* TestClock.adjust("1 second");
-      yield* putFrame(jpeg(64, 48, 2));
+      yield* putFrame(jpeg(64, 48, 2), { recordingId });
 
       expect((yield* putFrame(jpeg(64, 48, 3), { sessionId: NEXT_PHONE })).status).toBe(204);
       for (const subpath of ["/recording/start", "/recording/stop", "/stop"]) {
-        expect((yield* send("POST", subpath)).status).toBe(409);
+        expect((yield* send("POST", subpath, { recordingId })).status).toBe(409);
       }
       expect((yield* putFrame(jpeg(64, 48, 4))).status).toBe(409);
       expect((yield* callTool("camera_look")).images[0]?.data).toEqual([...jpeg(64, 48, 3)]);
-      expect((yield* send("POST", "/recording/stop", { sessionId: NEXT_PHONE })).status).toBe(404);
+      expect(
+        (yield* send("POST", "/recording/stop", { sessionId: NEXT_PHONE, recordingId })).status,
+      ).toBe(404);
       // 接管时旧录制收尾并保留。
       const clip = yield* callTool("camera_recording");
       expect(clip.structured).toMatchObject({
-        recordingId: started.body.recordingId,
+        recordingId,
         recording: false,
         frameCount: 1,
       });
@@ -288,12 +294,13 @@ describe("liveCameraHttp", () => {
       yield* putFrame(jpeg(64, 48, 99));
       const started = yield* send("POST", "/recording/start");
       expect(started.body).toEqual({ recordingId: expect.any(String), maxSeconds: 600 });
+      const { recordingId } = started.body;
       // 每 9 秒一帧，最后一帧落在 612 秒。
       for (let index = 1; index <= 68; index++) {
         yield* TestClock.adjust("9 seconds");
-        expect((yield* putFrame(jpeg(64, 48, index))).status).toBe(204);
+        expect((yield* putFrame(jpeg(64, 48, index), { recordingId })).status).toBe(204);
       }
-      const stopped = yield* send("POST", "/recording/stop");
+      const stopped = yield* send("POST", "/recording/stop", { recordingId });
       expect(stopped).toEqual({
         status: 200,
         body: { recordingId: started.body.recordingId, frameCount: 66, durationMs: 600_000 },
@@ -334,14 +341,14 @@ describe("liveCameraHttp", () => {
     Effect.gen(function* () {
       const { send, putFrame, callTool } = yield* setup;
       yield* putFrame(jpeg(64, 48));
-      const started = yield* send("POST", "/recording/start");
+      const { recordingId } = (yield* send("POST", "/recording/start")).body;
       yield* TestClock.adjust("2 seconds");
-      yield* putFrame(jpeg(64, 48, 1));
+      yield* putFrame(jpeg(64, 48, 1), { recordingId });
       yield* TestClock.adjust("30 seconds");
       // 恢复后的画面不再写进已收尾的录制。
-      yield* putFrame(jpeg(64, 48, 2));
-      expect((yield* send("POST", "/recording/stop")).body).toEqual({
-        recordingId: started.body.recordingId,
+      expect((yield* putFrame(jpeg(64, 48, 2), { recordingId })).status).toBe(204);
+      expect((yield* send("POST", "/recording/stop", { recordingId })).body).toEqual({
+        recordingId,
         frameCount: 1,
         durationMs: 2000,
       });
@@ -349,17 +356,98 @@ describe("liveCameraHttp", () => {
     }),
   );
 
+  it.effect("saves only frames that claim the running recording", () =>
+    Effect.gen(function* () {
+      const { send, putFrame, callTool, fs, path, recordingsRoot } = yield* setup;
+      yield* putFrame(jpeg(64, 48));
+      const first = (yield* send("POST", "/recording/start")).body;
+      yield* TestClock.adjust("1 second");
+      yield* putFrame(jpeg(64, 48, 1), first);
+
+      // 手机已停录，但停止请求没送到；实况照常更新，那一段不再增加。
+      for (let tag = 2; tag <= 13; tag++) {
+        yield* TestClock.adjust("1 second");
+        expect((yield* putFrame(jpeg(64, 48, tag))).status).toBe(204);
+      }
+      expect((yield* callTool("camera_look")).images[0]?.data[19]).toBe(13);
+      const [threadDirectory] = yield* fs.readDirectory(recordingsRoot);
+      const saved = (recordingId: string) =>
+        fs.readDirectory(path.join(recordingsRoot, threadDirectory!, recordingId));
+      expect(yield* saved(first.recordingId)).toEqual(["1000.jpg"]);
+      // 没有画面认领满 10 秒，这一段已自己收尾。
+      expect((yield* callTool("camera_recording")).structured).toMatchObject({
+        recording: false,
+        frameCount: 1,
+      });
+
+      const second = (yield* send("POST", "/recording/start")).body;
+      yield* TestClock.adjust("1 second");
+      const third = (yield* send("POST", "/recording/start")).body;
+      expect(new Set([first, second, third].map((body) => body.recordingId)).size).toBe(3);
+      yield* TestClock.adjust("1 second");
+      yield* putFrame(jpeg(64, 48, 14), third);
+      yield* putFrame(jpeg(64, 48, 15), second);
+
+      // 前两段迟到的停止各回自己的结果，不影响正在录的第三段。
+      expect((yield* send("POST", "/recording/stop", first)).body).toEqual({
+        recordingId: first.recordingId,
+        frameCount: 1,
+        durationMs: 1000,
+      });
+      expect((yield* send("POST", "/recording/stop", second)).body).toEqual({
+        recordingId: second.recordingId,
+        frameCount: 0,
+        durationMs: 1000,
+      });
+      expect((yield* callTool("camera_recording")).structured.recording).toBe(true);
+      yield* putFrame(jpeg(64, 48, 16), third);
+      const stopped = yield* send("POST", "/recording/stop", third);
+      expect(stopped.body).toMatchObject({ recordingId: third.recordingId, frameCount: 2 });
+      expect(yield* send("POST", "/recording/stop", third)).toEqual(stopped);
+      expect(yield* saved(second.recordingId)).toEqual([]);
+      expect(yield* saved(first.recordingId)).toEqual(["1000.jpg"]);
+
+      expect((yield* send("POST", "/recording/stop")).status).toBe(400);
+      expect((yield* send("POST", "/recording/stop", { recordingId: "1-00000000" })).status).toBe(
+        404,
+      );
+    }),
+  );
+
+  it("lets go of a dropped phone's last frame and forgets threads that went quiet", () => {
+    const frame = { jpeg: jpeg(64, 48), width: 64, height: 48, capturedAt: START };
+    const cameras = new Map(
+      ["quiet", "open"].map((threadId) => [
+        threadId,
+        State.acceptFrame(State.emptyCamera, PHONE, null, frame, START)!.camera,
+      ]),
+    );
+    expect(State.settleIn(cameras, "quiet", START + 9_999).live?.frame).toBe(frame);
+    State.settleIn(cameras, "quiet", START + 10_000);
+    expect(cameras.get("quiet")?.live?.frame).toBe(null);
+    expect(cameras.get("quiet")?.live?.sessionId).toBe(PHONE);
+
+    const later = START + 60_000;
+    cameras.set("open", State.acceptFrame(cameras.get("open")!, PHONE, null, frame, later)!.camera);
+    State.releaseIdle(cameras, later);
+    expect([...cameras.keys()]).toEqual(["open"]);
+    expect(cameras.get("open")?.live?.frame).toBe(frame);
+
+    State.settleIn(cameras, "never-opened", later);
+    expect(cameras.size).toBe(1);
+  });
+
   it.effect("says the latest recording is empty instead of showing an older one", () =>
     Effect.gen(function* () {
       const { send, putFrame, callTool } = yield* setup;
       yield* putFrame(jpeg(64, 48));
       const older = yield* send("POST", "/recording/start");
       yield* TestClock.adjust("1 second");
-      yield* putFrame(jpeg(64, 48, 1));
-      yield* send("POST", "/recording/stop");
+      yield* putFrame(jpeg(64, 48, 1), older.body);
+      yield* send("POST", "/recording/stop", older.body);
       yield* TestClock.adjust("1 second");
       const empty = yield* send("POST", "/recording/start");
-      yield* send("POST", "/recording/stop");
+      yield* send("POST", "/recording/stop", empty.body);
 
       const latest = yield* callTool("camera_recording");
       expect(latest.isError).toBe(true);
@@ -375,9 +463,9 @@ describe("liveCameraHttp", () => {
     Effect.gen(function* () {
       const { send, putFrame, camera, config, path, fs, recordingsRoot, callTool } = yield* setup;
       yield* putFrame(jpeg(64, 48));
-      yield* send("POST", "/recording/start");
+      const { recordingId } = (yield* send("POST", "/recording/start")).body;
       yield* TestClock.adjust("1 second");
-      yield* putFrame(jpeg(64, 48, 1));
+      yield* putFrame(jpeg(64, 48, 1), { recordingId });
       const [threadDirectory] = yield* fs.readDirectory(recordingsRoot);
       const threadRoot = path.join(recordingsRoot, threadDirectory!);
 
