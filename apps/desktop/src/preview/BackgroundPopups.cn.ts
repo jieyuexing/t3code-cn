@@ -10,6 +10,8 @@ type RunDialog = (info: unknown, answer: (accept: boolean, promptText: string) =
 interface Watching {
   readonly shown: () => boolean;
   readonly agentActing: () => boolean;
+  /** 这个回合里用户也动过手，小窗可能是用户那一下打开的。 */
+  readonly personActed: () => boolean;
 }
 
 /** Electron 内部方法，`BrowserWindow.fromWebContents` 也靠它；拿不到时按看得见处理。 */
@@ -43,6 +45,7 @@ export const keepPopupsQuiet = (webContents: Electron.WebContents, tab: Watching
   const watching: Watching = {
     shown: () => tab.shown() && isOnScreen(hostWindow),
     agentActing: tab.agentActing,
+    personActed: tab.personActed,
   };
   const events = webContents as unknown as NodeJS.EventEmitter;
   const native = events.listeners(RUN_DIALOG) as Array<RunDialog>;
@@ -61,7 +64,8 @@ export const keepPopupsQuiet = (webContents: Electron.WebContents, tab: Watching
   const onWindow = (window: Electron.BrowserWindow) => {
     if (window.isVisible()) return;
     // 分不清是谁打开的就显示，登录小窗藏起来或关掉都会害用户登不上。
-    if (watching.shown() || !watching.agentActing()) return window.showInactive();
+    if (watching.shown() || !watching.agentActing() || watching.personActed())
+      return window.showInactive();
     hiddenWindows.add(window);
     window.once("closed", () => hiddenWindows.delete(window));
   };

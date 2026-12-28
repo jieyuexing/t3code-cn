@@ -7,7 +7,7 @@ import { keepPopupsQuiet, quietPopupOptions } from "./BackgroundPopups.cn.ts";
 
 const RUN_DIALOG = "-run-dialog";
 
-const makePage = (state = { shown: false, agentActing: false }) => {
+const makePage = (state: { shown: boolean; agentActing: boolean; personActed?: boolean }) => {
   const events = new NodeEvents.EventEmitter();
   const native = vi.fn();
   events.on(RUN_DIALOG, native);
@@ -24,6 +24,7 @@ const makePage = (state = { shown: false, agentActing: false }) => {
   const popups = keepPopupsQuiet(page, {
     shown: () => state.shown,
     agentActing: () => state.agentActing,
+    personActed: () => state.personActed === true,
   });
   const alert = () => {
     const answer = vi.fn();
@@ -46,7 +47,7 @@ it("后台标签和 Agent 正在操作的标签不弹原生框，用户自己浏
 });
 
 it("没人回应的弹窗等用户看到标签时补弹一次；已经回应过的不再弹", () => {
-  const page = makePage();
+  const page = makePage({ shown: false, agentActing: false });
   const answer = page.alert();
   page.popups.showWaiting();
   expect(page.native).not.toHaveBeenCalled();
@@ -65,7 +66,7 @@ it("没人回应的弹窗等用户看到标签时补弹一次；已经回应过�
 });
 
 it("放手时替没回应的弹窗选取消，页面不会卡住，之后恢复原生弹窗", () => {
-  const page = makePage();
+  const page = makePage({ shown: false, agentActing: false });
   const answer = page.alert();
   page.popups.dispose();
 
@@ -125,11 +126,11 @@ it("Agent 操作时弹出的小窗先藏着，标签显示后再显示且不激�
   expect(seen.destroy).not.toHaveBeenCalled();
 });
 
-it("用户自己打开的小窗不藏也不关，哪怕弹出时正好切走了标签", () => {
-  const page = makePage({ shown: true, agentActing: false });
-  expect(quietPopupOptions(page.page)).toEqual({});
-
-  page.state.shown = false;
+it.each([
+  ["用户自己打开的", { agentActing: false }],
+  ["同一回合两边都动过手、分不清谁打开的", { agentActing: true, personActed: true }],
+])("%s小窗不藏也不关，哪怕弹出时正好切走了标签", (_name, acting) => {
+  const page = makePage({ shown: false, ...acting });
   const login = makeWindow();
   page.events.emit("did-create-window", login);
   expect(login.showInactive).toHaveBeenCalledTimes(1);
