@@ -61,6 +61,7 @@ import {
   threadGroupDestinations,
   threadGroupEditTargets,
   threadGroupPinTargets,
+  threadGroups,
 } from "@t3tools/client-runtime/state/thread-groups";
 import {
   filterSearchableThreads,
@@ -1732,7 +1733,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const groupMembersBySection = groupFilter.active
     ? {
         active: threadGroupSubtrees(orderableActiveThreads, groupTree),
-        working: threadGroupSubtrees(allWorkingThreads, groupTree),
+        // 工作中的组名按直属组平铺，不含子组。
+        working: threadGroups(allWorkingThreads),
       }
     : null;
   const groupPinTargets = (outline: Parameters<typeof SidebarThreadGroup>[0]["outline"]) =>
@@ -2917,7 +2919,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         keysById: pinned ? pinnedKeysById : activeKeysById,
         reorderableKeys,
       });
-      const thread = shownMembers[0];
+      const thread = shownMembers[0] ?? members[0];
       if (!assignments || !thread) return null;
       return {
         target,

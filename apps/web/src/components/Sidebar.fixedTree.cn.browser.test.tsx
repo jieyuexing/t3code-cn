@@ -1533,6 +1533,65 @@ it("组过滤置顶：带上隐藏的组员，不带已搞定和稍后处理的"
     .toEqual(["p1", "c1"]);
 });
 
+it("组过滤置顶：工作中分区的组头只管直属会话", async () => {
+  using stack = new DisposableStack();
+  const parent = { id: "parent", name: "Parent" };
+  const child = { id: "child", name: "Child", parents: [parent] };
+  const threads = [
+    shell({ id: "w1", day: 6, group: parent }, "running"),
+    shell({ id: "w2", day: 5, group: child }, "running"),
+    shell({ id: "o1", day: 4, group: { id: "other", name: "Other" } }),
+  ];
+  const write = allowDrag(stack, threads);
+  const shown = await renderSidebar(stack, {
+    threads,
+    off: ["fixedTree"],
+    settings: { sidebarWorkingShelfEnabled: true },
+  });
+  await using screen = shown.screen;
+  const shelf = screen.container.querySelector<HTMLElement>('[data-sidebar-row="shelf:working"]')!;
+  if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
+  await page
+    .elementLocator(screen.container.querySelector('[data-sidebar-row="group:active:other"]')!)
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Hide this group" }).click();
+  const actions = screen.container.querySelector<HTMLElement>(
+    '[data-sidebar-action-for="group:working:parent"]',
+  )!;
+  await act(() => actions.click());
+  await page.getByRole("menuitem", { name: "Pin group" }).click();
+  await expect.poll(() => write.mock.calls.map(([{ input }]) => input?.threadId)).toEqual(["w1"]);
+});
+
+it("组过滤拖动：唯一的置顶成员在隐藏子组里时，父组仍能移动", async () => {
+  using stack = new DisposableStack();
+  const parent = { id: "parent", name: "Parent" };
+  const child = { id: "child", name: "Child", parents: [parent] };
+  const pinned = (pinOrderKey: string) => ({ pinnedAt: at(1), pinOrderKey });
+  const threads = [
+    shell({ id: "p1", day: 5, group: parent }),
+    shell({ id: "c1", day: 4, group: child, extra: pinned("g") }),
+    shell({ id: "o1", day: 3, group: { id: "other", name: "Other" }, extra: pinned("m") }),
+  ];
+  const write = allowDrag(stack, threads);
+  const shown = await renderSidebar(stack, { threads });
+  await using screen = shown.screen;
+  const heading = (id: string) =>
+    screen.container.querySelector<HTMLElement>(`[data-sidebar-row="group:pinned:${id}"]`)!;
+  await page.elementLocator(heading("child")).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Hide this group" }).click();
+  await userEvent.dragAndDrop(
+    heading("parent"),
+    shown.row("o1").querySelector<HTMLElement>("[data-sidebar-row]")!,
+    { steps: 10 },
+  );
+  await expect.poll(() => write.mock.calls.map(([{ input }]) => input?.threadId)).toEqual(["c1"]);
+  expect(write.mock.calls[0]![0].input!.orderKey! > "m").toBe(true);
+  await vi.waitFor(() =>
+    expect(shown.listed()).toEqual(["other", "pinned:o1", "parent", "pinned:p1"]),
+  );
+});
+
 it("组过滤待处理数：已搞定的研究子会话不计入", async () => {
   using stack = new DisposableStack();
   const threads = [
