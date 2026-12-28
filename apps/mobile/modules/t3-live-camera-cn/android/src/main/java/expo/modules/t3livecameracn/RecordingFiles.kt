@@ -15,6 +15,7 @@ import org.json.JSONObject
 
 private const val VIDEO_SUFFIX = ".mp4"
 private const val NOTE_SUFFIX = ".json"
+private const val AGENT_RECORDING_ID = "agentRecordingId"
 
 /** 这个进程里正在录、还没交出去的，按编号记。 */
 private val unfinished: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -22,28 +23,43 @@ private val unfinished: MutableSet<String> = ConcurrentHashMap.newKeySet()
 internal class RecordingFile(
   val id: String,
   val threadKey: String,
+  /** Agent 录的，要传到电脑上的这一段；用户自己录的为 null。 */
+  val agentRecordingId: String?,
   val startedAt: Long,
   val video: File
 )
 
+/** 交给 JS 的片段里只有 Agent 录的才带这一项。 */
+internal fun agentRecording(id: String?): Map<String, String> =
+  if (id.isNullOrEmpty()) emptyMap() else mapOf(AGENT_RECORDING_ID to id)
+
 /**
- * 录像原件的目录。开录前先写好说明（属于哪个会话、何时开始），录完不用再写别的：
+ * 录像原件的目录。开录前先写好说明（属于哪个会话、谁录的、何时开始），录完不用再写别的：
  * 那时存储可能已满，进程也可能马上被杀。其余信息都从 mp4 里读。
  */
 internal class RecordingFiles(context: Context) {
   private val directory = File(context.filesDir, "live-camera")
 
   /** 写不下说明时抛 IOException，这一段就不能录。 */
-  fun create(threadKey: String): RecordingFile {
+  fun create(threadKey: String, agentRecordingId: String?): RecordingFile {
     if (!directory.isDirectory && !directory.mkdirs()) {
       throw IOException("Could not create ${directory.path}.")
     }
     val id = UUID.randomUUID().toString()
-    val recording = RecordingFile(id, threadKey, System.currentTimeMillis(), videoOf(id))
+    val recording = RecordingFile(
+      id,
+      threadKey,
+      agentRecordingId,
+      System.currentTimeMillis(),
+      videoOf(id)
+    )
     unfinished += id
     try {
       FileOutputStream(noteOf(id)).use { stream ->
-        val note = JSONObject().put("threadKey", threadKey).put("startedAt", recording.startedAt)
+        val note = JSONObject()
+          .put("threadKey", threadKey)
+          .put("startedAt", recording.startedAt)
+          .putOpt(AGENT_RECORDING_ID, agentRecordingId)
         stream.write(note.toString().toByteArray())
         stream.fd.sync()
       }
@@ -93,7 +109,7 @@ internal class RecordingFiles(context: Context) {
         "startedAt" to note.getDouble("startedAt"),
         "sizeBytes" to video.length().toDouble(),
         "uri" to Uri.fromFile(video).toString()
-      ) + media
+      ) + media + agentRecording(note.optString(AGENT_RECORDING_ID))
     } else {
       // 系统的媒体服务出错时也读不出，所以只有文件本身确实没写完才删，其余留到下次。
       if (!hasCompleteIndex(video)) remove(id)

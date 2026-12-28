@@ -31,7 +31,7 @@ class RecordingFilesTest {
 
   @Test
   fun aFinishedRecordingIsFoundWithoutWritingAnythingAfterIt() {
-    val recording = files.create("mac:t1")
+    val recording = files.create("mac:t1", "r1")
     recording.video.writeBytes(FTYP + MOOV)
     readable(recording.video)
     assertEquals(emptyList<Any>(), files.list())
@@ -40,6 +40,7 @@ class RecordingFilesTest {
     val clip = files.list().single()
     assertEquals(recording.id, clip["id"])
     assertEquals("mac:t1", clip["threadKey"])
+    assertEquals("r1", clip["agentRecordingId"])
     assertEquals(recording.startedAt.toDouble(), clip["startedAt"])
     assertEquals(4_000.0, clip["durationMs"])
     assertEquals(recording.video.length().toDouble(), clip["sizeBytes"])
@@ -58,14 +59,17 @@ class RecordingFilesTest {
     assertEquals(setOf("whole.mp4", "whole.json"), directory.list().orEmpty().toSet())
 
     readable(video)
-    assertEquals(listOf("whole"), files.list().map { it["id"] })
+    val clip = files.list().single()
+    assertEquals("whole", clip["id"])
+    // 用户自己录的不能被当成 Agent 的传走。
+    assertEquals(false, clip.containsKey("agentRecordingId"))
   }
 
   @Test
   fun aRecordingThatCannotBeNotedDownDoesNotStart() {
     directory.setWritable(false)
     try {
-      assertThrows(IOException::class.java) { files.create("mac:t1") }
+      assertThrows(IOException::class.java) { files.create("mac:t1", null) }
     } finally {
       directory.setWritable(true)
     }

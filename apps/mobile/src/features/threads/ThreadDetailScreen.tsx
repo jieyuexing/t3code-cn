@@ -567,7 +567,6 @@ export function ThreadDetailScreen(props: ThreadDetailScreenProps) {
       environmentId={props.environmentId}
       threadId={props.selectedThread.id}
       enabled={!props.draftMode && props.canOperateThread}
-      serverConfig={props.serverConfig}
     >
       <ThreadDetailBody
         key={scopedThreadKey(props.environmentId, props.selectedThread.id)}

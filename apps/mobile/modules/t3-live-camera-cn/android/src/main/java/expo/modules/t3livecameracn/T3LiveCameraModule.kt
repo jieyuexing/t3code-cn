@@ -39,13 +39,31 @@ class T3LiveCameraModule : Module() {
     }
 
     AsyncFunction("startRecording").Coroutine {
-        threadKey: String, maxBytes: Double, maxMillis: Double, height: Int ->
+        threadKey: String, maxBytes: Double, maxMillis: Double, height: Int, agentRecordingId: String? ->
       withContext(Dispatchers.Main) {
         mapOf(
           "framesPaused" to
-            session.startRecording(threadKey, maxBytes.toLong(), maxMillis.toLong(), height)
+            session.startRecording(
+              threadKey,
+              maxBytes.toLong(),
+              maxMillis.toLong(),
+              height,
+              agentRecordingId
+            )
         )
       }
+    }
+
+    AsyncFunction("controls").Coroutine<Map<String, Any?>> {
+      withContext(Dispatchers.Main) { session.controls() }
+    }
+
+    AsyncFunction("setZoom").Coroutine { zoom: Float ->
+      withContext(Dispatchers.Main) { session.setZoom(zoom) }
+    }
+
+    AsyncFunction("setTorch").Coroutine { on: Boolean ->
+      withContext(Dispatchers.Main) { session.setTorch(on) }
     }
 
     AsyncFunction("listRecordings").Coroutine<List<Map<String, Any>>> {

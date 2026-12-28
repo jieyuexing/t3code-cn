@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "@effect/vitest";
 
 import { abortComposerDraftOperations } from "../../state/composerDraftOperations";
+import { type AgentVideo, createAgentVideoSender } from "./liveCameraAgentVideo.cn";
 import { createLiveCameraClips } from "./liveCameraClips.cn";
 
 import {
@@ -8,11 +9,13 @@ import {
   FRAME_INTERVAL_MS,
   STALE_FRAME_MS,
   type LiveCameraClip,
+  type LiveCameraCommand,
   type LiveCameraDependencies,
   type LiveCameraDevice,
   type LiveCameraFrame,
   type LiveCameraUplink,
   type NativeRecordingResult,
+  type RecordingLimits,
 } from "./liveCameraSession.cn";
 
 const CLIP = {
@@ -24,9 +27,14 @@ const CLIP = {
   sizeBytes: 9_000,
   hasAudio: true,
 };
-const LIMITS = { maxBytes: 50_000_000, maxSeconds: 180, height: 720 } as const;
+const LIMITS: RecordingLimits = { maxBytes: 50_000_000, maxSeconds: 180, height: 720 };
+const AT_REST = { zoom: 1, minZoom: 1, maxZoom: 8, torch: false };
+/** 电脑收下了一张画面，没有指令。 */
+const TAKEN = { status: 204, command: null };
 /** 比电脑那边 10 秒的断流判定长得多。 */
 const OUTAGE_MS = 30_000;
+
+type DistributiveOmit<T, Key extends PropertyKey> = T extends unknown ? Omit<T, Key> : never;
 
 function setup() {
   const held = { camera: false, microphone: false, awake: false };
@@ -52,6 +60,9 @@ function setup() {
       framesPaused: false,
     })),
     stopRecording: vi.fn(async () => {}),
+    controls: vi.fn<LiveCameraDevice["controls"]>(async () => AT_REST),
+    setZoom: vi.fn(async () => {}),
+    setTorch: vi.fn(async () => {}),
     onInterrupted: (listener) => {
       interrupted = listener;
     },
@@ -60,16 +71,21 @@ function setup() {
     },
   } satisfies LiveCameraDevice;
   let recordings = 0;
+  let commands = 0;
   const uplink = {
-    putFrame: vi.fn<LiveCameraUplink["putFrame"]>(async () => 204),
+    putFrame: vi.fn<LiveCameraUplink["putFrame"]>(async () => TAKEN),
     startRecording: vi.fn<LiveCameraUplink["startRecording"]>(async () => ({
       status: 200,
       started: { recordingId: `r${++recordings}`, maxSeconds: 600 },
     })),
     stopRecording: vi.fn<LiveCameraUplink["stopRecording"]>(async () => {}),
+    reportCommand: vi.fn<LiveCameraUplink["reportCommand"]>(async () => 204),
     stop: vi.fn(async () => {}),
   } satisfies LiveCameraUplink;
-  const target = { threadKey: "mac:t1", uplink };
+  const limits = vi.fn(() => LIMITS);
+  const target = { threadKey: "mac:t1", uplink, limits };
+  const sendVideo = vi.fn<LiveCameraDependencies["sendVideo"]>(async () => {});
+  const requestMicrophonePermission = vi.fn(async () => granted.microphone);
   const attachClip = vi.fn(async () => true);
   const leftoverClips = vi.fn<LiveCameraDependencies["leftoverClips"]>(async () => []);
   const camera = createLiveCamera({
@@ -77,7 +93,9 @@ function setup() {
     attachClip,
     leftoverClips,
     requestCameraPermission: async () => granted.camera,
-    requestMicrophonePermission: async () => granted.microphone,
+    requestMicrophonePermission,
+    microphoneGranted: async () => granted.microphone,
+    sendVideo,
     acquireCamera: lease("camera"),
     acquireMicrophone: lease("microphone"),
     keepAwake: () => {
@@ -95,8 +113,18 @@ function setup() {
       await camera.start(target);
       await vi.advanceTimersByTimeAsync(0);
     },
+    /** Agent 的一条指令随下一帧的答复到达手机。 */
+    command: async (command: DistributiveOmit<LiveCameraCommand, "id">) => {
+      const id = `c${++commands}`;
+      uplink.putFrame.mockResolvedValueOnce({ status: 200, command: { ...command, id } });
+      await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS);
+      return id;
+    },
     device,
     uplink,
+    limits,
+    sendVideo,
+    requestMicrophonePermission,
     attachClip,
     leftoverClips,
     held,
@@ -113,14 +141,14 @@ describe("live camera", () => {
 
   it("drops new frames while one is still uploading", async () => {
     const { camera, device, uplink, target } = setup();
-    const slow = Promise.withResolvers<number>();
+    const slow = Promise.withResolvers<typeof TAKEN>();
     uplink.putFrame.mockReturnValueOnce(slow.promise);
     await camera.start(target);
     await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS * 3);
     expect(device.captureFrame).toHaveBeenCalledTimes(1);
     expect(camera.get()).toMatchObject({ phase: "live", uplink: "connecting" });
 
-    slow.resolve(204);
+    slow.resolve(TAKEN);
     await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS);
     expect(device.captureFrame).toHaveBeenCalledTimes(2);
     expect(camera.get()).toMatchObject({ uplink: "online", lastFrameAt: 1_234 });
@@ -128,7 +156,7 @@ describe("live camera", () => {
 
   it("shows a failing uplink, keeps the camera on and recovers", async () => {
     const { camera, uplink, target } = setup();
-    uplink.putFrame.mockResolvedValueOnce(null).mockResolvedValueOnce(500);
+    uplink.putFrame.mockResolvedValueOnce(null).mockResolvedValueOnce({ ...TAKEN, status: 500 });
     await camera.start(target);
     await vi.advanceTimersByTimeAsync(0);
     expect(camera.get()).toMatchObject({ phase: "live", uplink: "failing" });
@@ -143,7 +171,7 @@ describe("live camera", () => {
     [403, "forbidden"],
   ] as const)("stops when the computer answers a frame with %i", async (status, error) => {
     const { camera, device, uplink, held, target } = setup();
-    uplink.putFrame.mockResolvedValueOnce(status);
+    uplink.putFrame.mockResolvedValueOnce({ ...TAKEN, status });
     await camera.start(target);
     await vi.advanceTimersByTimeAsync(0);
     expect(camera.get()).toMatchObject({ phase: "idle", error });
@@ -164,9 +192,15 @@ describe("live camera", () => {
   it("records alongside frames and puts the clip in its thread's composer", async () => {
     const { camera, device, uplink, attachClip, held, goLive, finishRecording } = setup();
     await goLive();
-    await camera.startRecording(LIMITS);
+    await camera.startRecording();
     expect(camera.get()).toMatchObject({ recording: "recording", recordingStartedAt: 5_000 });
-    expect(device.startRecording).toHaveBeenCalledWith("mac:t1", LIMITS.maxBytes, 180_000, 720);
+    expect(device.startRecording).toHaveBeenCalledWith(
+      "mac:t1",
+      LIMITS.maxBytes,
+      180_000,
+      720,
+      null,
+    );
     const before = uplink.putFrame.mock.calls.length;
     await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS * 2);
     expect(uplink.putFrame.mock.calls.length).toBe(before + 2);
@@ -187,14 +221,21 @@ describe("live camera", () => {
     [600, 600, 600],
     [180, 600, 180],
   ])("computer allows %is, connection allows %is: records %is", async (computer, route, max) => {
-    const { camera, device, uplink, goLive } = setup();
+    const { camera, device, uplink, limits, goLive } = setup();
+    limits.mockReturnValue({ maxBytes: 2_000_000_000, maxSeconds: route, height: 1080 });
     uplink.startRecording.mockResolvedValueOnce({
       status: 200,
       started: { recordingId: "r1", maxSeconds: computer },
     });
     await goLive();
-    await camera.startRecording({ maxBytes: 2_000_000_000, maxSeconds: route, height: 1080 });
-    expect(device.startRecording).toHaveBeenCalledWith("mac:t1", 2_000_000_000, max * 1_000, 1080);
+    await camera.startRecording();
+    expect(device.startRecording).toHaveBeenCalledWith(
+      "mac:t1",
+      2_000_000_000,
+      max * 1_000,
+      1080,
+      null,
+    );
     expect(camera.get().recordingMaxSeconds).toBe(max);
   });
 
@@ -202,7 +243,7 @@ describe("live camera", () => {
     const { camera, attachClip, goLive, finishRecording } = setup();
     attachClip.mockResolvedValueOnce(false).mockRejectedValueOnce(new Error("disk full"));
     await goLive();
-    await camera.startRecording(LIMITS);
+    await camera.startRecording();
     finishRecording();
     await vi.advanceTimersByTimeAsync(0);
     const kept = [{ ...CLIP, attachFailed: true }];
@@ -220,7 +261,7 @@ describe("live camera", () => {
     uplink.putFrame.mockResolvedValue(null);
     await camera.start(target);
     await vi.advanceTimersByTimeAsync(0);
-    await camera.startRecording(LIMITS);
+    await camera.startRecording();
     expect(camera.get()).toMatchObject({ recording: "idle", error: "offline" });
     expect(uplink.startRecording).not.toHaveBeenCalled();
     expect(device.startRecording).not.toHaveBeenCalled();
@@ -235,7 +276,7 @@ describe("live camera", () => {
     const { camera, device, uplink, held, goLive } = setup();
     uplink.startRecording.mockResolvedValueOnce(answer);
     await goLive();
-    await camera.startRecording(LIMITS);
+    await camera.startRecording();
     expect(camera.get()).toMatchObject({ phase, error, recording: "idle" });
     expect(device.startRecording).not.toHaveBeenCalled();
     expect(held.microphone).toBe(false);
@@ -246,7 +287,7 @@ describe("live camera", () => {
     async (how) => {
       const { camera, device, uplink, attachClip, goLive, finishRecording } = setup();
       await goLive();
-      await camera.startRecording(LIMITS);
+      await camera.startRecording();
       const stuck = Promise.withResolvers<null>();
       uplink.putFrame.mockReturnValue(how === "hang" ? stuck.promise : Promise.resolve(null));
       await vi.advanceTimersByTimeAsync(OUTAGE_MS);
@@ -258,7 +299,7 @@ describe("live camera", () => {
         error: null,
       });
 
-      uplink.putFrame.mockResolvedValue(204);
+      uplink.putFrame.mockResolvedValue(TAKEN);
       stuck.resolve(null);
       await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS);
       expect(camera.get()).toMatchObject({
@@ -284,7 +325,7 @@ describe("live camera", () => {
     async (ending) => {
       const { camera, uplink, attachClip, held, goLive, finishRecording } = setup();
       await goLive();
-      await camera.startRecording(LIMITS);
+      await camera.startRecording();
       uplink.putFrame.mockResolvedValue(null);
       uplink.stopRecording.mockRejectedValue(new Error("offline"));
       await vi.advanceTimersByTimeAsync(OUTAGE_MS);
@@ -313,14 +354,14 @@ describe("live camera", () => {
   ] as const)("stops at once and keeps the clip when %s", async (_, status, error) => {
     const { camera, device, uplink, attachClip, held, goLive, finishRecording } = setup();
     await goLive();
-    await camera.startRecording(LIMITS);
+    await camera.startRecording();
     uplink.putFrame.mockResolvedValue(null);
     await vi.advanceTimersByTimeAsync(OUTAGE_MS);
     if (status === null) {
       void camera.stop("mac:t1", "background");
       await vi.advanceTimersByTimeAsync(0);
     } else {
-      uplink.putFrame.mockResolvedValue(status);
+      uplink.putFrame.mockResolvedValue({ ...TAKEN, status });
       await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS);
     }
     expect(camera.get()).toMatchObject({ phase: "idle", recording: "stopping", error });
@@ -335,7 +376,7 @@ describe("live camera", () => {
     const { camera, device, goLive, finishRecording } = setup();
     device.startRecording.mockResolvedValueOnce({ framesPaused: true });
     await goLive();
-    await camera.startRecording(LIMITS);
+    await camera.startRecording();
     expect(camera.get()).toMatchObject({ recording: "recording", framesPaused: true });
     const before = device.captureFrame.mock.calls.length;
     await vi.advanceTimersByTimeAsync(OUTAGE_MS);
@@ -353,7 +394,7 @@ describe("live camera", () => {
   it("releases everything in the background and still keeps the clip", async () => {
     const { camera, attachClip, held, goLive, interrupt, finishRecording } = setup();
     await goLive();
-    await camera.startRecording(LIMITS);
+    await camera.startRecording();
     interrupt("background");
     expect(camera.get()).toMatchObject({
       phase: "idle",
@@ -389,7 +430,7 @@ describe("live camera", () => {
     const { camera, held, goLive } = setup();
     held[name] = true;
     await goLive();
-    await camera.startRecording(LIMITS);
+    await camera.startRecording();
     expect(camera.get()).toMatchObject({ error, recording: "idle" });
     expect(held[name]).toBe(true);
   });
@@ -401,7 +442,7 @@ describe("live camera", () => {
     const { camera, held, granted, goLive } = setup();
     granted[name] = false;
     await goLive();
-    await camera.startRecording(LIMITS);
+    await camera.startRecording();
     expect(camera.get()).toMatchObject({ error, phase, recording: "idle" });
     expect(held[name]).toBe(false);
   });
@@ -410,7 +451,7 @@ describe("live camera", () => {
     const { camera, device, uplink, held, goLive } = setup();
     device.startRecording.mockRejectedValueOnce({ code: "recording-storage-full" });
     await goLive();
-    await camera.startRecording(LIMITS);
+    await camera.startRecording();
     expect(camera.get()).toMatchObject({
       phase: "live",
       recording: "idle",
@@ -448,7 +489,7 @@ describe("live camera", () => {
     await goLive();
     // 停止请求一直到不了电脑。
     uplink.stopRecording.mockReturnValue(new Promise(() => {}));
-    await camera.startRecording(LIMITS);
+    await camera.startRecording();
     await second();
     expect(claims()).toEqual([null, "r1"]);
 
@@ -467,7 +508,7 @@ describe("live camera", () => {
     const beforeStart = Promise.withResolvers<LiveCameraFrame>();
     device.captureFrame.mockReturnValueOnce(beforeStart.promise);
     await second();
-    await camera.startRecording(LIMITS);
+    await camera.startRecording();
     beforeStart.resolve({ jpeg: new Uint8Array(3), capturedAt: 9_000 });
     await second();
     expect(claims().slice(5)).toEqual([null, "r2"]);
@@ -484,9 +525,9 @@ describe("live camera", () => {
     await goLive();
     const releasing = Promise.withResolvers<void>();
     device.stop.mockReturnValueOnce(releasing.promise);
-    const next = { ...uplink, putFrame: vi.fn<LiveCameraUplink["putFrame"]>(async () => 204) };
+    const next = { ...uplink, putFrame: vi.fn<LiveCameraUplink["putFrame"]>(async () => TAKEN) };
     const closing = camera.stop("mac:t1");
-    const opening = camera.start({ threadKey: "mac:t2", uplink: next });
+    const opening = camera.start({ ...target, threadKey: "mac:t2", uplink: next });
     void camera.stop("mac:t2", "background");
     // 同一会话快速关掉、重开、又离开。
     const reopening = camera.start(target);
@@ -516,7 +557,7 @@ describe("live camera", () => {
     uplink.startRecording.mockResolvedValueOnce({ status: 403 });
     uplink.stopRecording.mockReturnValue(new Promise(() => {}));
     const sent = uplink.putFrame.mock.calls.length;
-    const refused = camera.startRecording(LIMITS);
+    const refused = camera.startRecording();
     await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS);
     expect(camera.get()).toMatchObject({ phase: "idle", recording: "idle", error: "forbidden" });
     expect(uplink.putFrame.mock.calls.length).toBe(sent);
@@ -526,11 +567,11 @@ describe("live camera", () => {
     await goLive();
     const answer = Promise.withResolvers<{ status: number }>();
     uplink.startRecording.mockReturnValueOnce(answer.promise);
-    const late = camera.startRecording(LIMITS);
+    const late = camera.startRecording();
     await vi.advanceTimersByTimeAsync(0);
     await camera.start({ ...target, threadKey: "mac:t2" });
     await vi.advanceTimersByTimeAsync(0);
-    await camera.startRecording(LIMITS);
+    await camera.startRecording();
     answer.resolve({ status: 403 });
     await late;
     expect(camera.get()).toMatchObject({
@@ -558,7 +599,7 @@ describe("live camera", () => {
     expect(uplink.putFrame.mock.calls.length).toBe(sent + 1);
 
     // 上传还在路上时关闭，请求当场取消，迟到的失败不算数。
-    const answer = Promise.withResolvers<number>();
+    const answer = Promise.withResolvers<typeof TAKEN>();
     uplink.putFrame.mockReturnValueOnce(answer.promise);
     await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS);
     const { signal } = uplink.putFrame.mock.lastCall![1];
@@ -567,7 +608,7 @@ describe("live camera", () => {
     expect(signal.aborted).toBe(true);
     await camera.start({ ...target, threadKey: "mac:t2" });
     await vi.advanceTimersByTimeAsync(0);
-    answer.resolve(500);
+    answer.resolve({ ...TAKEN, status: 500 });
     await vi.advanceTimersByTimeAsync(0);
     expect(camera.get()).toMatchObject({
       phase: "live",
@@ -594,7 +635,7 @@ describe("live camera", () => {
   ] as const)("keeps a clip that ended with %o and says so", async (ending, error) => {
     const { camera, attachClip, goLive, finishRecording } = setup();
     await goLive();
-    await camera.startRecording(LIMITS);
+    await camera.startRecording();
     finishRecording({ ...CLIP, ...ending });
     await vi.advanceTimersByTimeAsync(0);
     expect(camera.get()).toMatchObject({ phase: "live", recording: "idle", error });
@@ -614,13 +655,345 @@ describe("live camera", () => {
   });
 });
 
+describe("the agent's camera commands", () => {
+  beforeEach(() => void vi.useFakeTimers({ now: 5_000 }));
+  afterEach(() => void vi.useRealTimers());
+
+  it("asks for the microphone when the camera opens, and still shows a picture without it", async () => {
+    const { camera, granted, requestMicrophonePermission, command, goLive, uplink } = setup();
+    granted.microphone = false;
+    await goLive();
+    expect(requestMicrophonePermission).toHaveBeenCalledTimes(1);
+    expect(camera.get()).toMatchObject({ phase: "live", uplink: "online", error: null });
+    // Agent 开录时手机上没人点弹窗，只查不问。
+    const id = await command({ action: "start_recording" });
+    expect(requestMicrophonePermission).toHaveBeenCalledTimes(1);
+    expect(uplink.reportCommand).toHaveBeenCalledExactlyOnceWith(id, {
+      error: "microphone-permission",
+    });
+    expect(camera.get()).toMatchObject({ phase: "live", recording: "idle", error: null });
+  });
+
+  it("records, stops and sends the file straight to the computer", async () => {
+    const { camera, device, uplink, sendVideo, attachClip, command, goLive, finishRecording } =
+      setup();
+    await goLive();
+    const start = await command({ action: "start_recording", maxSeconds: 30 });
+    expect(uplink.startRecording).toHaveBeenCalledExactlyOnceWith(start);
+    expect(device.startRecording).toHaveBeenCalledWith(
+      "mac:t1",
+      LIMITS.maxBytes,
+      30_000,
+      720,
+      "r1",
+    );
+    expect(uplink.reportCommand).toHaveBeenLastCalledWith(start, {
+      ...AT_REST,
+      facing: "back",
+      recordingId: "r1",
+      maxSeconds: 30,
+    });
+    expect(camera.get()).toMatchObject({ recording: "recording", agentRecording: true });
+
+    device.stopRecording.mockImplementationOnce(async () => finishRecording());
+    const stop = await command({ action: "stop_recording" });
+    expect(uplink.reportCommand).toHaveBeenLastCalledWith(stop, {
+      ...AT_REST,
+      facing: "back",
+      recordingId: "r1",
+    });
+    expect(sendVideo).toHaveBeenCalledExactlyOnceWith(
+      { threadKey: "mac:t1", recordingId: "r1", clip: CLIP, problem: null },
+      expect.any(Function),
+    );
+    expect(attachClip).not.toHaveBeenCalled();
+    expect(camera.get()).toMatchObject({ agentRecording: false, clips: [], uploads: [] });
+
+    // 再说一次停，仍指向刚才那段，不报错也不另录。
+    const again = await command({ action: "stop_recording" });
+    expect(uplink.reportCommand).toHaveBeenLastCalledWith(
+      again,
+      expect.objectContaining({ recordingId: "r1" }),
+    );
+    expect(device.stopRecording).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets the user stop the agent's recording, but not the other way round", async () => {
+    const { camera, device, uplink, sendVideo, attachClip, command, goLive, finishRecording } =
+      setup();
+    await goLive();
+    const early = await command({ action: "stop_recording" });
+    expect(uplink.reportCommand).toHaveBeenLastCalledWith(early, { error: "not-recording" });
+
+    await command({ action: "start_recording" });
+    const stopped = camera.stopRecording();
+    finishRecording();
+    await stopped;
+    expect(sendVideo).toHaveBeenCalledTimes(1);
+    expect(attachClip).not.toHaveBeenCalled();
+
+    await camera.startRecording();
+    expect(camera.get().agentRecording).toBe(false);
+    const stop = await command({ action: "stop_recording" });
+    expect(uplink.reportCommand).toHaveBeenLastCalledWith(stop, { error: "user-recording" });
+    const start = await command({ action: "start_recording" });
+    expect(uplink.reportCommand).toHaveBeenLastCalledWith(start, { error: "already-recording" });
+    expect(device.stopRecording).toHaveBeenCalledTimes(1);
+    expect(camera.get().recording).toBe("recording");
+    finishRecording();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(attachClip).toHaveBeenCalledTimes(1);
+  });
+
+  it("switches camera, zooms and lights up, and reports what the phone really did", async () => {
+    const { camera, device, uplink, command, goLive } = setup();
+    await goLive();
+    const flip = await command({ action: "flip" });
+    expect(device.start).toHaveBeenLastCalledWith("front");
+    expect(camera.get().facing).toBe("front");
+    expect(uplink.reportCommand).toHaveBeenLastCalledWith(flip, { ...AT_REST, facing: "front" });
+
+    device.controls.mockResolvedValueOnce({ ...AT_REST, zoom: 8 });
+    const zoom = await command({ action: "zoom", zoom: 50 });
+    expect(device.setZoom).toHaveBeenCalledExactlyOnceWith(50);
+    expect(uplink.reportCommand).toHaveBeenLastCalledWith(
+      zoom,
+      expect.objectContaining({ zoom: 8 }),
+    );
+
+    device.setTorch.mockRejectedValueOnce({ code: "no-torch" });
+    const torch = await command({ action: "torch", on: true });
+    expect(uplink.reportCommand).toHaveBeenLastCalledWith(torch, { error: "no-torch" });
+
+    // 录制中换镜头会让后面的画面录不进文件，所以不碰镜头，照旧录着。
+    await command({ action: "start_recording" });
+    device.start.mockClear();
+    const refused = await command({ action: "flip" });
+    expect(uplink.reportCommand).toHaveBeenLastCalledWith(refused, {
+      error: "flip-while-recording",
+    });
+    await camera.switchCamera();
+    expect(device.start).not.toHaveBeenCalled();
+    expect(camera.get()).toMatchObject({ facing: "front", recording: "recording", phase: "live" });
+    const before = device.captureFrame.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS);
+    expect(device.captureFrame.mock.calls.length).toBe(before + 1);
+  });
+
+  it("ignores a command that arrives late or after the camera closed", async () => {
+    const { camera, device, uplink, goLive, target } = setup();
+    const answer = { status: 200, command: { id: "old", action: "start_recording" } } as const;
+    await goLive();
+    const stuck = Promise.withResolvers<typeof answer>();
+    uplink.putFrame.mockReturnValueOnce(stuck.promise);
+    await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS + 3_001);
+    stuck.resolve(answer);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(uplink.reportCommand).toHaveBeenCalledExactlyOnceWith("old", { error: "late" });
+
+    const closing = Promise.withResolvers<typeof answer>();
+    uplink.putFrame.mockReturnValueOnce(closing.promise);
+    await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS);
+    await camera.stop("mac:t1", "background");
+    await camera.start({ ...target, threadKey: "mac:t2" });
+    closing.resolve(answer);
+    await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS);
+    expect(uplink.reportCommand).toHaveBeenCalledTimes(1);
+    expect(uplink.startRecording).not.toHaveBeenCalled();
+    expect(device.startRecording).not.toHaveBeenCalled();
+  });
+
+  it("does not keep recording once the computer gave up on the start", async () => {
+    const { camera, device, uplink, sendVideo, command, goLive, finishRecording } = setup();
+    await goLive();
+    uplink.startRecording.mockResolvedValueOnce({ status: 410 });
+    const expired = await command({ action: "start_recording" });
+    expect(device.startRecording).not.toHaveBeenCalled();
+    expect(uplink.reportCommand).toHaveBeenLastCalledWith(expired, { error: "late" });
+    expect(camera.get()).toMatchObject({ phase: "live", recording: "idle" });
+
+    uplink.reportCommand.mockResolvedValueOnce(410);
+    await command({ action: "start_recording" });
+    expect(device.stopRecording).toHaveBeenCalledTimes(1);
+    finishRecording();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sendVideo).toHaveBeenCalledTimes(1);
+
+    // 回报只是没送到：手机照常录，恢复后电脑看得到这一段。
+    uplink.reportCommand.mockResolvedValueOnce(null);
+    await command({ action: "start_recording" });
+    expect(camera.get().recording).toBe("recording");
+    expect(device.stopRecording).toHaveBeenCalledTimes(1);
+  });
+
+  it("can still be stopped on a phone that records without frames", async () => {
+    const { camera, device, uplink, command, goLive, finishRecording } = setup();
+    device.startRecording.mockResolvedValueOnce({ framesPaused: true });
+    await goLive();
+    await command({ action: "start_recording" });
+    const captured = device.captureFrame.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(OUTAGE_MS);
+    expect(device.captureFrame.mock.calls.length).toBe(captured);
+    expect(uplink.putFrame).toHaveBeenLastCalledWith(
+      null,
+      expect.objectContaining({ recordingId: "r1" }),
+    );
+    expect(camera.get()).toMatchObject({ framesPaused: true, uplink: "online" });
+
+    device.stopRecording.mockImplementationOnce(async () => finishRecording());
+    const stop = await command({ action: "stop_recording" });
+    expect(uplink.reportCommand).toHaveBeenLastCalledWith(
+      stop,
+      expect.objectContaining({ recordingId: "r1" }),
+    );
+    await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS);
+    expect(device.captureFrame.mock.calls.length).toBe(captured + 1);
+  });
+
+  it.each([
+    [{ ...CLIP, endedBy: "storage-full" }, "recording-storage-full"],
+    [{ ...CLIP, hasAudio: false }, "recording-silent"],
+    [{ error: "recording-failed" }, "recording-failed"],
+  ] as const)("tells the computer how the recording ended: %o", async (result, problem) => {
+    const { camera, sendVideo, command, goLive, finishRecording } = setup();
+    await goLive();
+    await command({ action: "start_recording" });
+    finishRecording(result);
+    expect(sendVideo.mock.lastCall![0]).toEqual({
+      threadKey: "mac:t1",
+      recordingId: "r1",
+      clip: "error" in result ? null : result,
+      problem,
+    });
+    expect(camera.get()).toMatchObject({ error: problem, clips: [] });
+  });
+
+  it("tells the computer there is no file when the phone could not start", async () => {
+    const { device, uplink, sendVideo, command, goLive } = setup();
+    device.startRecording.mockRejectedValueOnce({ code: "recording-storage-full" });
+    await goLive();
+    const id = await command({ action: "start_recording" });
+    expect(uplink.reportCommand).toHaveBeenLastCalledWith(id, { error: "recording-storage-full" });
+    expect(sendVideo.mock.lastCall![0]).toMatchObject({
+      recordingId: "r1",
+      clip: null,
+      problem: "recording-failed",
+    });
+  });
+
+  it("goes on sending after a restart, apart from the user's own clips", async () => {
+    const { camera, leftoverClips, sendVideo } = setup();
+    const mine = { ...CLIP, id: "clip-2", agentRecordingId: "r7" };
+    leftoverClips.mockResolvedValue([CLIP, mine]);
+    const sending = Promise.withResolvers<void>();
+    sendVideo.mockReturnValueOnce(sending.promise);
+    await camera.recoverClips();
+    expect(sendVideo.mock.lastCall![0]).toMatchObject({ recordingId: "r7", clip: mine });
+    expect(camera.get().clips).toEqual([{ ...CLIP, attachFailed: true }]);
+    expect(camera.get().uploads).toEqual([
+      { threadKey: "mac:t1", recordingId: "r7", delayed: false },
+    ]);
+    sendVideo.mock.lastCall![1]();
+    expect(camera.get().uploads[0]!.delayed).toBe(true);
+    sending.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(camera.get().uploads).toEqual([]);
+  });
+});
+
+describe("sending the agent's video", () => {
+  const FILE = Uint8Array.from({ length: 25 }, (_, index) => index);
+  const VIDEO: AgentVideo = {
+    threadKey: "mac:t1",
+    recordingId: "r1",
+    clip: { ...CLIP, sizeBytes: FILE.length },
+    problem: null,
+  };
+  const setupSender = () => {
+    let received = new Uint8Array();
+    const removed: string[] = [];
+    const waits: number[] = [];
+    const accept = (offset: number, bytes: Uint8Array) => {
+      if (offset === received.length) received = Uint8Array.from([...received, ...bytes]);
+      return {
+        status: 200,
+        receivedBytes: received.length,
+        complete: received.length === FILE.length,
+      };
+    };
+    const put = vi.fn<Parameters<typeof createAgentVideoSender>[0]["put"]>(
+      async (_, offset, bytes) => accept(offset, bytes),
+    );
+    const sender = createAgentVideoSender({
+      chunkBytes: 10,
+      read: async (_, offset, length) => FILE.slice(offset, offset + length),
+      put,
+      remove: async (id) => void removed.push(id),
+      sleep: async (ms) => void waits.push(ms),
+    });
+    return { ...sender, put, accept, removed, waits, received: () => [...received] };
+  };
+
+  it("resumes where the computer left off and deletes the original last", async () => {
+    const { send, put, accept, removed, waits, received } = setupSender();
+    // App 重启前已经传到 7，不在整块的边界上。
+    accept(0, FILE.slice(0, 7));
+    const delayed = vi.fn();
+    put
+      .mockImplementationOnce(async (_, offset, bytes) => accept(offset, bytes))
+      // 这一块其实到了，答复丢在路上。
+      .mockImplementationOnce(async (_, offset, bytes) => {
+        accept(offset, bytes);
+        return null;
+      })
+      .mockResolvedValueOnce({ status: 500, receivedBytes: 0, complete: false });
+    put.mockImplementation(async (_, offset, bytes) => {
+      expect(removed).toEqual([]);
+      return accept(offset, bytes);
+    });
+    await send(VIDEO, delayed);
+    expect(put.mock.calls.map(([, offset]) => offset)).toEqual([0, 7, 7, 7, 17]);
+    expect(received()).toEqual([...FILE]);
+    expect(removed).toEqual(["clip-1"]);
+    expect(waits.length).toBe(2);
+    expect(delayed).toHaveBeenCalled();
+  });
+
+  it("keeps trying however long the computer is away, and drops only what it says expired", async () => {
+    const { send, put, removed, waits } = setupSender();
+    let attempts = 0;
+    put.mockImplementation(async () => {
+      expect(removed).toEqual([]);
+      if (++attempts < 40)
+        return attempts % 2 ? null : { status: 404, receivedBytes: 0, complete: false };
+      return { status: 410, receivedBytes: 0, complete: false };
+    });
+    await send(VIDEO, () => {});
+    expect(attempts).toBe(40);
+    expect(Math.max(...waits)).toBeLessThanOrEqual(10_000);
+    expect(removed).toEqual(["clip-1"]);
+  });
+
+  it("reports a recording without a file", async () => {
+    const { send, put, removed } = setupSender();
+    put.mockResolvedValueOnce({ status: 200, receivedBytes: 0, complete: true });
+    await send({ ...VIDEO, clip: null, problem: "recording-failed" }, () => {});
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(removed).toEqual([]);
+  });
+});
+
 describe("live camera clips", () => {
   beforeEach(() => void vi.useFakeTimers());
   afterEach(() => void vi.useRealTimers());
 
   const DAY_MS = 24 * 60 * 60 * 1_000;
   const setupClips = (
-    options: { readonly exists?: boolean | null; readonly now?: number } = {},
+    options: {
+      readonly exists?: boolean | null;
+      readonly now?: number;
+      readonly clip?: LiveCameraClip;
+    } = {},
   ) => {
     const calls: string[] = [];
     const drafts = new Map<string, string>();
@@ -633,7 +1006,7 @@ describe("live camera clips", () => {
     });
     const clips = createLiveCameraClips<string>({
       recordings: {
-        list: async () => [CLIP],
+        list: async () => [options.clip ?? CLIP],
         remove: async (id) => void calls.push(`remove ${id}`),
       },
       drafts: {
@@ -695,6 +1068,17 @@ describe("live camera clips", () => {
       expect(discardCopy).toHaveBeenCalledTimes(copies);
       expect(calls).toEqual([]);
     }
+  });
+
+  it("leaves the agent's videos to the sender", async () => {
+    const { leftover, calls } = setupClips({
+      exists: false,
+      now: CLIP.startedAt + 8 * DAY_MS,
+      clip: { ...CLIP, agentRecordingId: "r1" },
+    });
+    expect(await leftover()).toMatchObject([{ agentRecordingId: "r1" }]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toEqual([]);
   });
 
   it.each([

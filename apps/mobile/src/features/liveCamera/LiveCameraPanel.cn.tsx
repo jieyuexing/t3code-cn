@@ -1,4 +1,4 @@
-// fork：会话实况镜头的画面与按钮，固定在会话标题下面；关掉后只在需要说明时留一条提示。
+// fork：会话实时摄像头的画面与按钮，固定在会话标题下面；关掉后只在需要说明时留一条提示。
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react-native";
 import { type ReactNode, useState } from "react";
@@ -21,7 +21,6 @@ const GAP = 8;
 export function LiveCameraPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  readonly maxVideoBytes: number | undefined;
   readonly width: number;
   readonly height: number;
   readonly composerHeight: number;
@@ -29,7 +28,7 @@ export function LiveCameraPanel(props: {
   const gt = useGT();
   const m = useMessages();
   const thread = { environmentId: props.environmentId, threadId: props.threadId };
-  const { state, clips } = useLiveCamera(thread);
+  const { state, clips, uploads } = useLiveCamera(thread);
   const keyboardHeight = useKeyboardState((keyboard) => (keyboard.isVisible ? keyboard.height : 0));
   const [chromeHeight, setChromeHeight] = useState(0);
   const measureChrome = (event: LayoutChangeEvent) =>
@@ -38,7 +37,8 @@ export function LiveCameraPanel(props: {
   const on = state !== null && state.phase !== "idle";
   const error = state?.error ?? null;
   const unattached = clips.some((clip) => clip.attachFailed);
-  if (!on && error === null && !unattached) return null;
+  const delayed = uploads.some((upload) => upload.delayed);
+  if (!on && error === null && !unattached && !delayed) return null;
 
   const width = props.width - SIDE_MARGIN * 2;
   return (
@@ -78,6 +78,12 @@ export function LiveCameraPanel(props: {
             }
           />
         ) : null}
+        {delayed ? (
+          <LiveCameraNote
+            message={gt`A video the agent recorded has not fully reached the computer. It keeps trying while T3 Code is open.`}
+            action={null}
+          />
+        ) : null}
       </View>
     </View>
   );
@@ -94,17 +100,23 @@ function LiveCameraStatus({ state }: { readonly state: LiveCameraState }) {
   const time = `${recordingClock(seconds)} / ${recordingClock(state.recordingMaxSeconds)}`;
   const recording = state.recording === "recording";
   const text = recording
-    ? state.framesPaused
-      ? gt`Recording ${{ time }}, the agent cannot see for now`
-      : state.uplink === "online"
-        ? gt`Recording ${{ time }}`
-        : gt`Recording ${{ time }}, connection lost`
+    ? state.agentRecording
+      ? state.uplink !== "online"
+        ? gt`The agent is recording ${{ time }}, connection lost`
+        : state.framesPaused
+          ? gt`The agent is recording ${{ time }}, but cannot see for now`
+          : gt`The agent is recording ${{ time }}`
+      : state.uplink !== "online"
+        ? gt`Recording ${{ time }}, connection lost`
+        : state.framesPaused
+          ? gt`Recording ${{ time }}, the agent cannot see for now`
+          : gt`Recording ${{ time }}`
     : state.phase === "starting"
       ? gt`Opening the camera…`
       : state.recording === "stopping"
         ? gt`Saving the recording…`
         : state.uplink === "online"
-          ? gt`The agent can see this`
+          ? gt`The agent can see and control this camera`
           : state.uplink === "connecting"
             ? gt`Connecting, the agent cannot see yet`
             : gt`Connection lost, the agent cannot see`;
@@ -125,7 +137,6 @@ function LiveCameraStatus({ state }: { readonly state: LiveCameraState }) {
 function LiveCameraControls(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  readonly maxVideoBytes: number | undefined;
   readonly state: LiveCameraState;
 }) {
   const gt = useGT();
@@ -149,7 +160,7 @@ function LiveCameraControls(props: {
         <PanelButton
           label={gt({ context: "verb, start recording video" })`Record`}
           disabled={!ready}
-          onPress={() => void liveCameraActions.startRecording(props.maxVideoBytes)}
+          onPress={() => void liveCameraActions.startRecording()}
         />
       )}
       <PanelButton

@@ -1,6 +1,5 @@
-// fork：把实况镜头放在会话标题与会话内容之间，会话内容按剩下的高度排版。
+// fork：把实时摄像头放在会话标题与会话内容之间，会话内容按剩下的高度排版。
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ServerConfig } from "@t3tools/contracts/server";
 import { createContext, type ReactNode, use, useState } from "react";
 import { KeyboardController } from "react-native-keyboard-controller";
 import { View } from "react-native";
@@ -21,7 +20,6 @@ export function LiveCameraLayout(props: {
   readonly threadId: ThreadId;
   /** 只管菜单入口；开着的实况由电脑的答复决定停不停。 */
   readonly enabled: boolean;
-  readonly serverConfig: ServerConfig | null;
   readonly children: ReactNode;
 }) {
   const { environmentId, threadId } = props;
@@ -44,9 +42,6 @@ export function LiveCameraLayout(props: {
         <LiveCameraPanel
           environmentId={environmentId}
           threadId={threadId}
-          maxVideoBytes={
-            props.serverConfig?.environment.capabilities.fileAttachments?.maxUploadBytes
-          }
           composerHeight={composerHeight}
           {...size}
         />

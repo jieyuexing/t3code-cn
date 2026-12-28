@@ -1,4 +1,4 @@
-// fork：实况镜头各错误码的说明文字。
+// fork：实时摄像头各错误码的说明文字。
 import { getMessages, msg } from "gt-react-native";
 import { Linking } from "react-native";
 
@@ -23,7 +23,7 @@ export const LIVE_CAMERA_ERRORS: Record<LiveCameraError, string> = {
     "The recording stopped early because it reached the largest size this computer accepts. The part before that is kept.",
   ),
   "recording-silent": msg(
-    "The microphone was cut off during the recording, so part of it may have no sound. Check it before you send it.",
+    "The microphone was cut off during the recording, so part of it may have no sound. Check it before you use it.",
   ),
   "recording-unavailable": msg(
     "This computer does not accept video attachments, so there is nowhere to put a recording.",

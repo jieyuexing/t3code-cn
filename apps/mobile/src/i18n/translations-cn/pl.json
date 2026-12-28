@@ -148,7 +148,6 @@
   "845817fe9ce2e196": ["Recording ", ["time"], ", connection lost"],
   "047c415a5de33062": "Opening the camera…",
   "ee60e5f4e5bfa130": "Saving the recording…",
-  "dd8cc9ed9d55b668": "The agent can see this",
   "e84e479708d15224": "Connecting, the agent cannot see yet",
   "7700b9141b04c928": "Connection lost, the agent cannot see",
   "c05aab173f8b2d11": "Flip",
@@ -157,7 +156,12 @@
   "f7f8f2f69c8aa9d5": "Close",
   "ded9abfa2d51add8": "Live",
   "c5aa187323bcac03": "Nagrywanie zakończyło się wcześniej, ponieważ osiągnięto największy rozmiar przyjmowany przez ten komputer. Nagrana wcześniej część została zachowana.",
-  "cd280996ff66e38f": "Podczas nagrywania mikrofon został przerwany, więc część nagrania może nie mieć dźwięku. Sprawdź je przed wysłaniem.",
   "60a47f90f8d22bed": "Nagranie nie jest jeszcze zapisane w polu wiadomości. Jeśli brakuje miejsca na załączniki lub w pamięci telefonu, zwolnij je i spróbuj ponownie.",
-  "a20e7f1a158d323f": "Nagrywanie zostało zatrzymane, ponieważ na tym telefonie prawie nie ma już miejsca. To, co już nagrano, zostało zachowane."
+  "a20e7f1a158d323f": "Nagrywanie zostało zatrzymane, ponieważ na tym telefonie prawie nie ma już miejsca. To, co już nagrano, zostało zachowane.",
+  "643ebcfaec966373": "The agent can see and control this camera",
+  "6864472df108fe95": "The microphone was cut off during the recording, so part of it may have no sound. Check it before you use it.",
+  "924e79bb6e02287d": "A video the agent recorded has not fully reached the computer. It keeps trying while T3 Code is open.",
+  "4a5e5a5493ee6dd3": ["The agent is recording ", ["time"], ", connection lost"],
+  "5a15ba8c508bfccf": ["The agent is recording ", ["time"], ", but cannot see for now"],
+  "8c959b6ec229b9f9": ["The agent is recording ", ["time"]]
 }
