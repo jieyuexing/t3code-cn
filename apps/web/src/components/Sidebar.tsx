@@ -301,6 +301,7 @@ import {
   logicalProjectKeys,
   sidebarTreeLevels,
   sidebarTreeRow,
+  sidebarMountLines,
 } from "./sidebar/sidebarFixedTree.cn";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
@@ -367,6 +368,7 @@ import {
   threadGroupChain,
   threadGroupSubtrees,
 } from "@t3tools/client-runtime/state/thread-group-tree";
+import { researchLinks } from "@t3tools/client-runtime/state/research-threads";
 import { useSidebarGroupFilter } from "./sidebar/sidebarGroupFilter.cn";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 
@@ -4397,6 +4399,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       dragState === null || isContextDrag
                         ? undefined
                         : groupOutlines.get(dragState.activeKey);
+                    // fork: 手动挂载只沿用现有关联，这里只决定相邻的行要不要连线。
+                    const mainByChild = fixedTree ? researchLinks(allThreads) : null;
+                    const mountLines = mainByChild
+                      ? sidebarMountLines(
+                          // 项目文件夹视图里 Active 按文件夹排，这份顺序对不上画面。
+                          projectFolders === null
+                            ? sidebarListItems
+                            : sidebarListItems.filter(
+                                (item) => item.kind === "marker" || item.section !== "active",
+                              ),
+                          (key) => threadByKey.get(key),
+                          mainByChild,
+                        )
+                      : null;
                     const renderThreadRow = (
                       thread: EnvironmentThreadShell,
                       section: SidebarSection,
@@ -4446,6 +4462,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               : undefined
                           }
                           treeLevels={outline && sidebarTreeLevels(outline, groupOutlines)}
+                          mountedUnder={mainByChild?.get(threadKey)?.title}
+                          // 拖动时行在挪位，先收起挂载线；被抓起的行不留缩进。
+                          mountLine={
+                            dragState === null || rowsStayPut
+                              ? mountLines?.get(threadKey)
+                              : dragState.activeKey !== threadKey &&
+                                  mountLines?.get(threadKey) !== undefined &&
+                                  mountLines.get(threadKey) !== "start"
+                                ? "indent"
+                                : undefined
+                          }
+                          remoteEnvironment={
+                            primaryEnvironmentId !== null &&
+                            thread.environmentId !== primaryEnvironmentId
+                          }
                           lastInGroup={outline?.root.lastRow === threadKey}
                           // A dragged row sits at the depth of the group a drop would give it.
                           groupDepth={sidebarGroupDepth(

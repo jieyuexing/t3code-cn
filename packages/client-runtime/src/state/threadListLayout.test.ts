@@ -5,6 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { editedThreadGroup, groupDraft, threadGroupEdits } from "../threadGroupEditor.ts";
 import { previewThreads } from "../threadRowPreviewThreads.ts";
+import { threadKey } from "./entities.ts";
+import type { EnvironmentThreadShell } from "./models.ts";
+import { researchMountLines, researchTagFor } from "./researchThreads.cn.ts";
 import { threadGroupEditTargets } from "./threadGroups.ts";
 import { sortActiveThreadsByOrderKey } from "./threadSort.ts";
 // Import through the same entry as the apps so threadList.ts initializes before threadListLayout.ts.
@@ -564,5 +567,177 @@ describe("buildThreadListRowItems time labels", () => {
       before.map((row) => (row.type === "list-thread" ? row.snoozeWakeLabelText : "")),
     ).toEqual([undefined, "5m"]);
     expect(invalidatedRows(before, after)).toBe(2);
+  });
+});
+
+describe("manual mount lines", () => {
+  const groupA = { id: "group-a", name: "Alpha" };
+  const groupB = { id: "group-b", name: "Beta" };
+  const thread = (
+    id: string,
+    orderKey: string,
+    group: { id: string; name: string } | null,
+    main?: string,
+  ): EnvironmentThreadShell => ({
+    ...active!,
+    id: ThreadId.make(id),
+    title: id,
+    activeOrderKey: orderKey,
+    group,
+    source: {
+      ...active!.source,
+      tags: main === undefined ? [] : [researchTagFor(ThreadId.make(main))],
+    },
+  });
+  const listRows = (
+    threads: EnvironmentThreadShell[],
+    searchQuery = "",
+    researchHiddenKeys?: ReadonlySet<string>,
+  ) => {
+    const layout = buildThreadListItems({
+      researchHiddenKeys,
+      threads,
+      environmentId: null,
+      searchQuery,
+      now: NOW,
+      workingShelfEnabled: false,
+      snoozedShelfExpanded: false,
+      settledShelfExpanded: false,
+    });
+    return buildThreadListRowItems({
+      items: layout.items,
+      pendingTasks: [],
+      groupHeadings: layout.groupHeadings,
+    }).flatMap((row) => (row.type === "list-thread" ? [row] : []));
+  };
+  const hints = (row: ReturnType<typeof listRows>[number]) => [
+    row.item.thread.id,
+    row.item.mountedUnder?.title,
+    row.mountLine,
+  ];
+  const rows = (...args: Parameters<typeof listRows>) => listRows(...args).map(hints);
+
+  it("connects only children that already follow their main thread in the same group", () => {
+    expect(
+      rows([
+        thread("main", "a", groupA),
+        thread("first", "b", groupA, "main"),
+        thread("second", "c", groupA, "main"),
+        thread("plain", "d", groupA),
+        thread("apart", "e", groupA, "main"),
+        thread("elsewhere", "f", groupB, "main"),
+        thread("loose-main", "g", null),
+        thread("loose-child", "h", null, "loose-main"),
+      ]),
+    ).toEqual([
+      ["main", undefined, "start"],
+      ["first", "main", "through"],
+      ["second", "main", "end"],
+      ["plain", undefined, undefined],
+      ["apart", "main", undefined],
+      ["elsewhere", "main", undefined],
+      ["loose-main", undefined, undefined],
+      ["loose-child", "loose-main", undefined],
+    ]);
+  });
+
+  it("never connects across groups, even with no heading between the rows", () => {
+    const main = thread("main", "a", groupA);
+    const child = thread("child", "b", groupB, "main");
+    expect(researchMountLines([{ thread: main }, { thread: child, mountedUnder: main }]).size).toBe(
+      0,
+    );
+  });
+
+  it("never connects a child listed from another environment", () => {
+    const main = thread("main", "a", groupA);
+    const child = {
+      ...thread("child", "b", groupA, "main"),
+      environmentId: EnvironmentId.make("environment-2"),
+    };
+    expect(researchMountLines([{ thread: main }, { thread: child, mountedUnder: main }]).size).toBe(
+      0,
+    );
+  });
+
+  it("never connects across visible sections, but keeps a pinned group's followers together", () => {
+    const main = thread("main", "a", groupA);
+    const child = thread("child", "b", groupA, "main");
+    expect(
+      researchMountLines([
+        { thread: main, section: "pinned" },
+        { thread: child, mountedUnder: main, section: "active" },
+      ]).size,
+    ).toBe(0);
+
+    // Another member's pin brings the whole group up; neither of these has a pin of its own.
+    // Followers with equal times list by id.
+    const lead = thread("lead", "a", groupA);
+    const side = thread("side", "b", groupA, "lead");
+    const pinned = { ...thread("zz-pinned", "c", groupA), pinnedAt: main.createdAt };
+    expect(rows([lead, side, pinned]).filter(([, , line]) => line !== undefined)).toEqual([
+      ["lead", undefined, "start"],
+      ["side", "lead", "end"],
+    ]);
+    // Settling the child lists it in another section, under that section's own heading.
+    const settled = { ...child, settledAt: child.createdAt, settledOverride: "settled" as const };
+    expect(rows([main, settled]).filter(([, , line]) => line !== undefined)).toEqual([]);
+  });
+
+  it("drops every hint of a mount while either end is hidden, and brings it back", () => {
+    const threads = [
+      thread("main", "a", groupA),
+      thread("first", "b", groupA, "main"),
+      thread("second", "c", groupA, "main"),
+    ];
+    const hide = (id: string) =>
+      new Set([
+        threadKey({ environmentId: threads[0]!.environmentId, threadId: ThreadId.make(id) }),
+      ]);
+    const shown = listRows(threads);
+
+    // Hidden rows stay listed: the caller decides what the list holds, not this set.
+    expect(rows(threads, "", hide("main"))).toEqual([
+      ["main", undefined, undefined],
+      ["first", undefined, undefined],
+      ["second", undefined, undefined],
+    ]);
+    expect(rows(threads, "d", hide("main")).filter(([, under]) => under !== undefined)).toEqual([]);
+    // A hidden child sits between its main and the next one, so nothing crosses it.
+    expect(rows(threads, "", hide("first"))).toEqual([
+      ["main", undefined, undefined],
+      ["first", undefined, undefined],
+      ["second", "main", undefined],
+    ]);
+    expect(rows(threads, "second", hide("second"))).toEqual([["second", undefined, undefined]]);
+
+    // Recycled rows must redraw both ways.
+    const concealed = listRows(threads, "", hide("main"));
+    for (const [index, row] of shown.entries()) {
+      expect(threadListRowsAreEqual(row, concealed[index]!), row.item.thread.id).toBe(false);
+    }
+    const restored = listRows(threads, "", new Set());
+    expect(restored.map(hints)).toEqual(shown.map(hints));
+    for (const [index, row] of shown.entries()) {
+      expect(threadListRowsAreEqual(row, restored[index]!), row.item.thread.id).toBe(true);
+    }
+  });
+
+  it("draws nothing for a missing main thread, another environment or a flat search", () => {
+    const main = thread("main", "a", groupA);
+    const child = thread("child", "b", groupA, "main");
+    expect(rows([child])).toEqual([["child", undefined, undefined]]);
+    expect(rows([main, { ...child, environmentId: EnvironmentId.make("environment-2") }])).toEqual([
+      ["main", undefined, undefined],
+      ["child", undefined, undefined],
+    ]);
+    const found = rows(
+      [main, child].map((entry) => ({ ...entry, title: `shared ${entry.title}` })),
+      "shared",
+    );
+    // The child keeps its identity in search results, which have no group inset to draw in.
+    expect(found).toHaveLength(2);
+    expect(found.filter(([, under]) => under !== undefined)).toHaveLength(1);
+    expect(found.filter(([, , line]) => line !== undefined)).toHaveLength(0);
   });
 });

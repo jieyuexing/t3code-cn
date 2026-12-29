@@ -182,6 +182,48 @@ export function researchChildren<T extends Linkable>(
   });
 }
 
+/** 主会话是 `start`，连上的子会话是 `through`，最后一条是 `end`。 */
+export type MountLine = "start" | "through" | "end";
+
+/**
+ * 只在本来就挨着时连线：主会话下面紧接着它的子会话，同一环境、同一组、同一可见分区。
+ * `rows` 按显示顺序，null（组头、分区头、隐藏行、不画线的行）隔断连线；从不为画线挪行。
+ * `section` 是行画在哪个分区，置顶组带上去的未置顶组员也算置顶区。
+ */
+export function researchMountLines<
+  R extends {
+    readonly thread: Pick<EnvironmentThreadShell, "environmentId" | "group" | "id">;
+    readonly mountedUnder?: Pick<EnvironmentThreadShell, "environmentId" | "id"> | undefined;
+    readonly section?: string | undefined;
+  },
+>(rows: ReadonlyArray<R | null>): ReadonlyMap<R, MountLine> {
+  const lines = new Map<R, MountLine>();
+  let main: R | null = null;
+  let last: R | null = null;
+  for (const row of rows) {
+    const groupId = row?.thread.group?.id;
+    if (row === null || groupId === undefined) {
+      main = last = null;
+    } else if (row.mountedUnder === undefined) {
+      main = last = row;
+    } else if (
+      main !== null &&
+      last !== null &&
+      row.section === main.section &&
+      row.thread.environmentId === main.thread.environmentId &&
+      groupId === main.thread.group?.id &&
+      keyOf(row.mountedUnder) === keyOf(main.thread)
+    ) {
+      lines.set(last, last === main ? "start" : "through");
+      lines.set(row, "end");
+      last = row;
+    } else {
+      main = last = null;
+    }
+  }
+  return lines;
+}
+
 export const hasResearchContent = (
   thread: Pick<EnvironmentThreadShell, "latestRun" | "visibleItemCount">,
 ) => thread.latestRun !== null || thread.visibleItemCount > 0;

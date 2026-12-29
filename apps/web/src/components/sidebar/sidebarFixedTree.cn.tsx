@@ -1,9 +1,11 @@
 // fork：固定目录（用户 12-28）。会话按分组待在原位，组员缩进，竖线从组箭头往下连到最后一行。
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { researchMountLines, type MountLine } from "@t3tools/client-runtime/state/research-threads";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 
 import { cn } from "~/lib/utils";
 
+import type { SidebarListItem } from "../Sidebar.logic";
 import type { SidebarGroupOutline } from "./sidebarGroupOutlines.cn";
 
 /** 组员行要不要画项目图标。只有下面两个对象，memo 过的行才能保持相等。 */
@@ -44,7 +46,105 @@ export function sidebarTreeRow(
 
 /** 组员标题停在没有图标的组名右侧 6px。组头有图标时不再右移，各组的组员左边缘保持一致。 */
 export const TREE_ROW_PADDING_CLASS_NAME = "ps-8";
-/** 主会话的研究线再缩一层。 */
+
+/**
+ * 组员行按角色分三档：组主 30px、手动挂载的子会话 22px、普通组员 26px。高度是下限，
+ * 标题换两行或有第二行内容时照样长高。`center` 是标题行中线，挂载线的直角落在这里。
+ */
+export const TREE_ROW_SIZES = {
+  lead: {
+    row: "min-h-[1.875rem]",
+    title: "my-px text-[1rem]/6 font-semibold",
+    slot: "h-[1.875rem]",
+    center: "0.9375rem",
+    intrinsic: "[contain-intrinsic-size:auto_1.875rem]",
+    taggedIntrinsic: "[contain-intrinsic-size:auto_3.25rem]",
+  },
+  child: {
+    row: "min-h-[1.375rem]",
+    title: "my-px text-[0.8125rem]/[1.125rem] font-normal",
+    slot: "h-[1.375rem]",
+    center: "0.6875rem",
+    intrinsic: "[contain-intrinsic-size:auto_1.375rem]",
+    taggedIntrinsic: "[contain-intrinsic-size:auto_2.75rem]",
+  },
+  member: {
+    row: "min-h-[1.625rem]",
+    title: "my-px text-sm",
+    slot: "h-[1.625rem]",
+    center: "0.8125rem",
+    intrinsic: "[contain-intrinsic-size:auto_1.625rem]",
+    taggedIntrinsic: "[contain-intrinsic-size:auto_3rem]",
+  },
+} as const;
+
+/** 挂在上一行主会话下的子会话，标题比组员再靠右 9px。 */
+export const TREE_MOUNTED_PADDING_CLASS_NAME = "ps-[2.5625rem]";
+
+/**
+ * 一行和手动挂载线的关系：共享判定给出的三种位置，`indent` 是拖动中暂不画线、
+ * 只保留缩进的子会话。
+ */
+export type SidebarMountLine = MountLine | "indent";
+
+/** 列表行交给共享判定；组头、分区头、收起的行、未分组和「工作中」的行隔断连线。 */
+export function sidebarMountLines(
+  items: ReadonlyArray<SidebarListItem>,
+  threadOf: (key: string) => EnvironmentThreadShell | undefined,
+  mainByChild: ReadonlyMap<string, EnvironmentThreadShell>,
+): ReadonlyMap<string, SidebarMountLine> | null {
+  if (mainByChild.size === 0) return null;
+  const rows = items.map((item) => {
+    if (item.kind !== "thread" || item.hidden || !item.group || item.section === "working") {
+      return null;
+    }
+    const thread = threadOf(item.key);
+    if (!thread) return null;
+    const { key, section } = item;
+    return { key, section, thread, mountedUnder: mainByChild.get(key) };
+  });
+  return new Map(Array.from(researchMountLines(rows), ([row, line]) => [row.key, line]));
+}
+
+/** 1px 直角挂载线，竖线落在普通组员标题的左边缘上。 */
+export function SidebarMountLines(props: {
+  readonly line: SidebarMountLine;
+  readonly depth: number;
+  readonly center: string;
+}) {
+  if (props.line === "indent") return null;
+  const insetInlineStart = `calc(var(--spacing) * ${3 * props.depth + 8})`;
+  const color = "pointer-events-none absolute border-sidebar-foreground/25";
+  if (props.line === "start") {
+    return (
+      <span
+        aria-hidden
+        data-sidebar-mount-line="start"
+        className={cn(color, "bottom-0 h-[0.3125rem] border-s")}
+        style={{ insetInlineStart }}
+      />
+    );
+  }
+  return (
+    <>
+      <span
+        aria-hidden
+        data-sidebar-mount-line={props.line}
+        className={cn(color, "top-0 border-s", props.line === "through" && "bottom-0")}
+        style={{
+          insetInlineStart,
+          height: props.line === "end" ? props.center : undefined,
+        }}
+      />
+      <span
+        aria-hidden
+        data-sidebar-mount-elbow
+        className={cn(color, "w-1.5 border-t")}
+        style={{ insetInlineStart, top: `calc(${props.center} - 1px)` }}
+      />
+    </>
+  );
+}
 
 /** 一行画几条竖线：外层组收起时，只有当前打开的会话还留着，组头列到收起的那一层为止。 */
 export function sidebarTreeLevels(

@@ -27,9 +27,13 @@ import {
 } from "@t3tools/client-runtime/state/thread-sort";
 import { RESEARCH_DROP_CLASS_NAME } from "../../cn/researchThreads/researchDropClassName.cn";
 import {
+  SidebarMountLines,
   SidebarTreeLines,
+  TREE_MOUNTED_PADDING_CLASS_NAME,
   TREE_ROW_CLASS_NAME,
   TREE_ROW_PADDING_CLASS_NAME,
+  TREE_ROW_SIZES,
+  type SidebarMountLine,
   type SidebarTreeRow,
 } from "./sidebarFixedTree.cn";
 import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
@@ -63,6 +67,7 @@ import {
   PinIcon,
   PinOffIcon,
   SquarePenIcon,
+  TagIcon,
   TerminalIcon,
   Undo2Icon,
   UnplugIcon,
@@ -167,6 +172,7 @@ import {
 } from "./SidebarThreadHostPressure";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import {
+  isDefaultSidebarRowLayout,
   resolveSidebarRowLines,
   sidebarRowItemFlexClassName,
   type SidebarRowItemId,
@@ -180,6 +186,7 @@ import { useOwnerWindow } from "~/lib/ownerWindow";
 import { visibleClock } from "~/lib/visibleClock";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import {
+  SidebarThreadTagCapsule,
   SidebarThreadTagLine,
   useCnRowItemNodes,
 } from "../../cn/sidebarTabs/SidebarThreadTagBadges";
@@ -347,6 +354,7 @@ function SidebarThreadTooltip({
   branchMismatch,
   terminalStatus,
   terminalProcessCount,
+  tags,
 }: {
   thread: SidebarThreadSummary;
   project: ProjectFaviconProject | null;
@@ -365,6 +373,7 @@ function SidebarThreadTooltip({
   } | null;
   terminalStatus: TerminalStatusIndicator | null;
   terminalProcessCount: number;
+  tags?: string | null;
 }) {
   const driverKind = providerEntry?.driverKind ?? null;
   const worktreePath = thread.worktreePath?.trim();
@@ -432,6 +441,12 @@ function SidebarThreadTooltip({
           <div className="flex min-w-0 items-center gap-2">
             <FolderGit2Icon className="size-3 shrink-0 stroke-muted-foreground" />
             <MiddleTruncate value={formatWorktreePathForDisplay(worktreePath)} className="flex" />
+          </div>
+        ) : null}
+        {tags ? (
+          <div className="flex min-w-0 items-start gap-2">
+            <TagIcon aria-hidden className="mt-0.5 size-3 shrink-0 stroke-muted-foreground" />
+            <div className="min-w-0 wrap-break-word text-foreground/75">{tags}</div>
           </div>
         ) : null}
         <SidebarThreadHostPressureLine environmentId={thread.environmentId} threadId={thread.id} />
@@ -903,6 +918,11 @@ type SidebarThreadRowProps = {
   tree?: SidebarTreeRow | undefined;
   /** fork：固定目录里这一行画几条竖线。 */
   treeLevels?: number | undefined;
+  /** fork：固定目录里这一行手动挂在哪条会话下，值是主会话标题。 */
+  mountedUnder?: string | undefined;
+  mountLine?: SidebarMountLine | undefined;
+  /** fork：会话在别的机器上。固定目录默认布局只给这种行标机器。 */
+  remoteEnvironment?: boolean | undefined;
   followsGroupDrag?: boolean | undefined;
   /** While this row is dragged: whether the drop puts it in a group. Null when it is not dragged. */
   dragInGroup?: boolean | null | undefined;
@@ -1177,6 +1197,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ? getTriggerDisplayModelName(selectedModel, providerEntry?.driverKind)
     : formatModelSlugName(thread.modelSelection.model);
 
+  // fork：固定目录的组员行按组主、子会话、普通组员分三档排紧。布局没改过时，日期和标签挪到
+  // 标题行，本机名和模型图标不再单独撑出第二行；改过布局的照用户排的行。
+  const compact = variant === "outline" && props.tree !== undefined && props.section !== "working";
+  const compactDefault = compact && isDefaultSidebarRowLayout(props.layout);
+  const cnItemNodes = useCnRowItemNodes(thread, props.projectDisplayName);
   const projectIconFallbacks = props.projectIconFallbacks ?? [];
   const detailsTooltip = (
     <SidebarThreadTooltip
@@ -1194,6 +1219,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       branchMismatch={branchMismatch}
       terminalStatus={terminalStatus}
       terminalProcessCount={terminalProcessCount}
+      tags={compactDefault ? cnItemNodes.tagLabel : null}
     />
   );
 
@@ -1411,11 +1437,30 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     (["top", "middle", "bottom"] as const).some((line) =>
       props.layout[line].some((token) => token.id === "title" && token.form === "wrap"),
     );
+  const lead = isThreadGroupLead(thread);
+  const rowSize = compact
+    ? TREE_ROW_SIZES[lead ? "lead" : props.mountedUnder === undefined ? "member" : "child"]
+    : null;
+  const mounted = props.mountLine !== undefined && props.mountLine !== "start";
+  // 不在列表里画角色字样，读屏仍要分得清组主和子会话。
+  const mountedTitle = compact ? props.mountedUnder : undefined;
+  const roleDescription = compact
+    ? [
+        lead ? gt`Group lead` : null,
+        mountedTitle === undefined
+          ? null
+          : messages(msg`Child thread of “${{ title: mountedTitle }}”`),
+      ]
+        .filter(Boolean)
+        .join(", ") || undefined
+    : undefined;
   // fork: in folder and outline rows the hover controls float over the end of the line instead of
   // taking room, so what they cover fades rather than the title rewrapping. A working duration is
   // as wide as the controls and leaves nothing covered.
   const coveredByControlsClassName =
     variant !== "card" &&
+    // 紧凑行的时间区至少和按钮一样宽，按钮只盖时间区，标题悬停前后不用渐隐。
+    !compact &&
     // fork: 改名和按住 ⌘ 时按钮不显示，已唤醒的按钮自己占位，都没有盖住条数。
     !isRenaming &&
     !jumpHintLabel &&
@@ -1446,6 +1491,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       className={cn(
         "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
         sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
+        // 紧凑行的行尾控件宽度固定，极窄时只让标题收窄。
+        compact && "min-w-0",
         coveredByControlsClassName,
         shouldRecede ? "font-normal" : "font-medium",
         isRegeneratingTitle
@@ -1473,10 +1520,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       ? "text-muted-foreground"
                       : "text-secondary-label/70",
               ),
+        rowSize?.title,
       )}
       dir={textDirection(thread.title)}
     >
-      {isThreadGroupLead(thread) ? (
+      {lead && !compact ? (
         <span data-group-lead className="me-1 font-medium text-primary">
           {gt`Group lead`}
         </span>
@@ -1709,7 +1757,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   ) : topStatus ? (
     <ThreadTopStatusLabel topStatus={topStatus} status={status} thread={thread} />
   ) : null;
-  const cnItemNodes = useCnRowItemNodes(thread, props.projectDisplayName);
   const itemNode = (token: SidebarRowToken): ReactNode => {
     switch (token.id) {
       case "activeDate":
@@ -1843,6 +1890,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         token.id !== "projectName" &&
         token.id !== "title" &&
         token.id !== "time" &&
+        !(compactDefault && (token.id === "activeDate" || token.id === "environment")) &&
         !endsOutline(token),
     );
   const outlineEnd = (["pullRequest", "agents"] as const).flatMap((id) =>
@@ -1880,20 +1928,36 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           ...outlineEnd,
         ]
       : joinedLine;
+  // 默认紧凑行没有别的第二行内容时，标签收成标题行里的一枚胶囊，行高不变。
+  const inlineTags =
+    compactDefault &&
+    cnItemNodes.tags !== null &&
+    !underTitleLine.some(
+      (token) =>
+        token.id !== "tags" &&
+        token.id !== "agents" &&
+        token.id !== "spacer" &&
+        nodeFor(token) !== null,
+    );
   const resolvedLines = resolveSidebarRowLines(
     inFolderVariant
       ? {
           lines: {
             top: [],
             middle: withoutFolderItems(props.layout[titleLine]),
-            bottom: underTitleLine,
+            bottom: inlineTags
+              ? underTitleLine.filter((token) => token.id !== "tags")
+              : underTitleLine,
           },
           titleLine: "middle",
           // The merged line keeps whenever any of the card's lines is kept. Outline rows keep it
           // when an end item draws, so the provider icon stays under the title.
           keepLines:
             props.layout.keepLines.length > 0 ||
-            (variant === "outline" && props.section !== "working" && endLead !== undefined)
+            (variant === "outline" &&
+              !compactDefault &&
+              props.section !== "working" &&
+              endLead !== undefined)
               ? ["bottom"]
               : [],
           hasContent: (token) => nodeFor(token) !== null,
@@ -1916,7 +1980,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       : [];
   const hasTags = tagLineTokens.length > 0;
   const folderStatusIconOnly = useSidebarListOption("folderStatusIconOnly");
-  const tokensFor = (line: "top" | "middle" | "bottom") => resolvedLines[line] ?? [];
+  // 默认紧凑行里，只剩模型图标的第二行收掉后，图标也不挤进标题行，模型在悬停卡片里看。
+  const tokensFor = (line: "top" | "middle" | "bottom") =>
+    (resolvedLines[line] ?? []).filter(
+      (token) => !(compactDefault && line === "middle" && token.id === "agents"),
+    );
   // A time that ends the top line sits in the status slot, where hover swaps it for row controls.
   // Read from the layout: agents folded in from another line join after it.
   const slotTime = props.layout.top.at(-1)?.id === "time" ? props.layout.top.at(-1) : undefined;
@@ -1964,15 +2032,99 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     const skipOffscreenClassName = cn(
       "[content-visibility:auto]",
       metaLine !== null && stacked
-        ? "[contain-intrinsic-size:auto_--spacing(13.5)]"
-        : "[contain-intrinsic-size:auto_--spacing(9)]",
+        ? (rowSize?.taggedIntrinsic ?? "[contain-intrinsic-size:auto_--spacing(13.5)]")
+        : (rowSize?.intrinsic ?? "[contain-intrinsic-size:auto_--spacing(9)]"),
+    );
+    // 紧凑行的行尾给时间：默认布局放最后推进日期；改过布局且没摆日期时放相对时间。
+    const relativeTime = (
+      <span className="text-3xs text-sidebar-muted-foreground/70">
+        <RelativeTimeLabel
+          timestamp={
+            variantAction === "unsettle"
+              ? resolveSettledThreadTimestamp(thread)
+              : resolveThreadActivityTimestamp(thread)
+          }
+        />
+      </span>
+    );
+    const compactTime = !compact
+      ? null
+      : compactDefault
+        ? (cnItemNodes.activeDate ?? relativeTime)
+        : shows("time") && !shows("activeDate")
+          ? relativeTime
+          : null;
+    // 紧凑行的状态、时间和标签都在按钮区左边，悬停按钮只出现在预留的空白里。
+    // 类名里的宽度是行面宽度：不足 14rem 时状态挪进缩进，先收掉时间等附属信息。
+    // 拖动和划选时行尾换成落点提示，状态、时间一起收起。
+    const showCompactState = compact && !sortable?.isDragging && props.sweepAction === null;
+    const compactStatus =
+      !showCompactState || pendingSync || variantAction === "unsnooze" ? null : topStatus;
+    const compactStateNode = !showCompactState ? null : (
+      <>
+        {pendingSync ? (
+          <span className="shrink-0 text-xs text-secondary-label">
+            <PendingSyncLabel />
+          </span>
+        ) : variantAction === "unsnooze" && props.snoozedUntil !== null ? (
+          <span
+            className={cn(
+              "inline-flex shrink-0 items-center gap-1 text-xs text-info-foreground tabular-nums",
+              compactDefault &&
+                (inlineTags ? "@max-[14rem]/tree-row:hidden" : "@max-[12rem]/tree-row:hidden"),
+            )}
+          >
+            <AlarmClockIcon aria-hidden className="size-3" />
+            <SnoozeWakeLabel snoozedUntil={props.snoozedUntil} />
+          </span>
+        ) : null}
+        {compactStatus ? (
+          <span
+            data-sidebar-row-status
+            className={cn(
+              "inline-flex shrink-0 items-center",
+              "@max-[14rem]/tree-row:absolute",
+              mounted ? "@max-[14rem]/tree-row:left-[1.0625rem]" : "@max-[14rem]/tree-row:left-4.5",
+              // 改名框占到缩进边上时让开。
+              isRenaming && "@max-[14rem]/tree-row:invisible",
+              compactStatus.className,
+            )}
+          >
+            <TopStatusIcon
+              icon={compactStatus.icon}
+              className="size-3.5 @max-[14rem]/tree-row:size-3"
+            />
+          </span>
+        ) : null}
+        {compactTime && !pendingSync && variantAction !== "unsnooze" ? (
+          <span
+            className={cn(
+              "contents tabular-nums text-secondary-label",
+              inlineTags
+                ? "hidden @min-[18rem]/tree-row:contents"
+                : compactDefault &&
+                    (compactStatus
+                      ? "@max-[14rem]/tree-row:hidden"
+                      : "@max-[12rem]/tree-row:hidden"),
+            )}
+          >
+            {compactTime}
+          </span>
+        ) : null}
+      </>
     );
     // fork（用户 12-11 悬停不跳高）：悬停按钮始终浮在行尾、不占排版，状态只切透明度，标题宽度不变；
     // 被按钮盖住的标题尾部由 coveredByControlsClassName 淡出。Woke 标签常显，按钮常驻在它后面占位。
     const controlsFloat = cn(
-      isWoke ? "static" : "absolute inset-y-0 right-0",
+      isWoke && !compact ? "static" : "absolute inset-y-0 right-0",
       isRenaming && "invisible",
+      // 紧凑行的按钮一能点就看得见。
+      compact && "transition-none",
     );
+    // 单枚按钮：紧凑行给固定宽度，和预留区对齐。
+    const singleControlClassName = compact
+      ? "mr-0 w-6 justify-center px-0 @max-[14rem]/tree-row:w-5"
+      : "-mr-1 px-1.5";
     // The label only steps aside for a control that takes its place.
     const hoverControlRenders =
       variantAction === "unsnooze"
@@ -2003,6 +2155,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           // A dragged row sits at the depth the drop gives it.
           props.dragInGroup && "ps-4",
           outline && "relative",
+          compact && "@container/tree-row",
           props.tree && TREE_ROW_CLASS_NAME,
           groupTint &&
             cn(
@@ -2024,6 +2177,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               data-sidebar-parent={props.navigationParent}
               aria-label={accessibility.label}
               aria-current={accessibility.current}
+              aria-description={
+                [roleDescription, inlineTags ? cnItemNodes.tagLabel : null]
+                  .filter(Boolean)
+                  .join(", ") || undefined
+              }
+              data-group-lead={compact && lead ? "" : undefined}
               data-testid={
                 outline
                   ? "sidebar-row-outline"
@@ -2037,12 +2196,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 stacked
                   ? "flex flex-col justify-center px-2.5 py-1.5"
                   : "flex h-9 items-center gap-2.5 px-2.5",
+                compact && "py-0",
+                compact && metaLine !== null && "pb-1",
                 // Lines titles up with the folder or group name, past its chevron and icon.
                 outline
                   ? props.dragInGroup === false
                     ? "ps-3"
                     : props.tree
-                      ? TREE_ROW_PADDING_CLASS_NAME
+                      ? mounted
+                        ? TREE_MOUNTED_PADDING_CLASS_NAME
+                        : TREE_ROW_PADDING_CLASS_NAME
                       : "ps-6.5"
                   : inFolder && "ps-9",
               )}
@@ -2057,7 +2220,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           }
         >
           {/* `contents` keeps one-line rows a single flex row. */}
-          <div className={stacked ? "flex min-h-6 min-w-0 items-center gap-2.5" : "contents"}>
+          <div
+            className={
+              rowSize
+                ? cn("flex min-w-0 items-center gap-1", rowSize.row)
+                : stacked
+                  ? "flex min-h-6 min-w-0 items-center gap-2.5"
+                  : "contents"
+            }
+          >
             {inFolder || !shows("projectIcon") ? null : (
               <span
                 className={cn(
@@ -2084,8 +2255,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 data-sidebar-tree-icon={props.tree ? "" : undefined}
                 className={cn(
                   "flex shrink-0 items-center justify-start",
-                  "-me-2.5",
+                  compact ? "-me-1" : "-me-2.5",
                   props.tree ? "-ms-3.5 w-3.5" : "-ms-5.5 w-5.5",
+                  // 多缩的 9px 补回去，图标仍停在原来那一列，让开挂载线。
+                  mounted && (compact ? "-ms-6 me-1.5" : "-ms-6 me-0"),
+                  // 极窄时这一列让给状态图标。
+                  compactStatus && !isRenaming && "@max-[14rem]/tree-row:invisible",
                 )}
               >
                 {projectFavicon}
@@ -2098,9 +2273,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               <span
                 className={cn(
                   "flex max-w-[40%] min-w-0 items-center gap-1.5",
+                  compact && "empty:hidden",
+                  // 机器名在悬停卡片和读屏里都有。
+                  compactDefault && "@max-[14rem]/tree-row:hidden",
                   coveredByControlsClassName,
                 )}
               >
+                {compactDefault && props.remoteEnvironment ? compactEnvironment : null}
                 {titleLineItems}
               </span>
             ) : multiline ? (
@@ -2108,6 +2287,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ) : null}
             {pinIndicator}
             {hostPressureIcon}
+            {inlineTags ? (
+              <SidebarThreadTagCapsule
+                thread={thread}
+                projectTitle={props.projectDisplayName}
+                className="max-w-16"
+              />
+            ) : null}
+            {sortable?.isDragging || props.sweepAction !== null ? null : compactStateNode}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
             {multiline || !shows("issues") ? null : issueBadge}
             {isRegeneratingTitle ? (
@@ -2121,65 +2308,81 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               <span
                 className={cn(
                   "relative flex h-6 shrink-0 items-center justify-end",
-                  outline ? "-ml-2.5 *:not-empty:ml-2.5" : "ml-auto min-w-8",
+                  rowSize?.slot,
+                  // 紧凑行：固定两枚按钮宽的操作区，平时空着，标题和附属信息不会进来。
+                  compact
+                    ? cn(
+                        "-mr-2",
+                        hoverControlRenders
+                          ? // 极窄时按钮自带的留白就够，不再另留间隔。
+                            "w-12 @max-[14rem]/tree-row:-ms-1 @max-[14rem]/tree-row:-me-2.5 @max-[14rem]/tree-row:w-10"
+                          : !jumpHintLabel && "hidden",
+                        // 改名框两侧各外扩 4px，不能再压进去。
+                        isRenaming && "@max-[14rem]/tree-row:ms-0",
+                      )
+                    : outline
+                      ? "-ml-2.5 *:not-empty:ml-2.5"
+                      : "ml-auto min-w-8",
                   props.sweepAction !== null && "hidden",
                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
                 )}
               >
-                <span
-                  className={cn(
-                    "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
-                    labelYieldsClassName,
-                  )}
-                >
-                  {pendingSync ? (
-                    <span className="text-xs">
-                      <PendingSyncLabel />
-                    </span>
-                  ) : variantAction === "unsnooze" && props.snoozedUntil !== null ? (
-                    <span className="inline-flex items-center gap-1 text-xs text-info-foreground tabular-nums">
-                      {/* The clock tells a wake time from an age at a glance. */}
-                      <AlarmClockIcon aria-hidden className="size-3" />
-                      <SnoozeWakeLabel snoozedUntil={props.snoozedUntil} />
-                    </span>
-                  ) : (inFolder || isWokeStatus) && topStatus ? (
-                    // Folder rows have no status line, so the status takes the time slot.
-                    // fork：默认只显示图标，给标题让宽度；文字已在行的 aria-label 里（面板「列表与分组」可关）。
-                    <span
-                      className={cn(
-                        "inline-flex items-center gap-1 whitespace-nowrap",
-                        !statusIconOnly && "text-xs font-medium",
-                        topStatus.className,
-                      )}
-                    >
-                      <TopStatusIcon
-                        icon={topStatus.icon}
-                        className={statusIconOnly ? "size-3.5" : "size-3"}
-                      />
-                      {statusIconOnly ? null : topStatus.label}
-                      {outline &&
-                      props.section === "working" &&
-                      (status === "preparing" || status === "working") ? (
-                        <span aria-hidden className="text-xs">
-                          <WorkingDuration
-                            environmentId={thread.environmentId}
-                            startedAt={resolveWorkingStartedAt(thread)}
-                          />
-                        </span>
-                      ) : null}
-                    </span>
-                  ) : outline ? null : (
-                    <span className="text-xs">
-                      <RelativeTimeLabel
-                        timestamp={
-                          variantAction === "unsettle"
-                            ? resolveSettledThreadTimestamp(thread)
-                            : resolveThreadActivityTimestamp(thread)
-                        }
-                      />
-                    </span>
-                  )}
-                </span>
+                {compact ? null : (
+                  <span
+                    className={cn(
+                      "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
+                      labelYieldsClassName,
+                    )}
+                  >
+                    {pendingSync ? (
+                      <span className="text-xs">
+                        <PendingSyncLabel />
+                      </span>
+                    ) : variantAction === "unsnooze" && props.snoozedUntil !== null ? (
+                      <span className="inline-flex items-center gap-1 text-xs text-info-foreground tabular-nums">
+                        {/* The clock tells a wake time from an age at a glance. */}
+                        <AlarmClockIcon aria-hidden className="size-3" />
+                        <SnoozeWakeLabel snoozedUntil={props.snoozedUntil} />
+                      </span>
+                    ) : (inFolder || isWokeStatus) && topStatus ? (
+                      // Folder rows have no status line, so the status takes the time slot.
+                      // fork：默认只显示图标，给标题让宽度；文字已在行的 aria-label 里（面板「列表与分组」可关）。
+                      <span
+                        className={cn(
+                          "inline-flex items-center gap-1 whitespace-nowrap",
+                          !statusIconOnly && "text-xs font-medium",
+                          topStatus.className,
+                        )}
+                      >
+                        <TopStatusIcon
+                          icon={topStatus.icon}
+                          className={statusIconOnly ? "size-3.5" : "size-3"}
+                        />
+                        {statusIconOnly ? null : topStatus.label}
+                        {outline &&
+                        props.section === "working" &&
+                        (status === "preparing" || status === "working") ? (
+                          <span aria-hidden className="text-xs">
+                            <WorkingDuration
+                              environmentId={thread.environmentId}
+                              startedAt={resolveWorkingStartedAt(thread)}
+                            />
+                          </span>
+                        ) : null}
+                      </span>
+                    ) : outline ? null : (
+                      <span className="text-xs">
+                        <RelativeTimeLabel
+                          timestamp={
+                            variantAction === "unsettle"
+                              ? resolveSettledThreadTimestamp(thread)
+                              : resolveThreadActivityTimestamp(thread)
+                          }
+                        />
+                      </span>
+                    )}
+                  </span>
+                )}
                 {!hoverControlRenders ? null : variantAction === "unsnooze" ? (
                   <button
                     type="button"
@@ -2187,7 +2390,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     onClick={handleUnsnoozeClick}
                     onPointerDown={handleActionPointerDown}
                     className={cn(
-                      "pointer-events-none -mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
+                      "pointer-events-none inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent text-xs text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
+                      singleControlClassName,
                       controlsFloat,
                     )}
                   >
@@ -2203,7 +2407,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         onClick={handleUnsettleClick}
                         onPointerDown={handleActionPointerDown}
                         className={cn(
-                          "pointer-events-none -mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
+                          "pointer-events-none inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent text-xs text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
+                          singleControlClassName,
                           controlsFloat,
                         )}
                       />
@@ -2219,7 +2424,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 ) : (
                   <span
                     className={cn(
-                      "pointer-events-none -mr-2 flex items-stretch self-stretch opacity-0 transition-opacity has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
+                      "pointer-events-none flex items-stretch self-stretch opacity-0 transition-opacity has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
+                      compact
+                        ? "justify-end [&>button]:w-6 [&>button]:justify-center [&>button]:px-0 @max-[14rem]/tree-row:[&>button]:w-5"
+                        : "-mr-2",
                       controlsFloat,
                       snoozeMenuOpen && "pointer-events-auto opacity-100",
                     )}
@@ -2271,6 +2479,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         {props.tree && !sortable?.isDragging ? (
           // 放在行面之后，选中和悬停的底色盖不住竖线。
           <SidebarTreeLines levels={props.treeLevels ?? 0} />
+        ) : null}
+        {rowSize && props.mountLine && !sortable?.isDragging ? (
+          <SidebarMountLines
+            line={props.mountLine}
+            depth={props.groupDepth ?? 0}
+            center={rowSize.center}
+          />
         ) : null}
       </li>
     );

@@ -50,6 +50,9 @@ import {
   type PendingThreadOrder,
   type ThreadMoveAvailability,
 } from "./threadOrder.ts";
+import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
+import { threadKey as threadEntityKey } from "./entities.ts";
+import { researchLinks, researchMountLines, type MountLine } from "./researchThreads.cn.ts";
 import type { ThreadListProvider } from "./threadListEnvironments.ts";
 import { filterSearchableThreads, threadSearchMatchKey } from "./threadSearch.ts";
 import {
@@ -830,6 +833,10 @@ export interface ThreadListItem {
   readonly groupEnd?: boolean;
   /** Its group holds the selected thread. */
   readonly groupActive?: boolean;
+  /** fork: the main thread it is manually mounted under. */
+  readonly mountedUnder?: EnvironmentThreadShell | undefined;
+  /** fork: the section the row is listed in; unset in search results. */
+  readonly section?: ThreadListSection;
   readonly thread: EnvironmentThreadShell;
   readonly variant: ThreadListVariant;
   readonly snoozed: boolean;
@@ -872,6 +879,8 @@ export interface ThreadListThreadRow {
   readonly snoozeWakeLabelText: string | undefined;
   readonly timeLabel: string;
   readonly showTrailingDivider: boolean;
+  /** fork: set on adjacent rows that a manual mount connects. */
+  readonly mountLine?: MountLine;
   /** Include queued state in item equality; outbox writes do not update thread shells. */
   readonly hasQueuedMessages: boolean;
   readonly reorderSupported: boolean;
@@ -1035,6 +1044,8 @@ export function threadListRowsAreEqual<P extends ThreadListPendingTask>(
         groupRowsEqual(previous.item.outline, item.item.outline) &&
         previous.item.groupEnd === item.item.groupEnd &&
         previous.item.groupActive === item.item.groupActive &&
+        previous.item.mountedUnder?.title === item.item.mountedUnder?.title &&
+        previous.mountLine === item.mountLine &&
         previous.item.variant === item.item.variant &&
         previous.item.snoozed === item.item.snoozed &&
         previous.item.pinned === item.item.pinned &&
@@ -1276,14 +1287,19 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
     });
     result.push(...section(settledShelfHeaderIndex, threadItems.length, ["settled"]));
   }
+  // Only rows under a group heading have the inset the lines are drawn in.
+  const mountLines = researchMountLines(
+    result.map((entry) => (entry.type === "list-thread" && entry.item.outline ? entry.item : null)),
+  );
   return result.map((entry, index) => {
     if (entry.type !== "list-thread" && entry.type !== "list-pending") return entry;
     const next = result[index + 1];
     const showTrailingDivider =
       next?.type === "list-thread" || (next?.type === "list-pending" && !next.showPendingDivider);
-    return showTrailingDivider === entry.showTrailingDivider
-      ? entry
-      : { ...entry, showTrailingDivider };
+    const row =
+      showTrailingDivider === entry.showTrailingDivider ? entry : { ...entry, showTrailingDivider };
+    const mountLine = row.type === "list-thread" ? mountLines.get(row.item) : undefined;
+    return mountLine === undefined ? row : { ...row, mountLine };
   });
 }
 
@@ -1304,6 +1320,8 @@ export function buildThreadListItems(input: {
     readonly projectId: ProjectId;
   }> | null;
   readonly delegatedUnderParent?: ReadonlySet<string>;
+  /** fork: threads hidden by tag, by `threadKey`. Their manual mounts are not hinted at. */
+  readonly researchHiddenKeys?: ReadonlySet<string> | undefined;
   readonly searchQuery: string;
   readonly messageMatches?: ThreadListMessageMatches;
   /** Titles a search also matches, by `environmentId:projectId`; leave scratch projects out. */
@@ -1361,6 +1379,17 @@ export function buildThreadListItems(input: {
     sortSections: sortSectionsReusingLast,
   });
 
+  // Links resolve over every thread; hiding either end only drops the hint, never the row.
+  const mains = researchLinks(input.threads);
+  const hidden = input.researchHiddenKeys;
+  const isHidden = (thread: EnvironmentThreadShell) =>
+    hidden?.has(threadEntityKey(scopeThreadRef(thread.environmentId, thread.id))) === true;
+  const mountedUnder = (thread: EnvironmentThreadShell) => {
+    if (mains.size === 0) return undefined;
+    const main = mains.get(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)));
+    return main === undefined || isHidden(thread) || isHidden(main) ? undefined : main;
+  };
+
   if (foldSearchQuery(input.searchQuery).length > 0) {
     // Searching lists every match across shelves, in the order the palette and
     // the web sidebar use. Each row keeps its shelf's look.
@@ -1396,6 +1425,7 @@ export function buildThreadListItems(input: {
     return {
       items: results.map((thread, index) => ({
         thread,
+        mountedUnder: mountedUnder(thread),
         variant: slim.has(thread) ? "slim" : "card",
         snoozed: snoozedThreads.has(thread),
         pinned: pinnedThreads.has(thread),
@@ -1471,6 +1501,8 @@ export function buildThreadListItems(input: {
     for (const thread of grouped.threads) {
       items.push({
         thread,
+        mountedUnder: mountedUnder(thread),
+        section,
         outline: grouped.outlines?.get(thread),
         ...(grouped.ends?.has(thread) ? { groupEnd: true } : {}),
         ...(thread.group && grouped.activeIds?.has(thread.group.id) ? { groupActive: true } : {}),

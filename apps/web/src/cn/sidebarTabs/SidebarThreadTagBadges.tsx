@@ -7,7 +7,9 @@ import { cn } from "~/lib/utils";
 import { useServerAutoTagTitleRules } from "./autoTagRulesStore.cn";
 import { majorTagTone } from "./majorTagTone.cn";
 import {
+  ETECH_TAG,
   getEffectiveThreadTags,
+  isSameThreadTag,
   majorTagRank,
   resolveMajorTags,
   type ThreadTagSource,
@@ -22,18 +24,71 @@ type TaggedThread = ThreadTagSource & {
 
 /**
  * The row items 「活动日期」 and 「标签」, placed by the sidebar row layout like any other item.
- * Null when the thread has nothing for one, so its line can fold.
+ * Null when the thread has nothing for one, so its line can fold. `tagLabel` lists every tag.
  */
 export function useCnRowItemNodes(
   thread: TaggedThread,
   projectTitle: string | null | undefined,
-): { readonly activeDate: ReactNode; readonly tags: ReactNode } {
+): {
+  readonly activeDate: ReactNode;
+  readonly tags: ReactNode;
+  readonly tagLabel: string | null;
+} {
   const serverAutoTagRules = useServerAutoTagTitleRules();
-  const hasTags = getEffectiveThreadTags(thread, projectTitle, serverAutoTagRules).length > 0;
+  const effective = getEffectiveThreadTags(thread, projectTitle, serverAutoTagRules);
+  const hasTags = effective.length > 0;
   return {
     activeDate: activeDateLabel(thread) === null ? null : <ActiveDateChip thread={thread} />,
     tags: hasTags ? <ThreadTags thread={thread} projectTitle={projectTitle} /> : null,
+    tagLabel: hasTags ? formatTagLabel(effective) : null,
   };
+}
+
+const formatTagLabel = (tags: ReadonlyArray<{ readonly tag: string }>) =>
+  tags.map((item) => `#${item.tag}`).join(" ");
+
+/**
+ * 单行紧凑行里的标签：只画一枚，公司标记优先，其余记个数，全部在提示里。
+ * 行面（`tree-row` 容器）不足 16rem 时个数只留在提示里。
+ */
+export function SidebarThreadTagCapsule(props: {
+  readonly thread: TaggedThread;
+  readonly projectTitle?: string | null | undefined;
+  readonly className?: string;
+}) {
+  const serverAutoTagRules = useServerAutoTagTitleRules();
+  const tags = getEffectiveThreadTags(props.thread, props.projectTitle, serverAutoTagRules);
+  const shown = tags.find(({ tag }) => isSameThreadTag(tag, ETECH_TAG)) ?? tags[0];
+  if (shown === undefined) return null;
+  // 公司标记不能被截掉。
+  const company = isSameThreadTag(shown.tag, ETECH_TAG);
+  const label = formatTagLabel(tags);
+  const tone = majorTagTone(majorTagRank(shown.tag, resolveMajorTags(serverAutoTagRules)));
+  return (
+    <SharedTooltipTrigger
+      label={label}
+      render={
+        <span
+          data-sidebar-thread-tags
+          aria-label={label}
+          className={cn(
+            "inline-flex h-4 min-w-0 shrink-0 items-center gap-0.5 rounded-sm px-1 text-3xs leading-none",
+            "@max-[14rem]/tree-row:px-0.5",
+            tone?.badge ?? "bg-sidebar-row-hover text-sidebar-muted-foreground",
+            props.className,
+            company ? "max-w-none" : "@max-[14rem]/tree-row:max-w-10",
+          )}
+        />
+      }
+    >
+      <span className="min-w-0 truncate">#{shown.tag}</span>
+      {tags.length > 1 ? (
+        <span className="shrink-0 tabular-nums @max-[16rem]/tree-row:hidden">
+          +{tags.length - 1}
+        </span>
+      ) : null}
+    </SharedTooltipTrigger>
+  );
 }
 
 /** The date and tags as a line of their own under the title, for rows with no meta line to share. */
@@ -69,7 +124,7 @@ function ThreadTags(props: {
   if (tags.length === 0) return null;
   const visible = tags.slice(0, MAX_VISIBLE_TAGS);
   const overflow = tags.length - visible.length;
-  const allTagsTitle = tags.map((item) => `#${item.tag}`).join(" ");
+  const allTagsTitle = formatTagLabel(tags);
   return (
     <SharedTooltipTrigger
       label={allTagsTitle}

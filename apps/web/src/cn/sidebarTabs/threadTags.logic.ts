@@ -4,7 +4,7 @@ import {
   type OrchestrationV2AppThreadLineage,
 } from "@t3tools/contracts/orchestrationV2";
 
-const ETECH_TAG = "ETECH";
+export const ETECH_TAG = "ETECH";
 
 export const DEFAULT_SUGGESTED_TAGS = [
   ETECH_TAG,

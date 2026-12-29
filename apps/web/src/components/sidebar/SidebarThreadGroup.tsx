@@ -319,12 +319,15 @@ export function SidebarThreadGroup(props: {
       // The gap above is padding: the drag preview sums row heights and ignores margins.
       className={cn(
         "group/thread-group relative flex shrink-0 list-none items-center",
-        caption ? "h-6 pt-1.5" : "h-9 pt-1",
+        // fork：固定目录里组头 28px，组和组之间只靠 6px 留白分开。
+        caption ? "h-6 pt-1.5" : props.tree ? "h-[2.125rem] pt-1.5" : "h-9 pt-1",
         props.tint &&
           cn(
             "isolate before:absolute before:inset-x-0 before:bottom-0 before:-z-10",
             // A subgroup's gap stays inside the outer group's tint.
-            depth > 0 ? "before:top-0" : "before:top-1 before:rounded-t-md",
+            depth > 0
+              ? "before:top-0"
+              : cn("before:rounded-t-md", props.tree ? "before:top-1.5" : "before:top-1"),
             props.outline.root.lastRow === id && "before:rounded-b-md",
             projectIconTintClassName(props.tint),
           ),
@@ -463,6 +466,7 @@ export function SidebarThreadGroup(props: {
         <span
           className={cn(
             "absolute top-1 right-0.5 bottom-0 flex items-center opacity-0 group-any-hover/thread-group:opacity-100 has-[:focus-visible]:opacity-100 any-pointer-coarse:opacity-100 sm:right-1",
+            props.tree && "top-1.5",
             menuOpen && "opacity-100",
           )}
         >
