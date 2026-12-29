@@ -19,13 +19,13 @@ interface Watching {
   readonly focused: () => boolean | null;
 }
 
-/** Electron 内部方法，`BrowserWindow.fromWebContents` 也靠它；拿不到时按看得见处理。 */
+/** 标签在 T3 窗口里，小窗自己就是窗口。Electron 内部方法，`BrowserWindow.fromWebContents` 也靠它；拿不到时按看得见处理。 */
 const hostWindowOf = (webContents: Electron.WebContents) =>
   (
-    webContents.hostWebContents as unknown as {
+    (webContents.hostWebContents ?? webContents) as unknown as {
       getOwnerBrowserWindow?: () => Electron.BrowserWindow | null;
-    } | null
-  )?.getOwnerBrowserWindow?.() ?? null;
+    }
+  ).getOwnerBrowserWindow?.() ?? null;
 
 const isOnScreen = (window: Electron.BrowserWindow | null) =>
   !window || window.isDestroyed() || (window.isVisible() && !window.isMinimized());
@@ -45,15 +45,30 @@ export const quietPopupOptions = (
  * 小窗分不清是谁打开的，可能是用户的登录窗，所以从不藏起或关掉，要不要激活见 `quietPopupOptions`。
  */
 export const keepPopupsQuiet = (webContents: Electron.WebContents, tab: Tab) => {
-  const hostWindow = hostWindowOf(webContents);
+  let hostWindow: Electron.BrowserWindow | null = null;
   // macOS 的 `isFocused` 看键盘焦点，focus、blur 事件看主窗口。对话框收起时键盘焦点可能还没回来，
   // 之后又不再有 focus 事件，所以没收到 blur 就算还在前台。
-  let active = hostWindow?.isFocused() ?? false;
-  const watching: Watching = {
-    usersTurn: () => tab.shown() && isOnScreen(hostWindow) && !tab.agentActing(),
-    focused: () => hostWindow && !hostWindow.isDestroyed() && (active || hostWindow.isFocused()),
+  let active = false;
+  /** 一开始可能还找不到窗口，所以没找到就每次再找，找到了才开始听它的焦点。 */
+  const findHost = () => {
+    if (hostWindow) return hostWindow;
+    hostWindow = hostWindowOf(webContents);
+    if (!hostWindow || hostWindow.isDestroyed()) return hostWindow;
+    active = hostWindow.isFocused();
+    hostWindow.on("restore", showWaiting);
+    hostWindow.on("show", showWaiting);
+    hostWindow.on("focus", onFocus);
+    hostWindow.on("blur", onBlur);
+    return hostWindow;
   };
-  // 找不到窗口就永远等不到它的焦点，只能轮到用户就弹，免得页面一直停着。
+  const watching: Watching = {
+    usersTurn: () => tab.shown() && isOnScreen(findHost()) && !tab.agentActing(),
+    focused: () => {
+      const window = findHost();
+      return window && !window.isDestroyed() && (active || window.isFocused());
+    },
+  };
+  // 轮到用户时还找不到窗口，就等不到它的焦点，只能直接弹，免得页面一直停着。
   const mayShow = () => watching.usersTurn() && watching.focused() !== false;
   const events = webContents as unknown as NodeJS.EventEmitter;
   const native = events.listeners(RUN_DIALOG) as Array<RunDialog>;
@@ -69,6 +84,12 @@ export const keepPopupsQuiet = (webContents: Electron.WebContents, tab: Tab) => 
     waiting = null;
   };
   const onWindow = (window: Electron.BrowserWindow) => {
+    // 小窗里的网页也会弹对话框。Agent 操作不了小窗，只等小窗自己拿到焦点。
+    const own = keepPopupsQuiet(window.webContents, {
+      shown: () => true,
+      agentActing: () => false,
+    });
+    window.webContents.once("destroyed", own.dispose);
     if (!window.isVisible()) window.showInactive();
   };
   quietPages.set(webContents, watching);
@@ -91,10 +112,7 @@ export const keepPopupsQuiet = (webContents: Electron.WebContents, tab: Tab) => 
   const onBlur = () => {
     active = false;
   };
-  hostWindow?.on("restore", showWaiting);
-  hostWindow?.on("show", showWaiting);
-  hostWindow?.on("focus", onFocus);
-  hostWindow?.on("blur", onBlur);
+  findHost();
   return {
     answered,
     showWaiting,

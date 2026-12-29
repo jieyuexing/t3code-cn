@@ -28,8 +28,9 @@ const makeHost = () => {
 
 const makePage = (
   state: { shown: boolean; agentActing: boolean },
-  host: ReturnType<typeof makeHost> | null = makeHost(),
+  initialHost: ReturnType<typeof makeHost> | null = makeHost(),
 ) => {
+  let host = initialHost;
   const events = new NodeEvents.EventEmitter();
   const native = vi.fn();
   events.on(RUN_DIALOG, native);
@@ -56,6 +57,9 @@ const makePage = (
     page,
     popups,
     state,
+    setHost: (next: ReturnType<typeof makeHost>) => {
+      host = next;
+    },
     setFocus: host?.setFocus ?? (() => undefined),
     window: host?.window ?? new NodeEvents.EventEmitter(),
     windowState: host?.state ?? {},
@@ -212,16 +216,104 @@ it("找不到 T3 窗口就等不到它的焦点：对话框轮到用户时照常
   expect(quietPopupOptions(page.page)).toEqual({ show: false });
 });
 
+it("一开始找不到 T3 窗口、后来找到了：按它真实的焦点决定，放手时摘掉监听", () => {
+  const page = makePage({ shown: true, agentActing: true }, null);
+  const answer = page.alert();
+  const host = makeHost();
+  host.setFocus(false);
+  page.setHost(host);
+  expect(quietPopupOptions(page.page)).toEqual({ show: false });
+
+  page.state.agentActing = false;
+  page.popups.showWaiting();
+  expect(page.native).not.toHaveBeenCalled();
+  host.setFocus(true);
+  host.setFocus(false);
+  host.setFocus(true);
+  expect(page.native).toHaveBeenCalledExactlyOnceWith({ message: "你好" }, answer);
+  expect(quietPopupOptions(page.page)).toEqual({});
+
+  page.popups.dispose();
+  for (const event of host.window.eventNames()) expect(host.window.listenerCount(event)).toBe(0);
+});
+
+it("一开始找不到 T3 窗口、后来找到了：没有焦点时新弹的对话框也扣着", () => {
+  const page = makePage({ shown: true, agentActing: false }, null);
+  const host = makeHost();
+  host.setFocus(false);
+  page.setHost(host);
+  page.alert();
+  expect(page.native).not.toHaveBeenCalled();
+  host.setFocus(true);
+  expect(page.native).toHaveBeenCalledTimes(1);
+});
+
 const makeWindow = () => {
-  const state = { visible: false };
-  return Object.assign(new NodeEvents.EventEmitter(), {
-    isVisible: () => state.visible,
+  const { setFocus, state, window } = makeHost();
+  Object.assign(state, { visible: false, focused: false });
+  const native = vi.fn();
+  const webContents = Object.assign(new NodeEvents.EventEmitter(), {
+    isDestroyed: () => state.destroyed,
+    hostWebContents: null,
+    getOwnerBrowserWindow: () => window,
+  });
+  webContents.on(RUN_DIALOG, native);
+  return Object.assign(window, {
+    webContents,
+    native,
+    setFocus,
+    state,
+    alert: () => {
+      const answer = vi.fn();
+      webContents.emit(RUN_DIALOG, { message: "请先同意" }, answer);
+      return answer;
+    },
     showInactive: vi.fn(() => {
       state.visible = true;
     }),
     destroy: vi.fn(),
   });
 };
+
+it("不激活地打开的小窗自己又弹对话框：等小窗拿到焦点才弹，恰好一次", () => {
+  const page = makePage({ shown: true, agentActing: false });
+  page.setFocus(false);
+  const popup = makeWindow();
+  page.events.emit("did-create-window", popup);
+  const answer = popup.alert();
+  // T3 主窗口拿到焦点不等于用户在看这个小窗；原来的标签切走、关掉也不影响它。
+  page.setFocus(true);
+  page.popups.dispose();
+  expect(popup.native).not.toHaveBeenCalled();
+  expect(answer).not.toHaveBeenCalled();
+
+  popup.setFocus(true);
+  popup.setFocus(false);
+  popup.setFocus(true);
+  expect(popup.native).toHaveBeenCalledExactlyOnceWith({ message: "请先同意" }, answer);
+});
+
+it("用户正在用的小窗弹对话框，照常马上弹", () => {
+  const page = makePage({ shown: true, agentActing: false });
+  const popup = makeWindow();
+  Object.assign(popup.state, { visible: true });
+  page.events.emit("did-create-window", popup);
+  popup.setFocus(true);
+  popup.alert();
+  expect(popup.native).toHaveBeenCalledTimes(1);
+});
+
+it("小窗关掉以后，扣着的对话框不再弹，也不留监听", () => {
+  const page = makePage({ shown: true, agentActing: false });
+  const popup = makeWindow();
+  page.events.emit("did-create-window", popup);
+  popup.alert();
+  popup.state.destroyed = true;
+  popup.webContents.emit("destroyed");
+  popup.emit("focus");
+  expect(popup.native).not.toHaveBeenCalled();
+  for (const event of popup.eventNames()) expect(popup.listenerCount(event)).toBe(0);
+});
 
 it.each([
   ["标签在后台", { shown: false, agentActing: false }],
