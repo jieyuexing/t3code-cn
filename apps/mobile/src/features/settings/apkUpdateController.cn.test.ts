@@ -324,13 +324,15 @@ describe("只有用户点了才检查和下载", () => {
       controller = await restart(phone);
     });
     expect(controller.getState()).toMatchObject({ phase: "ready", target: target(101) });
-    void controller.check();
+    const checked = controller.check();
     await settle();
     expect(phone.job()).toEqual([target(102)]);
     expect(phone.world.files.size).toBe(0);
+    await phone.finish();
+    await expect(checked).resolves.toEqual({ kind: "ready" });
   });
 
-  it("下载途中发布了新版：接着下原来的包，再点检查也只是等它", async () => {
+  it("下载途中发布了新版：接着下原来的包，忽略重复点击", async () => {
     const phone = createPhone();
     await downloading(phone);
     phone.world.github = release(102);
@@ -354,7 +356,7 @@ describe("只有用户点了才检查和下载", () => {
   it("下好后再查：没变、读不到或取消都留着包；GitHub 撤回就清掉", async () => {
     const phone = createPhone();
     const controller = await downloaded(phone);
-    await expect(controller.check()).resolves.toEqual({ kind: "ready" });
+    await expect(controller.check()).resolves.toEqual({ kind: "ready-later" });
     phone.world.github = null;
     await expect(controller.check()).resolves.toEqual({ kind: "unreachable" });
     phone.world.github = release(102);
@@ -412,6 +414,10 @@ describe("从 26122907 升级", () => {
       expect(controller.getState()).toMatchObject({ phase: "ready", target: target(101) });
       expect(phone.world.jobs.size + phone.world.asked.length).toBe(0);
       expect(phone.world.files.size).toBe(1);
+      await expect(controller.check()).resolves.toEqual({ kind: "ready-later" });
+      phone.world.github = null;
+      phone.world.computers.set(COMPUTER, release(100));
+      await expect(controller.check()).resolves.toEqual({ kind: "ready-later" });
       await expect(controller.redownload(controller.getState().target!)).resolves.toEqual({
         kind: "ready",
       });

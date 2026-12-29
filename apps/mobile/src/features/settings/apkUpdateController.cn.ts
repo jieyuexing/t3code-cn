@@ -22,7 +22,7 @@ export interface ApkProgress {
 }
 
 export interface ApkUpdateOutcome {
-  /** `ready` 可以直接打开安装器；`ready-later` 也下好了，但用户中途离开过，等用户点。 */
+  /** `ready` 可以直接打开安装器；`ready-later` 也下好了，但中途离开过或只是保留旧包，等用户点。 */
   readonly kind:
     | "ready"
     | "ready-later"
@@ -69,11 +69,6 @@ export interface ApkUpdatePlatform {
   readonly saveReady: (ready: ApkTarget | null) => Promise<void>;
 }
 
-interface Reading {
-  readonly request: AbortController;
-  done: Promise<"read" | "unreachable" | "cancelled">;
-}
-
 const CANCELLED: ApkUpdateOutcome = { kind: "cancelled" };
 
 /** 更新的唯一状态源，不随任何页面卸载。只有用户点击会读清单、换目标或新建下载。 */
@@ -87,7 +82,7 @@ export function createApkUpdateController(platform: ApkUpdatePlatform) {
   };
   const listeners = new Set<() => void>();
   let restored = false;
-  let reading: Reading | null = null;
+  let reading: AbortController | null = null;
   /** 当前目标的下载结果。 */
   let transfer: Promise<ApkUpdateOutcome> = Promise.resolve(CANCELLED);
   /** 换一次目标加一，还在路上的步骤据此知道自己作废了。 */
@@ -242,20 +237,13 @@ export function createApkUpdateController(platform: ApkUpdatePlatform) {
     track(platform.prune(null, ready).then(() => (ready ? { kind: "ready" } : CANCELLED)));
   }
 
-  /** 读一次清单，读到就用这一次的内容改状态。同时只有一次在读，再点会并进来。 */
-  function read(): Reading["done"] {
-    if (reading) return reading.done;
-    const mine: Reading = {
-      request: new AbortController(),
-      done: Promise.resolve("cancelled"),
-    };
-    reading = mine;
+  /** 只有本次点击发起的新下载能打开安装器，重复点击不再接收同一份下载结果。 */
+  async function check(): Promise<ApkUpdateOutcome> {
+    restore();
+    if (reading || unfinished()) return CANCELLED;
+    reading = new AbortController();
+    const { signal } = reading;
     change({ checking: true });
-    mine.done = settle(mine.request.signal);
-    return mine.done;
-  }
-
-  async function settle(signal: AbortSignal) {
     let found = platform.releases
       ? await readManifest(RELEASE_MANIFEST_URL, "github", signal)
       : null;
@@ -265,20 +253,19 @@ export function createApkUpdateController(platform: ApkUpdatePlatform) {
         found = await readManifest(url, "computer", signal);
       }
     }
-    if (signal.aborted) return "cancelled";
+    if (signal.aborted) return CANCELLED;
     reading = null;
-    if (found) apply(found);
     change({ checking: false });
-    return found ? "read" : "unreachable";
-  }
+    if (!found) return { kind: "unreachable" };
 
-  function apply(found: ApkFound) {
     const installedBuild = platform.installedBuild();
     const newer = isApkNewer(found.versionCode, installedBuild);
     change({ current: newer ? null : Number(installedBuild) });
     const plan = planApkUpdate({ found, installedBuild, current: state.target });
+    if (plan === "keep") return { kind: "ready-later" };
     if (plan === "aim") aim(found);
-    else if (plan === "drop") aim(null, { kind: "current" });
+    else aim(null, { kind: "current" });
+    return transfer;
   }
 
   /** 用户中途离开过就不自动打开安装器。 */
@@ -288,18 +275,10 @@ export function createApkUpdateController(platform: ApkUpdatePlatform) {
     return outcome.kind === "ready" && departures !== before ? { kind: "ready-later" } : outcome;
   }
 
-  /** 用户点检查。已经在下就等它；已经下好的可以再查一次有没有更新的。 */
-  async function check(): Promise<ApkUpdateOutcome> {
-    restore();
-    if (unfinished()) return transfer;
-    const result = await read();
-    return result === "read" ? transfer : { kind: result };
-  }
-
   /** 用户点取消：没下完的丢掉，下好的留着等用户点。 */
   async function cancel() {
     restore();
-    reading?.request.abort();
+    reading?.abort();
     reading = null;
     change({ checking: false });
     if (!unfinished()) return;
