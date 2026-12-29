@@ -3448,7 +3448,7 @@ it.effect(
 );
 
 it.effect(
-  "ProviderSessionManagerV2 gates etech-mcp across Turn-1 timing, query switching, ETECH tag untag, overrides, and sibling threads",
+  "ProviderSessionManagerV2 gates etech-mcp per turn across #etech, query switching, historic tags, overrides, and sibling threads",
   () =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
@@ -3652,7 +3652,7 @@ it.effect(
         });
         assert.deepEqual(yield* threadServerNames(threadQuery), ["docs"]);
 
-        // 2. First-message #etech race (before ETECH tag lands), persistence, untag, sibling isolation
+        // 2. #etech mounts its own turn only; historic tags never keep it, sibling isolation
         const taggedBefore = yield* projectionStore.getThread(threadTagged);
         const taggedSession = yield* openAndStart({
           threadId: threadTagged,
@@ -3661,7 +3661,7 @@ it.effect(
         });
         assert.deepEqual(yield* threadServerNames(threadTagged), ["docs", "etech-mcp"]);
 
-        // Persist ETECH + cn:company tags, then follow up with an ordinary message -> stays on.
+        // A historic ETECH tag plus cn:company does not keep it on for the next ordinary turn.
         yield* eventSink.write({
           events: [
             {
@@ -3680,7 +3680,7 @@ it.effect(
           existingRuntime: taggedSession.runtime,
           existingProviderThread: taggedSession.providerThread,
         });
-        assert.deepEqual(yield* threadServerNames(threadTagged), ["docs", "etech-mcp"]);
+        assert.deepEqual(yield* threadServerNames(threadTagged), ["docs"]);
 
         // Sibling thread stays isolated even with legacy cn:auto:etech or forwarded #etech messages.
         const siblingBefore = yield* projectionStore.getThread(threadSibling);
@@ -3707,31 +3707,6 @@ it.effect(
           senderThreadId: threadTagged,
         });
         assert.deepEqual(yield* threadServerNames(threadSibling), ["docs"]);
-
-        // User untags ETECH (cn:company remains) -> Turn 3 unmounts etech-mcp.
-        yield* eventSink.write({
-          events: [
-            {
-              id: yield* idAllocator.allocate.event({ threadId: threadTagged }),
-              type: "thread.tags-updated",
-              threadId: threadTagged,
-              occurredAt: now,
-              payload: {
-                ...taggedBefore,
-                tags: ["cn:company", "cn:untag:etech"],
-                updatedAt: now,
-              },
-            },
-          ],
-        });
-        yield* openAndStart({
-          threadId: threadTagged,
-          ordinal: 3,
-          text: "收尾总结",
-          existingRuntime: taggedSession.runtime,
-          existingProviderThread: taggedSession.providerThread,
-        });
-        assert.deepEqual(yield* threadServerNames(threadTagged), ["docs"]);
 
         // 3. Explicit thread override false blocks even #etech + business query.
         yield* openAndStart({

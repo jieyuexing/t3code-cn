@@ -214,7 +214,7 @@ export function resolveResearchCopy(resolve: M, locale: string | undefined): Res
     summaryFailed: resolve(msg("Could not summarize")),
     summaryProtected: resolve(
       msg(
-        "Some chosen threads hold company material, but this thread is not marked for it. Tag this thread ETECH first, then summarize.",
+        "Threads holding company material cannot be summarized here, because company data protection is not on for this thread.",
       ),
     ),
     summaryProtectedNote: resolve(msg("Company material")),

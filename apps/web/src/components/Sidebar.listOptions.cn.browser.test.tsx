@@ -95,6 +95,7 @@ async function renderSidebar(
     off?: SidebarListOptionId[];
     settings?: Partial<typeof DEFAULT_CLIENT_SETTINGS>;
     collapsedGroups?: string[];
+    width?: number;
   },
 ) {
   const previousSettings = getClientSettings();
@@ -104,6 +105,7 @@ async function renderSidebar(
     memoryLocalStorage(realUseLocalStorage, {
       [OFF_KEY]: input.off ?? [],
       "t3code:sidebar:collapsed-groups": input.collapsedGroups ?? [],
+      "t3code:sidebar:settled-expanded": true,
     }),
   );
   await page.viewport(1280, 900);
@@ -126,7 +128,10 @@ async function renderSidebar(
   });
   const screen = await render(
     <SidebarProvider>
-      <div className="flex h-[720px] w-72 min-w-0 flex-col overflow-hidden">
+      <div
+        className="flex h-[720px] min-w-0 flex-col overflow-hidden"
+        style={{ width: input.width ?? 288 }}
+      >
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </div>
     </SidebarProvider>,
@@ -140,28 +145,26 @@ async function renderSidebar(
   return { screen, row };
 }
 
-describe("侧栏行里的「活动日期」「标签」是面板里的布局项", () => {
+describe("侧栏行里的「活动日期」是面板里的布局项", () => {
   // 项目名也带 dir，按标题文字找标题。
   const titleOf = (row: HTMLElement, id: string) =>
     [...row.querySelectorAll<HTMLElement>("[dir]")].find(
       (element) => element.textContent === `Thread ${id}`,
     )!;
+  const dateOf = (row: HTMLElement) =>
+    row.querySelector<HTMLElement>("[data-sidebar-thread-active-date]");
 
-  it("默认在标题下一行先日期后标签；拖进「已隐藏」就不显示，拖到顶部就到顶行", async () => {
+  it("默认在标题下一行；拖进「已隐藏」就不显示，拖到顶部就到顶行，旧布局里的标签项被忽略", async () => {
     using stack = new DisposableStack();
-    const tagged = thread("layout-tagged", { tags: ["bugfix"] });
-    const shown = await renderSidebar(stack, { threads: [tagged] });
+    const shown = await renderSidebar(stack, {
+      threads: [thread("layout-shown", { tags: ["bugfix"] })],
+    });
     await using _shown = shown.screen;
-    const row = shown.row("layout-tagged");
-    const date = row.querySelector<HTMLElement>("[data-sidebar-thread-active-date]")!;
-    const tags = row.querySelector<HTMLElement>("[data-sidebar-thread-tags]")!;
-    const title = titleOf(row, "layout-tagged");
-    expect(date.getBoundingClientRect().top).toBeGreaterThanOrEqual(
-      title.getBoundingClientRect().bottom - 1,
+    const row = shown.row("layout-shown");
+    expect(dateOf(row)!.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      titleOf(row, "layout-shown").getBoundingClientRect().bottom - 1,
     );
-    expect(date.getBoundingClientRect().right).toBeLessThanOrEqual(
-      tags.getBoundingClientRect().left,
-    );
+    expect(row.textContent).not.toContain("bugfix");
 
     await shown.screen[Symbol.asyncDispose]();
     using hiddenStack = new DisposableStack();
@@ -170,26 +173,24 @@ describe("侧栏行里的「活动日期」「标签」是面板里的布局项"
       settings: { sidebarRowLayout: { hidden: ["branch:wide", "activeDate", "tags"] } },
     });
     await using _hidden = hidden.screen;
-    expect(hidden.row("layout-hidden").querySelector("[data-sidebar-thread-tags]")).toBeNull();
-    expect(
-      hidden.row("layout-hidden").querySelector("[data-sidebar-thread-active-date]"),
-    ).toBeNull();
+    expect(dateOf(hidden.row("layout-hidden"))).toBeNull();
 
     await hidden.screen[Symbol.asyncDispose]();
     using topStack = new DisposableStack();
     const top = await renderSidebar(topStack, {
       threads: [thread("layout-top", { tags: ["bugfix"] })],
       settings: {
-        sidebarRowLayout: { top: ["projectIcon", "projectName", "tags", "spacer", "time"] },
+        sidebarRowLayout: {
+          top: ["projectIcon", "projectName", "tags", "activeDate", "spacer", "time"],
+        },
       },
     });
     await using _top = top.screen;
     const topRow = top.row("layout-top");
-    const topTags = topRow.querySelector<HTMLElement>("[data-sidebar-thread-tags]")!;
-    const topTitle = titleOf(topRow, "layout-top");
-    expect(topTags.getBoundingClientRect().bottom).toBeLessThanOrEqual(
-      topTitle.getBoundingClientRect().top + 1,
+    expect(dateOf(topRow)!.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      titleOf(topRow, "layout-top").getBoundingClientRect().top + 1,
     );
+    expect(topRow.textContent).not.toContain("bugfix");
   });
 });
 
@@ -366,5 +367,184 @@ describe("「列表与分组」的开关", () => {
     expect(order(off.screen)).toEqual(["plain", "run", "asks"]);
     expect(off.row("fs-run-off").dataset.sidebarSection).not.toBe("working");
     expect(statusText(off.row("fs-asks-off"), "Thread fs-asks-off")).not.toBe("");
+  });
+});
+
+// 用户 12-29：分类标签整套退役，只在标题旁留一个只读小盾牌表示公司资料保护。
+describe("公司资料小盾牌", () => {
+  // 旧的手动 ETECH、现行公司标记和历史自动标志都算。
+  const COMPANY = ["ETECH", "cn:company", "cn:auto:etech", "cn:auto-visible:etech"];
+  const shieldsOf = (row: HTMLElement) => [
+    ...row.querySelectorAll<HTMLElement>("[data-company-shield]"),
+  ];
+  const titleIn = (row: HTMLElement, title: string) =>
+    [...row.querySelectorAll<HTMLElement>("[dir]")].find(
+      (element) => element.textContent === title,
+    )!;
+  const box = (element: Element) => element.getBoundingClientRect();
+  // 标签在真实持久字段 `source.tags` 上，夹具的同名覆盖项到不了那里。
+  const tagged = (id: string, tags: string[], extra: object = {}) => {
+    const made = thread(id, extra);
+    return { ...made, source: { ...made.source, tags } };
+  };
+  const DISPATCH = "Model and device dispatch is restricted for this thread.";
+
+  /** 盾牌只有一个、紧贴标题左侧、和标题首行对齐、不超出行。返回实测值。 */
+  function expectBesideTitle(row: HTMLElement, title: string) {
+    const shields = shieldsOf(row);
+    expect(shields).toHaveLength(1);
+    const shield = box(shields[0]!);
+    const text = box(titleIn(row, title));
+    const measured = {
+      shieldWidth: Math.round(shield.width * 10) / 10,
+      gap: Math.round((text.left - shield.right) * 10) / 10,
+      centerOffset:
+        Math.round(
+          (shield.top + shield.height / 2 - (text.top + Math.min(text.height, 20) / 2)) * 10,
+        ) / 10,
+      titleWidth: Math.round(text.width),
+      rowWidth: Math.round(box(row).width),
+      rowHeight: Math.round(box(row).height),
+    };
+    expect(measured.gap).toBeGreaterThanOrEqual(0);
+    expect(measured.gap).toBeLessThanOrEqual(8);
+    expect(Math.abs(measured.centerOffset)).toBeLessThanOrEqual(3);
+    expect(shield.left).toBeGreaterThanOrEqual(box(row).left);
+    expect(shield.right).toBeLessThanOrEqual(box(row).right);
+    return measured;
+  }
+
+  it("四种公司标记的卡片行都有盾牌；普通会话没有，也不留空位；分类标签不再出现", async () => {
+    using stack = new DisposableStack();
+    const { screen, row } = await renderSidebar(stack, {
+      threads: [
+        ...COMPANY.map((tag, index) => tagged(`company-${index}`, [tag])),
+        tagged("plain", ["bugfix", "业务"]),
+      ],
+      off: ["fixedTree"],
+    });
+    await using _screen = screen;
+    const measured = COMPANY.map((_, index) => {
+      const card = row(`company-${index}`);
+      expect(card.querySelector("[data-sidebar-row]")!.getAttribute("aria-label")).toContain(
+        "Company data protection is on",
+      );
+      return expectBesideTitle(card, `Thread company-${index}`);
+    });
+    const plain = row("plain");
+    expect(shieldsOf(plain)).toHaveLength(0);
+    expect(
+      plain.querySelector("[data-sidebar-row]")!.getAttribute("aria-label") ?? "",
+    ).not.toContain("Company data");
+    expect(plain.textContent).not.toMatch(/bugfix|业务/);
+    // 没有占位：普通行的标题就从公司行放盾牌的位置开始。
+    const plainOffset =
+      box(titleIn(plain, "Thread plain")).left - box(shieldsOf(row("company-0"))[0]!).left;
+    expect(Math.abs(plainOffset)).toBeLessThan(1);
+    console.info("[shield] card", JSON.stringify({ measured, plainOffset }));
+  });
+
+  it("固定目录行、分组组员行、收起的历史行和搜索结果都能认出", async () => {
+    using stack = new DisposableStack();
+    const group = { id: "g1", name: "Company group" };
+    const threads = [
+      tagged("folder", ["ETECH"]),
+      tagged("member", ["cn:company"], { group }),
+      thread("mate", { group }),
+      tagged("done", ["cn:auto:etech"], {
+        settledOverride: "settled" as const,
+        settledAt: "2026-06-20T01:00:00.000Z",
+      }),
+    ];
+    const tree = await renderSidebar(stack, { threads });
+    await using _tree = tree.screen;
+    const variant = (id: string) =>
+      tree.row(id).querySelector<HTMLElement>("[data-sidebar-row]")!.dataset.testid;
+    const seen: Record<string, unknown> = {};
+    for (const id of ["folder", "member", "done"]) {
+      seen[`${id}:${variant(id)}`] = expectBesideTitle(tree.row(id), `Thread ${id}`);
+    }
+    expect(shieldsOf(tree.row("mate"))).toHaveLength(0);
+
+    await tree.screen.getByRole("combobox", { name: "Search threads" }).fill("Thread done");
+    const result = tree.screen
+      .getByRole("listbox", { name: "Thread search results" })
+      .getByRole("option");
+    await expect.element(result).toHaveLength(1);
+    const option = result.element() as HTMLElement;
+    seen["search"] = expectBesideTitle(option, "Thread done");
+    expect(
+      option.closest("[aria-label]")?.getAttribute("aria-label") ??
+        option.querySelector("[aria-label]")?.getAttribute("aria-label"),
+    ).toContain("Company data protection is on");
+    console.info("[shield] variants", JSON.stringify(seen));
+  });
+
+  it("窄侧栏里盾牌不被挤小，标题让位，行不横向溢出", async () => {
+    const long = "A very long company thread title that cannot possibly fit in a narrow sidebar";
+    const measure = async (width: number, off: SidebarListOptionId[]) => {
+      using stack = new DisposableStack();
+      const { screen, row } = await renderSidebar(stack, {
+        threads: [tagged("narrow", ["cn:company"], { title: long })],
+        off,
+        width,
+      });
+      await using _screen = screen;
+      const measured = expectBesideTitle(row("narrow"), long);
+      const surface = row("narrow").querySelector<HTMLElement>("[data-sidebar-row]")!;
+      expect(surface.scrollWidth).toBeLessThanOrEqual(surface.clientWidth);
+      const title = titleIn(row("narrow"), long);
+      const truncated =
+        title.scrollWidth > title.clientWidth || title.scrollHeight > title.clientHeight;
+      return { width, ...measured, truncated };
+    };
+    for (const off of [[], ["fixedTree"]] as SidebarListOptionId[][]) {
+      const wide = await measure(288, off);
+      const narrow = await measure(180, off);
+      expect(narrow.shieldWidth).toBe(wide.shieldWidth);
+      expect(narrow.titleWidth).toBeLessThan(wide.titleWidth);
+      console.info("[shield] narrow", JSON.stringify({ off, wide, narrow }));
+    }
+  });
+
+  it("悬停、键盘聚焦、点击和回车都能读到说明，且不打开会话", async () => {
+    using stack = new DisposableStack();
+    const { screen, row } = await renderSidebar(stack, {
+      threads: [tagged("guarded", ["cn:company"]), thread("plain")],
+      off: ["fixedTree"],
+    });
+    await using _screen = screen;
+    const path = () => screen.router!.state.location.pathname;
+    const shield = shieldsOf(row("guarded"))[0]!;
+    const note = () => page.getByText(DISPATCH).query();
+    const start = path();
+
+    expect(shield.tagName).toBe("BUTTON");
+    expect(shield.tabIndex).toBe(0);
+    await userEvent.hover(shield);
+    await vi.waitFor(() => expect(note()).not.toBeNull());
+    await userEvent.unhover(shield);
+    await vi.waitFor(() => expect(note()).toBeNull());
+
+    await userEvent.click(shield);
+    await expect.element(page.getByRole("dialog").getByText(DISPATCH)).toBeVisible();
+    expect(path()).toBe(start);
+    await userEvent.click(page.getByRole("dialog").getByText(DISPATCH));
+    expect(path()).toBe(start);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+
+    shield.blur();
+    await userEvent.keyboard("{Shift}");
+    shield.focus();
+    await vi.waitFor(() => expect(note()).not.toBeNull());
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("dialog").getByText(DISPATCH)).toBeVisible();
+    expect(path()).toBe(start);
+    await userEvent.keyboard("{Escape}");
+
+    // 对照：点行本身会打开会话，上面的“没跳转”不是空断言。
+    await userEvent.click(titleIn(row("guarded"), "Thread guarded"));
+    await vi.waitFor(() => expect(path()).not.toBe(start));
   });
 });

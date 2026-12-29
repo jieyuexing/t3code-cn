@@ -27,6 +27,12 @@ import {
 } from "@t3tools/client-runtime/state/thread-sort";
 import { RESEARCH_DROP_CLASS_NAME } from "../../cn/researchThreads/researchDropClassName.cn";
 import {
+  CompanyShield,
+  CompanyShieldMark,
+  CompanyShieldNote,
+} from "../../cn/companyShield/CompanyShield.cn";
+import { activeDateNode, SidebarActiveDateLine } from "./SidebarActiveDate.cn";
+import {
   SidebarMountLines,
   SidebarTreeLines,
   TREE_MOUNTED_PADDING_CLASS_NAME,
@@ -48,6 +54,7 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ContextMenuSource } from "@t3tools/contracts/ipc";
+import { carriesCompanyData } from "@t3tools/contracts/threadTags";
 import type { ProjectIconColor } from "@t3tools/contracts/project";
 
 import type { TimestampFormat } from "@t3tools/contracts/settings";
@@ -67,7 +74,6 @@ import {
   PinIcon,
   PinOffIcon,
   SquarePenIcon,
-  TagIcon,
   TerminalIcon,
   Undo2Icon,
   UnplugIcon,
@@ -185,11 +191,6 @@ import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { visibleClock } from "~/lib/visibleClock";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
-import {
-  SidebarThreadTagCapsule,
-  SidebarThreadTagLine,
-  useCnRowItemNodes,
-} from "../../cn/sidebarTabs/SidebarThreadTagBadges";
 import { useSidebarListOption } from "./sidebarListOptions.cn";
 import { visibleCnRowTokens } from "./sidebarRowItems.cn";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
@@ -354,7 +355,6 @@ function SidebarThreadTooltip({
   branchMismatch,
   terminalStatus,
   terminalProcessCount,
-  tags,
 }: {
   thread: SidebarThreadSummary;
   project: ProjectFaviconProject | null;
@@ -373,7 +373,6 @@ function SidebarThreadTooltip({
   } | null;
   terminalStatus: TerminalStatusIndicator | null;
   terminalProcessCount: number;
-  tags?: string | null;
 }) {
   const driverKind = providerEntry?.driverKind ?? null;
   const worktreePath = thread.worktreePath?.trim();
@@ -400,6 +399,7 @@ function SidebarThreadTooltip({
           ) : null
         }
       >
+        <CompanyShieldNote tags={thread.source.tags} />
         {projectDisplayName ? (
           <div className="flex min-w-0 items-center gap-2">
             {project ? (
@@ -441,12 +441,6 @@ function SidebarThreadTooltip({
           <div className="flex min-w-0 items-center gap-2">
             <FolderGit2Icon className="size-3 shrink-0 stroke-muted-foreground" />
             <MiddleTruncate value={formatWorktreePathForDisplay(worktreePath)} className="flex" />
-          </div>
-        ) : null}
-        {tags ? (
-          <div className="flex min-w-0 items-start gap-2">
-            <TagIcon aria-hidden className="mt-0.5 size-3 shrink-0 stroke-muted-foreground" />
-            <div className="min-w-0 wrap-break-word text-foreground/75">{tags}</div>
           </div>
         ) : null}
         <SidebarThreadHostPressureLine environmentId={thread.environmentId} threadId={thread.id} />
@@ -1197,11 +1191,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ? getTriggerDisplayModelName(selectedModel, providerEntry?.driverKind)
     : formatModelSlugName(thread.modelSelection.model);
 
-  // fork：固定目录的组员行按组主、子会话、普通组员分三档排紧。布局没改过时，日期和标签挪到
+  // fork：固定目录的组员行按组主、子会话、普通组员分三档排紧。布局没改过时，日期挪到
   // 标题行，本机名和模型图标不再单独撑出第二行；改过布局的照用户排的行。
   const compact = variant === "outline" && props.tree !== undefined && props.section !== "working";
   const compactDefault = compact && isDefaultSidebarRowLayout(props.layout);
-  const cnItemNodes = useCnRowItemNodes(thread, props.projectDisplayName);
   const projectIconFallbacks = props.projectIconFallbacks ?? [];
   const detailsTooltip = (
     <SidebarThreadTooltip
@@ -1219,7 +1212,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       branchMismatch={branchMismatch}
       terminalStatus={terminalStatus}
       terminalProcessCount={terminalProcessCount}
-      tags={compactDefault ? cnItemNodes.tagLabel : null}
     />
   );
 
@@ -1421,6 +1413,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
   });
+  const rowLabel = carriesCompanyData(thread.source.tags ?? [])
+    ? `${accessibility.label}, ${gt`Company data protection is on`}`
+    : accessibility.label;
 
   // A spacer on the title's line takes the free space, so the title keeps its natural width.
   const titleStretches =
@@ -1757,11 +1752,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   ) : topStatus ? (
     <ThreadTopStatusLabel topStatus={topStatus} status={status} thread={thread} />
   ) : null;
+  const activeDate = activeDateNode(thread);
   const itemNode = (token: SidebarRowToken): ReactNode => {
     switch (token.id) {
       case "activeDate":
-      case "tags":
-        return cnItemNodes[token.id];
+        return activeDate;
       case "projectIcon":
         return projectFavicon;
       case "projectName":
@@ -1842,6 +1837,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "title":
         return (
           <>
+            <CompanyShield
+              tags={thread.source.tags}
+              className={titleWraps ? "self-start" : undefined}
+            />
             {title}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
@@ -1928,26 +1927,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           ...outlineEnd,
         ]
       : joinedLine;
-  // 默认紧凑行没有别的第二行内容时，标签收成标题行里的一枚胶囊，行高不变。
-  const inlineTags =
-    compactDefault &&
-    cnItemNodes.tags !== null &&
-    !underTitleLine.some(
-      (token) =>
-        token.id !== "tags" &&
-        token.id !== "agents" &&
-        token.id !== "spacer" &&
-        nodeFor(token) !== null,
-    );
   const resolvedLines = resolveSidebarRowLines(
     inFolderVariant
       ? {
           lines: {
             top: [],
             middle: withoutFolderItems(props.layout[titleLine]),
-            bottom: inlineTags
-              ? underTitleLine.filter((token) => token.id !== "tags")
-              : underTitleLine,
+            bottom: underTitleLine,
           },
           titleLine: "middle",
           // The merged line keeps whenever any of the card's lines is kept. Outline rows keep it
@@ -1971,14 +1957,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   );
   const middleFolds = resolvedLines.middle === null;
   const bottomFolds = resolvedLines.bottom === null;
-  // 单行文件夹显示日期和标签，已完成等精简行只在有标签时增加一行。
-  const tagLineTokens =
-    variant === "folder" || variant === "slim"
-      ? visibleCnRowTokens(props.layout).filter(
-          (token) => (variant === "folder" || token.id === "tags") && nodeFor(token) !== null,
-        )
+  // 单行文件夹在标题下多一行显示日期。
+  const dateLineTokens =
+    variant === "folder"
+      ? visibleCnRowTokens(props.layout).filter((token) => nodeFor(token) !== null)
       : [];
-  const hasTags = tagLineTokens.length > 0;
+  const hasDateLine = dateLineTokens.length > 0;
   const folderStatusIconOnly = useSidebarListOption("folderStatusIconOnly");
   // 默认紧凑行里，只剩模型图标的第二行收掉后，图标也不挤进标题行，模型在悬停卡片里看。
   const tokensFor = (line: "top" | "middle" | "bottom") =>
@@ -2027,12 +2011,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     const multiline = variant === "folder-multiline" || outline;
     const inFolder = variant === "folder" || multiline;
     const statusIconOnly = outline || (inFolder && folderStatusIconOnly);
-    // fork: a one-line row with tags stacks like a multiline one, with the tags on the line below.
-    const stacked = multiline || hasTags;
+    // fork: a one-line row with a date line stacks like a multiline one.
+    const stacked = multiline || hasDateLine;
     const skipOffscreenClassName = cn(
       "[content-visibility:auto]",
       metaLine !== null && stacked
-        ? (rowSize?.taggedIntrinsic ?? "[contain-intrinsic-size:auto_--spacing(13.5)]")
+        ? (rowSize?.stackedIntrinsic ?? "[contain-intrinsic-size:auto_--spacing(13.5)]")
         : (rowSize?.intrinsic ?? "[contain-intrinsic-size:auto_--spacing(9)]"),
     );
     // 紧凑行的行尾给时间：默认布局放最后推进日期；改过布局且没摆日期时放相对时间。
@@ -2050,11 +2034,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     const compactTime = !compact
       ? null
       : compactDefault
-        ? (cnItemNodes.activeDate ?? relativeTime)
+        ? (activeDate ?? relativeTime)
         : shows("time") && !shows("activeDate")
           ? relativeTime
           : null;
-    // 紧凑行的状态、时间和标签都在按钮区左边，悬停按钮只出现在预留的空白里。
+    // 紧凑行的状态和时间都在按钮区左边，悬停按钮只出现在预留的空白里。
     // 类名里的宽度是行面宽度：不足 14rem 时状态挪进缩进，先收掉时间等附属信息。
     // 拖动和划选时行尾换成落点提示，状态、时间一起收起。
     const showCompactState = compact && !sortable?.isDragging && props.sweepAction === null;
@@ -2070,8 +2054,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           <span
             className={cn(
               "inline-flex shrink-0 items-center gap-1 text-xs text-info-foreground tabular-nums",
-              compactDefault &&
-                (inlineTags ? "@max-[14rem]/tree-row:hidden" : "@max-[12rem]/tree-row:hidden"),
+              compactDefault && "@max-[12rem]/tree-row:hidden",
             )}
           >
             <AlarmClockIcon aria-hidden className="size-3" />
@@ -2100,12 +2083,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           <span
             className={cn(
               "contents tabular-nums text-secondary-label",
-              inlineTags
-                ? "hidden @min-[18rem]/tree-row:contents"
-                : compactDefault &&
-                    (compactStatus
-                      ? "@max-[14rem]/tree-row:hidden"
-                      : "@max-[12rem]/tree-row:hidden"),
+              compactDefault &&
+                (compactStatus ? "@max-[14rem]/tree-row:hidden" : "@max-[12rem]/tree-row:hidden"),
             )}
           >
             {compactTime}
@@ -2175,13 +2154,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               tabIndex={0}
               data-sidebar-row={threadKey}
               data-sidebar-parent={props.navigationParent}
-              aria-label={accessibility.label}
+              aria-label={rowLabel}
               aria-current={accessibility.current}
-              aria-description={
-                [roleDescription, inlineTags ? cnItemNodes.tagLabel : null]
-                  .filter(Boolean)
-                  .join(", ") || undefined
-              }
+              aria-description={roleDescription || undefined}
               data-group-lead={compact && lead ? "" : undefined}
               data-testid={
                 outline
@@ -2267,6 +2242,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               </span>
             ) : null}
             {draftIndicator}
+            <CompanyShield
+              tags={thread.source.tags}
+              // 紧凑行的行内间距已经是 4px，不再收。
+              className={compact ? undefined : "-me-1"}
+            />
             {title}
             {outline ? (
               // The title keeps most of the line: a long machine or model name truncates first.
@@ -2287,13 +2267,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ) : null}
             {pinIndicator}
             {hostPressureIcon}
-            {inlineTags ? (
-              <SidebarThreadTagCapsule
-                thread={thread}
-                projectTitle={props.projectDisplayName}
-                className="max-w-16"
-              />
-            ) : null}
             {sortable?.isDragging || props.sweepAction !== null ? null : compactStateNode}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
             {multiline || !shows("issues") ? null : issueBadge}
@@ -2472,8 +2445,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           </div>
           {multiline ? (
             metaLine
-          ) : hasTags ? (
-            <SidebarThreadTagLine>{renderLine("bottom", tagLineTokens)}</SidebarThreadTagLine>
+          ) : hasDateLine ? (
+            <SidebarActiveDateLine>{renderLine("bottom", dateLineTokens)}</SidebarActiveDateLine>
           ) : null}
         </ThreadHoverCardTrigger>
         {props.tree && !sortable?.isDragging ? (
@@ -2521,7 +2494,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             tabIndex={0}
             data-sidebar-row={threadKey}
             data-sidebar-parent={props.navigationParent}
-            aria-label={accessibility.label}
+            aria-label={rowLabel}
             aria-current={accessibility.current}
             data-testid="sidebar-row-card"
             aria-busy={isRegeneratingTitle || undefined}
@@ -2729,6 +2702,10 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
     projectDisplayName: props.projectDisplayName,
     isActive: props.isRouteActive,
   });
+  const gt = useGT();
+  const resultLabel = carriesCompanyData(thread.source.tags ?? [])
+    ? `${accessibility.label}, ${gt`Company data protection is on`}`
+    : accessibility.label;
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   // Results only drag out as chat context; the row keeps its own listbox attributes.
   const { listeners: dragListeners, setNodeRef: setDragNodeRef } = useDraggable({
@@ -2829,7 +2806,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             aria-selected={props.isHighlighted}
             aria-current={accessibility.current}
             aria-describedby={`${props.resultId}-pr`}
-            aria-label={accessibility.label}
+            aria-label={resultLabel}
             {...dragListeners}
             onMouseMove={() => props.onHighlight(props.resultIndex)}
             // Focus stays in the search box, as for Enter. A focused result would lose focus as
@@ -2878,6 +2855,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
         ) : null}
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-2.5">
+            <CompanyShieldMark tags={thread.source.tags} className="-me-1" />
             <span
               ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
               className={cn(

@@ -120,7 +120,7 @@ it.live("requires AuthOrchestrationReadScope on GET /api/cn/auto-tag-rules", () 
   ).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.live("returns only titlePatterns and projectNamePatterns, stripping server-only fields", () =>
+it.live("returns only the protected tag name, never patterns or other categories", () =>
   withRoot((root) =>
     Effect.gen(function* () {
       const { client, baseUrl, rulesFile } = yield* serve({
@@ -129,43 +129,22 @@ it.live("returns only titlePatterns and projectNamePatterns, stripping server-on
           version: 1,
           rules: [
             {
-              tag: "WORK",
+              tag: "ETECH",
               projectRoots: ["/workspace/universe"],
               relativePathPrefixes: ["demo-ops", ".local/tmp/acme"],
               mcpTools: [{ server: "mcp-hub", toolPattern: "internal__*" }],
               commandPatterns: ["ssh demo-host"],
-              titlePatterns: [
-                "^\\d{4}_(?:[A-Za-z][A-Za-z0-9]*-\\d+\\s+)?(?:acme|batch)(?![A-Za-z0-9-])",
-              ],
+              titlePatterns: ["acme"],
               projectNamePatterns: ["^demo-ops$"],
             },
-            {
-              tag: "PATH_ONLY",
-              relativePathPrefixes: ["only-paths"],
-            },
+            { tag: "WORK", titlePatterns: ["batch"] },
           ],
         }),
       });
 
       const res = yield* client.execute(HttpClientRequest.get(`${baseUrl}${AUTO_TAG_RULES_PATH}`));
       expect(res.status).toBe(200);
-      const body = (yield* res.json) as Record<string, unknown>;
-      expect(body).toEqual({
-        version: 1,
-        rules: [
-          {
-            tag: "WORK",
-            titlePatterns: [
-              "^\\d{4}_(?:[A-Za-z][A-Za-z0-9]*-\\d+\\s+)?(?:acme|batch)(?![A-Za-z0-9-])",
-            ],
-            projectNamePatterns: ["^demo-ops$"],
-          },
-        ],
-      });
-      expect(JSON.stringify(body)).not.toContain("relativePathPrefixes");
-      expect(JSON.stringify(body)).not.toContain("commandPatterns");
-      expect(JSON.stringify(body)).not.toContain("mcpTools");
-      expect(JSON.stringify(body)).not.toContain("projectRoots");
+      expect(yield* res.json).toEqual({ version: 1, rules: [{ tag: "ETECH" }] });
 
       // Missing or malformed file returns empty rules silently
       const fs = yield* FileSystem.FileSystem;

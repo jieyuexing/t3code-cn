@@ -14,7 +14,7 @@ const state = vi.hoisted(() => ({
   projection: null as unknown,
   commandSucceeds: false,
   relatedShells: [] as unknown[],
-  remoteShells: new Map<string, { title: string }>(),
+  remoteShells: new Map<string, { title: string; source: { tags?: string[] } }>(),
   connectedEnvironment: null as EnvironmentId | null,
   family: null as OrchestrationV2ThreadFamily | null,
   familyQuery: {},
@@ -357,7 +357,7 @@ it("shows a queued follow-up to a linked-environment thread in that thread's one
     completedAt: completedAt === null ? null : DateTime.makeUnsafe(completedAt),
     updatedAt: DateTime.makeUnsafe(startedAt),
   });
-  state.remoteShells.set("linked/remote-thread", { title: "Remote work" });
+  state.remoteShells.set("linked/remote-thread", { title: "Remote work", source: {} });
   state.projection = {
     ...projection,
     subagents: [
@@ -439,4 +439,30 @@ it("formats subagent tooltip previews as plain text and hides completion placeho
   await screen.getByRole("button", { name: /Placeholder child/ }).hover();
   const placeholderTooltip = await waitForTooltip("Placeholder child");
   expect(placeholderTooltip).not.toContain("Child task ended with status completed");
+});
+
+it.each([
+  ["cn:auto-visible:etech", 1],
+  ["bugfix", 0],
+])("marks a related thread tagged %s with %i company shields", async (tag, count) => {
+  setup();
+  state.relatedShells = [
+    {
+      id: ThreadId.make("source"),
+      title: "Source",
+      tags: [tag],
+      lineage: { parentThreadId: null, relationshipToParent: null },
+      forkedFrom: null,
+    },
+  ];
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={threadId}
+      showLineage
+      showSideChats
+    />,
+  );
+  await expect.element(screen.getByText("Source", { exact: true })).toBeVisible();
+  expect(screen.container.querySelectorAll("[data-company-shield]")).toHaveLength(count);
 });

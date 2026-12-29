@@ -3,8 +3,6 @@ import { useCallback, useLayoutEffect, useRef } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
 const OVERLAY_LAYOUT = { position: "absolute" as const, top: 0, left: 0, right: 0, bottom: 0 };
-/** fork: only the leading edge, for a row whose other areas take their own touches. */
-const LEADING_LAYOUT = { position: "absolute" as const, top: 0, left: 0, bottom: 0, width: 32 };
 
 interface NativeProps extends SharedViewProps {
   items?: ReadonlyArray<NavigationFilter>;
@@ -42,7 +40,6 @@ export function MenuOverlay(props: {
   readonly onSelect: (id: string) => void;
   readonly onPress?: () => void;
   readonly accessibilityTitle?: string;
-  readonly leadingOnly?: boolean;
 }) {
   const handlers = useRef({ onSelect: props.onSelect, onPress: props.onPress });
   useLayoutEffect(() => {
@@ -62,7 +59,7 @@ export function MenuOverlay(props: {
       items={props.items}
       accessibilityTitle={props.accessibilityTitle ?? ""}
       opensOnLongPress={props.onPress !== undefined}
-      layout={props.leadingOnly === true ? LEADING_LAYOUT : OVERLAY_LAYOUT}
+      layout={OVERLAY_LAYOUT}
       ref={ref}
     />
   );

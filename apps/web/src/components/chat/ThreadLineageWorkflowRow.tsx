@@ -28,6 +28,10 @@ import {
   THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS,
   THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS,
 } from "./threadDetailsPanelStyles";
+import {
+  ThreadCompanyShieldMark,
+  ThreadCompanyShieldNote,
+} from "../../cn/companyShield/ThreadCompanyShield.cn";
 
 export function phaseElapsed(phase: SubagentWorkflowGroup["phases"][number]) {
   const instants = (key: "startedAt" | "completedAt") =>
@@ -107,8 +111,11 @@ function WorkflowMemberRow({
             providerEntries={providerEntries}
             status={member.status}
           />
-          <span className="min-w-0 flex-1 truncate text-left" dir={textDirection(member.title)}>
-            {member.title}
+          <span className="flex min-w-0 flex-1 items-center gap-1.5">
+            <span className="min-w-0 truncate text-left" dir={textDirection(member.title)}>
+              {member.title}
+            </span>
+            <ThreadCompanyShieldMark environmentId={environmentId} threadId={threadId} />
           </span>
           <span className="sr-only">{member.status}</span>
           {member.cached || member.startedAt ? (
@@ -131,6 +138,11 @@ function WorkflowMemberRow({
             status={member.status}
             result={member.result ?? member.error}
             progress={member.progress}
+          />
+          <ThreadCompanyShieldNote
+            environmentId={environmentId}
+            threadId={threadId}
+            className="px-1 pb-2"
           />
         </ThreadHoverCardPopup>
       </Tooltip>

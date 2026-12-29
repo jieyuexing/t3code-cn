@@ -53,12 +53,15 @@ import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { CompanyShield } from "~/cn/companyShield/CompanyShield.cn";
 import { useMediaDrawerEntry } from "~/cn/mediaDrawer/MediaDrawerControl.cn";
 
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
   activeThreadId: ThreadId;
   activeThreadTitle: string;
+  /** Raw persisted tags of the open thread, for the company data shield. */
+  activeThreadTags?: ReadonlyArray<string> | undefined;
   activeThreadLinkOrigin?: string | null | undefined;
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
@@ -91,6 +94,7 @@ export const ChatHeader = memo(function ChatHeader({
   activeThreadEnvironmentId,
   activeThreadId,
   activeThreadTitle,
+  activeThreadTags,
   activeThreadLinkOrigin,
   isServerThread,
   activeProject,
@@ -191,6 +195,7 @@ export const ChatHeader = memo(function ChatHeader({
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- title, font and rename changes resize the breadcrumb text without resizing the list, so it re-measures
     activeProjectName,
     activeThreadTitle,
+    activeThreadTags,
     originTitle,
     interfaceFont,
     isRenamingTitle,
@@ -408,6 +413,7 @@ export const ChatHeader = memo(function ChatHeader({
           </>
         ) : null}
         <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
+          <CompanyShield tags={activeThreadTags} className="me-1" />
           {renamingTitle !== null ? (
             <input
               autoFocus

@@ -82,30 +82,6 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
   });
-
-  it("includes edit-tags when supported on non-archived threads and disables it without operate scope", () => {
-    const enabledItems = buildThreadActionMenuItems({
-      ...baseState,
-      supports: { ...baseState.supports, tags: true },
-    });
-    const tagItem = enabledItems.find((item) => item.id === "edit-tags");
-    expect(tagItem).toMatchObject({ id: "edit-tags", label: "Tags…", icon: "hash" });
-    expect(tagItem?.disabled).toBeUndefined();
-
-    const readonlyItems = buildThreadActionMenuItems({
-      ...baseState,
-      canOperate: false,
-      supports: { ...baseState.supports, tags: true },
-    });
-    expect(readonlyItems.find((item) => item.id === "edit-tags")?.disabled).toBe(true);
-
-    const archivedItems = buildThreadActionMenuItems({
-      ...baseState,
-      isArchived: true,
-      supports: { ...baseState.supports, tags: true },
-    });
-    expect(archivedItems.some((item) => item.id === "edit-tags")).toBe(false);
-  });
 });
 
 describe("buildSidebarThreadMenuItems", () => {

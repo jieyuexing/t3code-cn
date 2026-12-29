@@ -93,6 +93,52 @@ it.each(["blur", "Enter"] as const)(
   },
 );
 
+// 用户 12-29：标题旁只读小盾牌，替代退役的分类标签。
+it("标题旁给公司资料会话画盾牌，窄栏里不挤小；普通会话没有", async () => {
+  const view = (tags: ReadonlyArray<string>, width: number) => (
+    <div style={{ width }}>
+      <ChatHeader
+        activeThreadEnvironmentId={EnvironmentId.make("environment")}
+        activeThreadId={ThreadId.make("thread")}
+        activeThreadTitle="A very long company thread title that cannot possibly fit in a narrow header"
+        activeThreadTags={tags}
+        isServerThread
+        activeProject={null}
+        originTitle={null}
+        originDescription={null}
+        onOpenOrigin={() => {}}
+        rightPanelOpen={false}
+        onNewThreadInProject={() => {}}
+      />
+    </div>
+  );
+  await using screen = await render(view(["bugfix"], 640));
+  const shield = () => screen.container.querySelector<HTMLElement>("[data-company-shield]");
+  expect(shield()).toBeNull();
+
+  const measured: Array<Record<string, number>> = [];
+  for (const width of [640, 320]) {
+    await screen.rerender(view(["ETECH"], width));
+    const title = screen.getByRole("button", { name: /^Thread actions for/ }).element();
+    const box = shield()!.getBoundingClientRect();
+    const gap = title.getBoundingClientRect().left - box.right;
+    expect(gap).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThanOrEqual(12);
+    measured.push({ width, shieldWidth: box.width, gap, titleWidth: title.clientWidth });
+  }
+  expect(measured[1]!.shieldWidth).toBe(measured[0]!.shieldWidth);
+  console.info("[shield] header", JSON.stringify(measured));
+
+  await userEvent.click(shield()!);
+  await expect
+    .element(
+      page
+        .getByRole("dialog")
+        .getByText("Model and device dispatch is restricted for this thread."),
+    )
+    .toBeVisible();
+});
+
 function DetailsMediaEntry() {
   return useMediaDrawerEntry("details");
 }

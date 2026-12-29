@@ -17,8 +17,6 @@ import * as Option from "effect/Option";
 import * as ServerConfig from "../config.ts";
 import {
   AUTO_TAGS_FILE,
-  COMPANY_AUTO_TAG,
-  COMPANY_AUTO_VISIBLE_TAG,
   COMPANY_TAG_KEY,
   INLINE_CODE_OR_QUOTE_RE,
   commandPatternToRegExp,
@@ -122,8 +120,9 @@ export interface EtechMcpTurnInput {
 
 export interface EtechMcpThreadContext {
   readonly threadId?: ThreadId | undefined;
-  readonly tags?: ReadonlyArray<string> | undefined;
   readonly turnMessage?: EtechMcpTurnMessage | null | undefined;
+  /** 本轮开始后追加进来的消息，按发送顺序。 */
+  readonly appendedMessages?: ReadonlyArray<EtechMcpTurnMessage> | undefined;
   readonly workspaceRoot?: string | null | undefined;
   readonly worktreePath?: string | null | undefined;
   readonly autoTagsDoc?: AutoTagsDocument | undefined;
@@ -292,20 +291,19 @@ function hasCompanyTargetText(
   return false;
 }
 
-/**
- * 仅本人手动的可见 ETECH 触发常驻挂载；规则自动打的（含 cn:auto-visible:etech）、历史自动标签组合（含 cn:auto:etech）和纯后台保护 cn:company 都不算。
- */
-export function hasVisibleUserEtechTag(tags: ReadonlyArray<string> | undefined): boolean {
-  if (tags === undefined || tags.length === 0) return false;
-  const keys = new Set(tags.map((tag) => tag.trim().toLowerCase()));
-  return (
-    keys.has(COMPANY_TAG_KEY) && !keys.has(COMPANY_AUTO_TAG) && !keys.has(COMPANY_AUTO_VISIBLE_TAG)
-  );
+interface EtechMcpPathContext {
+  readonly workspaceRoot: string | null;
+  readonly worktreePath: string | null;
+}
+
+function disablesEtechMcp(clauses: ReadonlyArray<ExtractedClause>): boolean {
+  return EXPLICIT_DISABLE_ETECH_MCP_RE.test(clauses.map((clause) => clause.prose).join(" "));
 }
 
 /**
  * 识别当前直发用户消息是否需要开启 etech-mcp：
- * - 独立 `#etech`（与 autoTagReactor 同口径，消除首条消息落库竞态）
+ * - 明确说不用 etech-mcp 时一律不开
+ * - 独立 `#etech`（只开本轮，判定口径与 autoTagReactor 的后台保护一致）
  * - 明确的当轮公司代码查询 / 业务请求（普通提及、引用、代码块、否定、元配置讨论及模型/代理消息不触发）
  */
 export function detectTurnEtechMcpDemand(input: {
@@ -318,18 +316,17 @@ export function detectTurnEtechMcpDemand(input: {
   if (!isDirectUserInputMessage(input.threadId, input.message)) {
     return "none";
   }
-  if (hasExplicitCompanyHashtag(input.message.text)) {
-    return "hashtag";
-  }
   const matchers = compileEtechMatchers(input.autoTagsDoc);
   const pathContext = {
     workspaceRoot: input.workspaceRoot ?? null,
     worktreePath: input.worktreePath ?? null,
   };
   const clauses = extractClausesWithMatchers(input.message.text, matchers, pathContext);
-  const fullProse = clauses.map((clause) => clause.prose).join(" ");
-  if (EXPLICIT_DISABLE_ETECH_MCP_RE.test(fullProse)) {
+  if (disablesEtechMcp(clauses)) {
     return "none";
+  }
+  if (hasExplicitCompanyHashtag(input.message.text)) {
+    return "hashtag";
   }
 
   for (const clause of clauses) {
@@ -428,6 +425,48 @@ function extractClausesWithMatchers(
   return clauses;
 }
 
+function turnDemandsEtechMcp(
+  context: EtechMcpThreadContext & {
+    readonly threadId: ThreadId;
+    readonly turnMessage: EtechMcpTurnMessage;
+  },
+): boolean {
+  const autoTagsDoc = context.autoTagsDoc ?? EMPTY_AUTO_TAGS_DOCUMENT;
+  const pathContext: EtechMcpPathContext = {
+    workspaceRoot: context.workspaceRoot ?? null,
+    worktreePath: context.worktreePath ?? null,
+  };
+  let enabled = false;
+  // 明确关闭比宽泛的查询措辞分量重，只有再写 `#etech` 才重开。
+  let closed = false;
+  for (const message of [context.turnMessage, ...(context.appendedMessages ?? [])]) {
+    if (!isDirectUserInputMessage(context.threadId, message)) continue;
+    const clauses = extractClausesWithMatchers(
+      message.text,
+      compileEtechMatchers(autoTagsDoc),
+      pathContext,
+    );
+    if (disablesEtechMcp(clauses)) {
+      enabled = false;
+      closed = true;
+      continue;
+    }
+    const demand = detectTurnEtechMcpDemand({
+      threadId: context.threadId,
+      message,
+      autoTagsDoc,
+      ...pathContext,
+    });
+    if (demand === "hashtag") {
+      enabled = true;
+      closed = false;
+    } else if (demand === "query" && !closed) {
+      enabled = true;
+    }
+  }
+  return enabled;
+}
+
 export function shouldEnableEtechMcp(input: {
   readonly registeredEnabled: boolean;
   readonly threadOverride: boolean | undefined;
@@ -442,19 +481,9 @@ export function shouldEnableEtechMcp(input: {
   if (!input.registeredEnabled) {
     return false;
   }
-  if (hasVisibleUserEtechTag(input.context?.tags)) {
-    return true;
-  }
-  if (input.context?.threadId !== undefined && input.context.turnMessage != null) {
-    return (
-      detectTurnEtechMcpDemand({
-        threadId: input.context.threadId,
-        message: input.context.turnMessage,
-        autoTagsDoc: input.context.autoTagsDoc ?? EMPTY_AUTO_TAGS_DOCUMENT,
-        workspaceRoot: input.context.workspaceRoot,
-        worktreePath: input.context.worktreePath,
-      }) !== "none"
-    );
+  const { threadId, turnMessage } = input.context ?? {};
+  if (threadId !== undefined && turnMessage != null) {
+    return turnDemandsEtechMcp({ ...input.context, threadId, turnMessage });
   }
   return false;
 }
@@ -534,19 +563,26 @@ export interface ThreadRecordsReader {
   >;
 }
 
-function resolveActiveTurnMessage(
+/** 本轮的首条消息，以及之后追加进本轮（含续跑前各段）的消息。 */
+function resolveActiveTurnMessages(
   runs: ReadonlyArray<OrchestrationV2Run>,
   messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
   threadId: ThreadId,
   turnInput?: EtechMcpTurnInput,
-): EtechMcpTurnMessage | null {
+): {
+  readonly turnMessage: EtechMcpTurnMessage | null;
+  readonly appendedMessages: ReadonlyArray<EtechMcpTurnMessage>;
+} {
   const targetRun =
     turnInput?.runId !== undefined
       ? runs.find((run) => run.id === turnInput.runId)
       : runs.findLast((run) => ACTIVE_RUN_STATUSES.has(run.status));
 
+  const turnRunIds = new Set<RunId>();
+  let firstMessage: OrchestrationV2ConversationMessage | undefined;
   let cursor = targetRun;
   for (let hop = 0; hop < 5 && cursor !== undefined; hop++) {
+    turnRunIds.add(cursor.id);
     const msg = messages.find((candidate) => candidate.id === cursor!.userMessageId);
     if (msg !== undefined) {
       if (
@@ -558,10 +594,30 @@ function resolveActiveTurnMessage(
         cursor = runs.find((run) => run.id === prevRunId);
         continue;
       }
-      return msg;
+      firstMessage = msg;
     }
     break;
   }
+
+  // 启动中的追加先排成单独的 run，开跑后才并入本轮。
+  for (const run of runs) {
+    if (
+      run.status === "queued" &&
+      run.steerWhenReadyRunId !== undefined &&
+      turnRunIds.has(run.steerWhenReadyRunId)
+    ) {
+      turnRunIds.add(run.id);
+    }
+  }
+  // 提问的回答正文带着代理写的问题，不算本人追加的请求。
+  const appendedMessages = messages.filter(
+    (message) =>
+      message.runId !== null &&
+      turnRunIds.has(message.runId) &&
+      message.id !== firstMessage?.id &&
+      !message.id.startsWith("async-answer:"),
+  );
+  if (firstMessage !== undefined) return { turnMessage: firstMessage, appendedMessages };
 
   if (turnInput?.message !== undefined) {
     const rawText =
@@ -569,28 +625,31 @@ function resolveActiveTurnMessage(
         ? turnInput.message.text.slice(turnInput.inlineContextLength)
         : turnInput.message.text;
     return {
-      threadId,
-      role: "user",
-      createdBy: turnInput.message.createdBy,
-      creationSource: turnInput.message.creationSource,
-      text: rawText,
-      scheduledTaskId: undefined,
-      senderThreadId: undefined,
-      linkedSender: undefined,
-      context: undefined,
-      workflowScript: undefined,
-      notification: undefined,
-      delegatedCompletion: undefined,
+      appendedMessages,
+      turnMessage: {
+        threadId,
+        role: "user",
+        createdBy: turnInput.message.createdBy,
+        creationSource: turnInput.message.creationSource,
+        text: rawText,
+        scheduledTaskId: undefined,
+        senderThreadId: undefined,
+        linkedSender: undefined,
+        context: undefined,
+        workflowScript: undefined,
+        notification: undefined,
+        delegatedCompletion: undefined,
+      },
     };
   }
-  return null;
+  return { turnMessage: null, appendedMessages };
 }
 
 export const readEtechMcpThreadContext = Effect.fn("cn.etechMcpPolicy.readThreadContext")(
   function* (input: {
     readonly thread: Pick<
       OrchestrationV2AppThread,
-      "id" | "projectId" | "tags" | "toolOverrides" | "worktreePath"
+      "id" | "projectId" | "toolOverrides" | "worktreePath"
     >;
     readonly registeredMcpServers: Readonly<Record<string, { readonly enabled: boolean }>>;
     readonly reader: ThreadRecordsReader;
@@ -605,29 +664,22 @@ export const readEtechMcpThreadContext = Effect.fn("cn.etechMcpPolicy.readThread
       registered === undefined ||
       !registered.enabled ||
       (input.thread.toolOverrides?.mcpServers !== undefined &&
-        Object.hasOwn(input.thread.toolOverrides.mcpServers, ETECH_MCP_SERVER_NAME)) ||
-      hasVisibleUserEtechTag(input.thread.tags)
+        Object.hasOwn(input.thread.toolOverrides.mcpServers, ETECH_MCP_SERVER_NAME))
     ) {
-      return {
-        threadId: input.thread.id,
-        tags: input.thread.tags,
-      };
+      return { threadId: input.thread.id };
     }
 
     const records = yield* input.reader
       .getThreadRecords(input.thread.id, ["runs", "messages"])
       .pipe(Effect.orElseSucceed(() => null));
-    const turnMessage = resolveActiveTurnMessage(
+    const { turnMessage, appendedMessages } = resolveActiveTurnMessages(
       records?.runs ?? [],
       records?.messages ?? [],
       input.thread.id,
       input.turnInput,
     );
     if (turnMessage === null) {
-      return {
-        threadId: input.thread.id,
-        tags: input.thread.tags,
-      };
+      return { threadId: input.thread.id };
     }
 
     const autoTagsDoc = yield* loadAutoTagsForServer(input.stateDir);
@@ -642,8 +694,8 @@ export const readEtechMcpThreadContext = Effect.fn("cn.etechMcpPolicy.readThread
 
     return {
       threadId: input.thread.id,
-      tags: input.thread.tags,
       turnMessage,
+      appendedMessages,
       workspaceRoot,
       worktreePath: input.thread.worktreePath,
       autoTagsDoc,
@@ -656,7 +708,7 @@ export const readEtechMcpGatewayContext = Effect.fn("cn.etechMcpPolicy.readGatew
     settings: ServerSettings,
     thread: Pick<
       OrchestrationV2AppThread,
-      "id" | "projectId" | "tags" | "toolOverrides" | "worktreePath"
+      "id" | "projectId" | "toolOverrides" | "worktreePath"
     > | null,
     serverName: string,
     reader: ThreadRecordsReader,
@@ -678,7 +730,7 @@ export const readEtechMcpGatewayContext = Effect.fn("cn.etechMcpPolicy.readGatew
 export const readEtechMcpListContext = Effect.fn("cn.etechMcpPolicy.readListContext")(function* (
   settings: ServerSettings,
   thread:
-    | Pick<OrchestrationV2AppThread, "id" | "projectId" | "tags" | "toolOverrides" | "worktreePath">
+    | Pick<OrchestrationV2AppThread, "id" | "projectId" | "toolOverrides" | "worktreePath">
     | undefined,
   reader: ThreadRecordsReader,
   projectService?: Pick<ProjectService.ProjectService["Service"], "getById">,

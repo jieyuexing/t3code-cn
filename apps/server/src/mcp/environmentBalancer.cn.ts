@@ -10,6 +10,7 @@ import {
   OrchestratorMcpFailure,
   type OrchestratorMcpTaskRole,
 } from "@t3tools/contracts/orchestratorMcp";
+import { carriesCompanyData } from "@t3tools/contracts/threadTags";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
@@ -329,7 +330,7 @@ function isEtechTask(input: {
   readonly taskText: string;
   readonly etechPatterns: ReadonlyArray<string>;
 }): boolean {
-  if (input.parentTags?.some((tag) => ["etech", "cn:company"].includes(tag.toLowerCase()))) {
+  if (carriesCompanyData(input.parentTags ?? [])) {
     return true;
   }
   for (const pattern of input.etechPatterns) {

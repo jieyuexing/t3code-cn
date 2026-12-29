@@ -26,6 +26,10 @@ import { findRevealRef } from "./markdownFindContext";
 import { useTallEnoughToFold } from "./useTallEnoughToFold";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { EnvironmentSubagentAvatar } from "./V2LifecycleRow";
+import {
+  ThreadCompanyShieldMark,
+  ThreadCompanyShieldNote,
+} from "../../cn/companyShield/ThreadCompanyShield.cn";
 
 const FOLDED_SCRIPT_MASK = "linear-gradient(to bottom, black calc(100% - 1.75rem), transparent)";
 
@@ -162,8 +166,11 @@ function WorkflowMemberRow(props: {
             status={member.status}
           />
           <span className="min-w-0 flex-1">
-            <span dir="auto" className="block truncate text-xs font-medium text-foreground">
-              {member.title}
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span dir="auto" className="min-w-0 truncate text-xs font-medium text-foreground">
+                {member.title}
+              </span>
+              <ThreadCompanyShieldMark environmentId={props.environmentId} threadId={threadId} />
             </span>
             {detail ? (
               <span
@@ -205,6 +212,11 @@ function WorkflowMemberRow(props: {
             status={member.status}
             result={member.result ?? member.error}
             progress={member.progress}
+          />
+          <ThreadCompanyShieldNote
+            environmentId={props.environmentId}
+            threadId={threadId}
+            className="px-1 pb-2"
           />
         </ThreadHoverCardPopup>
       </Tooltip>

@@ -261,6 +261,19 @@ describe("闸门 2：线程资格硬门", () => {
     ).toEqual({ ok: false, reason: "company_or_blocked_scope" });
   });
 
+  it("只剩历史自动标记也拦截会话精灵", () => {
+    for (const tags of [["cn:auto:etech"], ["cn:auto-visible:etech"]]) {
+      expect(
+        evaluateThreadEligibility(
+          baseCandidate({ threadTitle: "普通标题", tags }),
+          DEFAULT_SESSION_SPRITE_CONFIG,
+          [],
+          NOW,
+        ),
+      ).toEqual({ ok: false, reason: "company_or_blocked_scope" });
+    }
+  });
+
   it("拦截冷却不足，支持 bypassIdle；拦截重复非 error run（error 允许重测）", () => {
     const fresh = baseCandidate({ sampledAt: NOW - 2 * 60_000 });
     expect(evaluateThreadEligibility(fresh, DEFAULT_SESSION_SPRITE_CONFIG, [], NOW)).toEqual({

@@ -27,7 +27,7 @@ const { useLocalStorage: realUseLocalStorage } = await vi.importActual<
 
 // fork（用户 12-11「这些定制化的功能在这个面板里都能有体现」）：面板里能看到 fork 的布局项与列表开关。
 describe("「侧边栏线程行」面板里的 fork 定制", () => {
-  it("列出「活动日期」「标签」两个布局项和「列表与分组」开关，拖进已隐藏后预览跟着变", async () => {
+  it("列出「活动日期」布局项和「列表与分组」开关，没有分类标签；拖进已隐藏后预览跟着变", async () => {
     using stack = new DisposableStack();
     const previous = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previous));
@@ -52,22 +52,18 @@ describe("「侧边栏线程行」面板里的 fork 定制", () => {
     const chip = (id: string) =>
       document.querySelector<HTMLElement>(`[data-layout-key="${id}"]`)!.dataset.layoutItemLine;
     expect(bottom.textContent).toContain("Activity date");
-    expect(bottom.textContent).toContain("Tags");
     expect(chip("activeDate")).toBe("bottom");
-    expect(chip("tags")).toBe("bottom");
-    expect(document.querySelector("[data-sidebar-tags-note]")!.textContent).toContain(
-      "cn-auto-tags.json",
-    );
-    expect(document.querySelectorAll("[data-sidebar-thread-tags]").length).toBeGreaterThan(0);
+    expect(document.querySelector('[data-layout-key="tags"]')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/\btags\b|cn-auto-tags/i);
     expect(document.querySelectorAll("[data-sidebar-thread-active-date]").length).toBeGreaterThan(
       0,
     );
 
-    // 键盘把「标签」从底部移到已隐藏（↓），预览里的标签随之消失。
-    document.querySelector<HTMLElement>('[data-layout-key="tags"]')!.focus();
+    // 键盘把「活动日期」从底部移到已隐藏（↓），预览里的日期随之消失。
+    document.querySelector<HTMLElement>('[data-layout-key="activeDate"]')!.focus();
     await userEvent.keyboard("{ArrowDown}");
-    expect(chip("tags")).toBe("hidden");
-    expect(document.querySelectorAll("[data-sidebar-thread-tags]")).toHaveLength(0);
+    expect(chip("activeDate")).toBe("hidden");
+    expect(document.querySelectorAll("[data-sidebar-thread-active-date]")).toHaveLength(0);
 
     const options = document.querySelectorAll("[data-sidebar-list-option]");
     expect(options).toHaveLength(8);
@@ -83,7 +79,7 @@ describe("「侧边栏线程行」面板里的 fork 定制", () => {
 
     // Reset 同时还原布局和列表开关。
     await userEvent.click(screen.getByRole("button", { name: "Reset", exact: true }));
-    expect(chip("tags")).toBe("bottom");
+    expect(chip("activeDate")).toBe("bottom");
     expect(storage.get(OFF_KEY)).toEqual([]);
   });
 });

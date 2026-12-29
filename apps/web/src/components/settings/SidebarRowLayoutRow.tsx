@@ -106,9 +106,9 @@ import {
   DialogTrigger,
 } from "../ui/dialog";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
-import { SidebarListOptionsSection, SidebarTagsNote } from "./SidebarListOptionsSection.cn";
+import { SidebarListOptionsSection } from "./SidebarListOptionsSection.cn";
 import { useSidebarListOptionsOff } from "../sidebar/sidebarListOptions.cn";
-import { CN_ROW_ITEM_ICONS, cnRowItemLabel, withPreviewTags } from "../sidebar/sidebarRowItems.cn";
+import { CN_ROW_ITEM_ICONS, cnRowItemLabel } from "../sidebar/sidebarRowItems.cn";
 import { useSearchableSetting } from "./settingsSearch";
 
 function saveLayout(layout: SidebarRowLayout) {
@@ -439,7 +439,6 @@ function SidebarRowLayoutEditor({
             hidden, the status stays at the end of the top line.
           </T>
         </p>
-        <SidebarTagsNote />
         <RowHeightChoice layout={layout} />
         <SidebarListOptionsSection />
       </div>
@@ -727,14 +726,13 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
   const [now] = useState(() => Date.now());
   if (environmentId === null) return null;
   const entries = providerEntries.get(environmentId) ?? EMPTY_PROVIDER_ENTRIES;
-  const untaggedThreads = previewThreads({
+  const threads = previewThreads({
     environmentId,
     providerInstanceId: ProviderInstanceId.make(entries.keys().next().value ?? "codex"),
     resolve: m,
     now,
     random: seed === null ? null : seededPreviewRandom(seed),
   });
-  const threads = withPreviewTags(untaggedThreads);
   // With several machines, some sample threads run on a second one.
   const showsEnvironments = several ?? spansEnvironments;
   const { layout } = props;

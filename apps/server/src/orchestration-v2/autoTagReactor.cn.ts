@@ -4,6 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { COMPANY_MARKER_TAG } from "@t3tools/contracts/threadTags";
 import {
   isListedThreadLineage,
   type OrchestrationV2AppThread,
@@ -27,20 +28,24 @@ import * as Stream from "effect/Stream";
 import * as ServerConfig from "../config.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { forkParked } from "../serverActivation.ts";
-import { COMPANY_MARKER_TAG, COMPANY_TAG, COMPANY_TAG_KEY } from "./companyTagGuard.cn.ts";
+import { COMPANY_GROUPED_TAG, COMPANY_TAG, COMPANY_TAG_KEY } from "./companyTagGuard.cn.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { canShareGroup } from "./threadGroups.ts";
 
 export const AUTO_TAGS_FILE = "cn-auto-tags.json";
+// 会话分类标签已退役：这里只写后台保护 cn:company 和一次归组状态。
 const AUTO_TAG_MARKER_PREFIX = "cn:auto:";
 const AUTO_TAG_UNTAG_PREFIX = "cn:untag:";
 export { COMPANY_TAG_KEY };
-export const COMPANY_AUTO_TAG = `${AUTO_TAG_MARKER_PREFIX}${COMPANY_TAG_KEY}`;
-const COMPANY_UNTAG = `${AUTO_TAG_UNTAG_PREFIX}${COMPANY_TAG_KEY}`;
-// 规则自动打上的可见 ETECH 带此标记，MCP 不把它当成本人手动标签。
-// 刻意不用 `cn:auto:` 前缀：该前缀下的 ETECH 是旧版隐藏标记，客户端保持不显示。
-export const COMPANY_AUTO_VISIBLE_TAG = `cn:auto-visible:${COMPANY_TAG_KEY}`;
+// 带归组记录或旧公司标签的会话不再自动归组。
+const COMPANY_OWN_THREAD_TAGS: ReadonlySet<string> = new Set([
+  COMPANY_GROUPED_TAG,
+  COMPANY_TAG_KEY,
+  `${AUTO_TAG_MARKER_PREFIX}${COMPANY_TAG_KEY}`,
+  `cn:auto-visible:${COMPANY_TAG_KEY}`,
+  `${AUTO_TAG_UNTAG_PREFIX}${COMPANY_TAG_KEY}`,
+]);
 
 const MAX_TAG_LENGTH = 64;
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
@@ -60,20 +65,9 @@ export interface AutoTagRule {
   readonly commandPatterns?: ReadonlyArray<string> | undefined;
   readonly titlePatterns?: ReadonlyArray<string> | undefined;
   readonly projectNamePatterns?: ReadonlyArray<string> | undefined;
-  /** 侧栏 ETECH 单独匹配业务路径与标题，缺省时不使用后台的宽泛条件。 */
+  /** 自动归组单独匹配业务路径与标题，缺省时不使用后台保护的宽泛条件。 */
   readonly visibleRelativePathPrefixes?: ReadonlyArray<string> | undefined;
   readonly visibleTitlePatterns?: ReadonlyArray<string> | undefined;
-}
-
-export interface AutoTagTitleRule {
-  readonly tag: string;
-  readonly titlePatterns?: ReadonlyArray<string> | undefined;
-  readonly projectNamePatterns?: ReadonlyArray<string> | undefined;
-}
-
-export interface AutoTagTitleRulesDocument {
-  readonly version: 1;
-  readonly rules: ReadonlyArray<AutoTagTitleRule>;
 }
 
 export interface AutoTagsDocument {
@@ -165,24 +159,12 @@ function normalizeRegexPatterns(raw: ReadonlyArray<string> | undefined): Array<s
   return valid.length > 0 ? valid : undefined;
 }
 
-export function extractTitleTagRules(doc: AutoTagsDocument): AutoTagTitleRulesDocument {
-  const rules: Array<AutoTagTitleRule> = [];
-  for (const rule of doc.rules) {
-    // 客户端按规则顺序给大类配色。只保留名称，不下发公司资料的匹配条件。
-    if (rule.tag.trim().toLowerCase() === COMPANY_TAG_KEY) {
-      rules.push({ tag: COMPANY_TAG });
-      continue;
-    }
-    const titlePatterns = normalizeRegexPatterns(rule.titlePatterns);
-    const projectNamePatterns = normalizeRegexPatterns(rule.projectNamePatterns);
-    if (titlePatterns === undefined && projectNamePatterns === undefined) continue;
-    rules.push({
-      tag: rule.tag,
-      ...(titlePatterns !== undefined ? { titlePatterns } : {}),
-      ...(projectNamePatterns !== undefined ? { projectNamePatterns } : {}),
-    });
-  }
-  return { version: 1, rules };
+/** 旧客户端靠这份名单认出受保护标签。只给标签名，不下发匹配条件，也不让客户端推断分类。 */
+export function companyTagRules(doc: AutoTagsDocument) {
+  return {
+    version: 1 as const,
+    rules: doc.rules.some(isCompanyRule) ? [{ tag: COMPANY_TAG }] : [],
+  };
 }
 
 export function parseAutoTagsDocument(rawJson: string): AutoTagsDocument | null {
@@ -1146,24 +1128,7 @@ function isCompanyRule(rule: AutoTagRule): boolean {
   return rule.tag.trim().toLowerCase() === COMPANY_TAG_KEY;
 }
 
-function evaluateThreadTagEligibility(
-  tags: ReadonlyArray<string> | undefined,
-  tag: string,
-): "apply" | "skip" {
-  const lowerKey = tag.trim().toLowerCase();
-  const untagKey = `${AUTO_TAG_UNTAG_PREFIX}${lowerKey}`;
-  for (const raw of tags ?? []) {
-    const normalized = raw.trim().toLowerCase();
-    if (normalized === lowerKey || (lowerKey !== COMPANY_MARKER_TAG && normalized === untagKey)) {
-      return "skip";
-    }
-  }
-  return "apply";
-}
-
-function automaticTag(tag: string): string {
-  return tag.trim().toLowerCase() === COMPANY_TAG_KEY ? COMPANY_MARKER_TAG : tag;
-}
+const tagKey = (tag: string) => tag.trim().toLowerCase();
 
 function autoTagTargetsForThread(
   thread: Pick<OrchestrationV2AppThread, "id" | "lineage" | "delegatedFrom">,
@@ -1173,50 +1138,6 @@ function autoTagTargetsForThread(
     return [thread.id, thread.lineage.rootThreadId];
   }
   return [thread.id];
-}
-
-function isDelegatedChildThread(
-  thread: Pick<OrchestrationV2AppThread, "lineage" | "delegatedFrom">,
-): boolean {
-  return thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom != null;
-}
-
-/** 公司标签只属于本人写下它的会话。普通 fork 仍照旧继承其他标签。 */
-function planInheritedTagCleanup(
-  tags: ReadonlyArray<string>,
-  delegated: boolean,
-): {
-  readonly addCompanyMarker: boolean;
-  readonly drop: ReadonlyArray<string>;
-} {
-  const lower = (tag: string) => tag.trim().toLowerCase();
-  const keys = new Set(tags.map(lower));
-  const autoKeys = new Set(
-    [...keys]
-      .filter((key) => key.startsWith(AUTO_TAG_MARKER_PREFIX))
-      .map((key) => key.slice(AUTO_TAG_MARKER_PREFIX.length)),
-  );
-  const drop = tags.filter((tag) => {
-    const key = lower(tag);
-    return (
-      key === COMPANY_TAG_KEY ||
-      key === COMPANY_AUTO_TAG ||
-      key === COMPANY_AUTO_VISIBLE_TAG ||
-      key === COMPANY_UNTAG ||
-      (delegated &&
-        (key.startsWith(AUTO_TAG_MARKER_PREFIX) ||
-          key.startsWith(AUTO_TAG_UNTAG_PREFIX) ||
-          autoKeys.has(key)))
-    );
-  });
-  return {
-    addCompanyMarker:
-      (keys.has(COMPANY_TAG_KEY) ||
-        keys.has(COMPANY_AUTO_TAG) ||
-        keys.has(COMPANY_AUTO_VISIBLE_TAG)) &&
-      !keys.has(COMPANY_MARKER_TAG),
-    drop,
-  };
 }
 
 const COMPANY_HASHTAG = /(?:^|\s)#etech(?=\s|$)/iu;
@@ -1303,16 +1224,6 @@ export function hasExplicitCompanyHashtag(text: string): boolean {
   );
 }
 
-/** `#标签` only counts as a whole word: after the start, whitespace or punctuation, and not followed by a letter, digit or `-`. */
-function findHashtaggedRuleTags(
-  text: string,
-  ruleTags: ReadonlyArray<string>,
-): ReadonlyArray<string> {
-  return ruleTags.filter((tag) =>
-    new RegExp(`(?<![^\\s\\p{P}])#${escapeRegExp(tag)}(?![A-Za-z0-9-])`, "iu").test(text),
-  );
-}
-
 export class AutoTagReactor extends Context.Service<
   AutoTagReactor,
   {
@@ -1325,7 +1236,7 @@ export interface AutoTagReactorDeps {
   readonly engine: Pick<Orchestrator.OrchestratorV2Shape, "streamDomainEvents" | "dispatch">;
   readonly projections: Pick<
     ProjectionStore.ProjectionStoreV2Shape,
-    "findThread" | "getRun" | "getUnarchivedThreadGroups"
+    "findThread" | "getUnarchivedThreadGroups"
   >;
   readonly projects: Pick<ProjectService.ProjectService["Service"], "getById">;
   readonly loadDocument: () => AutoTagsDocument;
@@ -1341,34 +1252,30 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
   const realpathCache = createRealpathCache();
   const homeDir = deps.homeDir ?? NodeOS.homedir();
 
-  // Maps target ThreadId -> lowercased rule tags already present or suppressed (`cn:untag:*`).
+  // Maps ThreadId -> markers (cn:company / grouping state) confirmed written or not needed.
   const satisfiedTagsByThread = new Map<ThreadId, Set<string>>();
   // Maps event ThreadId -> rootThreadId (or null when non-delegated) to skip redundant lookups while streaming.
   const rootByEventThread = new Map<ThreadId, ThreadId | null>();
-  const handledCompanyMessages = new Set<string>();
 
-  const markSatisfied = (threadId: ThreadId, tag: string) => {
+  const markSatisfied = (threadId: ThreadId, marker: string) => {
     if (satisfiedTagsByThread.size >= MAX_CACHE_ENTRIES) satisfiedTagsByThread.clear();
     const set = satisfiedTagsByThread.get(threadId) ?? new Set<string>();
-    set.add(tag.trim().toLowerCase());
+    set.add(marker);
     satisfiedTagsByThread.set(threadId, set);
   };
 
-  const isRuleSatisfiedOnThread = (threadId: ThreadId, tag: string): boolean =>
-    satisfiedTagsByThread.get(threadId)?.has(tag.trim().toLowerCase()) ?? false;
+  const isSatisfiedOnThread = (threadId: ThreadId, marker: string): boolean =>
+    satisfiedTagsByThread.get(threadId)?.has(marker) ?? false;
 
-  const isRuleSatisfiedEverywhere = (eventThreadId: ThreadId, tag: string): boolean => {
-    if (!isRuleSatisfiedOnThread(eventThreadId, tag)) return false;
-    if (!rootByEventThread.has(eventThreadId)) return false;
+  // 后台保护要覆盖委派子会话和它的根会话；归组状态只看发生访问的会话。
+  const needsProtection = (eventThreadId: ThreadId): boolean => {
+    if (!isSatisfiedOnThread(eventThreadId, COMPANY_MARKER_TAG)) return true;
+    if (!rootByEventThread.has(eventThreadId)) return true;
     const rootThreadId = rootByEventThread.get(eventThreadId) ?? null;
-    return rootThreadId === null || isRuleSatisfiedOnThread(rootThreadId, tag);
+    return rootThreadId !== null && !isSatisfiedOnThread(rootThreadId, COMPANY_MARKER_TAG);
   };
-
-  // 后台保护（cn:company）与可见 ETECH 各自记账，已有保护不得挡住可见标签。
-  const needsHiddenProtection = (rule: AutoTagRule, threadId: ThreadId) =>
-    !isRuleSatisfiedEverywhere(threadId, automaticTag(rule.tag));
-  const needsVisibleCompanyTag = (rule: AutoTagRule, threadId: ThreadId) =>
-    isCompanyRule(rule) && !isRuleSatisfiedOnThread(threadId, COMPANY_TAG);
+  const needsGrouping = (threadId: ThreadId): boolean =>
+    !isSatisfiedOnThread(threadId, COMPANY_GROUPED_TAG);
 
   const setTag = Effect.fnUntraced(function* (
     threadId: ThreadId,
@@ -1435,148 +1342,59 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
       ),
   );
 
-  const applyRuleToTarget = Effect.fnUntraced(function* (
-    targetThreadId: ThreadId,
-    tag: string,
-    itemId: string,
-    manual = false,
-  ) {
-    if (isRuleSatisfiedOnThread(targetThreadId, tag)) return;
-    yield* threadLocks.run(
-      targetThreadId,
-      Effect.gen(function* () {
-        if (isRuleSatisfiedOnThread(targetThreadId, tag)) return;
-        const thread = yield* projections.findThread(targetThreadId);
-        if (thread === null || thread.deletedAt !== null) return;
-
-        if (evaluateThreadTagEligibility(thread.tags, tag) === "skip") {
-          markSatisfied(targetThreadId, tag);
-          return;
-        }
-
-        const lowerKey = tag.trim().toLowerCase();
-        const markerTag =
-          lowerKey === COMPANY_TAG_KEY
-            ? COMPANY_AUTO_VISIBLE_TAG
-            : `${AUTO_TAG_MARKER_PREFIX}${lowerKey}`;
-        const existingLowerTags = new Set(
-          (thread.tags ?? []).map((existing) => existing.trim().toLowerCase()),
-        );
-
-        // 先写来源，避免两次事件之间被当成手动 ETECH 而开启 MCP。
-        const addMarker =
-          !manual && tag !== COMPANY_MARKER_TAG && !existingLowerTags.has(markerTag);
-        if (addMarker && tag === COMPANY_TAG)
-          yield* setTag(targetThreadId, itemId, markerTag, true);
-        yield* setTag(targetThreadId, itemId, tag, true);
-        if (addMarker && tag !== COMPANY_TAG) {
-          yield* setTag(targetThreadId, itemId, markerTag, true);
-        }
-        markSatisfied(targetThreadId, tag);
-        if (addMarker && tag === COMPANY_TAG && thread.group == null) {
-          yield* joinCompanyGroup(targetThreadId);
-        }
-      }).pipe(
+  const logFailure =
+    (message: string, threadId: ThreadId) =>
+    <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      effect.pipe(
         Effect.catchCause((cause) =>
           Cause.hasInterruptsOnly(cause)
             ? Effect.interrupt
-            : Effect.logWarning("cn auto tag dispatch failed", {
-                threadId: targetThreadId,
-                tag,
-                cause,
-              }),
+            : Effect.logWarning(message, { threadId, cause }),
         ),
-      ),
-    );
-  });
+      );
 
-  const dropInheritedTags = Effect.fnUntraced(function* (
-    threadId: ThreadId,
-    eventId: string,
-    delegated: boolean,
-  ) {
+  const protect = Effect.fnUntraced(function* (threadId: ThreadId, sourceId: string) {
+    if (isSatisfiedOnThread(threadId, COMPANY_MARKER_TAG)) return;
     yield* threadLocks.run(
       threadId,
       Effect.gen(function* () {
+        if (isSatisfiedOnThread(threadId, COMPANY_MARKER_TAG)) return;
         const thread = yield* projections.findThread(threadId);
         if (thread === null || thread.deletedAt !== null) return;
-        const { addCompanyMarker, drop } = planInheritedTagCleanup(thread.tags ?? [], delegated);
-        if (addCompanyMarker) yield* setTag(threadId, eventId, COMPANY_MARKER_TAG, true);
-        for (const tag of drop) {
-          yield* setTag(threadId, eventId, tag, false);
+        if (!thread.tags?.some((tag) => tagKey(tag) === COMPANY_MARKER_TAG)) {
+          yield* setTag(threadId, sourceId, COMPANY_MARKER_TAG, true);
         }
-      }).pipe(
-        Effect.catchCause((cause) =>
-          Cause.hasInterruptsOnly(cause)
-            ? Effect.interrupt
-            : Effect.logWarning("cn inherited tag cleanup failed", { threadId, cause }),
-        ),
-      ),
+        markSatisfied(threadId, COMPANY_MARKER_TAG);
+      }).pipe(logFailure("cn company protection dispatch failed", threadId)),
     );
   });
 
-  const tagFromExplicitCompanyInput = Effect.fnUntraced(function* (
+  // 只在第一次命中窄规则时尝试归组。先记状态（同一次写入补上后台标记），
+  // 写不进就不归组；归组失败或之后手动移走都不再补。
+  const groupOnFirstHit = Effect.fnUntraced(function* (threadId: ThreadId, sourceId: string) {
+    if (!needsGrouping(threadId)) return;
+    yield* threadLocks.run(
+      threadId,
+      Effect.gen(function* () {
+        if (!needsGrouping(threadId)) return;
+        const thread = yield* projections.findThread(threadId);
+        if (thread === null || thread.deletedAt !== null) return;
+        if (!thread.tags?.some((tag) => COMPANY_OWN_THREAD_TAGS.has(tagKey(tag)))) {
+          yield* setTag(threadId, sourceId, COMPANY_GROUPED_TAG, true);
+          if (thread.group == null) yield* joinCompanyGroup(threadId);
+        }
+        markSatisfied(threadId, COMPANY_GROUPED_TAG);
+      }).pipe(logFailure("cn automatic company grouping failed", threadId)),
+    );
+  });
+
+  const protectExplicitCompanyInput = (
     threadId: ThreadId,
     message: OrchestrationV2ConversationMessage,
-  ) {
-    if (!isDirectUserInputMessage(threadId, message) || !hasExplicitCompanyHashtag(message.text)) {
-      return;
-    }
-
-    const messageKey = `${threadId}\0${message.id}`;
-    yield* threadLocks.run(
-      threadId,
-      Effect.gen(function* () {
-        if (handledCompanyMessages.has(messageKey)) return;
-        const thread = yield* projections.findThread(threadId);
-        if (thread === null || thread.deletedAt !== null) return;
-        const tags = thread.tags ?? [];
-        const keys = tags.map((tag) => tag.trim().toLowerCase());
-
-        // 先保留公司保护，再清理自动标记和撤销记录，让本人写的 #etech 升为手动标签。
-        if (!keys.includes(COMPANY_MARKER_TAG))
-          yield* setTag(threadId, message.id, COMPANY_MARKER_TAG, true);
-        if (!keys.includes(COMPANY_TAG_KEY)) yield* setTag(threadId, message.id, COMPANY_TAG, true);
-        for (const tag of tags) {
-          const key = tag.trim().toLowerCase();
-          if (key === COMPANY_AUTO_TAG || key === COMPANY_AUTO_VISIBLE_TAG || key === COMPANY_UNTAG)
-            yield* setTag(threadId, message.id, tag, false);
-        }
-        if (handledCompanyMessages.size >= MAX_CACHE_ENTRIES) handledCompanyMessages.clear();
-        handledCompanyMessages.add(messageKey);
-      }).pipe(
-        Effect.catchCause((cause) =>
-          Cause.hasInterruptsOnly(cause)
-            ? Effect.interrupt
-            : Effect.logWarning("cn explicit company tag dispatch failed", { threadId, cause }),
-        ),
-      ),
-    );
-  });
-
-  const tagFromFirstMessage = Effect.fnUntraced(function* (
-    threadId: ThreadId,
-    item: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>,
-  ) {
-    if (item.runId === null || !item.text.includes("#")) return;
-    const ruleTags = deps
-      .loadDocument()
-      .rules.map((rule) => rule.tag)
-      .filter((tag) => tag.trim().toLowerCase() !== COMPANY_TAG_KEY);
-    const tags = findHashtaggedRuleTags(item.text, ruleTags);
-    if (tags.length === 0) return;
-
-    const run = yield* projections.getRun(threadId, item.runId);
-    if (run === undefined || run.ordinal !== 1 || run.userMessageId !== item.messageId) return;
-    const thread = yield* projections.findThread(threadId);
-    if (thread === null || thread.deletedAt !== null) return;
-
-    for (const tag of tags) {
-      for (const targetThreadId of autoTagTargetsForThread(thread)) {
-        yield* applyRuleToTarget(targetThreadId, tag, item.id, true);
-      }
-    }
-  });
+  ) =>
+    isDirectUserInputMessage(threadId, message) && hasExplicitCompanyHashtag(message.text)
+      ? protect(threadId, message.id)
+      : Effect.void;
 
   const handle: AutoTagReactor["Service"]["handle"] = Effect.fn("AutoTagReactor.handle")(
     function* (event) {
@@ -1586,15 +1404,8 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
       }
 
       if (event.type === "message.updated") {
-        yield* tagFromExplicitCompanyInput(event.threadId, event.payload);
+        yield* protectExplicitCompanyInput(event.threadId, event.payload);
         return;
-      }
-
-      if (event.type === "thread.created") {
-        const delegated = isDelegatedChildThread(event.payload);
-        if (delegated || event.payload.lineage.relationshipToParent === "fork") {
-          yield* dropInheritedTags(event.threadId, event.id, delegated);
-        }
       }
 
       if (event.type === "thread.created" || event.type === "thread.metadata-updated") {
@@ -1603,11 +1414,11 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
 
         const activeRules = doc.rules.filter(
           (rule) =>
-            (((rule.titlePatterns?.length ?? 0) > 0 ||
+            isCompanyRule(rule) &&
+            ((((rule.titlePatterns?.length ?? 0) > 0 ||
               (rule.projectNamePatterns?.length ?? 0) > 0) &&
-              needsHiddenProtection(rule, event.threadId)) ||
-            ((rule.visibleTitlePatterns?.length ?? 0) > 0 &&
-              needsVisibleCompanyTag(rule, event.threadId)),
+              needsProtection(event.threadId)) ||
+              ((rule.visibleTitlePatterns?.length ?? 0) > 0 && needsGrouping(event.threadId))),
         );
         if (activeRules.length === 0) return;
 
@@ -1627,20 +1438,18 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
         const inheritedTitle =
           thread.lineage.relationshipToParent === "fork" && event.payload.title?.endsWith(" fork");
         for (const rule of activeRules) {
-          const visibleHit =
+          const narrowHit =
             !inheritedTitle &&
-            needsVisibleCompanyTag(rule, event.threadId) &&
+            needsGrouping(event.threadId) &&
             matchVisibleTitleRule(rule, event.payload.title);
           if (
-            visibleHit ||
+            narrowHit ||
             matchAutoTagMetadataRule(rule, { title: event.payload.title, projectTitle })
           ) {
-            for (const targetThreadId of targets) {
-              yield* applyRuleToTarget(targetThreadId, automaticTag(rule.tag), event.id);
-            }
+            for (const targetThreadId of targets) yield* protect(targetThreadId, event.id);
           }
-          // 标题只给本会话打可见标签，不经父子关系传给根会话。
-          if (visibleHit) yield* applyRuleToTarget(event.threadId, COMPANY_TAG, event.id);
+          // 归组只看发生命中的会话，不经父子关系传给根会话。
+          if (narrowHit) yield* groupOnFirstHit(event.threadId, event.id);
         }
         return;
       }
@@ -1648,10 +1457,6 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
       if (event.type !== "turn-item.updated") return;
 
       const item = event.payload;
-      if (item.type === "user_message") {
-        yield* tagFromFirstMessage(event.threadId, item);
-        return;
-      }
       if (
         item.type !== "file_change" &&
         item.type !== "file_search" &&
@@ -1666,8 +1471,7 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
 
       const activeRules = doc.rules.filter(
         (rule) =>
-          needsHiddenProtection(rule, event.threadId) ||
-          needsVisibleCompanyTag(rule, event.threadId),
+          isCompanyRule(rule) && (needsProtection(event.threadId) || needsGrouping(event.threadId)),
       );
       if (activeRules.length === 0) return;
 
@@ -1704,11 +1508,9 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
         ) {
           continue;
         }
-        for (const targetThreadId of targets) {
-          yield* applyRuleToTarget(targetThreadId, automaticTag(rule.tag), item.id);
-        }
-        // 真实访问公司路径、命令或工具才显示 ETECH，且只落在发生访问的会话。
-        if (!needsVisibleCompanyTag(rule, event.threadId)) continue;
+        for (const targetThreadId of targets) yield* protect(targetThreadId, item.id);
+        // 真实访问公司路径、命令或工具才归组，且只落在发生访问的会话。
+        if (!needsGrouping(event.threadId)) continue;
         const command =
           item.type === "command_execution"
             ? extractCommandPathCandidates(item.input, defaultCwd, homeDir, true)
@@ -1727,7 +1529,7 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
             realpathCache,
           )
         )
-          yield* applyRuleToTarget(event.threadId, COMPANY_TAG, item.id);
+          yield* groupOnFirstHit(event.threadId, item.id);
       }
     },
     (effect, event) =>

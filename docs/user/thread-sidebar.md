@@ -10,7 +10,7 @@ The app remembers your choices on this device. New environments appear by defaul
 
 On web and desktop, right-click a group heading and choose **Only show this group** or **Hide this group**. This applies to subgroups and to threads in every section, including project folders. The open thread stays visible, and search still finds threads in hidden groups. The line above the list shows how many hidden threads need attention. Use **Restore** to bring back one group or show all groups. This filter is remembered on this device.
 
-Open a thread’s row or title menu to manage its tags.
+On web and desktop, a shield next to a thread’s title means company data protection is on: model and device dispatch is restricted for that thread. Hover, click or focus it to read this.
 
 ## Start a thread
 
@@ -53,7 +53,7 @@ If a turn fails because its workspace folder is missing, T3 pauses sending and s
 
 On web and desktop, a thread keeps its place and group when it starts, finishes, fails, or needs input. Only its status changes, and there is no **Working** section. Grouped threads are indented along a line that leads back to their group's heading. Threads without a group still list above all groups, and you can still drag threads to reorder them.
 
-Rows in a group are compact. The group lead has larger, bolder text, and child threads have smaller text. A child thread listed directly below its main thread is indented and joined to it with a short line. A row with tags stays one line high and shows one tag, with a count of the others; hover over the row to see them all. The row’s action buttons appear in the empty space at its right end, so they never cover the title, tag, status, or date. In a narrow sidebar the date, the other-machine icon, and then the tag count are left out, and the status moves in front of the title. Rows that also show something else under the title, such as a pull request or running subagents, keep a second line with the tags on it. If you have rearranged **Sidebar thread rows**, rows keep your lines.
+Rows in a group are compact. The group lead has larger, bolder text, and child threads have smaller text. A child thread listed directly below its main thread is indented and joined to it with a short line. The row’s action buttons appear in the empty space at its right end, so they never cover the title, status, or date. In a narrow sidebar the date and the other-machine icon are left out, and the status moves in front of the title. If you have rearranged **Sidebar thread rows**, rows keep your lines.
 
 **Fixed directory** is on by default, per device. To get the **Working** section back, turn it off in **Settings → Appearance → Sidebar thread rows**.
 

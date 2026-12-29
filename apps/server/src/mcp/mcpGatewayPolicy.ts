@@ -112,18 +112,12 @@ export const gatewayStillAllows = (
   thread: {
     readonly projectId: ProjectId | null;
     readonly toolOverrides?: ThreadToolOverrides | undefined;
-    readonly tags?: ReadonlyArray<string> | undefined;
   } | null,
   upstream: McpGatewayUpstream | StdioServer,
   cnContext?: EtechMcpThreadContext,
 ): boolean => {
   if (thread === null) return false;
-  const tools = resolveAgentTools(
-    settings,
-    thread.projectId,
-    thread.toolOverrides,
-    cnContext ?? { tags: thread.tags },
-  );
+  const tools = resolveAgentTools(settings, thread.projectId, thread.toolOverrides, cnContext);
   if ("fromClaude" in upstream && upstream.fromClaude)
     return !tools.disabledAgentMcpServers?.includes(upstream.name);
   const server = tools.servers.find((candidate) => candidate.name === upstream.name);
@@ -150,7 +144,7 @@ export const gatewayCandidate = (
     settings,
     thread.projectId,
     thread.toolOverrides,
-    cnContext ?? { tags: thread.tags },
+    cnContext,
   ).servers.find((candidate) => candidate.name === name);
   return server?.transport.type === "http"
     ? { name: server.name, transport: server.transport }

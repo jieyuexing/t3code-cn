@@ -358,7 +358,6 @@ import {
   useSidebarListOptionsOffKey,
 } from "./sidebar/sidebarListOptions.cn";
 import { useSearchThreadList } from "./sidebarSearchByDate.cn";
-import { openThreadTagsDialog } from "../cn/sidebarTabs/threadTagsDialogState.cn";
 import { SidebarGroupFilter } from "./sidebar/SidebarGroupFilterNotice.cn";
 import {
   ShowOlderSettledThreads,
@@ -3748,7 +3747,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   settlement: configLoaded,
                   snooze: configLoaded,
                   pinning: configLoaded,
-                  tags: configLoaded && thread.archivedAt == null,
                   titleRegeneration: configLoaded,
                 },
                 snoozePresets,
@@ -3838,9 +3836,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "unpin":
             attemptUnpin(threadRef);
-            return;
-          case "edit-tags":
-            openThreadTagsDialog(threadRef);
             return;
           case "turn-into-project": {
             const result = await turnThreadIntoProject(threadRef);

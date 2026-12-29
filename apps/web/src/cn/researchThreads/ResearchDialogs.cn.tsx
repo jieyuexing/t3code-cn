@@ -12,7 +12,7 @@ import {
 } from "@t3tools/client-runtime/state/research-threads";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import { MessagesSquareIcon } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { DialogWindow } from "~/components/DialogWindow";
 import { Button } from "~/components/ui/button";
@@ -27,9 +27,11 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
+import { cn } from "~/lib/utils";
 import { environmentThreadShells } from "~/state/threads";
 import { textDirection } from "~/textDirection";
 
+import { CompanyShield } from "../companyShield/CompanyShield.cn";
 import {
   closeResearchDialog,
   type ResearchDialogRequest,
@@ -131,6 +133,11 @@ function GoneBody({ kind, close }: Pick<ResearchDialogRequest, "kind"> & Pick<Bo
   );
 }
 
+// 整行可点由标题的点击区铺满实现；盾牌盖在它上面，看说明不会勾选或打开会话。
+const ROW_CLASS =
+  "relative flex min-h-9 items-center gap-2 rounded-md px-2 text-sm hover:bg-accent";
+const ROW_HIT_CLASS = "min-w-0 cursor-pointer truncate after:absolute after:inset-0";
+
 function ThreadCheckbox(props: {
   readonly thread: Thread;
   readonly note?: string | null;
@@ -138,20 +145,31 @@ function ThreadCheckbox(props: {
   readonly disabled?: boolean;
   readonly onChange: (checked: boolean) => void;
 }) {
+  const id = useId();
+  const noteId = useId();
   return (
-    <label className="flex min-h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-sm hover:bg-accent has-disabled:cursor-default has-disabled:opacity-60">
+    <div className={cn(ROW_CLASS, "has-disabled:opacity-60")}>
       <Checkbox
+        id={id}
+        aria-describedby={props.note ? noteId : undefined}
         checked={props.checked}
         disabled={props.disabled}
         onCheckedChange={props.onChange}
       />
-      <span className="min-w-0 flex-1 truncate" dir={textDirection(props.thread.title)}>
+      <label
+        htmlFor={id}
+        className={cn(ROW_HIT_CLASS, props.disabled && "cursor-default")}
+        dir={textDirection(props.thread.title)}
+      >
         {props.thread.title}
-      </span>
+      </label>
+      <CompanyShield tags={props.thread.source.tags} className="z-10" />
       {props.note ? (
-        <span className="shrink-0 text-xs text-muted-foreground">{props.note}</span>
+        <span id={noteId} className="ml-auto shrink-0 text-xs text-muted-foreground">
+          {props.note}
+        </span>
       ) : null}
-    </label>
+    </div>
   );
 }
 
@@ -225,19 +243,20 @@ function LinkBody({ thread, threads, links, close, kind }: BodyProps & { kind: "
                 onChange={(on) => setPicked((keys) => toggled(keys, keyOf(candidate), on))}
               />
             ) : (
-              <button
-                key={keyOf(candidate)}
-                type="button"
-                className="flex min-h-9 cursor-pointer items-center rounded-md px-2 text-left text-sm hover:bg-accent"
-                onClick={() => {
-                  close();
-                  void link([thread], candidate);
-                }}
-              >
-                <span className="truncate" dir={textDirection(candidate.title)}>
+              <div key={keyOf(candidate)} className={ROW_CLASS}>
+                <button
+                  type="button"
+                  className={cn(ROW_HIT_CLASS, "text-left")}
+                  dir={textDirection(candidate.title)}
+                  onClick={() => {
+                    close();
+                    void link([thread], candidate);
+                  }}
+                >
                   {candidate.title}
-                </span>
-              </button>
+                </button>
+                <CompanyShield tags={candidate.source.tags} className="z-10" />
+              </div>
             ),
           )}
         </div>

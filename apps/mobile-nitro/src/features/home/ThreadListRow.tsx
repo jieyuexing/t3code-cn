@@ -1689,19 +1689,65 @@ function ThreadListRowView(props: ThreadRowData) {
 
   const selectionMode = context.selectionMode;
   const multiSelected = selectionMode && context.multiSelected;
-  const renderSelectionCheckbox = (matchProjectIcon: boolean) =>
-    selectionMode ? (
+  const roleLabel = [
+    isThreadGroupLead(thread) ? m(msg("Group lead")) : "",
+    mounted ? m(msg`Child thread of “${{ title: item.item.mountedUnder?.title ?? "" }}”`) : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const spokenTitle = roleLabel === "" ? thread.title : `${roleLabel} · ${thread.title}`;
+  // fork: the row's own name carries the protection note beside its selected state.
+  const protection = selectionMode ? companyProtectionNote(thread, m) : null;
+  const selectableTitle =
+    protection === null
+      ? spokenTitle
+      : [spokenTitle, protection.title, protection.detail].join(" · ");
+  const toggle = () => context.onToggleMultiSelect(thread);
+  const selectButton = selectionMode ? (
+    <MenuOverlay
+      items={[]}
+      onSelect={() => {}}
+      onPress={toggle}
+      accessibilityTitle={
+        multiSelected
+          ? m(msg`${{ title: selectableTitle }} (selected)`)
+          : m(msg`${{ title: selectableTitle }} (not selected)`)
+      }
+    />
+  ) : null;
+  const renderSelectionCheckbox = (matchProjectIcon: boolean) => {
+    if (!selectionMode) return null;
+    const layout = matchProjectIcon ? SELECTION_ICON_CHECKBOX_LAYOUT : SELECTION_CHECKBOX_LAYOUT;
+    const cornerRadius = matchProjectIcon ? PROJECT_ICON_SIZE / 2 : 11;
+    const box = (
       <View
-        layout={matchProjectIcon ? SELECTION_ICON_CHECKBOX_LAYOUT : SELECTION_CHECKBOX_LAYOUT}
+        layout={layout}
         style={{
-          cornerRadius: matchProjectIcon ? PROJECT_ICON_SIZE / 2 : 11,
+          cornerRadius,
           background: multiSelected ? theme.primary : undefined,
           borderColor: multiSelected ? theme.primary : themeColorWithAlpha(theme.foreground, 0.55),
         }}
       >
         {multiSelected ? <Icon name="checkmark" size={12} color={theme.primaryForeground} /> : null}
       </View>
-    ) : null;
+    );
+    if (protection === null) return box;
+    // fork: a protected row has no overlay, which would take the shield's touch, so the screen
+    // reader's button fills a frame of the checkbox's size, border included. On Android a native
+    // button does not take the press from the row around it; this empty press target does, and
+    // the button alone toggles.
+    return (
+      <Pressable
+        layout={{ width: layout.width, height: layout.height }}
+        style={{ cornerRadius }}
+        alwaysPresses
+        onPress={() => {}}
+      >
+        {box}
+        {selectButton}
+      </Pressable>
+    );
+  };
 
   const hostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
   const projectTitle = project?.title ?? "";
@@ -2018,13 +2064,6 @@ function ThreadListRowView(props: ThreadRowData) {
     : rowSelected
       ? rowStyles.selectedBg
       : rowStyles.screenBg;
-  const roleLabel = [
-    isThreadGroupLead(thread) ? m(msg("Group lead")) : "",
-    mounted ? m(msg`Child thread of “${{ title: item.item.mountedUnder?.title ?? "" }}”`) : "",
-  ]
-    .filter(Boolean)
-    .join(", ");
-  const spokenTitle = roleLabel === "" ? thread.title : `${roleLabel} · ${thread.title}`;
   // fork: space, not a line, follows a group. Padding stays inside the list cell's measured
   // height; grouped cells are their own cell type, so the wrapper never changes on reuse.
   const spaced = (child: ReactElement) =>
@@ -2077,32 +2116,13 @@ function ThreadListRowView(props: ThreadRowData) {
     </>
   );
   if (selectionMode) {
-    // fork: the row's own name carries the protection note beside its selected state.
-    const protection = companyProtectionNote(thread, m);
-    const selectableTitle =
-      protection === null
-        ? spokenTitle
-        : [spokenTitle, protection.title, protection.detail].join(" · ");
-    const toggle = () => context.onToggleMultiSelect(thread);
-    const selectButton = (
-      <MenuOverlay
-        items={[]}
-        onSelect={() => {}}
-        onPress={toggle}
-        // fork: a full overlay would take the shield's touch. The button stays for screen
-        // readers, at the edge that holds the checkbox.
-        leadingOnly={protection !== null}
-        accessibilityTitle={
-          multiSelected
-            ? m(msg`${{ title: selectableTitle }} (selected)`)
-            : m(msg`${{ title: selectableTitle }} (not selected)`)
-        }
-      />
-    );
     return spaced(
       <View style={background} {...(sidebarPane ? { layout: SIDEBAR_ROW_LAYOUT } : {})}>
         {protection === null ? (
-          <View isUserInteractionEnabled={false}>{rowContent}</View>
+          <>
+            <View isUserInteractionEnabled={false}>{rowContent}</View>
+            {selectButton}
+          </>
         ) : (
           // fork: the row toggles like a normal row opens, so the shield, the innermost press,
           // keeps its own touch; every other button in the row gives its touch to the row.
@@ -2110,7 +2130,6 @@ function ThreadListRowView(props: ThreadRowData) {
             <PassivePresses>{rowContent}</PassivePresses>
           </Pressable>
         )}
-        {selectButton}
       </View>,
     );
   }

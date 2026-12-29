@@ -58,7 +58,7 @@ export const TREE_ROW_SIZES = {
     slot: "h-[1.875rem]",
     center: "0.9375rem",
     intrinsic: "[contain-intrinsic-size:auto_1.875rem]",
-    taggedIntrinsic: "[contain-intrinsic-size:auto_3.25rem]",
+    stackedIntrinsic: "[contain-intrinsic-size:auto_3.25rem]",
   },
   child: {
     row: "min-h-[1.375rem]",
@@ -66,7 +66,7 @@ export const TREE_ROW_SIZES = {
     slot: "h-[1.375rem]",
     center: "0.6875rem",
     intrinsic: "[contain-intrinsic-size:auto_1.375rem]",
-    taggedIntrinsic: "[contain-intrinsic-size:auto_2.75rem]",
+    stackedIntrinsic: "[contain-intrinsic-size:auto_2.75rem]",
   },
   member: {
     row: "min-h-[1.625rem]",
@@ -74,7 +74,7 @@ export const TREE_ROW_SIZES = {
     slot: "h-[1.625rem]",
     center: "0.8125rem",
     intrinsic: "[contain-intrinsic-size:auto_1.625rem]",
-    taggedIntrinsic: "[contain-intrinsic-size:auto_3rem]",
+    stackedIntrinsic: "[contain-intrinsic-size:auto_3rem]",
   },
 } as const;
 

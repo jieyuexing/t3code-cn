@@ -9,29 +9,19 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { useClientSettings } from "../../hooks/useSettings";
 
-// Marks that tags sit after a spacer in the user's layout, so Working puts them at the line end.
-const TAGS_RIGHT = "tags:right";
 const WORKING_TRAIT_IDS = ["environment", "subagents", ...CN_SIDEBAR_ROW_ITEM_IDS] as const;
 
 // One shared layout object for each (remote, traits) combination so memoized rows stay equal.
 const workingLayoutCache = new Map<string, { readonly layout: SidebarRowLayout }>();
 
 /**
- * The traits the user hid in the sidebar layout that apply to Working's compact rows, plus
- * whether Tags sits after a spacer, returned as a primitive string for compiler caching.
+ * The traits the user hid in the sidebar layout that apply to Working's compact rows, returned
+ * as a primitive string for compiler caching.
  */
 export function useHiddenGroupTraits(): string {
   return useClientSettings((settings) => {
     const layout = resolveSidebarRowLayout(settings.sidebarRowLayout);
-    const tagsRight = (["top", "middle", "bottom"] as const).some((line) => {
-      const tokens = layout[line];
-      const at = tokens.findIndex((token) => token.id === "tags");
-      return at > 0 && tokens.slice(0, at).some((token) => token.id === "spacer");
-    });
-    return [
-      ...WORKING_TRAIT_IDS.filter((id) => layout.hidden.some((token) => token.id === id)),
-      ...(tagsRight ? [TAGS_RIGHT] : []),
-    ].join();
+    return WORKING_TRAIT_IDS.filter((id) => layout.hidden.some((token) => token.id === id)).join();
   });
 }
 
@@ -57,19 +47,13 @@ export function workingSoloRow(
   const showEnv = remote && !hidden.has("environment");
   const showSubagents = !hidden.has("subagents");
   const showActiveDate = !hidden.has("activeDate");
-  const showTags = !hidden.has("tags");
-  const tagsRight = showTags && hidden.has(TAGS_RIGHT);
   const layout = resolveSidebarRowLayout({
     top: [
       "title",
       ...(showEnv ? ["environment:wide"] : []),
       ...(showSubagents ? ["subagents"] : []),
     ],
-    bottom: [
-      ...(showActiveDate ? ["activeDate"] : []),
-      ...(tagsRight ? ["spacer"] : []),
-      ...(showTags ? ["tags"] : []),
-    ],
+    bottom: showActiveDate ? ["activeDate"] : [],
     hidden: [
       "projectIcon",
       "projectName",

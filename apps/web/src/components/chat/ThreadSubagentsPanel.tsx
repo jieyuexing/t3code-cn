@@ -48,6 +48,7 @@ import {
 } from "lucide-react";
 import { createContext, Fragment, use, useState, type ReactNode } from "react";
 
+import { CompanyShieldMark, CompanyShieldNote } from "~/cn/companyShield/CompanyShield.cn";
 import { SubagentDeliveries } from "~/cn/subagentDeliveries/SubagentDeliveries.cn";
 import { RelativeTime } from "~/components/RelativeTime";
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
@@ -97,6 +98,10 @@ import {
   toSubagentElapsedInput,
   type PanelSubagentStopTarget,
 } from "./threadSubagentsPanel.logic";
+import {
+  ThreadCompanyShieldMark,
+  ThreadCompanyShieldNote,
+} from "../../cn/companyShield/ThreadCompanyShield.cn";
 
 const ROW_CLASS =
   "group/subagent-row relative flex w-full items-center gap-2.5 rounded-md py-1.5 pr-1.5 text-left transition-colors hover:bg-accent/60";
@@ -405,11 +410,14 @@ function RemoteSubagentRow(props: {
         }
         title={title}
         titleBadge={
-          <span className="shrink-0 text-2xs text-muted-foreground">
-            <T>
-              on <Var>{remoteChild.label}</Var>
-            </T>
-          </span>
+          <>
+            <CompanyShieldMark tags={childShell?.source.tags} />
+            <span className="shrink-0 text-2xs text-muted-foreground">
+              <T>
+                on <Var>{remoteChild.label}</Var>
+              </T>
+            </span>
+          </>
         }
         trailing={
           <SubagentRowTrailing
@@ -442,6 +450,7 @@ function RemoteSubagentRow(props: {
                 ? gt`Read the thread on ${{ label: remoteChild.label }}`
                 : gt`Open on ${{ label: remoteChild.label }}`}
             </span>
+            <CompanyShieldNote tags={childShell?.source.tags} className="mt-1" />
           </TooltipPopup>
         }
       />
@@ -571,7 +580,15 @@ function SubagentRowItem(props: {
                   ) : null
                 }
                 title={member.title}
-                titleBadge={openDot(memberThreadId)}
+                titleBadge={
+                  <>
+                    <ThreadCompanyShieldMark
+                      environmentId={ctx.threadRef.environmentId}
+                      threadId={memberThreadId}
+                    />
+                    {openDot(memberThreadId)}
+                  </>
+                }
                 trailing={
                   <span className={memberFailed ? "text-destructive" : "text-muted-foreground"}>
                     {member.cached ? (
@@ -626,6 +643,11 @@ function SubagentRowItem(props: {
                         result={member.result ?? member.error}
                         progress={member.progress}
                       />
+                      <ThreadCompanyShieldNote
+                        environmentId={ctx.threadRef.environmentId}
+                        threadId={memberThreadId}
+                        className="px-1 pb-2"
+                      />
                     </ThreadHoverCardPopup>
                   ) : null
                 }
@@ -673,6 +695,7 @@ function SubagentRowItem(props: {
         title={title}
         titleBadge={
           <>
+            <CompanyShieldMark tags={childShell?.tags} />
             {openDot(childThreadId)}
             {row.childCount > 0 ? (
               <span className="inline-flex shrink-0 items-center gap-0.5 text-2xs text-muted-foreground">
@@ -741,6 +764,7 @@ function SubagentRowItem(props: {
                 parentProject={ctx.currentProject}
                 childProject={childProject}
               />
+              <CompanyShieldNote tags={childShell?.tags} className="px-1 pb-2" />
             </ThreadHoverCardPopup>
           ) : (
             <TooltipPopup side="left">
@@ -748,6 +772,7 @@ function SubagentRowItem(props: {
               <span className="block text-muted-foreground">
                 {attention ?? threadRelationshipStatusLabel(shownStatus, m)}
               </span>
+              <CompanyShieldNote tags={childShell?.tags} className="mt-1" />
             </TooltipPopup>
           )
         }

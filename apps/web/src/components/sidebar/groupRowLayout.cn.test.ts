@@ -34,31 +34,21 @@ describe("workingSoloRow", () => {
     expect(envHidden.layout.top.map((t) => t.id)).toEqual(["title"]);
   });
 
-  it("shares cached objects and puts date and tags on bottom with optional right alignment", () => {
+  it("shares cached objects and puts the date on the bottom line unless hidden", () => {
     expect(workingSoloRow("working", { environmentId: localEnv }, localEnv, "", true)).toBe(
       workingSoloRow("working", { environmentId: localEnv }, localEnv, "", true),
     );
 
     const shown = workingSoloRow("working", { environmentId: localEnv }, localEnv, "", true)!;
-    expect(shown.layout.bottom.map((t) => t.id)).toEqual(["activeDate", "tags"]);
+    expect(shown.layout.bottom.map((t) => t.id)).toEqual(["activeDate"]);
 
-    const right = workingSoloRow(
+    const dateHidden = workingSoloRow(
       "working",
       { environmentId: localEnv },
       localEnv,
-      "tags:right",
+      "activeDate",
       true,
     )!;
-    expect(right.layout.bottom.map((t) => t.id)).toEqual(["activeDate", "spacer", "tags"]);
-
-    const tagsHidden = workingSoloRow(
-      "working",
-      { environmentId: localEnv },
-      localEnv,
-      "tags,tags:right",
-      true,
-    )!;
-    expect(tagsHidden.layout.bottom.map((t) => t.id)).toEqual(["activeDate"]);
-    expect(placed(tagsHidden.layout)).not.toContain("tags");
+    expect(placed(dateHidden.layout)).not.toContain("activeDate");
   });
 });

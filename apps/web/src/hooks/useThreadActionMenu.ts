@@ -65,7 +65,6 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import { buildPhysicalToLogicalProjectKeyMap } from "../sidebarProjectGrouping";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
-import { openThreadTagsDialog } from "../cn/sidebarTabs/threadTagsDialogState.cn";
 import { isResearchAction } from "../cn/researchThreads/researchMenu.cn";
 import { useResearchActions } from "../cn/researchThreads/useResearchActions.cn";
 import { useCopyToClipboard } from "./useCopyToClipboard";
@@ -150,7 +149,6 @@ export function useThreadActionMenu(input: {
       autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
       snooze: configLoaded,
       pinning: configLoaded,
-      tags: configLoaded && thread.archivedAt === null,
       titleRegeneration: configLoaded,
     };
     const isRegeneratingTitle = thread.titleRegeneration != null;
@@ -262,9 +260,6 @@ export function useThreadActionMenu(input: {
             );
           return;
         }
-        case "edit-tags":
-          openThreadTagsDialog(threadRef);
-          return;
         case "group":
           openThreadGroupDialog({ kind: "add", threads: [thread] });
           return;

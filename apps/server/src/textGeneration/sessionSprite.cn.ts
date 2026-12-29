@@ -4,6 +4,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { carriesCompanyData } from "@t3tools/contracts/threadTags";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
 import { remainingPercent } from "@t3tools/shared/usageLimits";
 import * as Effect from "effect/Effect";
@@ -324,7 +325,7 @@ function matchesAutoTagBlockedRule(
   const rawTags = new Set(
     (candidate.tags ?? []).map((tag) => tag.trim().toLowerCase()).filter((tag) => tag.length > 0),
   );
-  if (rawTags.has("cn:company") || rawTags.has("etech")) return true;
+  if (carriesCompanyData(candidate.tags ?? [])) return true;
   const title = candidate.threadTitle.trim();
   const projectTitle = candidate.projectTitle?.trim() ?? "";
 

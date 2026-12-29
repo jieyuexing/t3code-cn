@@ -16,7 +16,6 @@ export type ThreadActionMenuId =
   | "project-settings"
   | "pin"
   | "unpin"
-  | "edit-tags"
   | "settle"
   | "unsettle"
   | "auto-settle"
@@ -144,7 +143,6 @@ export interface ThreadActionMenuState {
     readonly autoSettleOptOut: boolean;
     readonly snooze: boolean;
     readonly pinning: boolean;
-    readonly tags?: boolean;
     readonly titleRegeneration: boolean;
   };
   readonly snoozePresets: ReadonlyArray<SnoozePreset>;
@@ -599,15 +597,6 @@ export function buildThreadActionMenuItems(
           state.isPinned
             ? { id: "unpin" as const, label: resolve(msg("Unpin thread")), icon: "pin-off" }
             : { id: "pin" as const, label: resolve(msg("Pin thread")), icon: "pin" },
-        ]
-      : []),
-    ...(state.supports.tags && state.isArchived !== true
-      ? [
-          {
-            id: "edit-tags" as const,
-            label: resolve(msg("Tags…")),
-            icon: "hash",
-          },
         ]
       : []),
     ...(state.supports.settlement

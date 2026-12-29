@@ -793,6 +793,26 @@ describe("dispatch authority and company data tiers (cn)", () => {
       expect(blocked.message).toContain("只给 T0–T3");
     }),
   );
+  it.effect("keeps blocking threads that only carry a historic ETECH auto marker", () =>
+    Effect.gen(function* () {
+      const { stateDir } = setupTierDir();
+      for (const tag of ["cn:auto:etech", "cn:auto-visible:etech"]) {
+        const blocked = yield* Effect.flip(
+          guardCompanyDataTarget({
+            operation: "delegate_task",
+            target: selection("opencode", "google-ai-plan/gemini-4-neon"),
+            context: Effect.succeed({
+              workspaceRoot: null,
+              worktreePath: null,
+              threadTags: [tag],
+            }),
+            stateDir,
+          }),
+        );
+        expect(blocked.message, tag).toContain("只给 T0–T3");
+      }
+    }),
+  );
 });
 
 describe("cross-account failover (usage_limit & turn_boundary)", () => {

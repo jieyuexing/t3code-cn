@@ -132,8 +132,9 @@ export function render(element: ReactNode): Host {
 }
 
 // 1. isUserInteractionEnabled={false} 的视图连同子树收不到触摸；无手势的 Text 默认不收。
-// 2. 后画的绝对定位兄弟盖住前面的：铺满的盖住全部，左侧窄条只盖住勾选框。
-// 3. 只有手指下最内层带 tap 手势（或原生按钮）的视图收到这一次点击。
+// 2. 后画的绝对定位兄弟盖住前面的。这里不做几何计算，上下铺满、贴左边的都按可能盖住算。
+// 3. 只有手指下最内层带 tap 手势（或原生按钮）的视图收到这一次点击。例外是 Android：
+//    原生按钮不参与手势的 `tapTarget` 仲裁（见 GestureDispatcher.kt），外层最内的 tap 也会触发。
 
 export const nodes = (node: Host): Host[] => [node, ...node.children.flatMap(nodes)];
 export const tapOf = (node: Host) =>
@@ -149,21 +150,19 @@ export const textOf = (node: Host) =>
     .map((part) => (part.type === "#text" ? part.props.text : ""))
     .join("");
 export const isCheckbox = (node: Host) => node.props.layout?.borderWidth === 2;
-const covers = (cover: Host, target: Host) => {
+export const covers = (cover: Host) => {
   const layout = cover.props.layout;
   if (layout?.position !== "absolute" || layout.top !== 0 || layout.bottom !== 0) return false;
-  if (!takesTouches(cover) || layout.left !== 0) return false;
-  if (layout.right === 0) return true;
-  return layout.width !== undefined && isCheckbox(target);
+  return layout.left === 0 && takesTouches(cover);
 };
 
-export function touch(target: Host): void {
+export function touch(target: Host, os: "ios" | "android" = "ios"): void {
   const path: Host[] = [];
   for (let node: Host | null = target; node !== null; node = node.parent) path.unshift(node);
   let hit = path[0]!;
   for (const node of path.slice(1)) {
     const above = hit.children.slice(hit.children.indexOf(node) + 1);
-    const cover = above.findLast((sibling) => covers(sibling, target));
+    const cover = above.findLast(covers);
     if (cover !== undefined) {
       hit = cover;
       break;
@@ -172,9 +171,13 @@ export function touch(target: Host): void {
     hit = node;
   }
   // 落在容器自己身上的点，同样先归铺在它上面的子视图。
-  if (hit === target) hit = hit.children.findLast((child) => covers(child, target)) ?? hit;
+  if (hit === target) hit = hit.children.findLast(covers) ?? hit;
   for (let node: Host | null = hit; node !== null; node = node.parent) {
-    if (node.type === "MenuButton") return node.onPress?.();
+    if (node.type === "MenuButton") {
+      node.onPress?.();
+      if (os === "ios") return;
+      continue;
+    }
     const tap = tapOf(node);
     if (tap !== undefined) return tap.onTap?.();
   }

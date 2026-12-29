@@ -61,9 +61,11 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 
+import { CompanyShieldMark, CompanyShieldNote } from "~/cn/companyShield/CompanyShield.cn";
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { readLinkedThreadOpen, useLinkedThreadOpener } from "../../state/linkedThreadView";
 import {
   useProjects,
@@ -327,6 +329,8 @@ function LineageSubagentTooltip({
 const selectShellTitle = (shell: { readonly title: string } | null) =>
   shell === null ? null : shell.title;
 
+const selectShellTags = (shell: EnvironmentThreadShell | null) => shell?.source.tags;
+
 /**
  * A task delegated to a linked environment. It has no thread here, so it opens the thread there:
  * in place when this client is connected to that environment, else read-only through this one.
@@ -343,6 +347,7 @@ function RemoteSubagentRow(props: {
   const { remoteChild } = props.agent;
   const childRef = scopeThreadRef(remoteChild.environmentId, remoteChild.threadId);
   const childTitle = useQuietThreadShellSelector(childRef, selectShellTitle);
+  const childTags = useQuietThreadShellSelector(childRef, selectShellTags);
   const connected = useEnvironmentConnected(remoteChild.environmentId);
   const titles = useEnvironmentQuery(
     connected && childTitle === null
@@ -388,6 +393,7 @@ function RemoteSubagentRow(props: {
             fallbackIcon={BotIcon}
             status={status}
           />
+          <CompanyShieldMark tags={childTags} />
           <span className="min-w-0 flex-1">
             <span
               className="block truncate text-left text-sm font-medium leading-4 text-foreground/85"
@@ -427,6 +433,7 @@ function RemoteSubagentRow(props: {
                 : gt`Open on ${{ label: remoteChild.label }}`
             }
           />
+          <CompanyShieldNote tags={childTags} className="mt-1" />
         </TooltipPopup>
       </Tooltip>
     </li>
@@ -451,6 +458,7 @@ function DelegatedFromRow(props: {
   const parentRef = scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
   // The title it had at delegation, until this client sees the parent itself.
   const parentTitle = useQuietThreadShellSelector(parentRef, selectShellTitle);
+  const parentTags = useQuietThreadShellSelector(parentRef, selectShellTags);
   const readParent = useAtomCommand(threadTitlesRead);
   const [opening, setOpening] = useState(false);
   const label = environmentLabel ?? props.fallbackLabel;
@@ -515,6 +523,7 @@ function DelegatedFromRow(props: {
             fallbackIcon={CornerLeftUpIcon}
             status={null}
           />
+          <CompanyShieldMark tags={parentTags} />
           <span className="min-w-0 flex-1">
             <span
               className="block truncate text-left text-sm font-medium leading-4 text-foreground/85"
@@ -540,6 +549,7 @@ function DelegatedFromRow(props: {
                 : gt`Open parent agent on a linked environment`
             }
           />
+          <CompanyShieldNote tags={parentTags} className="mt-1" />
         </TooltipPopup>
       </Tooltip>
     </li>
@@ -1058,6 +1068,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
           fallbackIcon={RelationshipIcon}
           status={rowStatus}
         />
+        <CompanyShieldMark tags={childThread?.tags} />
         <span className="min-w-0 flex-1">
           <span
             className="block truncate text-left text-sm font-medium leading-4 text-foreground/85"
@@ -1106,7 +1117,10 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
         >
           {relationshipContent}
         </TooltipTrigger>
-        <RelationshipPopup side="left">{relationshipTooltip}</RelationshipPopup>
+        <RelationshipPopup side="left">
+          {relationshipTooltip}
+          <CompanyShieldNote tags={childThread?.tags} className="mt-1" />
+        </RelationshipPopup>
       </Tooltip>
     );
     if (workflowGroup && agent) {
@@ -1149,7 +1163,10 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
               >
                 {relationshipContent}
               </TooltipTrigger>
-              <RelationshipPopup side="left">{relationshipTooltip}</RelationshipPopup>
+              <RelationshipPopup side="left">
+                {relationshipTooltip}
+                <CompanyShieldNote tags={childThread?.tags} className="mt-1" />
+              </RelationshipPopup>
             </Tooltip>
             <span aria-hidden="true" className={THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS} />
             <SharedTooltipTrigger

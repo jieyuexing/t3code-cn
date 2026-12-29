@@ -311,6 +311,18 @@ describe("environmentBalancer.cn", () => {
         }).pipe(Effect.provide(layers));
         expect(inheritedCompanyRes).toBeNull();
 
+        // 只剩历史自动标记的会话同样算公司资料。
+        const legacyMarkerRes = yield* selectBalancedEnvironment({
+          scope: MOCK_SCOPE,
+          projectId: PROJECT_ID,
+          parentTags: ["cn:auto-visible:etech"],
+          taskText: "Check logs",
+          role: "research",
+          stateDir: onDir,
+          nowMs: NOW,
+        }).pipe(Effect.provide(layers));
+        expect(legacyMarkerRes).toBeNull();
+
         const etechTextRes = yield* selectBalancedEnvironment({
           scope: MOCK_SCOPE,
           projectId: PROJECT_ID,

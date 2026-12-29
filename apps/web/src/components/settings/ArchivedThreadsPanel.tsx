@@ -43,6 +43,7 @@ import { type ReactNode, useRef, useState } from "react";
 import { observeIntersection } from "~/lib/observeIntersection";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { textDirection } from "~/textDirection";
+import { CompanyShield } from "../../cn/companyShield/CompanyShield.cn";
 
 const ARCHIVE_ACTIONS = [
   {
@@ -345,6 +346,7 @@ export function ArchivedThreadsPanel() {
           );
         }}
         title={<span dir={textDirection(thread.title)}>{thread.title}</span>}
+        badge={<CompanyShield tags={thread.source.tags} />}
         description={
           <span className={hasMultipleEnvironments ? "block truncate" : undefined}>
             {hasMultipleEnvironments ? `${thread.environmentLabel} · ` : null}

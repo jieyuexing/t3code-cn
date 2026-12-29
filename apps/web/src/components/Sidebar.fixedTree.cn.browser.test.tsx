@@ -146,9 +146,10 @@ const shell = (spec: Spec, status: Status = "idle", sent = at(spec.day, 30)) => 
     ...statusFields(spec.id, status, sent),
     ...spec.extra,
   });
-  if (!spec.researchOf) return thread;
-  const tags = [researchTagFor(ThreadId.make(spec.researchOf))];
-  return { ...thread, source: { ...thread.source, tags } };
+  const own = (spec.extra as { tags?: string[] } | undefined)?.tags ?? [];
+  const research = spec.researchOf ? [researchTagFor(ThreadId.make(spec.researchOf))] : [];
+  const tags = [...own, ...research];
+  return tags.length === 0 ? thread : { ...thread, source: { ...thread.source, tags } };
 };
 
 async function renderSidebar(
@@ -1223,7 +1224,9 @@ const painted = (element: Element, root: Element) => {
   return true;
 };
 const actionButtons = (row: HTMLElement) =>
-  [...surfaceOf(row).querySelectorAll("button")].filter((button) => painted(button, row));
+  [
+    ...surfaceOf(row).querySelectorAll<HTMLButtonElement>("button:not([data-company-shield])"),
+  ].filter((button) => painted(button, row));
 const hitAt = (x: number, y: number) =>
   document.elementFromPoint(x, y)?.closest("[data-thread-item]") ?? null;
 
@@ -1560,7 +1563,7 @@ describe("固定目录：紧凑行和手动挂载线", () => {
     await expect.poll(() => mountLine(shown.row("zh"))).toBe("through");
   });
 
-  it("用户改过的行布局、标签和两行标题照旧，紧凑高度只是下限", async () => {
+  it("用户改过的行布局和两行标题照旧，旧布局里的标签项被忽略，紧凑高度只是下限", async () => {
     using stack = new DisposableStack();
     const specs: Spec[] = [
       { id: "lead", day: 1, group: care, extra: { groupLeadId: "care" } },
@@ -1586,9 +1589,7 @@ describe("固定目录：紧凑行和手动挂载线", () => {
       expect(rect(element).top).toBeGreaterThanOrEqual(box(id).top);
       expect(rect(element).bottom).toBeLessThanOrEqual(box(id).bottom);
     };
-    const tags = shown.row("tagged").querySelector("[data-sidebar-thread-tags]")!;
-    expect(tags.textContent).toContain("bugfix");
-    inside(tags, "tagged");
+    expect(shown.row("tagged").textContent).not.toContain("bugfix");
     for (const id of ["tagged", "tail"]) {
       const date = shown.row(id).querySelectorAll("[data-sidebar-thread-active-date]");
       expect(date, id).toHaveLength(1);
@@ -1635,42 +1636,36 @@ describe("固定目录：紧凑行和手动挂载线", () => {
     }
   });
 
-  /** 带标签的同一组行：长标题带长标签和自动标签，运行、审批、完成各占一行。 */
-  const TAGGED_SPECS: Spec[] = [
-    { ...DENSITY_SPECS[0]!, extra: { groupLeadId: "care", tags: ["总仓"] } },
-    { ...DENSITY_SPECS[1]!, extra: { tags: ["handheld-firmware-research", "游戏"] } },
+  /** 带公司标记的同一组行：长标题、运行、审批、完成各占一行；`en` 和 `host` 是普通会话。 */
+  const COMPANY_SPECS: Spec[] = [
+    { ...DENSITY_SPECS[0]!, extra: { groupLeadId: "care", tags: ["ETECH"] } },
+    { ...DENSITY_SPECS[1]!, extra: { tags: ["cn:company", "游戏"] } },
     { ...DENSITY_SPECS[2]!, extra: { tags: ["总仓"] } },
-    { ...DENSITY_SPECS[3]!, extra: { tags: ["游戏", "开源", "ETECH"] } },
+    { ...DENSITY_SPECS[3]!, extra: { tags: ["cn:auto-visible:etech"] } },
     DENSITY_SPECS[4]!,
-    { ...DENSITY_SPECS[5]!, extra: { tags: ["游戏"] } },
+    { ...DENSITY_SPECS[5]!, extra: { tags: ["cn:auto:etech"] } },
   ];
-  const TAG_LABELS: Record<string, string> = {
-    lead: "#总仓",
-    zh: "#handheld-firmware-research #游戏",
-    en: "#总仓",
-    plain: "#游戏 #开源 #ETECH",
-    kid: "#游戏",
-  };
-  const TAGGED_HEIGHTS = { lead: 30, zh: 22, en: 22, plain: 26, host: 26, kid: 22 };
-  const taggedThreads = () =>
-    TAGGED_SPECS.map((spec) =>
+  const COMPANY_IDS = new Set(["lead", "zh", "plain", "kid"]);
+  const COMPANY_HEIGHTS = { lead: 30, zh: 22, en: 22, plain: 26, host: 26, kid: 22 };
+  const companyThreads = () =>
+    COMPANY_SPECS.map((spec) =>
       shell(spec, spec.id === "zh" ? "running" : spec.id === "plain" ? "approval" : "idle"),
     );
-  const taggedTitle = (row: HTMLElement, id: string) =>
-    titleOf(row, TAGGED_SPECS.find((spec) => spec.id === id)!.title!);
-  const capsules = (row: HTMLElement) =>
-    [...row.querySelectorAll<HTMLElement>("[data-sidebar-thread-tags]")].filter((tag) =>
-      painted(tag, row),
+  const companyTitle = (row: HTMLElement, id: string) =>
+    titleOf(row, COMPANY_SPECS.find((spec) => spec.id === id)!.title!);
+  const shields = (row: HTMLElement) =>
+    [...row.querySelectorAll<HTMLElement>("[data-company-shield]")].filter((shield) =>
+      painted(shield, row),
     );
   const dates = (row: HTMLElement) =>
     [...row.querySelectorAll<HTMLElement>("[data-sidebar-thread-active-date]")].filter((date) =>
       painted(date, row),
     );
 
-  /** 一行里从左到右：标题、胶囊、时间，谁也不压谁，都在行框里。 */
+  /** 一行里从左到右：小盾牌、标题、时间，谁也不压谁，都在行框里。 */
   function expectSingleLine(row: HTMLElement, id: string, title: HTMLElement) {
     const box = rect(surfaceOf(row));
-    const parts = [title, ...capsules(row), ...dates(row)].map(rect);
+    const parts = [...shields(row), title, ...dates(row)].map(rect);
     for (const [index, part] of parts.entries()) {
       expect(part.top, `${id} part ${index} top`).toBeGreaterThanOrEqual(box.top);
       expect(part.bottom, `${id} part ${index} bottom`).toBeLessThanOrEqual(box.bottom);
@@ -1693,57 +1688,49 @@ describe("固定目录：紧凑行和手动挂载线", () => {
     ["dark", 288],
     ["light", 340],
     ["dark", 340],
-  ] as const)("%s %ipx：默认布局里带标签的行仍是单行 30/22/26", async (theme, width) => {
+  ] as const)("%s %ipx：默认布局里公司会话仍是单行 30/22/26", async (theme, width) => {
     using stack = new DisposableStack();
     document.documentElement.classList.toggle("dark", theme === "dark");
     stack.defer(() => document.documentElement.classList.remove("dark"));
-    const shown = await renderSidebar(stack, { threads: taggedThreads(), width });
+    const shown = await renderSidebar(stack, { threads: companyThreads(), width });
     await using _shown = shown.screen;
     await vi.waitFor(() => expect(rect(shown.row("zh")).height).toBeGreaterThan(20));
     expect(
-      Object.fromEntries(TAGGED_SPECS.map(({ id }) => [id, rect(surfaceOf(shown.row(id))).height])),
-    ).toEqual(TAGGED_HEIGHTS);
-    const wide = width >= 340;
-    for (const { id } of TAGGED_SPECS) {
+      Object.fromEntries(
+        COMPANY_SPECS.map(({ id }) => [id, rect(surfaceOf(shown.row(id))).height]),
+      ),
+    ).toEqual(COMPANY_HEIGHTS);
+    for (const { id } of COMPANY_SPECS) {
       const row = shown.row(id);
-      const label = TAG_LABELS[id];
-      const [capsule, ...rest] = capsules(row);
-      expect(rest, id).toHaveLength(0);
-      expectSingleLine(row, id, taggedTitle(row, id));
-      if (label === undefined) {
-        expect(capsule, id).toBeUndefined();
-        expect(dates(row), id).toHaveLength(1);
-        continue;
+      const company = COMPANY_IDS.has(id);
+      expect(shields(row), id).toHaveLength(company ? 1 : 0);
+      for (const shield of shields(row)) {
+        expect(rect(shield).width, id).toBe(14);
+        expect(rect(companyTitle(row, id)).left - rect(shield).right, `${id} gap`).toBeCloseTo(
+          4,
+          0,
+        );
       }
-      expect(capsule!.getAttribute("aria-label"), id).toBe(label);
-      // 公司标记整个画出来，不受胶囊宽度上限限制。
-      const text = capsule!.querySelector<HTMLElement>(".truncate")!;
-      if (id === "plain") expect(text.scrollWidth).toBeLessThanOrEqual(text.clientWidth);
-      else expect(rect(capsule!).width, id).toBeLessThanOrEqual(width >= 256 ? 64 : 40);
-      expect(dates(row), `${id} date`).toHaveLength(wide ? 1 : 0);
-      expect(surfaceOf(row).getAttribute("aria-description"), id).toContain(label);
+      expectSingleLine(row, id, companyTitle(row, id));
+      if (width >= 288) expect(dates(row), `${id} date`).toHaveLength(1);
+      expect(surfaceOf(row).getAttribute("aria-label")!.includes("Company data"), id).toBe(company);
       expect(surfaceOf(row).textContent, id).not.toContain("Group lead");
+      expect(surfaceOf(row).textContent, id).not.toContain("总仓");
     }
-    // 公司标记排在前面，其余记个数；大类沿用服务端颜色。
-    const [company] = capsules(shown.row("plain"));
-    expect(company!.textContent).toBe("#ETECH+2");
-    // 行面不足 16rem 时个数只在提示里。
-    const count = company!.lastElementChild!;
-    expect(painted(count, company!)).toBe(width >= 288);
     // 状态图标照样画得出来，连线和缩进不变。
     expect(shown.row("zh").querySelector(".text-info-foreground svg")).not.toBeNull();
     expect(mountLine(shown.row("zh"))).toBe("through");
-    const boxes = TAGGED_SPECS.map(({ id }) => rect(surfaceOf(shown.row(id))));
+    const boxes = COMPANY_SPECS.map(({ id }) => rect(surfaceOf(shown.row(id))));
     for (let index = 1; index < boxes.length; index += 1) {
       expect(boxes[index]!.top).toBeGreaterThanOrEqual(boxes[index - 1]!.bottom);
     }
   });
 
   it.each([208, 288, 340])(
-    "%ipx：带标签的连续 22px 行，点击、悬停、焦点和菜单都不串行不跳动",
+    "%ipx：公司会话的连续 22px 行，点击、悬停、焦点和菜单都不串行不跳动",
     async (width) => {
       using stack = new DisposableStack();
-      const threads = taggedThreads();
+      const threads = companyThreads();
       allowDrag(stack, threads);
       const menu = vi.spyOn(readLocalApi()!.contextMenu, "show").mockResolvedValue(null);
       stack.defer(() => menu.mockRestore());
@@ -1755,7 +1742,7 @@ describe("固定目录：紧凑行和手动挂载线", () => {
         await act(() => screen.router!.navigate({ to: "/" }));
       };
       const layout = () =>
-        TAGGED_SPECS.map(({ id }) => {
+        COMPANY_SPECS.map(({ id }) => {
           const box = rect(surfaceOf(shown.row(id)));
           return [box.top, box.height];
         });
@@ -1770,20 +1757,22 @@ describe("固定目录：紧凑行和手动挂载线", () => {
           await userEvent.click(surface, { position: { x: 80, y } });
           await expect.poll(opened, { message: `${id} click ${y}` }).toBe(id);
         }
-        // 胶囊本身不带操作，点它就是点这一行。
+        if (!COMPANY_IDS.has(id)) continue;
+        // 点小盾牌只弹说明，不打开会话。
         await home();
-        // 上一下点击后指针还停在行上，先移开、等胶囊可见再取它。
         await userEvent.hover(shown.heading("side"));
-        await expect.poll(() => capsules(shown.row(id)).length, { message: id }).toBe(1);
-        const [capsule] = capsules(shown.row(id));
-        await userEvent.click(capsule!);
-        await expect.poll(opened, { message: `${id} capsule` }).toBe(id);
+        await expect.poll(() => shields(shown.row(id)).length, { message: id }).toBe(1);
+        await userEvent.click(shields(shown.row(id))[0]!);
+        await expect.element(page.getByRole("dialog")).toBeVisible();
+        expect(opened(), `${id} shield`).not.toBe(id);
+        await userEvent.keyboard("{Escape}");
+        await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
       }
 
       for (const id of ["zh", "en", "lead", "plain"]) {
         const row = shown.row(id);
         const surface = surfaceOf(row);
-        const text = taggedTitle(row, id);
+        const text = companyTitle(row, id);
         const measure = () => [
           rect(text).left,
           rect(text).width,
@@ -1804,6 +1793,11 @@ describe("固定目录：紧凑行和手动挂载线", () => {
             expect(measure(), `${id} row focus title`).toEqual(before.title);
             await userEvent.tab();
             expect(surface.contains(document.activeElement), `${id} tab`).toBe(true);
+            // 公司会话的第一站是小盾牌，再按一次才到行尾按钮。
+            if (COMPANY_IDS.has(id)) {
+              expect(document.activeElement, `${id} tab shield`).toBe(shields(row)[0]);
+              await userEvent.tab();
+            }
           }
           // 等审批的会话不能贪睡，只有「完成」一枚。
           await expect
@@ -1812,10 +1806,9 @@ describe("固定目录：紧凑行和手动挂载线", () => {
           expect(layout(), `${id} ${enter} heights`).toEqual(before.layout);
           expect(measure(), `${id} ${enter} title`).toEqual(before.title);
           const box = rect(surface);
-          // 胶囊和时间不让位，按钮只出现在它们右边的预留区。
-          expect(dates(row), `${id} ${enter} date`).toHaveLength(wide ? 1 : 0);
-          const [capsule, ...more] = capsules(row);
-          expect(more).toHaveLength(0);
+          // 小盾牌和时间不让位，按钮只出现在它们右边的预留区。
+          if (wide) expect(dates(row), `${id} ${enter} date`).toHaveLength(1);
+          expect(shields(row), `${id} ${enter}`).toHaveLength(COMPANY_IDS.has(id) ? 1 : 0);
           for (const button of actionButtons(row)) {
             const own = rect(button);
             const name = `${id} ${enter} ${button.getAttribute("aria-label")}`;
@@ -1823,7 +1816,7 @@ describe("固定目录：紧凑行和手动挂载线", () => {
             expect(own.bottom, name).toBeLessThanOrEqual(box.bottom);
             expect(own.right, name).toBeLessThanOrEqual(box.right);
             expect(own.left, name).toBeGreaterThanOrEqual(rect(text).right - 0.5);
-            for (const part of [capsule!, ...dates(row)]) {
+            for (const part of [...shields(row), ...dates(row)]) {
               expect(own.left, name).toBeGreaterThanOrEqual(rect(part).right - 0.5);
             }
             for (const y of [own.top + 1, own.top + own.height / 2, own.bottom - 1]) {
@@ -1835,15 +1828,17 @@ describe("固定目录：紧凑行和手动挂载线", () => {
         await userEvent.hover(shown.heading("side"));
         await act(() => (document.activeElement as HTMLElement | null)?.blur());
         await expect.poll(() => actionButtons(row).length, { message: `${id} restored` }).toBe(0);
-        expect(capsules(row), `${id} restored`).toHaveLength(1);
+        expect(shields(row), `${id} restored`).toHaveLength(COMPANY_IDS.has(id) ? 1 : 0);
       }
 
-      // 全部标签在悬停卡片里；宽行上胶囊自己也有提示。
+      // 行的悬停卡也写明保护已启用。
       await home();
       await userEvent.hover(surfaceOf(shown.row("zh")), { position: { x: 60, y: 11 } });
       await expect
-        .poll(() => document.body.querySelector(".wrap-break-word")?.textContent, { timeout: 4000 })
-        .toBe(TAG_LABELS.zh);
+        .poll(() => document.body.querySelector("[data-company-shield-note]")?.textContent, {
+          timeout: 4000,
+        })
+        .toContain("Company data protection is on");
       await userEvent.hover(shown.heading("side"));
 
       const zh = surfaceOf(shown.row("zh"));
@@ -1865,25 +1860,25 @@ describe("固定目录：紧凑行和手动挂载线", () => {
     [14, 208],
     [20, 260],
     [20, 360],
-  ] as const)("界面字号 %ipx、侧栏 %ipx：带标签的行随字号等比单行", async (size, width) => {
+  ] as const)("界面字号 %ipx、侧栏 %ipx：公司会话随字号等比单行", async (size, width) => {
     using stack = new DisposableStack();
     const previous = document.documentElement.style.fontSize;
     document.documentElement.style.fontSize = `${size}px`;
     stack.defer(() => {
       document.documentElement.style.fontSize = previous;
     });
-    const shown = await renderSidebar(stack, { threads: taggedThreads(), width });
+    const shown = await renderSidebar(stack, { threads: companyThreads(), width });
     await using _shown = shown.screen;
     await vi.waitFor(() => expect(rect(shown.row("zh")).height).toBeGreaterThan(size));
-    for (const { id } of TAGGED_SPECS) {
+    for (const { id } of COMPANY_SPECS) {
       const row = shown.row(id);
-      const expected = (TAGGED_HEIGHTS[id as keyof typeof TAGGED_HEIGHTS] / 16) * size;
+      const expected = (COMPANY_HEIGHTS[id as keyof typeof COMPANY_HEIGHTS] / 16) * size;
       expect(rect(surfaceOf(row)).height, id).toBeCloseTo(expected, 0);
-      expectSingleLine(row, id, taggedTitle(row, id));
+      expectSingleLine(row, id, companyTitle(row, id));
     }
   });
 
-  it("跨项目、别的机器和已完成的带标签行也是单行", async () => {
+  it("跨项目、别的机器和已完成的公司会话行也是单行", async () => {
     using stack = new DisposableStack();
     const environments = [
       vi.mocked(usePrimaryEnvironmentId).mockReturnValue(notes.environmentId),
@@ -1902,7 +1897,7 @@ describe("固定目录：紧凑行和手动挂载线", () => {
         group: care,
         project: remote,
         title: ZH_LONG,
-        extra: { tags: ["总仓", "游戏"] },
+        extra: { tags: ["ETECH", "游戏"] },
       },
       {
         id: "away",
@@ -1911,14 +1906,18 @@ describe("固定目录：紧凑行和手动挂载线", () => {
         project: device,
         title: EN_LONG,
         researchOf: "lead",
-        extra: { tags: ["游戏"] },
+        extra: { tags: ["cn:company"] },
       },
       {
         id: "done",
         day: 4,
         group: care,
         researchOf: "lead",
-        extra: { tags: ["总仓"], settledOverride: "settled", settledAt: at(4, 30) },
+        extra: {
+          tags: ["cn:auto-visible:etech"],
+          settledOverride: "settled",
+          settledAt: at(4, 30),
+        },
       },
     ];
     const shown = await renderSidebar(stack, {
@@ -1940,14 +1939,13 @@ describe("固定目录：紧凑行和手动挂载线", () => {
     for (const id of ["there", "away", "done"]) {
       const spec = specs.find((candidate) => candidate.id === id)!;
       const row = shown.row(id);
-      expect(capsules(row), id).toHaveLength(1);
+      expect(shields(row), id).toHaveLength(1);
       expectSingleLine(row, id, titleOf(row, spec.title ?? `Thread ${id}`));
     }
-    const icon = shown.row("there").querySelector('[role="img"][aria-label="Desk PC"]')!;
-    expect(rect(icon).right).toBeLessThanOrEqual(rect(capsules(shown.row("there"))[0]!).left + 0.5);
+    expect(shown.row("there").querySelector('[role="img"][aria-label="Desk PC"]')).not.toBeNull();
   });
 
-  it("有别的第二行内容时，标签留在第二行完整显示", async () => {
+  it("有第二行内容时，小盾牌仍在标题行", async () => {
     using stack = new DisposableStack();
     const specs: Spec[] = [
       { id: "lead", day: 1, group: care, extra: { groupLeadId: "care" } },
@@ -1956,7 +1954,7 @@ describe("固定目录：紧凑行和手动挂载线", () => {
         day: 2,
         group: care,
         researchOf: "lead",
-        extra: { tags: ["总仓", "游戏"], runningSubagentCount: 2 },
+        extra: { tags: ["ETECH"], runningSubagentCount: 2 },
       },
     ];
     const shown = await renderSidebar(stack, { threads: specs.map((spec) => shell(spec)) });
@@ -1964,16 +1962,18 @@ describe("固定目录：紧凑行和手动挂载线", () => {
     await vi.waitFor(() => expect(rect(shown.row("busy")).height).toBeGreaterThan(20));
     const row = shown.row("busy");
     expect(rect(surfaceOf(row)).height).toBe(44);
-    const [tags] = capsules(row);
-    expect(tags!.textContent).toBe("#总仓#游戏");
-    expect(rect(tags!).top).toBeGreaterThanOrEqual(rect(titleOf(row, "Thread busy")).bottom - 0.5);
+    const [shield] = shields(row);
+    const title = rect(titleOf(row, "Thread busy"));
+    expect(rect(shield!).right).toBeLessThanOrEqual(title.left);
+    expect(Math.abs(centerX(shield!) - title.left)).toBeLessThan(20);
+    expect(rect(shield!).top).toBeLessThan(title.bottom);
     expect(dates(row)).toHaveLength(1);
   });
 
   const buttonAt = (x: number, y: number) => document.elementFromPoint(x, y)?.closest("button");
 
   it.each([208, 256, 288, 340])(
-    "%ipx：从组头直接点到标签、标题、时间或状态上，只打开这一行，没有写操作",
+    "%ipx：从组头直接点到标题、时间或状态上，只打开这一行，没有写操作",
     async (width) => {
       using stack = new DisposableStack();
       const threads = [
@@ -2012,7 +2012,6 @@ describe("固定目录：紧凑行和手动挂载线", () => {
         const row = shown.row(id);
         const surface = surfaceOf(row);
         const targets = [
-          ...capsules(row),
           ...dates(row),
           ...surface.querySelectorAll("[data-sidebar-row-status]"),
           row.querySelector("span[dir]")!,
@@ -2097,15 +2096,13 @@ describe("固定目录：紧凑行和手动挂载线", () => {
         const surface = surfaceOf(row);
         const box = rect(surface);
         const parts = [
-          ...surface.querySelectorAll(
-            "svg, span[dir], [data-sidebar-thread-tags], [data-sidebar-thread-active-date], button",
-          ),
+          ...surface.querySelectorAll("svg, span[dir], [data-sidebar-thread-active-date], button"),
         ].filter(
           (part) =>
             painted(part, row) &&
             rect(part).width > 0 &&
-            // 图标跟着它所在的按钮和胶囊算。
-            !part.parentElement?.closest("button, [data-sidebar-thread-tags]"),
+            // 图标跟着它所在的按钮算。
+            !part.parentElement?.closest("button"),
         );
         for (const [index, part] of parts.entries()) {
           const own = rect(part);
@@ -2147,12 +2144,8 @@ describe("固定目录：紧凑行和手动挂载线", () => {
         // 标题至少露得出两三个字。
         expect(rect(title).width, `${id} title`).toBeGreaterThanOrEqual(36);
         expectBoxed(row, `${id} rest`);
-        const [capsule] = capsules(row);
-        if (capsule) {
-          const text = capsule.querySelector<HTMLElement>(".truncate")!;
-          expect(text.textContent, id).toBe("#ETECH");
-          expect(text.scrollWidth, id).toBeLessThanOrEqual(text.clientWidth);
-        }
+        const company = specs.find((spec) => spec.id === id)!.extra;
+        expect(shields(row), id).toHaveLength(company && "tags" in company ? 1 : 0);
         await userEvent.hover(surface, { position: { x: 60, y: rect(surface).height / 2 } });
         const own = () => actionButtons(row).filter((b) => b.ariaLabel !== "Unpin thread");
         await expect.poll(() => own().length, { message: id }).toBeGreaterThan(0);

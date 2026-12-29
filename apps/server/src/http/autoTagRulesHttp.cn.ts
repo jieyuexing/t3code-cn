@@ -9,7 +9,7 @@ import { authenticateMediaRequest } from "../auth/http.ts";
 import * as ServerConfig from "../config.ts";
 import {
   AUTO_TAGS_FILE,
-  extractTitleTagRules,
+  companyTagRules,
   makeAutoTagsLoader,
   type AutoTagsDocument,
 } from "../orchestration-v2/autoTagReactor.cn.ts";
@@ -25,7 +25,7 @@ interface AutoTagRulesRouteOptions {
 const handleGet = (loadDocument: () => AutoTagsDocument) =>
   Effect.fn("AutoTagRulesHttp.get")(function* () {
     yield* authenticateMediaRequest(AuthOrchestrationReadScope);
-    return HttpServerResponse.jsonUnsafe(extractTitleTagRules(loadDocument()), {
+    return HttpServerResponse.jsonUnsafe(companyTagRules(loadDocument()), {
       headers: NO_STORE,
     });
   });

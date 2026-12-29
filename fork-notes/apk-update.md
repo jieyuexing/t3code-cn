@@ -94,7 +94,7 @@ fork 自有：
   - 学习面板的工具故障提示写「查词工具」。
   - 配音脚本只认上游公开脚本的精确名称 `kiss-translator`，同前缀的其他脚本（含分支版本）在公开版不接配音。
 - **保留的通用项**：KISS 字幕标签、GitHub 下载地址。
-- **服务端兜底**：`apps/server/src/orchestration-v2/companyTagGuard.cn.ts` 在 `thread.tag.set` 写入时，添加可见受保护标签、或移除一个实际存在的受保护可见标签（不分大小写），同一次更新补 `cn:company`；普通标签和显式移除 `cn:company` 不受影响。`Orchestrator.ts` 接线是一行导入和该分支一行调用。不新增协议，不迁移旧数据。
+- **服务端兜底**。旧客户端增删公司标记或服务端首次记录归组时，`companyTagGuard.cn.ts` 在同一次更新中补齐 `cn:company`。通用撤标命令无法解除保护。手动进组或移组不改变保护状态。
 - **数据**：不迁移、不删除任何本机存储或服务端数据。
 - **不覆盖**：只管打进安卓包的内容，源码仓里仍有这些预设。
 - **复验**：
@@ -102,14 +102,14 @@ fork 自有：
   - 在 `apps/server` 运行 `vp test run src/orchestration-v2/autoTagReactor.cn.test.ts`，覆盖服务端兜底。
   - 出包后解包，按 `ownerPresets.cn.ts` 里的字面量逐项搜 `assets/index.android.bundle`，应为 0。它是 Hermes 字节码，含中文的字符串按 UTF-16LE 存放，要按 UTF-8 和 UTF-16LE 两种编码搜。先拿旧包确认搜得出，再认新包的 0。
 - **撤回**：删掉 `metro-yuezhan.cn.cjs` 里 `ownerPresets` 那一条映射，同步调整 `brand.cn.test.ts` 的断言，重出包。
-- **单独撤回服务端兜底**：`Orchestrator.ts` 的 `thread.tag.set` 换回单纯增删，删掉 `companyTagGuard.cn.ts` 和它的用例，常量放回 `autoTagReactor.cn.ts`；手机端只读盾牌不受影响，已补的 `cn:company` 保留。
+- **撤回服务端兜底**。与自动归组改动一同回退，保留已经写入的保护记录。
 
-## 会话分类标签与公司资料保护
+## 会话保护状态
 
 - **手机没有会话分类标签功能**（`apps/mobile` 和 `apps/mobile-nitro`）：不显示标签、不打标、不按标题推断、没有标签过滤条，长按菜单没有管理入口。过滤条连同它在本机记下的「长按排除」一并停用。
-- **隐私过滤照旧**：「录屏时隐藏带标签的会话」（网页设置）读会话上已保存的标签，`apps/mobile` 的主列表、搜索、归档和子会话弹窗都按它隐藏。`apps/mobile-nitro` 只有子会话的候选、挂载提示按它排除，主列表和归档没有接这项设置。
+- **录屏隐私**。启用原有 ETECH 隐藏设置时，共享过滤逻辑按持久保护识别新旧会话。受保护的子会话即使父级可见也隐藏。其他隐藏项仍精确匹配。`apps/mobile` 的列表、搜索、归档和子会话弹窗使用这项过滤。`apps/mobile-nitro` 仅子会话候选和挂载提示使用，主列表和归档未接入。
 - **只读盾牌**：`@t3tools/contracts/threadTags` 的 `carriesCompanyData` 认到会话上保存的标记（含旧 `ETECH` 和自动组合）时，列表行、会话页、归档、子会话弹窗和子智能体列表的子行在标题旁显示小盾牌，跨机只读页显示在头部；点开说明「公司资料保护已启用」、模型与设备派发受限；读屏可从行操作或多选提示里听到。只看那条会话自己的持久标记，不看分组、标题、项目或父会话，读不到标记就不画；它不是开关，手机不改这个标记。普通会话不占位。
-- **多选时**：点盾牌只弹说明，点别处只切换勾选。`apps/mobile-nitro` 的受保护行为此改成整行按压目标（和普通行打开会话同一套嵌套），行内其他按钮不接触摸，读屏的勾选按钮收到左侧勾选框一带。
+- **多选时**：点盾牌只弹说明，点别处只切换勾选。`apps/mobile-nitro` 的受保护行为此改成整行按压目标（和普通行打开会话同一套嵌套），行内其他按钮不接触摸，不铺行级遮罩；读屏的勾选按钮放在勾选框里，跟着项目图标的位置走，读屏焦点框因此只有勾选框大小（普通行仍是整行）。勾选框另套一个空的按压目标：Android 的原生按钮不会从外层行手里接走点击，没有它会切换两次。合并上游时别把按钮挪回行级，也别删这个空按压。
 - **没画盾牌的地方**：子智能体列表的工作流成员和待交付项、时间线里的子智能体卡片、排列会话、分组编辑、命令面板。
 - **复验**：在 `apps/mobile` 运行 `vp test run src/state/threadTagPrivacy.cn.test.tsx src/features/threads/threadRowCompanyProtection.cn.test.tsx src/features/research/researchHostCompanyProtection.cn.test.tsx src/components/ui/TreeRow.cn.test.tsx`；在 `apps/mobile-nitro` 运行 `vp test run src/features/thread/companyProtection.cn.test.ts src/features/thread/companyShieldSurfaces.cn.test.ts src/features/home/threadRowSelectionShield.cn.test.ts src/state/researchVisibility.cn.test.ts`。
 

@@ -10,6 +10,7 @@ import {
   type OrchestratorMcpTaskRole,
 } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { carriesCompanyData } from "@t3tools/contracts/threadTags";
 import {
   isDelegatedAppThread,
   type OrchestrationV2ThreadShell,
@@ -561,7 +562,6 @@ export const balanceScheduledModelSelection = (
 // 档位与派活权：档位表是 dispatch.json 各实例的 modelTiers（"*" 为该通道其他模型），
 // 主控上限是 slots.lead.maxTier；口径见总仓 host/docs/TASK-TEMPLATES.md「公司资料交给 AI 的条件与档位」。
 const COMPANY_DATA_TAG = "etech";
-const COMPANY_DATA_MARKER = "cn:company";
 const COMPANY_DATA_MAX_TIER = "T3";
 const TEXT_PATH_RE = /(?:^|[^\w./~:-])(~?\/[^\s`'"<>()（）「」【】，。；、]+)/gu;
 const TRAILING_PUNCTUATION_RE = /[.,;:!?：！？]+$/u;
@@ -688,14 +688,13 @@ function pathsInText(text: string, homeDir: string): Array<string> {
   });
 }
 
-/** 公司资料规则与可见标签的撤销记录互相独立。 */
+/** 公司资料规则与历史撤标记录互相独立。 */
 const findCompanyData = Effect.fn("cn.dispatchAuthority.findCompanyData")(function* (
   context: CompanyDataContext,
   explicitStateDir?: string,
 ) {
-  const tags = (context.threadTags ?? []).map((tag) => tag.trim().toLowerCase());
-  if (tags.includes(COMPANY_DATA_TAG)) return "发起线程带 ETECH 标签";
-  if (tags.includes(COMPANY_DATA_MARKER)) return "发起线程带公司资料标记 cn:company";
+  if (carriesCompanyData(context.threadTags ?? []))
+    return "发起线程带公司资料保护标记（cn:company 或旧 ETECH 标记）";
   const filePath = NodePath.join(yield* resolveStateDir(explicitStateDir), AUTO_TAGS_FILE);
   let load = autoTagLoaders.get(filePath);
   if (load === undefined) {

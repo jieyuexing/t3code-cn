@@ -114,7 +114,16 @@ vi.mock("./threadListActions.ts", () => ({ acknowledgeWoke: vi.fn() }));
 vi.mock("./threadGroupActions.ts", () => ({ supportsGroupLead: () => false }));
 vi.mock("./threadSearchHistory.ts", () => ({ rememberActiveThreadSearch: () => {} }));
 
-import { type Host, nodes, render, tapOf, textOf, touch } from "../../testing/nitroTree.cn.ts";
+import {
+  covers,
+  type Host,
+  isCheckbox,
+  nodes,
+  render,
+  tapOf,
+  textOf,
+  touch,
+} from "../../testing/nitroTree.cn.ts";
 import { ThreadListRow } from "./ThreadListRow.tsx";
 
 const [sample] = previewThreads({
@@ -132,20 +141,35 @@ interface RowInput {
   readonly tags?: ReadonlyArray<string>;
   readonly selectionMode: boolean;
   readonly multiSelected?: boolean;
-  readonly variant?: "card" | "slim";
+  readonly variant?: "card" | "slim" | "folder";
   readonly mounted?: boolean;
   readonly sidebarPane?: boolean;
   readonly search?: string;
   readonly woke?: boolean;
   readonly grouped?: boolean;
   readonly customLayout?: boolean;
+  readonly title?: string;
+  /** 把项目图标挪到标题后面，或挪到最后一行。 */
+  readonly icon?: "afterTitle" | "otherLine";
+  readonly noProject?: boolean;
+}
+
+function movedIconLayout(to: "afterTitle" | "otherLine") {
+  const lines = [ROW_LAYOUT.top, ROW_LAYOUT.middle, ROW_LAYOUT.bottom];
+  const icon = lines.flat().find((token) => token.id === "projectIcon")!;
+  const [top, middle, bottom] = lines.map((line) => line.filter((token) => token !== icon));
+  const after = top!.findIndex((token) => token.id === "title") + 1;
+  return to === "afterTitle"
+    ? { ...ROW_LAYOUT, top: top!.toSpliced(after, 0, icon), middle: middle!, bottom: bottom! }
+    : { ...ROW_LAYOUT, top: top!, middle: middle!, bottom: [...bottom!, icon] };
 }
 
 function row(input: RowInput) {
   const base = sample!.thread;
+  const title = input.title ?? TITLE;
   const thread = {
     ...base,
-    title: TITLE,
+    title,
     source: { ...base.source, tags: input.tags },
   } as unknown as EnvironmentThreadShell;
   const root = render(
@@ -168,7 +192,7 @@ function row(input: RowInput) {
         showTrailingDivider: false,
       },
       context: {
-        project: sample!.project,
+        project: input.noProject === true ? null : sample!.project,
         projectDisplayName: sample!.project.title,
         projectIconFallbacks: undefined,
         canOperate: true,
@@ -188,9 +212,11 @@ function row(input: RowInput) {
         searchQuery: "",
         titleQuery: input.search ?? "",
         rowLayout:
-          input.customLayout === true
-            ? { ...ROW_LAYOUT, bottom: ROW_LAYOUT.bottom.toReversed() }
-            : ROW_LAYOUT,
+          input.icon !== undefined
+            ? movedIconLayout(input.icon)
+            : input.customLayout === true
+              ? { ...ROW_LAYOUT, bottom: ROW_LAYOUT.bottom.toReversed() }
+              : ROW_LAYOUT,
         threadSwipes: {},
         selected: false,
         selectionMode: input.selectionMode,
@@ -201,10 +227,9 @@ function row(input: RowInput) {
       },
     } as never),
   );
-  // 多选时只取行外框里面的节点：外框（含组间距）上的点就是它里面内容上的点。
-  const frame = () =>
-    nodes(root).find((node) => node.children.some((child) => child.type === "MenuButton")) ?? root;
-  const all = () => nodes(frame()).slice(1);
+  // 只取行外框里面的节点：外框（含组间距）上的点就是它里面内容上的点。
+  const frame = input.grouped === true ? root.children[0]!.children[0]! : root.children[0]!;
+  const all = () => nodes(frame).slice(1);
   const badge = () =>
     // 前序遍历里最后一个即最内层；整行本身也可能是一个包着盾牌的按压目标。
     all().findLast(
@@ -215,8 +240,9 @@ function row(input: RowInput) {
     badge,
     /** 盾牌本身和它里面的东西。 */
     shield: () => all().find((node) => node.props.name === ICON)!,
-    title: () => all().findLast((node) => node.type !== "#text" && textOf(node) === TITLE)!,
-    menuButton: () => all().find((node) => node.type === "MenuButton"),
+    title: () => all().findLast((node) => node.type !== "#text" && textOf(node) === title)!,
+    checkbox: () => all().find(isCheckbox)!,
+    menuButtons: () => all().filter((node) => node.type === "MenuButton"),
   };
 }
 
@@ -230,9 +256,12 @@ const counts = () => ({
 const NOTE_ONLY = { alert: 1, toggle: 0, open: 0, push: 0 };
 const TOGGLE_ONLY = { alert: 0, toggle: 1, open: 0, push: 0 };
 
-function tapped(target: Host) {
+const PLATFORMS = ["ios", "android"] as const;
+const FILL = { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 };
+
+function tapped(target: Host, os: (typeof PLATFORMS)[number] = "ios") {
   vi.clearAllMocks();
-  touch(target);
+  touch(target, os);
   return counts();
 }
 
@@ -263,16 +292,58 @@ const SHAPES: ReadonlyArray<[string, Partial<RowInput>]> = [
   ["睡眠唤醒状态", { woke: true }],
   ["分组行", { grouped: true }],
   ["自定义行布局", { customLayout: true }],
+  ["文件夹内的行", { variant: "folder" }],
+  ["没有项目的行", { noProject: true }],
+  ["展开侧栏、单字标题", { sidebarPane: true, title: "i" }],
+  ["图标在标题之后", { icon: "afterTitle" }],
+  ["图标在另一行", { icon: "otherLine" }],
+  ["展开侧栏、单字标题、图标在标题之后", { sidebarPane: true, title: "i", icon: "afterTitle" }],
+  ["展开侧栏、单字标题、图标在另一行", { sidebarPane: true, title: "i", icon: "otherLine" }],
 ];
 
 describe.each(SHAPES)("多选中的受保护行：%s", (_name, shape) => {
   const protectedRow = (multiSelected = false) =>
     row({ tags: ["cn:company"], selectionMode: true, multiSelected, ...shape });
 
+  it("读屏按钮在勾选框里，跟着它走，没有盖住盾牌的行级层", () => {
+    const view = protectedRow();
+    expect(view.menuButtons()).toHaveLength(1);
+    // 按钮和勾选框同在一个与勾选框等大、没有边框的容器里，铺满它即正好盖住整个勾选框。
+    const button = view.menuButtons()[0]!;
+    const { width, height } = view.checkbox().props.layout;
+    expect(button.parent!.children).toEqual([view.checkbox(), button]);
+    expect(button.parent!.props.layout).toEqual({ width, height });
+    expect(button.props.layout).toEqual(FILL);
+    // 重现确实成立：只有挪过图标的布局里，勾选框排在标题之后。
+    const order = view.all();
+    expect(order.indexOf(view.checkbox()) > order.indexOf(view.title())).toBe(
+      shape.icon !== undefined,
+    );
+    for (let node = view.shield(); node.parent !== null; node = node.parent) {
+      const later = node.parent.children.slice(node.parent.children.indexOf(node) + 1);
+      expect(later.filter((sibling) => sibling.type === "MenuButton" || covers(sibling))).toEqual(
+        [],
+      );
+    }
+  });
+
   it("点盾牌只弹说明，不改勾选、不打开", () => {
     for (const multiSelected of [false, true]) {
-      expect(tapped(protectedRow(multiSelected).shield())).toEqual(NOTE_ONLY);
-      expect(spies.alert).toHaveBeenCalledWith(PROTECTED, DETAIL);
+      for (const os of PLATFORMS) {
+        expect(tapped(protectedRow(multiSelected).shield(), os)).toEqual(NOTE_ONLY);
+        expect(spies.alert).toHaveBeenCalledWith(PROTECTED, DETAIL);
+      }
+    }
+  });
+
+  it("点勾选框和里面的读屏按钮只切换一次", () => {
+    for (const multiSelected of [false, true]) {
+      const view = protectedRow(multiSelected);
+      for (const node of nodes(view.menuButtons()[0]!.parent!)) {
+        for (const os of PLATFORMS) {
+          expect([node.type, os, tapped(node, os)]).toEqual([node.type, os, TOGGLE_ONLY]);
+        }
+      }
     }
   });
 
@@ -283,25 +354,28 @@ describe.each(SHAPES)("多选中的受保护行：%s", (_name, shape) => {
     // 行里原有的按钮都得在场，这一项才说明问题。
     const names = view.all().map((node) => node.props.name);
     expect(names).toContain("exclamationmark.triangle");
-    // 紧凑行本来就不画 PR 徽标。
-    if (shape.variant !== "slim") expect(names).toContain(PR.icon);
+    // 紧凑行和文件夹内的行本来就不画 PR 徽标。
+    if (shape.variant === undefined || shape.variant === "card") expect(names).toContain(PR.icon);
     const inShield = new Set(nodes(view.badge()!));
     expect(tapped(view.title())).toEqual(TOGGLE_ONLY);
     const others = view.all().filter((node) => node.type !== "#text" && !inShield.has(node));
     expect(others.length).toBeGreaterThan(6);
     for (const node of others) {
-      expect([node.type, node.props.name, tapped(node)]).toEqual([
-        node.type,
-        node.props.name,
-        TOGGLE_ONLY,
-      ]);
+      for (const os of PLATFORMS) {
+        expect([node.type, node.props.name, os, tapped(node, os)]).toEqual([
+          node.type,
+          node.props.name,
+          os,
+          TOGGLE_ONLY,
+        ]);
+      }
     }
   });
 
-  it("读屏仍有整行的勾选按钮，盾牌另有自己的名称", () => {
+  it("读屏的勾选按钮带整行的名称，盾牌另有自己的名称", () => {
     const view = protectedRow(true);
-    const button = view.menuButton()!;
-    expect(button.props.accessibilityTitle).toContain(TITLE);
+    const button = view.menuButtons()[0]!;
+    expect(button.props.accessibilityTitle).toContain(shape.title ?? TITLE);
     expect(button.props.accessibilityTitle).toContain(`${PROTECTED} · ${DETAIL}`);
     expect(button.props.accessibilityTitle).toContain("(selected)");
     button.onPress?.();
@@ -325,15 +399,14 @@ describe("多选中的普通行", () => {
     spies.pressure = { title: "Low on memory", detail: "Using a lot" };
     const view = row({ selectionMode: true });
     expect(view.badge()).toBeUndefined();
-    expect(view.menuButton()!.props.layout).toEqual({
-      position: "absolute",
-      top: 0,
-      left: 0,
-      right: 0,
-      bottom: 0,
-    });
+    expect(view.menuButtons()).toHaveLength(1);
+    // 行级遮罩照旧：和禁用触摸的行内容并排，铺满整行。
+    const button = view.menuButtons()[0]!;
+    expect(button.parent!.children[0]!.props.isUserInteractionEnabled).toBe(false);
+    expect(button.parent!.children.some(isCheckbox)).toBe(false);
+    expect(button.props.layout).toEqual(FILL);
     for (const node of view.all().filter((node) => node.type !== "#text")) {
-      expect(tapped(node)).toEqual(TOGGLE_ONLY);
+      for (const os of PLATFORMS) expect(tapped(node, os)).toEqual(TOGGLE_ONLY);
     }
   });
 });

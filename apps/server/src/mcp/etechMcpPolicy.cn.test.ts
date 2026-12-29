@@ -30,7 +30,6 @@ import {
   ETECH_MCP_SERVER_NAME,
   applyEtechMcpPolicyToEffectiveTools,
   detectTurnEtechMcpDemand,
-  hasVisibleUserEtechTag,
   readEtechMcpThreadContext,
   resetEtechMcpPolicyStateForTests,
   shouldEnableEtechMcp,
@@ -120,15 +119,50 @@ describe("etechMcpPolicy.cn", () => {
     resetEtechMcpPolicyStateForTests();
   });
 
-  it("treats only visible user ETECH tag as persistent trigger, ignoring legacy auto and cn:company", () => {
-    expect(hasVisibleUserEtechTag(undefined)).toBe(false);
-    expect(hasVisibleUserEtechTag(["cn:company"])).toBe(false);
-    expect(hasVisibleUserEtechTag(["cn:untag:etech", "cn:company"])).toBe(false);
-    expect(hasVisibleUserEtechTag(["ETECH", "cn:auto:etech"])).toBe(false);
-    expect(hasVisibleUserEtechTag(["ETECH", "cn:company", "cn:auto-visible:etech"])).toBe(false);
-    expect(hasVisibleUserEtechTag(["ETECH"])).toBe(true);
-    expect(hasVisibleUserEtechTag(["cn:company", "etech"])).toBe(true);
-  });
+  it.effect("历史公司标签不再常驻挂载，只有当轮直发请求临时挂载", () =>
+    Effect.gen(function* () {
+      for (const tags of [
+        ["ETECH"],
+        ["cn:company", "etech"],
+        ["ETECH", "cn:auto:etech"],
+        ["cn:company", "cn:auto-visible:etech", "ETECH"],
+        ["cn:company"],
+        ["cn:company", "cn:grouped:etech"],
+      ]) {
+        for (const [text, expected] of [
+          ["谢谢，总结一下", false],
+          ["#etech 继续", true],
+        ] as const) {
+          const messageId = MessageId.make("msg-history");
+          const context = yield* readEtechMcpThreadContext({
+            thread: {
+              id: THREAD_ID,
+              projectId: PROJECT_ID,
+              tags,
+              toolOverrides: undefined,
+              worktreePath: null,
+            } as Parameters<typeof readEtechMcpThreadContext>[0]["thread"],
+            registeredMcpServers: { [ETECH_MCP_SERVER_NAME]: { enabled: true } },
+            reader: {
+              getThreadRecords: () =>
+                Effect.succeed({
+                  runs: [makeRun("run-history", "running", messageId)],
+                  messages: [makeMessage(text, { id: messageId })],
+                }),
+            },
+          });
+          expect(
+            shouldEnableEtechMcp({
+              registeredEnabled: true,
+              threadOverride: undefined,
+              context,
+            }),
+            `${tags.join()} ${text}`,
+          ).toBe(expected);
+        }
+      }
+    }),
+  );
 
   it("defaults etech-mcp to off, preserves explicit switches, and leaves other servers untouched", () => {
     const settings: Pick<ServerSettings, "disabledSkills" | "mcpServers"> = {
@@ -148,19 +182,11 @@ describe("etechMcpPolicy.cn", () => {
     // 默认不挂载
     const defaulted = applyEtechMcpPolicyToEffectiveTools(settings, undefined, {
       threadId: THREAD_ID,
-      tags: ["cn:company"],
     });
     expect(defaulted.mcpServers[ETECH_MCP_SERVER_NAME]?.enabled).toBe(false);
     expect(defaulted.mcpServers["t3-mail"]?.enabled).toBe(true);
 
-    // ETECH 标签生效到摘标
-    const withTag = applyEtechMcpPolicyToEffectiveTools(settings, undefined, {
-      threadId: THREAD_ID,
-      tags: ["cn:company", "ETECH"],
-    });
-    expect(withTag.mcpServers[ETECH_MCP_SERVER_NAME]?.enabled).toBe(true);
-
-    // 显式线程关覆盖 ETECH 标签与当轮业务请求
+    // 显式线程关覆盖当轮业务请求
     const explicitOff = applyEtechMcpPolicyToEffectiveTools(
       {
         ...settings,
@@ -175,7 +201,6 @@ describe("etechMcpPolicy.cn", () => {
       { mcpServers: { [ETECH_MCP_SERVER_NAME]: false } },
       {
         threadId: THREAD_ID,
-        tags: ["ETECH"],
         turnMessage: makeMessage("帮我查一下 acme 登录逻辑"),
         autoTagsDoc: NEUTRAL_AUTO_TAGS_DOC,
       },
@@ -195,7 +220,7 @@ describe("etechMcpPolicy.cn", () => {
         },
       },
       { mcpServers: { [ETECH_MCP_SERVER_NAME]: true } },
-      { threadId: THREAD_ID, tags: [] },
+      { threadId: THREAD_ID },
     );
     expect(explicitOn.mcpServers[ETECH_MCP_SERVER_NAME]?.enabled).toBe(true);
 
@@ -204,7 +229,7 @@ describe("etechMcpPolicy.cn", () => {
       shouldEnableEtechMcp({
         registeredEnabled: false,
         threadOverride: undefined,
-        context: { threadId: THREAD_ID, tags: ["ETECH"] },
+        context: { threadId: THREAD_ID },
       }),
     ).toBe(false);
 
@@ -217,7 +242,7 @@ describe("etechMcpPolicy.cn", () => {
       applyEtechMcpPolicyToEffectiveTools(
         withoutEtech,
         { mcpServers: { [ETECH_MCP_SERVER_NAME]: true } },
-        { threadId: THREAD_ID, tags: ["ETECH"] },
+        { threadId: THREAD_ID },
       ),
     ).toBe(withoutEtech);
 
@@ -378,7 +403,6 @@ describe("etechMcpPolicy.cn", () => {
           const thread = {
             id: THREAD_ID,
             projectId: PROJECT_ID,
-            tags: ["cn:company"],
             toolOverrides: undefined,
             worktreePath: null,
           };
@@ -480,5 +504,142 @@ describe("etechMcpPolicy.cn", () => {
           NodeFS.rmSync(stateDir, { recursive: true, force: true });
         }
       }),
+  );
+
+  it.effect("本轮内本人追加的请求临时挂载，续跑沿用，下一轮自动关", () =>
+    Effect.gen(function* () {
+      const greet = makeMessage("你好", { id: MessageId.make("msg-greet") });
+      const demanded = (
+        appended: ReadonlyArray<Partial<OrchestrationV2ConversationMessage> & { text: string }>,
+        over: {
+          readonly runs?: ReadonlyArray<OrchestrationV2Run>;
+          readonly messages?: ReadonlyArray<OrchestrationV2ConversationMessage>;
+          readonly threadOverride?: boolean;
+        } = {},
+      ) =>
+        Effect.gen(function* () {
+          const context = yield* readEtechMcpThreadContext({
+            thread: {
+              id: THREAD_ID,
+              projectId: PROJECT_ID,
+              toolOverrides: undefined,
+              worktreePath: null,
+            },
+            registeredMcpServers: { [ETECH_MCP_SERVER_NAME]: { enabled: true } },
+            reader: {
+              getThreadRecords: () =>
+                Effect.succeed({
+                  runs: over.runs ?? [makeRun("run-1", "running", greet.id)],
+                  messages: [
+                    greet,
+                    ...(over.messages ?? []),
+                    ...appended.map((message, index) =>
+                      makeMessage(message.text, {
+                        id: MessageId.make(`msg-steer-${index}`),
+                        ...message,
+                      }),
+                    ),
+                  ],
+                }),
+            },
+          });
+          return shouldEnableEtechMcp({
+            registeredEnabled: true,
+            threadOverride: over.threadOverride,
+            context,
+          });
+        });
+
+      expect(yield* demanded([{ text: "#etech 继续" }])).toBe(true);
+      expect(yield* demanded([{ text: "查一下公司代码里的登录校验" }])).toBe(true);
+      expect(yield* demanded([{ text: "#etech 继续" }], { threadOverride: false })).toBe(false);
+      expect(yield* demanded([{ text: "#etech 继续" }, { text: "不要用 etech-mcp 了" }])).toBe(
+        false,
+      );
+      expect(
+        yield* demanded([{ text: "不要用 etech-mcp" }, { text: "查一下公司代码里的登录校验" }]),
+      ).toBe(false);
+      expect(yield* demanded([{ text: "不要用 etech-mcp" }, { text: "#etech 现在用" }])).toBe(true);
+      expect(yield* demanded([{ text: "#etech 只是做个标记，不要挂载 etech-mcp" }])).toBe(false);
+
+      for (const rejected of [
+        { text: "> #etech 继续" },
+        { text: "他说“#etech 查公司代码”" },
+        { text: "```\n#etech\n```" },
+        { text: "#etech 继续", createdBy: "agent" as const, creationSource: "mcp" as const },
+        { text: "#etech 继续", senderThreadId: OTHER_THREAD_ID },
+        { text: "#etech 继续", creationSource: "server" as const },
+        { text: "#etech 继续", runId: RunId.make("run-0") },
+        { text: "#etech 继续", id: MessageId.make("async-answer:request-1") },
+      ]) {
+        expect(yield* demanded([rejected]), JSON.stringify(rejected)).toBe(false);
+      }
+
+      const earlier = makeMessage("#etech 继续", {
+        id: MessageId.make("msg-earlier-steer"),
+        runId: RunId.make("run-1"),
+      });
+      const resumed = makeMessage("Continue after restart", {
+        id: MessageId.make("msg-resume"),
+        runId: RunId.make("run-2"),
+        creationSource: "server",
+      });
+      const interrupted = makeRun("run-1", "interrupted", greet.id);
+      for (const continuation of [
+        { restartContinuationOfRunId: interrupted.id },
+        { usageLimitContinuationOfRunId: interrupted.id },
+      ]) {
+        expect(
+          yield* demanded([], {
+            runs: [
+              interrupted,
+              makeRun("run-2", "running", resumed.id, { ordinal: 2, ...continuation }),
+            ],
+            messages: [earlier, resumed],
+          }),
+        ).toBe(true);
+      }
+      const next = makeMessage("再看看天气", {
+        id: MessageId.make("msg-next"),
+        runId: RunId.make("run-2"),
+      });
+      expect(
+        yield* demanded([], {
+          runs: [
+            makeRun("run-1", "completed", greet.id),
+            makeRun("run-2", "running", next.id, { ordinal: 2 }),
+          ],
+          messages: [earlier, next],
+        }),
+      ).toBe(false);
+
+      // 启动中的追加先排成单独的 run，等本轮开跑后并入。
+      const parked = makeMessage("#etech 继续", {
+        id: MessageId.make("msg-parked"),
+        runId: RunId.make("run-parked"),
+      });
+      const duringStartup = (
+        initial: OrchestrationV2ConversationMessage,
+        addition: OrchestrationV2ConversationMessage,
+        status: "queued" | "cancelled",
+      ) =>
+        demanded([], {
+          runs: [
+            makeRun("run-1", "starting", initial.id),
+            makeRun("run-parked", status, addition.id, {
+              ordinal: 2,
+              steerWhenReadyRunId: RunId.make("run-1"),
+            }),
+          ],
+          messages: initial === greet ? [addition] : [initial, addition],
+        });
+      expect(yield* duringStartup(greet, parked, "queued")).toBe(true);
+      // 取消后仍保留关联 id，但这条消息不会投递，不能改变本轮工具状态。
+      const disable = { ...parked, text: "不要用 etech-mcp" };
+      expect([
+        yield* duringStartup(greet, parked, "cancelled"),
+        yield* duringStartup(earlier, disable, "cancelled"),
+      ]).toEqual([false, true]);
+    }),
   );
 });

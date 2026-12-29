@@ -5,7 +5,7 @@
 | 模块             | 现行路径                                                                                             | 说明                                                                                                                                                                                     |
 | ---------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 浏览器工具函数   | `apps/web/src/browser/browserTab.ts`、`composerQuote.ts`（+ `packages/shared/src/composerQuote.ts`） | 线程内置浏览器开标签与网页引文（`quote:` 评论项及 `web-quote` Agent 投影）                                                                                                               |
-| 会话标签         | `apps/web/src/cn/sidebarTabs/`                                                                       | 会话行标签、标签管理弹窗与自动标签规则                                                                                                                                                   |
+| 公司资料小盾牌   | `apps/web/src/cn/companyShield/`                                                                     | 会话标题旁的只读盾牌与悬停卡说明，只按该会话自己持久保存的标记走 `carriesCompanyData`，不提供开关                                                                                        |
 | 详情卡 Plan      | `apps/web/src/cn/threadPlan/`                                                                        | 详情卡顶部 `todo_list` 计划进度区与 `useThreadPlanProgress`                                                                                                                              |
 | 提示词助手与设置 | `apps/web/src/cn/promptAssistant/`、`apps/web/src/cn/CnAssistantSettings.tsx`                        | 快捷选项条、Prompt Refiner、上下文顾问与会话推进小精灵（设置路由 `/settings/assistant`）                                                                                                 |
 | 右侧应用栏       | `apps/web/src/cn/rail/`、`apps/server/src/http/cnRailHttp.cn.ts`                                     | 内置面板固定/排序/溢出弹层与开关；独立持久化到 `<stateDir>/cn-rail.json`（`GET/PUT /api/cn/rail`），首次缺失时只读回退旧 `<stateDir>/plugins/rail.json` 并过滤 `plugin`/`web`/`needsYou` |
@@ -16,6 +16,6 @@
 - 应用栏：`apps/web/src/components/ChatView.tsx`
 - 详情卡 Plan：`apps/web/src/components/chat/{threadDetailsItems.ts,ThreadDetailsPanel.tsx,ThreadDetailsCard.tsx,TimelineWorkGroupRows.tsx}`
 - 网页引文：`apps/web/src/lib/composerContextRecords.ts`、`apps/web/src/components/composerContextPresentation.tsx`、`apps/web/src/components/chat/UserMessageContextChips.tsx`、`packages/shared/{package.json,src/composerContextReferences.ts,src/composerContextReferences.test.ts}`
-- 会话标签：`apps/web/src/components/{Sidebar.tsx,sidebar/SidebarThreadRow.tsx}`
+- 公司资料小盾牌：`apps/web/src/components/{ChatView.tsx,chat/ChatHeader.tsx,chat/ThreadSubagentsPanel.tsx,chat/ThreadRelationshipsControl.tsx,chat/ThreadLineageWorkflowRow.tsx,chat/WorkflowOpeningBlock.tsx,settings/ArchivedThreadsPanel.tsx,sidebar/SidebarThreadRow.tsx}`
 - 提示词助手：`apps/web/src/components/chat/ChatComposer.tsx`
 - 助手设置页：`apps/web/src/components/settings/{SettingsSidebarNav.tsx,settingsSearch.ts}`、`apps/web/src/routes/_chat.settings.assistant.tsx`、`apps/web/src/routeTree.gen.ts`

@@ -133,6 +133,33 @@ it("starts a subagent child with none of the parent's issue links", () => {
   assert.deepStrictEqual(child.issues ?? [], []);
 });
 
+it("drops retired classification tags from subagents and keeps their research link", () => {
+  const child = makeSubagentChildThread({
+    parentThread: {
+      ...makeParentThread(),
+      tags: [
+        "release",
+        "cn:research:0123456789abcdef",
+        "总仓",
+        "cn:auto:总仓",
+        "ETECH",
+        "cn:auto:etech",
+        "cn:grouped:etech",
+      ],
+    },
+    childThreadId: ThreadId.make("thread:subagent-child"),
+    parentNodeId: NodeId.make("node:delegated-task"),
+    activeProviderThreadId: null,
+    providerInstanceId: parentProviderInstanceId,
+    modelSelection: parentModelSelection,
+    title: "Child",
+    now: childCreatedAt,
+    createdBy: "agent",
+    creationSource: "mcp",
+  });
+  assert.deepStrictEqual(child.tags, ["release", "cn:research:0123456789abcdef", "cn:company"]);
+});
+
 it("truncates long subagent titles at a grapheme boundary", () => {
   const title = subagentThreadTitle({
     parentTitle: "Parent",

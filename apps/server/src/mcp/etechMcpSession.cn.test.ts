@@ -89,7 +89,7 @@ describe("etech-mcp session lifecycle & enforcement", () => {
       projectId,
       overrides: undefined,
       providers: [provider],
-      cnContext: { tags: [], turnMessage: null },
+      cnContext: { turnMessage: null },
     });
     assert.deepEqual(
       offByDefault.mcpServers.map((server) => ({
@@ -111,7 +111,6 @@ describe("etech-mcp session lifecycle & enforcement", () => {
       providers: [provider],
       cnContext: {
         threadId: listThreadId,
-        tags: [],
         turnMessage: {
           threadId: listThreadId,
           role: "user",
@@ -131,7 +130,7 @@ describe("etech-mcp session lifecycle & enforcement", () => {
       projectId,
       overrides: { mcpServers: { [ETECH_MCP_SERVER_NAME]: false } },
       providers: [provider],
-      cnContext: { tags: ["ETECH"], turnMessage: null },
+      cnContext: { turnMessage: null },
     });
     assert.equal(
       forcedOff.mcpServers.find((s) => s.name === ETECH_MCP_SERVER_NAME)?.enabled,
@@ -153,7 +152,7 @@ describe("etech-mcp session lifecycle & enforcement", () => {
       projectId,
       overrides: undefined,
       providers: [provider],
-      cnContext: { tags: ["ETECH"], turnMessage: null },
+      cnContext: { turnMessage: null },
     });
     assert.equal(
       disabledGlobally.mcpServers.find((s) => s.name === ETECH_MCP_SERVER_NAME)?.enabled,
@@ -162,7 +161,7 @@ describe("etech-mcp session lifecycle & enforcement", () => {
   });
 
   it.effect(
-    "handles Turn-1 #etech timing before AutoTagReactor lands, tag persistence, untag, and sibling isolation",
+    "mounts only the #etech turn, leaves protection behind, and isolates sibling threads",
     () =>
       Effect.gen(function* () {
         const now = "2026-12-13T10:00:00.000Z";
@@ -213,7 +212,6 @@ describe("etech-mcp session lifecycle & enforcement", () => {
 
         const msgA1Id = MessageId.make("msg-a-1");
         const msgA2Id = MessageId.make("msg-a-2");
-        const msgA3Id = MessageId.make("msg-a-3");
         const msgB1Id = MessageId.make("msg-b-1");
 
         const msgA1: OrchestrationV2ConversationMessage = {
@@ -244,13 +242,12 @@ describe("etech-mcp session lifecycle & enforcement", () => {
             }),
         };
 
-        // Turn 1 starts BEFORE AutoTagReactor writes ETECH: active run still mounts etech-mcp.
+        // Turn 1 mounts from the message itself, without any tag.
         const turn1Context = yield* readEtechMcpThreadContext({
           thread: threads.get(threadA)!,
           registeredMcpServers: settingsWithEtech.mcpServers,
           reader: mockProjection,
         });
-        assert.equal(turn1Context.tags?.length ?? 0, 0);
         assert.isDefined(turn1Context.turnMessage);
         assert.deepEqual(
           resolveAgentTools(settingsWithEtech, projectId, undefined, turn1Context).servers.map(
@@ -259,7 +256,7 @@ describe("etech-mcp session lifecycle & enforcement", () => {
           ["docs", ETECH_MCP_SERVER_NAME],
         );
 
-        // AutoTagReactor receives message event and applies ETECH + cn:company.
+        // AutoTagReactor receives the message event and records only protection.
         const reactor = yield* makeAutoTagReactorWithDeps({
           loadDocument: () => ({ version: 1, rules: [] }),
           engine: {
@@ -285,7 +282,6 @@ describe("etech-mcp session lifecycle & enforcement", () => {
           },
           projections: {
             findThread: (id) => Effect.succeed(threads.get(id) ?? null),
-            getRun: () => Effect.undefined,
             getUnarchivedThreadGroups: () => Effect.succeed([]),
           },
           projects: {
@@ -313,12 +309,9 @@ describe("etech-mcp session lifecycle & enforcement", () => {
           payload: { ...msgA1, threadId: threadA, role: "user", ordinal: 1 },
         } as unknown as OrchestrationV2DomainEvent);
 
-        assert.deepEqual([...(threads.get(threadA)?.tags ?? [])].toSorted(), [
-          "ETECH",
-          "cn:company",
-        ]);
+        assert.deepEqual(threads.get(threadA)?.tags, ["cn:company"]);
 
-        // Finish run 1 and start Turn 2 with an ordinary prompt -> ETECH persists etech-mcp.
+        // Finish run 1 and start Turn 2 with an ordinary prompt -> etech-mcp is gone.
         runsByThread.set(threadA, [{ ...runA1, status: "completed" } as OrchestrationV2Run]);
         const msgA2: OrchestrationV2ConversationMessage = {
           id: msgA2Id,
@@ -340,37 +333,9 @@ describe("etech-mcp session lifecycle & enforcement", () => {
           resolveAgentTools(settingsWithEtech, projectId, undefined, turn2Context).servers.map(
             (s) => s.name,
           ),
-          ["docs", ETECH_MCP_SERVER_NAME],
-        );
-
-        // User removes ETECH ("摘标") while keeping cn:company -> Turn 3 turns etech-mcp off.
-        threads.set(threadA, {
-          ...threads.get(threadA)!,
-          tags: ["cn:company", "cn:untag:etech"],
-        });
-        const msgA3: OrchestrationV2ConversationMessage = {
-          id: msgA3Id,
-          threadId: threadA,
-          role: "user",
-          createdBy: "user",
-          creationSource: "web",
-          text: "再聊点别的",
-          createdAt: now,
-        } as unknown as OrchestrationV2ConversationMessage;
-        messagesById.set(msgA3Id, msgA3);
-        const turn3Context = yield* readEtechMcpThreadContext({
-          thread: threads.get(threadA)!,
-          registeredMcpServers: settingsWithEtech.mcpServers,
-          reader: mockProjection,
-          turnInput: { message: msgA3 },
-        });
-        assert.deepEqual(
-          resolveAgentTools(settingsWithEtech, projectId, undefined, turn3Context).servers.map(
-            (s) => s.name,
-          ),
           ["docs"],
         );
-        assert.isTrue(threads.get(threadA)?.tags?.includes("cn:company"));
+        assert.deepEqual(threads.get(threadA)?.tags, ["cn:company"]);
 
         // Sibling thread B remains untouched.
         messagesById.set(msgB1Id, {
@@ -397,7 +362,7 @@ describe("etech-mcp session lifecycle & enforcement", () => {
   );
 
   it.live(
-    "McpGatewayHttp allows etech-mcp only during active business turn or user ETECH tag",
+    "McpGatewayHttp allows etech-mcp only during active business turn or explicit switch",
     () =>
       Effect.gen(function* () {
         const upstream = yield* Effect.acquireRelease(
@@ -454,6 +419,7 @@ describe("etech-mcp session lifecycle & enforcement", () => {
 
         const threadQuery = ThreadId.make("thread-gateway-query");
         const threadTagged = ThreadId.make("thread-gateway-tagged");
+        const threadSwitched = ThreadId.make("thread-gateway-switched");
         const threadBlocked = ThreadId.make("thread-gateway-blocked");
 
         const etechServer: ResolvedMcpServer = {
@@ -485,6 +451,7 @@ describe("etech-mcp session lifecycle & enforcement", () => {
         const sessions = new Map<string, McpThreadInvocationScope>([
           ["tok-query", scopeOf(threadQuery, "cred-query")],
           ["tok-tagged", scopeOf(threadTagged, "cred-tagged")],
+          ["tok-switched", scopeOf(threadSwitched, "cred-switched")],
           ["tok-blocked", scopeOf(threadBlocked, "cred-blocked")],
         ]);
 
@@ -518,7 +485,7 @@ describe("etech-mcp session lifecycle & enforcement", () => {
         const seedThread = Effect.fn("seedThread")(function* (input: {
           readonly threadId: ThreadId;
           readonly tags?: ReadonlyArray<string>;
-          readonly blocked?: boolean;
+          readonly override?: boolean;
         }) {
           const ptId = idAllocator.derive.providerThread({
             driver: claudeDriver,
@@ -558,9 +525,13 @@ describe("etech-mcp session lifecycle & enforcement", () => {
                   lastVisitedAt: null,
                   deletedAt: null,
                   ...(input.tags === undefined ? {} : { tags: [...input.tags] }),
-                  ...(input.blocked === true
-                    ? { toolOverrides: { mcpServers: { [ETECH_MCP_SERVER_NAME]: false } } }
-                    : {}),
+                  ...(input.override === undefined
+                    ? {}
+                    : {
+                        toolOverrides: {
+                          mcpServers: { [ETECH_MCP_SERVER_NAME]: input.override },
+                        },
+                      }),
                 },
               },
             ],
@@ -570,7 +541,8 @@ describe("etech-mcp session lifecycle & enforcement", () => {
 
         const queryPtId = yield* seedThread({ threadId: threadQuery });
         yield* seedThread({ threadId: threadTagged, tags: ["ETECH"] });
-        yield* seedThread({ threadId: threadBlocked, tags: ["ETECH"], blocked: true });
+        yield* seedThread({ threadId: threadSwitched, override: true });
+        yield* seedThread({ threadId: threadBlocked, tags: ["ETECH"], override: false });
 
         const queryMsgId = MessageId.make("msg-gateway-query");
         const runQueryId = idAllocator.derive.run({ threadId: threadQuery, ordinal: 1 });
@@ -644,6 +616,7 @@ describe("etech-mcp session lifecycle & enforcement", () => {
         for (const [threadId, cred] of [
           [threadQuery, "cred-query"],
           [threadTagged, "cred-tagged"],
+          [threadSwitched, "cred-switched"],
           [threadBlocked, "cred-blocked"],
         ] as const) {
           yield* gateway.route({
@@ -712,11 +685,13 @@ describe("etech-mcp session lifecycle & enforcement", () => {
         const settledRes = yield* callUpstream("tok-query");
         assert.equal(settledRes.status, 404);
 
-        // User ETECH tag stays allowed even when idle.
+        // A historic ETECH tag no longer keeps an idle thread allowed; the explicit switch does.
         const taggedRes = yield* callUpstream("tok-tagged");
-        assert.equal(taggedRes.status, 200);
+        assert.equal(taggedRes.status, 404);
+        const switchedRes = yield* callUpstream("tok-switched");
+        assert.equal(switchedRes.status, 200);
 
-        // Explicit etech-mcp=false override blocks even with ETECH tag.
+        // Explicit etech-mcp=false override blocks.
         const blockedRes = yield* callUpstream("tok-blocked");
         assert.equal(blockedRes.status, 404);
       }).pipe(Effect.scoped),

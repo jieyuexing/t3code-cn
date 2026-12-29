@@ -1,4 +1,4 @@
-import { RESEARCH_TAG_PREFIX } from "@t3tools/contracts/threadTags";
+import { inheritedThreadTags, RESEARCH_TAG_PREFIX } from "@t3tools/contracts/threadTags";
 import { ContextTransferId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestrationV2Actor,
@@ -129,9 +129,11 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
             link,
         ),
         // fork: 研究线的关联属于来源会话，分叉要由人另行挂到主会话下。
-        tags: input.sourceProjection.thread.tags?.filter(
-          (tag) => !tag.startsWith(RESEARCH_TAG_PREFIX),
-        ),
+        tags:
+          input.sourceProjection.thread.tags &&
+          inheritedThreadTags(input.sourceProjection.thread.tags).filter(
+            (tag) => !tag.startsWith(RESEARCH_TAG_PREFIX),
+          ),
         createdBy: input.createdBy,
         creationSource: input.creationSource,
         id: input.targetThreadId,

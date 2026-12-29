@@ -10,6 +10,7 @@ import type {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { inheritedThreadTags } from "@t3tools/contracts/threadTags";
 import {
   type OrchestrationV2AppThread,
   type OrchestrationV2Actor,
@@ -73,6 +74,7 @@ export function makeSubagentChildThread(input: {
   } = input.parentThread;
   return {
     ...inherited,
+    ...(inherited.tags === undefined ? {} : { tags: inheritedThreadTags(inherited.tags) }),
     createdBy: input.createdBy,
     creationSource: input.creationSource,
     id: input.childThreadId,

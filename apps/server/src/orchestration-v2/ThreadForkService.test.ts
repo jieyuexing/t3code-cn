@@ -319,6 +319,28 @@ it.effect("leaves the source's research link behind and keeps its other tags and
   }),
 );
 
+it.effect("drops retired classification tags from forks and normalizes company signals", () =>
+  Effect.gen(function* () {
+    for (const [source, expected] of [
+      [
+        ["release", "总仓", "cn:auto:总仓", "工时", "cn:untag:工时", "cn:grouped:etech", "ETECH"],
+        ["release", "工时", "cn:company"],
+      ],
+      [["ETECH", "cn:auto:etech"], ["cn:company"]],
+      [["cn:auto-visible:etech"], ["cn:company"]],
+      [["cn:company", "cn:grouped:etech"], ["cn:company"]],
+      [["private", "cn:untag:work"], ["private"]],
+    ] as const) {
+      const run = makeSourceRun("completed");
+      const { targetThread } = yield* planFork(run, {
+        ...makeSourceProjection(run),
+        thread: { ...makeSourceThread(), tags: source },
+      });
+      assert.deepEqual(targetThread.tags, expected, source.join());
+    }
+  }),
+);
+
 it.effect("marks only requested forks as side chats and inherits parent permissions", () =>
   Effect.gen(function* () {
     const sourceRun = makeSourceRun("completed");

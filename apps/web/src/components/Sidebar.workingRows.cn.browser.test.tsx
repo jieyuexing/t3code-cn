@@ -153,7 +153,7 @@ describe("Working 区的行（用户 12-11：只压 Working，其他区和外观
     stack.defer(() => style.remove());
   }
 
-  it("没有标签的 Working 行只有标题和日期两行，同一个会话在 Active 里仍是整张卡片", async () => {
+  it("Working 行只有标题和日期两行，同一个会话在 Active 里仍是整张卡片", async () => {
     using stack = new DisposableStack();
     await setup(stack);
     const untagged = project("misc");
@@ -171,7 +171,7 @@ describe("Working 区的行（用户 12-11：只压 Working，其他区和外观
     expect(working.surface.getBoundingClientRect().height).toBeLessThan(cardHeight);
   });
 
-  it("活动日期排在标签前面，没有标签时第二行也只放日期", async () => {
+  it("活动日期在标题下一行；没发过消息的会话用创建日期", async () => {
     using stack = new DisposableStack();
     await setup(stack);
     const pushed = new Date(2026, 11, 9, 23, 59).toISOString();
@@ -184,7 +184,6 @@ describe("Working 区的行（用户 12-11：只压 Working，其他区和外观
     await using _untagged = untagged.screen;
     const chip = untagged.row.querySelector<HTMLElement>("[data-sidebar-thread-active-date]")!;
     expect(chip.textContent).toBe("12-09");
-    expect(untagged.row.querySelector("[data-sidebar-thread-tags]")).toBeNull();
     const title = untagged.row.querySelector<HTMLElement>("[dir=ltr]")!;
     expect(chip.getBoundingClientRect().top).toBeGreaterThanOrEqual(
       title.getBoundingClientRect().bottom - 1,
@@ -199,76 +198,21 @@ describe("Working 区的行（用户 12-11：只压 Working，其他区和外观
     expect(fallback.row.querySelector("[data-sidebar-thread-active-date]")!.textContent).toBe(
       "06-20",
     );
-
-    const tagged = await renderSidebar({
-      id: "dated-tagged",
-      working: false,
-      project: project("t3code"),
-      extra: { latestUserAuthoredMessageAt: pushed },
-    });
-    await using _tagged = tagged.screen;
-    const taggedChip = tagged.row.querySelector<HTMLElement>("[data-sidebar-thread-active-date]")!;
-    const tags = tagged.row.querySelector<HTMLElement>("[data-sidebar-thread-tags]")!;
-    expect(taggedChip.getBoundingClientRect().right).toBeLessThanOrEqual(
-      tags.getBoundingClientRect().left,
-    );
-    expect(taggedChip.getBoundingClientRect().top).toBeCloseTo(tags.getBoundingClientRect().top, 0);
   });
 
-  it("带标签的 Working 行多一行标签，行高与预留高度一致", async () => {
+  it("Working 行的行高与预留高度一致", async () => {
     using stack = new DisposableStack();
     await setup(stack);
-    const tagged = await renderSidebar({ id: "tagged", working: true, project: project("t3code") });
-    await using _tagged = tagged.screen;
-    const height = tagged.surface.getBoundingClientRect().height;
+    const busy = await renderSidebar({ id: "reserved", working: true, project: project("t3code") });
+    await using _busy = busy.screen;
+    const height = busy.surface.getBoundingClientRect().height;
     expect(height).toBeGreaterThan(40);
     expect(height).toBeLessThanOrEqual(60);
     // content-visibility 的预留高度要和渲染出来的内容一样，否则滚动会跳。
     const reserved = parseFloat(
-      getComputedStyle(tagged.row).containIntrinsicBlockSize.replace("auto", ""),
+      getComputedStyle(busy.row).containIntrinsicBlockSize.replace("auto", ""),
     );
-    expect(Math.abs(reserved - tagged.row.getBoundingClientRect().height)).toBeLessThan(1);
-  });
-
-  it("Working 行的第二行：日期在左，标签靠右；面板里把标签挪到空白前，行里跟着靠左", async () => {
-    using stack = new DisposableStack();
-    await setup(stack);
-    const edges = (row: HTMLElement) => {
-      const surface = row.querySelector<HTMLElement>("[data-sidebar-row]")!.getBoundingClientRect();
-      const tags = row.querySelector<HTMLElement>("[data-sidebar-thread-tags]")!;
-      const date = row.querySelector<HTMLElement>("[data-sidebar-thread-active-date]")!;
-      return {
-        tagsGap: surface.right - tags.getBoundingClientRect().right,
-        dateLeft: date.getBoundingClientRect().left - surface.left,
-        tagsLeft: tags.getBoundingClientRect().left,
-        dateRight: date.getBoundingClientRect().right,
-      };
-    };
-    const right = await renderSidebar({
-      id: "tags-right",
-      working: true,
-      project: project("t3code"),
-    });
-    await using _right = right.screen;
-    const onRight = edges(right.row);
-    expect(onRight.tagsGap).toBeLessThan(16);
-    expect(onRight.dateLeft).toBeLessThan(40);
-    expect(onRight.tagsLeft - onRight.dateRight).toBeGreaterThan(16);
-    await right.screen[Symbol.asyncDispose]();
-
-    __setClientSettingsForTests({
-      ...DEFAULT_CLIENT_SETTINGS,
-      sidebarRowLayout: { ...USER_LAYOUT, bottom: ["tags", "spacer", "environment:wide"] },
-    });
-    const left = await renderSidebar({
-      id: "tags-left",
-      working: true,
-      project: project("t3code"),
-    });
-    await using _left = left.screen;
-    const onLeft = edges(left.row);
-    expect(onLeft.tagsGap).toBeGreaterThan(40);
-    expect(onLeft.tagsLeft - onLeft.dateRight).toBeLessThan(8);
+    expect(Math.abs(reserved - busy.row.getBoundingClientRect().height)).toBeLessThan(1);
   });
 
   it("Working 行的工作时长不换行，悬停时让位给「稍后 / 搞定」按钮", async () => {
