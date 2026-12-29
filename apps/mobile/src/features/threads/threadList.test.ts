@@ -1760,3 +1760,223 @@ it.each([
         : ["z1", "aL", "a2", "a1", "b1"],
   );
 });
+
+describe("moving threads around a fixed group lead", () => {
+  const offline = EnvironmentId.make("offline");
+  const a = { id: "a", name: "A" };
+  const z = { id: "z", name: "Z" };
+  const thread = (
+    id: string,
+    day: number,
+    props: Omit<Parameters<typeof makeThread>[0], "id" | "title"> = {},
+  ) =>
+    makeThread({
+      id: ThreadId.make(id),
+      title: id,
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-test" },
+      createdAt: `2026-03-${String(day).padStart(2, "0")}T00:00:00.000Z`,
+      ...props,
+    });
+  const pin = (pinOrderKey: string | null) => ({ pinnedAt: NOW, pinOrderKey });
+  const key = (activeOrderKey: string) => ({ activeOrderKey, activeOrderAt: NOW });
+  const oldGroup = [
+    thread("aL", 2, { group: a, groupLeadId: a.id }),
+    thread("a1", 3, { group: a }),
+  ];
+  const loose = [thread("P", 12), thread("Q", 10), thread("R", 8)];
+  const pinLead = thread("aL", 2, { group: a, groupLeadId: a.id, ...pin("c") });
+  const offlineThread = (row: ReturnType<typeof thread>) => ({ ...row, environmentId: offline });
+  const drag = (target: string, placement: "before" | "after", env = environmentId) =>
+    ({ targetId: `${env}:${target}`, placement }) as const;
+
+  it.each([
+    {
+      label: "loose P down",
+      threads: [...oldGroup, ...loose],
+      move: "P",
+      direction: "down",
+      writes: ["Q"],
+      before: "aL a1 P Q R",
+      after: "aL a1 Q P R",
+    },
+    {
+      label: "loose Q up",
+      threads: [...oldGroup, ...loose],
+      move: "Q",
+      direction: "up",
+      writes: ["Q"],
+      before: "aL a1 P Q R",
+      after: "aL a1 Q P R",
+    },
+    {
+      label: "loose Q dragged before P",
+      threads: [...oldGroup, ...loose],
+      move: "Q",
+      direction: drag("P", "before"),
+      writes: ["Q"],
+      before: "aL a1 P Q R",
+      after: "aL a1 Q P R",
+    },
+    {
+      label: "loose R dragged before P",
+      threads: [...oldGroup, ...loose],
+      move: "R",
+      direction: drag("P", "before"),
+      writes: ["R"],
+      before: "aL a1 P Q R",
+      after: "aL a1 R P Q",
+    },
+    {
+      label: "loose R dragged after P",
+      threads: [...oldGroup, ...loose],
+      move: "R",
+      direction: drag("P", "after"),
+      writes: ["R"],
+      before: "aL a1 P Q R",
+      after: "aL a1 P R Q",
+    },
+    {
+      label: "loose Q dragged after the last group row",
+      threads: [...oldGroup, ...loose],
+      move: "Q",
+      direction: drag("a1", "after"),
+      writes: ["Q"],
+      before: "aL a1 P Q R",
+      after: "aL a1 Q P R",
+    },
+    {
+      label: "without a lead",
+      threads: [...oldGroup.map((row) => ({ ...row, groupLeadId: null })), ...loose],
+      move: "P",
+      direction: "down",
+      writes: ["P"],
+      before: "aL a1 P Q R",
+      after: "aL a1 Q P R",
+    },
+    {
+      label: "loose P down past offline Q",
+      threads: [...oldGroup, loose[0]!, offlineThread(loose[1]!), loose[2]!],
+      move: "P",
+      direction: "down",
+      writes: ["P"],
+      before: "aL a1 P Q R",
+      after: "aL a1 Q P R",
+    },
+    {
+      label: "member down past offline sibling, lead holds the first key",
+      threads: [
+        thread("aL", 2, { group: a, groupLeadId: a.id, ...key("c") }),
+        thread("a1", 3, { group: a, ...key("g") }),
+        offlineThread(thread("a2", 4, { group: a, ...key("m") })),
+      ],
+      move: "a1",
+      direction: "down",
+      writes: ["a1"],
+      before: "aL a1 a2",
+      after: "aL a2 a1",
+    },
+    {
+      label: "pinned P down past a sole pinned lead",
+      section: "pinned",
+      threads: [
+        thread("P", 12, pin("c")),
+        thread("aL", 2, { group: a, groupLeadId: a.id, ...pin("g") }),
+        thread("a1", 3, { group: a }),
+      ],
+      move: "P",
+      direction: "down",
+      writes: ["P"],
+      before: "P aL",
+      after: "aL P",
+    },
+    {
+      label: "legacy pins without keys",
+      section: "pinned",
+      threads: [pinLead, thread("P", 12, pin(null)), thread("Q", 10, pin(null))],
+      move: "P",
+      direction: "down",
+      writes: ["Q"],
+      before: "aL P Q",
+      after: "aL Q P",
+    },
+    {
+      label: "moving a keyless pinned group preserves member order",
+      section: "pinned",
+      threads: [
+        thread("P", 12, pin("r")),
+        thread("aL", 1, { group: a, groupLeadId: a.id, ...pin(null) }),
+        thread("a2", 2, { group: a, ...pin(null) }),
+        thread("a1", 3, { group: a, ...pin(null) }),
+      ],
+      move: "P",
+      direction: "down",
+      writes: ["a2"],
+      before: "P aL a2 a1",
+      after: "aL a2 a1 P",
+    },
+    {
+      label: "tied pins with an offline row",
+      section: "pinned",
+      threads: [
+        pinLead,
+        thread("P", 12, pin("n")),
+        offlineThread(thread("Q", 10, pin("n"))),
+        thread("R", 8, pin("n")),
+      ],
+      move: "P",
+      direction: drag("Q", "after", offline),
+      writes: ["P", "R"],
+      before: "aL P Q R",
+      after: "aL Q P R",
+    },
+    {
+      label: "a later member cannot jump an offline first member",
+      threads: [
+        thread("z1", 1, { group: z, ...key("c") }),
+        offlineThread(thread("a1", 2, { group: a, ...key("g") })),
+        thread("a2", 3, { group: a, ...key("j") }),
+        thread("aL", 4, { group: a, groupLeadId: a.id, ...key("y") }),
+      ],
+      move: "a2",
+      direction: drag("z1", "before"),
+      writes: null,
+      before: "z1 aL a1 a2",
+      after: "z1 aL a1 a2",
+    },
+  ] as const)("$label", (test) => {
+    const section: "pinned" | "active" = test.section ?? "active";
+    const threads = [...test.threads];
+    const order = (shells: typeof threads) =>
+      getThreadListOrderedSection({ threads: shells, section, now: NOW });
+    const id = `${environmentId}:${test.move}`;
+    const input = {
+      ordered: order(threads),
+      allThreads: threads,
+      section,
+      reorderableEnvironmentIds: new Set([environmentId]),
+    };
+    expect(input.ordered.map((row) => row.id).join(" ")).toBe(test.before);
+    const plan = createThreadMovePlanner(input)(id, test.direction);
+    if (typeof test.direction === "string") {
+      const availability = computeThreadMoveAvailability(input).get(id);
+      expect(test.direction === "up" ? availability?.canMoveUp : availability?.canMoveDown).toBe(
+        test.writes !== null,
+      );
+    }
+    expect(plan?.map((row) => row.id) ?? null).toEqual(
+      test.writes?.map((row) => `${environmentId}:${row}`) ?? null,
+    );
+    const keys = new Map(plan?.map(({ id, orderKey }) => [id, orderKey]));
+    const saved = threads.map((row) => {
+      const orderKey = keys.get(`${row.environmentId}:${row.id}`);
+      return orderKey === undefined
+        ? row
+        : { ...row, ...(section === "pinned" ? pin(orderKey) : key(orderKey)) };
+    });
+    expect(
+      order(saved)
+        .map((row) => row.id)
+        .join(" "),
+    ).toBe(test.after);
+  });
+});
