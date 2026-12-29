@@ -1551,7 +1551,22 @@ it.effect(
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
         yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
 
+        const screencastCalls = () =>
+          session.send.mock.calls
+            .filter(([method]) => method === "Page.startScreencast")
+            .map(([, params]) => params);
+
         for (const sessionId of [1, 2, 3, 4]) {
+          session.emit("Page.screencastFrame", {
+            data: Buffer.from(`burst-${sessionId}`).toString("base64"),
+            sessionId,
+            metadata: {},
+          });
+          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(33));
+        }
+        expect(screencastCalls()).toEqual([]);
+
+        for (let sessionId = 5; sessionId <= 30; sessionId += 1) {
           session.emit("Page.screencastFrame", {
             data: Buffer.from(`anim-${sessionId}`).toString("base64"),
             sessionId,
@@ -1560,10 +1575,6 @@ it.effect(
           yield* Effect.promise(() => vi.advanceTimersByTimeAsync(33));
         }
 
-        const screencastCalls = () =>
-          session.send.mock.calls
-            .filter(([method]) => method === "Page.startScreencast")
-            .map(([, params]) => params);
         expect(screencastCalls()).toContainEqual({
           format: "jpeg",
           quality: 50,
@@ -1582,6 +1593,81 @@ it.effect(
         expect(
           session.send.mock.calls.some(([method]) => method === "Page.captureScreenshot"),
         ).toBe(true);
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "keeps intermittent non-scroll animation bursts crisp and enforces cooldown while scroll still downscales",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { browser, tabId } = yield* ready;
+        const viewer = yield* browser.attachViewer(viewerInput(tabId, false));
+        const session = contexts[0]!.sessions.at(-1)!;
+        yield* Stream.fromQueue(viewer.output).pipe(
+          Stream.filter((item) => item._tag === "frame"),
+          Stream.runHead,
+        );
+        yield* Queue.clear(viewer.output);
+        session.send.mockClear();
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+
+        const emitAndAck = Effect.fnUntraced(function* (
+          sessionId: number,
+          advanceMs: number,
+          metadata: Record<string, unknown> = {},
+        ) {
+          session.emit("Page.screencastFrame", {
+            data: Buffer.from(`frame-${sessionId}`).toString("base64"),
+            sessionId,
+            metadata,
+          });
+          const item = yield* Stream.fromQueue(viewer.output).pipe(
+            Stream.filter((entry) => entry._tag === "frame"),
+            Stream.runHead,
+          );
+          if (Option.isSome(item)) yield* Effect.forkScoped(item.value.ack);
+          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(advanceMs));
+        });
+
+        const screencastCalls = () =>
+          session.send.mock.calls
+            .filter(([method]) => method === "Page.startScreencast")
+            .map(([, params]) => params);
+
+        let nextId = 1;
+        // Repeated 350ms non-scroll bursts separated by pauses must never drop to 0.5x.
+        for (let burst = 0; burst < 4; burst += 1) {
+          for (let frame = 0; frame < 8; frame += 1) {
+            yield* emitAndAck(nextId++, 45);
+          }
+          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(450));
+        }
+        expect(screencastCalls()).toEqual([]);
+
+        // Scroll motion (metadata scrollOffset changes) still downscales promptly and settles crisp.
+        for (let frame = 1; frame <= 4; frame += 1) {
+          yield* emitAndAck(nextId++, 33, { scrollOffsetX: 0, scrollOffsetY: frame * 120 });
+        }
+        expect(screencastCalls()).toEqual([
+          { format: "jpeg", quality: 50, maxWidth: 640, maxHeight: 400 },
+        ]);
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
+        expect(screencastCalls().at(-1)).toEqual({
+          format: "jpeg",
+          quality: 70,
+          maxWidth: 1280,
+          maxHeight: 800,
+        });
+
+        // Within the cooldown after exiting motion, even sustained non-scroll frames stay crisp.
+        const callsAfterScroll = screencastCalls().length;
+        for (let frame = 0; frame < 28; frame += 1) {
+          yield* emitAndAck(nextId++, 35);
+        }
+        expect(screencastCalls()).toHaveLength(callsAfterScroll);
       }),
     ).pipe(Effect.provide(layer)),
 );
@@ -1615,11 +1701,11 @@ it.effect("pushes a crisp still when motion exits on slowdown and the page goes 
         yield* Effect.promise(() => vi.advanceTimersByTimeAsync(advanceMs));
       });
 
-      // Enter downscaled motion with zero frames in flight so mayHaveDropped stays false.
-      yield* emitAndAck(1, 35);
-      yield* emitAndAck(2, 35);
-      yield* emitAndAck(3, 190);
-      yield* emitAndAck(4, 190);
+      // Enter sustained downscaled motion with zero frames in flight so mayHaveDropped stays false.
+      let nextId = 1;
+      for (let i = 0; i < 28; i += 1) {
+        yield* emitAndAck(nextId++, 35);
+      }
       const screencastCalls = () =>
         session.send.mock.calls
           .filter(([method]) => method === "Page.startScreencast")
@@ -1631,8 +1717,10 @@ it.effect("pushes a crisp still when motion exits on slowdown and the page goes 
         maxHeight: 400,
       });
 
-      // Frame 5 arrives as motion slows (<= 2 frames in window), restoring scale=1 while still delivering a 0.5x frame.
-      yield* emitAndAck(5, 1);
+      // Slow down to <= 2 frames in the motion window without hitting the idle settle timer first.
+      yield* emitAndAck(nextId++, 190);
+      yield* emitAndAck(nextId++, 190);
+      yield* emitAndAck(nextId++, 1);
       expect(screencastCalls().at(-1)).toEqual({
         format: "jpeg",
         quality: 70,
@@ -1643,7 +1731,7 @@ it.effect("pushes a crisp still when motion exits on slowdown and the page goes 
         false,
       );
 
-      // Page goes idle after frame 5: settle must still capture a crisp still.
+      // Page goes idle after slowdown exit: settle must still capture a crisp still.
       yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
       expect(session.send.mock.calls.some(([method]) => method === "Page.captureScreenshot")).toBe(
         true,
@@ -2304,7 +2392,7 @@ it.effect.each(["before-settle", "after-settle"] as const)(
           viewerCdp!.emit("Page.screencastFrame", {
             data: Buffer.from(label).toString("base64"),
             sessionId: id,
-            metadata: {},
+            metadata: { scrollOffsetX: 0, scrollOffsetY: id * 100 },
           });
           const item = yield* Stream.fromQueue(viewer.output).pipe(
             Stream.filter((entry) => entry._tag === "frame"),
@@ -2315,7 +2403,7 @@ it.effect.each(["before-settle", "after-settle"] as const)(
           return item;
         });
 
-        // 4 rapid frames enter motion mode so settle will capture a crisp still.
+        // 4 rapid scrolling frames enter motion mode so settle will capture a crisp still.
         for (let id = 1; id <= 4; id += 1) {
           yield* emitAndAck(id, `motion-${id}`);
         }

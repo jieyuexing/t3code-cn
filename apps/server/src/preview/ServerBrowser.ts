@@ -141,6 +141,8 @@ const SCREENCAST_ACK_INTERVAL_MS = 33;
 const SCREENCAST_SETTLE_MS = 200;
 const SCREENCAST_MOTION_FRAMES = 4;
 const SCREENCAST_MOTION_WINDOW_MS = 300;
+const SCREENCAST_MOTION_HOLD_MS = 800;
+const SCREENCAST_MOTION_COOLDOWN_MS = 1_500;
 const SCREENCAST_MOTION_QUALITY = 50;
 const HOST_RECONNECT_DELAY = "1 second";
 const DESKTOP_ATTACH_TIMEOUT = "10 seconds";
@@ -3979,6 +3981,9 @@ const make = Effect.gen(function* () {
     };
     let mayHaveDropped = false;
     let motion = false;
+    let nonScrollMotionSince: number | null = null;
+    let lastMotionExitAt = Number.NEGATIVE_INFINITY;
+    let lastScrollOffset: { x: number; y: number } | null = null;
     const recentFrames: Array<number> = [];
     let lastFrameData: Buffer | null = null;
     let lastFrame: SentFrame | null = null;
@@ -4037,10 +4042,13 @@ const make = Effect.gen(function* () {
       if (settleTimer !== null) clearTimeout(settleTimer);
       settleTimer = setTimeout(() => {
         settleTimer = null;
-        if (viewerClosed || streamPaused || (!motion && !mayHaveDropped)) return;
+        if (viewerClosed || streamPaused) return;
+        nonScrollMotionSince = null;
+        if (!motion && !mayHaveDropped) return;
         mayHaveDropped = false;
         if (motion) {
           motion = false;
+          lastMotionExitAt = Date.now();
           recentFrames.length = 0;
           void startScreencast(1);
         }
@@ -4222,6 +4230,8 @@ const make = Effect.gen(function* () {
         viewerClosed = true;
         if (settleTimer !== null) clearTimeout(settleTimer);
         settleTimer = null;
+        nonScrollMotionSince = null;
+        lastScrollOffset = null;
       }),
     );
     session.on("Page.screencastFrame", (frame) => {
@@ -4258,17 +4268,48 @@ const make = Effect.gen(function* () {
         return;
       }
       const arrivedAt = Date.now();
+      const metadata = frame.metadata;
+      if (
+        typeof metadata?.scrollOffsetX === "number" &&
+        typeof metadata?.scrollOffsetY === "number"
+      ) {
+        const nextX = metadata.scrollOffsetX;
+        const nextY = metadata.scrollOffsetY;
+        if (
+          lastScrollOffset !== null &&
+          (nextX !== lastScrollOffset.x || nextY !== lastScrollOffset.y)
+        ) {
+          viewer.scrolledAt = arrivedAt;
+        }
+        lastScrollOffset = { x: nextX, y: nextY };
+      }
+      const scrollActive =
+        viewer.scrolledAt > 0 && arrivedAt - viewer.scrolledAt < SCREENCAST_MOTION_WINDOW_MS;
       recentFrames.push(arrivedAt);
       while (recentFrames[0]! < arrivedAt - SCREENCAST_MOTION_WINDOW_MS) recentFrames.shift();
-      if (!motion && recentFrames.length >= SCREENCAST_MOTION_FRAMES) {
-        motion = true;
-        void startScreencast(0.5);
-      } else if (
-        motion &&
-        recentFrames.length <= 2 &&
-        arrivedAt - viewer.scrolledAt > SCREENCAST_SETTLE_MS
-      ) {
+      if (!motion) {
+        if (recentFrames.length < SCREENCAST_MOTION_FRAMES) {
+          nonScrollMotionSince = null;
+        } else if (scrollActive) {
+          nonScrollMotionSince = null;
+          motion = true;
+          void startScreencast(0.5);
+        } else if (arrivedAt - lastMotionExitAt >= SCREENCAST_MOTION_COOLDOWN_MS) {
+          // Require sustained non-scroll frame rate before downscaling so short animations stay crisp.
+          if (nonScrollMotionSince === null) {
+            nonScrollMotionSince = arrivedAt;
+          } else if (arrivedAt - nonScrollMotionSince >= SCREENCAST_MOTION_HOLD_MS) {
+            nonScrollMotionSince = null;
+            motion = true;
+            void startScreencast(0.5);
+          }
+        } else {
+          nonScrollMotionSince = null;
+        }
+      } else if (recentFrames.length <= 2 && arrivedAt - viewer.scrolledAt > SCREENCAST_SETTLE_MS) {
         motion = false;
+        lastMotionExitAt = arrivedAt;
+        nonScrollMotionSince = null;
         // The arriving frame is still downscaled; ensure settle sends a crisp still if idle.
         mayHaveDropped = true;
         recentFrames.length = 0;
@@ -4304,6 +4345,9 @@ const make = Effect.gen(function* () {
             }
             motion = false;
             mayHaveDropped = false;
+            nonScrollMotionSince = null;
+            lastMotionExitAt = Number.NEGATIVE_INFINITY;
+            lastScrollOffset = null;
             recentFrames.length = 0;
             screencastScale = 1;
             lastFrameData = null;
