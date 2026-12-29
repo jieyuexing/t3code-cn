@@ -3,7 +3,6 @@ import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 
-import { scopedThreadKey } from "../environment/scoped.ts";
 import { thrownErrorMessage } from "../errors/index.ts";
 import { type EnvironmentThreadShell, threadRuntimeIsActive } from "../state/models.ts";
 import {
@@ -88,7 +87,6 @@ export interface ResearchHost {
   readonly watchPage: () => () => boolean;
   readonly open: (ref: ThreadRef, title: string) => void;
   readonly pick: (request: ResearchRequest) => void;
-  readonly expand: (mainKey: string) => void;
   readonly readDraft: (
     ref: ThreadRef,
   ) => Promise<{ readonly text: string; readonly records: readonly ComposerContextRecord[] }>;
@@ -248,7 +246,6 @@ export function createResearchActions(host: ResearchHost) {
         const hint = start === "inherit" ? copy.nothingToInherit : undefined;
         return await fail(copy.createFailed, created, hint);
       }
-      host.expand(mainKey);
       if (write) {
         try {
           await write(target);
@@ -368,7 +365,6 @@ export function createResearchActions(host: ResearchHost) {
     if (changed) skipped.push(copy.listChanged);
     if (skipped.length > 0) host.alert(copy.linkFailed, skipped.join("\n\n"));
     if (done.length === 0) return;
-    if (main) host.expand(scopedThreadKey(main));
     host.notify(
       !main
         ? copy.unlinked

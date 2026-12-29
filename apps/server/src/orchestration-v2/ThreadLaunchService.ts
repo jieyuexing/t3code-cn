@@ -135,6 +135,7 @@ export interface ThreadLaunchInput {
   readonly toolOverrides?: ThreadToolOverrides;
   /** The group a new thread starts in. */
   readonly group?: ThreadGroup;
+  readonly groupLeadLaunch?: import("@t3tools/contracts/orchestrationV2").ThreadGroupLeadLaunch;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
   readonly initialMessage?: ThreadLaunchInitialMessage;
   readonly importedNativeThread?: {
@@ -1788,6 +1789,9 @@ const make = Effect.gen(function* () {
                 : { reviewPullRequest: input.reviewPullRequest }),
               ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
               ...(input.group === undefined ? {} : { group: input.group }),
+              ...(input.groupLeadLaunch === undefined
+                ? {}
+                : { groupLeadLaunch: input.groupLeadLaunch }),
               ...(input.importedNativeThread === undefined
                 ? {}
                 : { importedNativeThread: input.importedNativeThread }),

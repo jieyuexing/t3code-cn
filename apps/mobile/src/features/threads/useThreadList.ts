@@ -29,12 +29,6 @@ import { useMemo, useState, useSyncExternalStore } from "react";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
-import {
-  createResearchListNester,
-  nestedResearch,
-  withResearchGroupMembers,
-  withResearchRows,
-} from "@t3tools/client-runtime/mobile-research/threads";
 import { resolveThreadListSnoozePresetsByEnvironment } from "./threadList";
 import { computeThreadMoveAvailability } from "./threadOrder";
 
@@ -211,23 +205,6 @@ export function useThreadList(input: {
       observeInbox(workingShelfEnabled && projectFolders === null ? threads : null, inboxVersion),
     [threads, workingShelfEnabled, projectFolders, inboxVersion],
   );
-  const searching = input.searchQuery.trim().length > 0;
-  const [nestResearch] = useState(createResearchListNester);
-  const research = useMemo(
-    () =>
-      nestResearch({
-        threads,
-        projectRefs: input.projectRefs,
-        searching,
-        openThreadKey: input.selectedThreadKey,
-        now: layoutTime,
-      }),
-    [nestResearch, threads, input.projectRefs, searching, input.selectedThreadKey, layoutTime],
-  );
-  const underMain = useMemo(
-    () => nestedResearch(threads, layoutTime).underParent,
-    [threads, layoutTime],
-  );
   // Section order does not depend on reorder permissions, so host readiness updates skip re-sorting.
   const orderedReorderSections = useMemo(
     () => ({
@@ -237,7 +214,6 @@ export function useThreadList(input: {
         pendingOrder: input.pendingOrder,
         now: layoutTime,
         queuedThreadKeys: input.queuedThreadKeys,
-        delegatedUnderParent: underMain,
       }),
       active: activeReorderDisabled
         ? []
@@ -247,17 +223,9 @@ export function useThreadList(input: {
             pendingOrder: input.pendingOrder,
             now: layoutTime,
             queuedThreadKeys: input.queuedThreadKeys,
-            delegatedUnderParent: underMain,
           }),
     }),
-    [
-      threads,
-      input.pendingOrder,
-      layoutTime,
-      input.queuedThreadKeys,
-      activeReorderDisabled,
-      underMain,
-    ],
+    [threads, input.pendingOrder, layoutTime, input.queuedThreadKeys, activeReorderDisabled],
   );
   const pinnedReorderMask =
     input.pendingOrder != null
@@ -341,8 +309,7 @@ export function useThreadList(input: {
         isWorking: inbox.isWorking,
         snoozedShelfExpanded: input.snoozedShelfExpanded,
         settledShelfExpanded: input.settledShelfExpanded,
-        selectedThreadKey: research.openRowKey,
-        delegatedUnderParent: research.delegatedUnderParent,
+        selectedThreadKey: input.selectedThreadKey,
         toggledGroupKeys: input.toggledGroupKeys,
         isListedSettled: isListed,
         unloadedSettledCount: unloadedCount(
@@ -376,7 +343,7 @@ export function useThreadList(input: {
       inbox.isWorking,
       input.snoozedShelfExpanded,
       input.settledShelfExpanded,
-      research,
+      input.selectedThreadKey,
       input.toggledGroupKeys,
       isListed,
       unloadedCount,
@@ -417,7 +384,7 @@ export function useThreadList(input: {
       layout.items,
       visibleReorderMask,
     );
-    const rows = buildThreadListRowItems({
+    return buildThreadListRowItems({
       items: layout.items,
       pendingTasks,
       projectFolders: layout.projectFolders,
@@ -437,24 +404,11 @@ export function useThreadList(input: {
       queuedThreadKeys: input.queuedThreadKeys,
       moveAvailability,
       shelfPreferencesLoading: !input.shelfPreferencesLoaded,
-      groupHeadings: withResearchGroupMembers(
-        layout.groupHeadings,
-        research.childrenByMain,
-        threads,
-      ),
-      resolve: messages,
-    });
-    return withResearchRows(rows, {
-      childrenByMain: research.childrenByMain,
-      toggledGroupKeys: input.toggledGroupKeys,
-      openThreadKey: input.selectedThreadKey,
-      queuedThreadKeys: input.queuedThreadKeys,
-      now: layoutTime,
+      groupHeadings: layout.groupHeadings,
       resolve: messages,
     });
   }, [
     layout,
-    threads,
     pendingTasks,
     input.workingShelfExpanded,
     input.snoozedShelfExpanded,
@@ -466,10 +420,6 @@ export function useThreadList(input: {
     moveAvailability,
     input.shelfPreferencesLoaded,
     messages,
-    research,
-    input.toggledGroupKeys,
-    input.selectedThreadKey,
-    layoutTime,
   ]);
   return { layout, items, contentOnlyThreadKeys, olderSettledShelf, olderSettledFailed };
 }

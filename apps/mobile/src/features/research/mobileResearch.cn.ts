@@ -1,6 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { waitForResearchThread } from "@t3tools/client-runtime/state/research-threads";
-import { toggleThreadGroupCollapse } from "@t3tools/client-runtime/state/thread-groups";
 import * as Atom from "effect/reactivity/Atom";
 import { getLocale, getMessages } from "gt-react-native";
 
@@ -8,7 +7,6 @@ import * as Dialog from "../../components/ui/Dialog";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { saveMobilePreferences } from "../../state/preferences";
 import { threadRowPermissionsAtom } from "../../state/thread-row-permissions-atom";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import {
@@ -24,7 +22,6 @@ import {
 } from "@t3tools/client-runtime/mobile-research/actions";
 import { researchCopy } from "@t3tools/client-runtime/mobile-research/copy";
 import {
-  researchCollapseId,
   type ResearchRequest,
   researchRoles,
   type ThreadRef,
@@ -57,18 +54,6 @@ export function dismissResearchNotice() {
 
 const draftKeyOf = (ref: ThreadRef) => scopedThreadKey(ref);
 
-export function toggleResearch(mainKey: string) {
-  void saveMobilePreferences.run(appAtomRegistry, {
-    transform: (current) => ({
-      threadListToggledGroups: toggleThreadGroupCollapse(
-        current.threadListToggledGroups ?? [],
-        "active",
-        researchCollapseId(mainKey),
-      ),
-    }),
-  });
-}
-
 export const researchActions = createResearchActions({
   registry: appAtomRegistry,
   commands: threadEnvironment,
@@ -93,16 +78,6 @@ export const researchActions = createResearchActions({
     );
   },
   pick: (request) => appAtomRegistry.set(researchRequestAtom, request),
-  expand: (mainKey) => {
-    const id = researchCollapseId(mainKey);
-    void saveMobilePreferences.run(appAtomRegistry, {
-      transform: (current) => ({
-        threadListToggledGroups: (current.threadListToggledGroups ?? []).filter(
-          (key) => key !== id,
-        ),
-      }),
-    });
-  },
   readDraft: async (ref) => {
     await waitForComposerDraftsLoaded();
     const draft = getComposerDraftSnapshot(draftKeyOf(ref));

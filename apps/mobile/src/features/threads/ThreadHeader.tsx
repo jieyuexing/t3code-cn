@@ -1,3 +1,4 @@
+import { threadGroupLeadMenuItem } from "@t3tools/client-runtime/state/thread-groups";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
@@ -30,6 +31,7 @@ import {
   RESEARCH_MENU_IMAGE,
   researchMenu,
 } from "@t3tools/client-runtime/mobile-research/threads";
+import { setThreadGroupLead } from "./threadGroupActions";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { useThreadListNow } from "./use-thread-list-now";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -135,6 +137,20 @@ export function ThreadHeader(props: {
             }
           : { title: gt({ context: "verb, thread action" })`Settle`, icon: "checkmark" };
     titleMenu.push({ id, ...action, onPress: () => void triage[id](thread) });
+    if (
+      serverConfig.settings.threadGroupsEnabled &&
+      serverConfig.environment.capabilities.threadGroupLead
+    ) {
+      const lead = threadGroupLeadMenuItem(thread, m);
+      if (lead) {
+        titleMenu.push({
+          id: lead.id,
+          title: lead.title,
+          icon: lead.image,
+          onPress: () => void setThreadGroupLead(thread, lead.id === "group:lead", m),
+        });
+      }
+    }
     const researchItems = researchMenu(thread, researchRole, research);
     if (researchItems.length > 0) {
       titleMenu.push({

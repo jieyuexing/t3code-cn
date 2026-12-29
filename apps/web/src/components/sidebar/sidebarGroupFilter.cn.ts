@@ -1,7 +1,5 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { researchLinks } from "@t3tools/client-runtime/state/research-threads";
 import {
   threadGroupChain,
   type ThreadGroupTree,
@@ -39,7 +37,6 @@ export function resolveSidebarGroupFilter(
   delegatedUnderParent: ReadonlySet<string>,
 ) {
   if (saved.only === null && saved.hidden.length === 0) return SHOW_ALL;
-  const links = researchLinks(threads);
   const pathOf = (group: ThreadGroup | null | undefined) =>
     group ? threadGroupChain(tree, group) : [];
   const live = new Set(
@@ -58,16 +55,8 @@ export function resolveSidebarGroupFilter(
     const path = pathOf(group);
     return only ? path.some(({ id }) => id === only.id) : !path.some(({ id }) => hiddenIds.has(id));
   };
-  const includesThread = (thread: Thread) => {
-    const ref = scopeThreadRef(thread.environmentId, thread.id);
-    const key = scopedThreadKey(ref);
-    const main = delegatedUnderParent.has(threadKey(ref)) ? links.get(key) : undefined;
-    return (
-      key === openKey ||
-      (main !== undefined && keyOf(main) === openKey) ||
-      includesGroup(main === undefined ? thread.group : main.group)
-    );
-  };
+  const includesThread = (thread: Thread) =>
+    keyOf(thread) === openKey || includesGroup(thread.group);
   const pendingCount = scopedThreads.filter((thread) => {
     if (thread.settledOverride === "settled" || includesThread(thread)) return false;
     const status = resolveThreadListRowStatus(thread);

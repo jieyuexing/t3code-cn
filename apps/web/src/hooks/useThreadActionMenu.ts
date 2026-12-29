@@ -1,3 +1,5 @@
+import { readEnvironmentThreadGroupLead } from "../state/entities";
+import { isThreadGroupLead } from "@t3tools/contracts/orchestrationV2";
 import {
   joinableGroups,
   openThreadGroupDialog,
@@ -111,6 +113,7 @@ export function useThreadActionMenu(input: {
     turnThreadIntoProject,
   } = useThreadActions();
   const setThreadGroups = useSetThreadGroups();
+  const setGroup = useOrchestrationCommand(threadEnvironment.setGroup);
   const research = useResearchActions();
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
@@ -166,6 +169,9 @@ export function useThreadActionMenu(input: {
         canRename: onStartRename !== undefined,
         ...(groups
           ? { grouped: !!thread.group, groups, subgroup: subgroupParent([thread]) !== null }
+          : {}),
+        ...(groups && thread.group && readEnvironmentThreadGroupLead(thread.environmentId)
+          ? { groupLead: isThreadGroupLead(thread) }
           : {}),
         research: research.menuItems(thread),
         branch: thread.branch ?? null,
@@ -239,6 +245,19 @@ export function useThreadActionMenu(input: {
         }
       };
       switch (action) {
+        case "set-group-lead":
+        case "clear-group-lead":
+          if (thread.group)
+            void setGroup({
+              environmentId: thread.environmentId,
+              input: {
+                threadId: thread.id,
+                group: thread.group,
+                expectedGroup: thread.group,
+                groupLead: action === "set-group-lead",
+              },
+            });
+          return;
         case "edit-tags":
           openThreadTagsDialog(threadRef);
           return;

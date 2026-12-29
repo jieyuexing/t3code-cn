@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 
 import {
   isListedThreadLineage,
+  isProviderNativeSubagentThread,
   type OrchestrationV2ThreadShell,
   type ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
@@ -83,3 +84,45 @@ export const storedThreadGroup = (
     ...(placedAt === undefined ? {} : { placedAt }),
   };
 };
+
+export const canBeGroupMember = (
+  thread: Pick<
+    OrchestrationV2ThreadShell,
+    | "lineage"
+    | "delegatedFrom"
+    | "workflowRun"
+    | "archivedAt"
+    | "deletedAt"
+    | "handoff"
+    | "creationSource"
+  >,
+) =>
+  thread.archivedAt === null &&
+  thread.deletedAt === null &&
+  (thread.handoff == null || thread.handoff.state === "failed") &&
+  canShareGroup(thread) &&
+  !isProviderNativeSubagentThread(thread);
+
+export const groupMemberMatches = (
+  group: ThreadGroup | null | undefined,
+  groupId: string,
+  includeSubgroups: boolean,
+  held: readonly ThreadGroup[],
+) =>
+  group?.id === groupId ||
+  (group != null &&
+    includeSubgroups &&
+    inThreadGroup(group, groupId) &&
+    !parentMovedSince([...(group.parents ?? []), group], held));
+
+export const groupMemberProcessed = (thread: Pick<OrchestrationV2ThreadShell, "settledOverride">) =>
+  thread.settledOverride === "settled";
+
+export const groupMemberBusy = (thread: OrchestrationV2ThreadShell) =>
+  thread.hasActionableProposedPlan ||
+  thread.handoffBlocked === true ||
+  (thread.runningSubagentCount ?? 0) > 0 ||
+  thread.activeRunId !== null ||
+  ["queued", "preparing", "starting", "running", "waiting"].includes(thread.status) ||
+  thread.pendingRuntimeRequest !== null ||
+  (thread.pendingBackgroundTasks?.length ?? 0) > 0;

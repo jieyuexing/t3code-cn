@@ -4,7 +4,10 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
-import { adjacentGroupMembers } from "@t3tools/client-runtime/state/thread-groups";
+import {
+  adjacentGroupMembers,
+  flatGroupLeadOrder,
+} from "@t3tools/client-runtime/state/thread-groups";
 import { threadArrangementPreviewTops } from "@t3tools/client-runtime/state/thread-order";
 import {
   getThreadListOrderedSection,
@@ -49,7 +52,6 @@ import {
 } from "../../state/thread-order";
 import { queuedThreadKeysAtom } from "../../state/use-thread-outbox";
 import { useThreadListActions } from "../home/useThreadListActions";
-import { nestedResearch } from "@t3tools/client-runtime/mobile-research/threads";
 import {
   createThreadMovePlanner,
   threadDragAction,
@@ -218,29 +220,23 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     visibleCount: settledVisibleCount,
   });
   const sections = useMemo(() => {
-    // 研究线跟着主会话走，不单独排。
-    const { nestedThreads, underParent } = nestedResearch(threads, now);
-    const nested = new Set(nestedThreads.map(keyOf));
     const shared = {
       threads,
       now,
       queuedThreadKeys,
       pendingOrder,
-      delegatedUnderParent: underParent,
     };
     const pinned = getThreadListOrderedSection({ ...shared, section: "pinned" });
     const active = getThreadListOrderedSection({ ...shared, section: "active" });
     // Unpinned members of a pinned group list under it, as in the thread list, with no place to arrange.
-    const followers = partitionThreadList({ threads, now, queuedThreadKeys }).pinnedThreads.filter(
-      (thread) => thread.pinnedAt == null,
-    );
+    const { pinnedThreads, groupTree } = partitionThreadList({ threads, now, queuedThreadKeys });
+    const followers = pinnedThreads.filter((thread) => thread.pinnedAt == null);
     const visible = new Set([...pinned, ...active, ...followers].map(keyOf));
     const parked = threads.filter(
-      (thread) =>
-        thread.archivedAt === null && !visible.has(keyOf(thread)) && !nested.has(keyOf(thread)),
+      (thread) => thread.archivedAt === null && !visible.has(keyOf(thread)),
     );
     return {
-      pinned: adjacentGroupMembers([...pinned, ...followers]),
+      pinned: flatGroupLeadOrder(adjacentGroupMembers([...pinned, ...followers]), groupTree),
       arrangeablePinned: pinned,
       followers,
       active: boringSidebarEnabled

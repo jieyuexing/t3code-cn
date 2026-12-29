@@ -2,9 +2,10 @@ import { resolveSidebarRowLayout, type SidebarRowLayout } from "../threadRowLayo
 import { CN_SIDEBAR_ROW_ITEM_IDS } from "../threadRowLayout.cn.ts";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
-import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import { isThreadGroupLead, type ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { ProjectIconColor } from "@t3tools/contracts/project";
 import { foldSearchText } from "@t3tools/shared/path";
+import { msg, type M } from "gt-i18n";
 import {
   legacyThreadPullRequestKey,
   resolveThreadCurrentPullRequestLink,
@@ -23,7 +24,20 @@ import {
   type ThreadGroupTree,
 } from "./threadGroupTree.cn.ts";
 
-type Grouped = { readonly group?: ThreadGroup | null | undefined };
+type Grouped = {
+  readonly group?: ThreadGroup | null | undefined;
+  readonly groupLeadId?: string | null | undefined;
+};
+
+export function threadGroupLeadMenuItem(thread: Grouped & { archivedAt?: string | null }, m: M) {
+  if (thread.group == null || thread.archivedAt != null) return undefined;
+  const groupLead = !isThreadGroupLead(thread);
+  return {
+    id: groupLead ? "group:lead" : "group:release-lead",
+    title: groupLead ? m(msg("Set as group lead")) : m(msg("Clear group lead")),
+    image: "flag" as const,
+  };
+}
 
 export function threadGroupIcons(threads: readonly Listed[]) {
   const icons = new Map<string, NonNullable<ThreadGroup["icon"]>>();
@@ -44,6 +58,40 @@ export function threadGroups<T extends Grouped>(threads: readonly T[]) {
   return groups;
 }
 
+const groupLeadFirst = (left: Grouped, right: Grouped) =>
+  Number(isThreadGroupLead(right)) - Number(isThreadGroupLead(left));
+
+/** 手机平铺每个组，组主所在的组块先于它的子组。 */
+export function flatGroupLeadOrder<T extends Grouped>(
+  threads: readonly T[],
+  tree: ThreadGroupTree,
+): readonly T[] {
+  const leadingGroups = new Set<string>();
+  for (const thread of threads) {
+    if (thread.group && isThreadGroupLead(thread)) leadingGroups.add(thread.group.id);
+  }
+  if (leadingGroups.size === 0) return threads;
+  const grouped = threadGroups(threads);
+  const result: T[] = [];
+  const appendGroup = (id: string) => {
+    const rows = grouped.get(id);
+    if (rows === undefined) return;
+    result.push(...rows.sort(groupLeadFirst));
+    grouped.delete(id);
+  };
+  for (const thread of threads) {
+    if (thread.group == null) {
+      result.push(thread);
+      continue;
+    }
+    for (const { id } of tree.get(thread.group.id)?.parents ?? []) {
+      if (leadingGroups.has(id)) appendGroup(id);
+    }
+    appendGroup(thread.group.id);
+  }
+  return result;
+}
+
 // Each block takes its highest member's position in the shelf order. With `groupsFirst`, the
 // blocks keep that order but list before every ungrouped thread. Pinned keeps the order of its
 // pins, and Settled the order it pages in, so neither asks for it.
@@ -57,6 +105,9 @@ export function adjacentGroupMembers<T extends Grouped>(
     return adjacentNestedMembers(threads, groupsFirst, tree);
   const groups = threadGroups(threads);
   if (groups.size === 0) return threads;
+  for (const members of groups.values()) {
+    members.sort(groupLeadFirst);
+  }
   if (groupsFirst)
     return [...groups.values()].flat().concat(threads.filter((thread) => !thread.group));
   const result: T[] = [];

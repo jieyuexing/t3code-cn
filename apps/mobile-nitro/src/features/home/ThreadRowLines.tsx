@@ -122,10 +122,12 @@ const TITLE_PART_SHRINK_LAYOUT = { flexShrink: 1 } as const;
 const TITLE_PART_KEEP_LAYOUT = { flexShrink: 0 } as const;
 
 /** A title's parts when a search matches it, for {@link HighlightedTitle}; null otherwise. */
-export function searchTitleParts(title: string, query: string | undefined) {
+export function searchTitleParts(title: string, query: string | undefined, prefix = "") {
   if (query === undefined || query.trim() === "") return null;
   const ranges = findSearchTokenRanges(title, query);
-  return ranges.length === 0 ? null : splitSearchText(title, ranges);
+  if (ranges.length === 0) return null;
+  const parts = splitSearchText(title, ranges);
+  return prefix === "" ? parts : [{ text: prefix, start: -1, highlighted: false }, ...parts];
 }
 
 /** A searched title on one line, the matches bold and the rest regular, like Claude's results. */
@@ -146,7 +148,11 @@ export function HighlightedTitle(props: {
           numberOfLines={1}
           // The parts meet at spaces, and core-text gives a trailing space no width.
           iosRenderer="label"
-          layout={part.highlighted ? TITLE_PART_KEEP_LAYOUT : TITLE_PART_SHRINK_LAYOUT}
+          layout={
+            part.highlighted || part.start === -1
+              ? TITLE_PART_KEEP_LAYOUT
+              : TITLE_PART_SHRINK_LAYOUT
+          }
           {...(props.style === undefined ? {} : { style: props.style })}
         >
           {part.text}
@@ -169,6 +175,7 @@ export interface ThreadRowItemContent {
   readonly tone?: { readonly foreground: string; readonly tertiary: string; readonly time: string };
   readonly environmentId: EnvironmentId;
   readonly title: string;
+  readonly titlePrefix?: string;
   readonly titleColor?: string;
   readonly titleDimmed?: boolean;
   /** The list's search; the title shows its matches bold. */
@@ -251,12 +258,12 @@ export function renderThreadRowToken(
 
   switch (token.id) {
     case "title": {
-      const parts = searchTitleParts(content.title, content.searchQuery);
+      const parts = searchTitleParts(content.title, content.searchQuery, content.titlePrefix);
       if (parts !== null) {
         return (
           <HighlightedTitle
             parts={parts}
-            color={foreground}
+            color={content.titleColor ?? foreground}
             style={content.titleDimmed || fade ? FADE_STYLE : undefined}
           />
         );
@@ -272,7 +279,7 @@ export function renderThreadRowToken(
           {...(TITLE_TEXT_LAYOUT === undefined ? {} : { layout: TITLE_TEXT_LAYOUT })}
           style={content.titleDimmed || fade ? FADE_STYLE : undefined}
         >
-          {content.title}
+          {`${content.titlePrefix ?? ""}${content.title}`}
         </Text>
       );
     }

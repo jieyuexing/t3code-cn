@@ -183,6 +183,7 @@ export interface SetThreadToolOverridesInput extends ThreadCommandInput {
 export interface SetThreadGroupInput extends ThreadCommandInput {
   readonly group: ThreadGroup | null;
   /** The group the caller saw. A thread that changed group since then rejects the edit. */
+  readonly groupLead?: boolean;
   readonly expectedGroup?: ThreadGroup | null;
   /** fork: A group another thread on this server must still be in. */
   readonly requiredGroupId?: string;
@@ -949,6 +950,7 @@ export const setThreadGroup = Effect.fn("EnvironmentCommands.setThreadGroup")(fu
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
     group: input.group,
+    ...(input.groupLead === undefined ? {} : { groupLead: input.groupLead }),
     ...(input.expectedGroup === undefined
       ? {}
       : {

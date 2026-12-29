@@ -4,6 +4,7 @@ import {
   groupRowsEqual,
   type ThreadGroupRow,
   adjacentGroupMembers,
+  flatGroupLeadOrder,
   placePinnedGroups,
   threadGroupIcons,
   threadGroupCollapsed,
@@ -456,7 +457,8 @@ export function getThreadListOrderedSection(input: {
     else if (section === "active") active.push(thread);
   }
   // Unpinned members of a pinned group list under Pinned and hold no place of their own.
-  placePinnedGroups([...pinned], active, threadGroupTree(input.threads));
+  const tree = threadGroupTree(input.threads);
+  placePinnedGroups([...pinned], active, tree);
   const threads = input.section === "pinned" ? pinned : active;
   sortSectionsReusingLast ??= createMemoizedSectionThreadSorters<EnvironmentThreadShell>();
   const ordered =
@@ -468,12 +470,11 @@ export function getThreadListOrderedSection(input: {
       ? reconcilePendingThreadOrder(input.pendingOrder, ordered)
       : null;
   // Moves plan against the visible order, which keeps group members together.
-  return [
-    ...adjacentGroupMembers(
-      applyPendingThreadOrder(ordered, input.section, pending),
-      input.section !== "pinned",
-    ),
-  ];
+  const grouped = adjacentGroupMembers(
+    applyPendingThreadOrder(ordered, input.section, pending),
+    input.section !== "pinned",
+  );
+  return [...flatGroupLeadOrder(grouped, tree)];
 }
 
 export type ThreadListVariant = "card" | "slim" | "folder";
@@ -746,15 +747,17 @@ function layoutThreadGroupSection(input: {
   readonly toggledGroupKeys: ReadonlySet<string> | undefined;
   readonly selectedThreadKey: string | null;
 }) {
-  const { threads, section } = input;
+  const { section, tree } = input;
+  const threads = flatGroupLeadOrder(input.threads, tree);
   const groups = threadGroups(threads);
   const headings: ThreadListGroupHeadingPlacement[] = [];
   const ends = new Set<EnvironmentThreadShell>();
   const activeIds = new Set<string>();
   if (groups.size === 0) return { threads, outlines: null, headings, ends, activeIds };
   const loadedGroups =
-    input.loaded === undefined || input.loaded === threads ? null : threadGroups(input.loaded);
-  const { tree } = input;
+    input.loaded === undefined || input.loaded === input.threads
+      ? null
+      : threadGroups(input.loaded);
   const outlines = threadGroupRows(threads, input.groupIcons, threads, tree);
   const shown: EnvironmentThreadShell[] = [];
   const collapsedIds = new Set<string>();

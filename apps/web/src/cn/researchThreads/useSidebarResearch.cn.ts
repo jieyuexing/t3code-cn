@@ -1,11 +1,6 @@
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import {
-  createResearchNester,
-  isInProjectScope,
-  researchLinkProblem,
-  researchLinks,
-} from "@t3tools/client-runtime/state/research-threads";
+import { researchLinkProblem, researchLinks } from "@t3tools/client-runtime/state/research-threads";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useRef, useState } from "react";
 
@@ -23,57 +18,6 @@ const LINK_OFFSET = 56;
 const UNLINK_OFFSET = 32;
 const EDGE_ROOM = 24;
 
-function createSidebarNester() {
-  const nest = createResearchNester<Thread>();
-  return (input: Omit<Parameters<typeof nest>[0], "links" | "now"> & { all: readonly Thread[] }) =>
-    nest({ ...input, links: researchLinks(input.all), now: new Date().toISOString() });
-}
-
-/** 搜索和菜单按最终的项目范围找研究线；打开范围外的会话时范围会临时放宽，所以在这里才筛。 */
-export const nestedInProjectScope = (
-  threads: readonly Thread[],
-  scopedProjectKeys: ReadonlySet<string> | null,
-) =>
-  scopedProjectKeys === null || threads.length === 0
-    ? threads
-    : threads.filter((thread) => isInProjectScope(thread, scopedProjectKeys));
-
-/** 把研究线折进主会话的行，并让打开的研究线算作主会话那一行。 */
-export function useResearchNesting(input: {
-  readonly threads: readonly Thread[];
-  readonly filteredThreads: readonly Thread[];
-  readonly delegatedUnderParent: ReadonlySet<string>;
-  readonly scopedProjectKeys: ReadonlySet<string> | null;
-  readonly routeRowThreadKey: string | null;
-  readonly findRouteRevealThread: (key: string) => Thread | undefined;
-}) {
-  const [nest] = useState(createSidebarNester);
-  const nesting = nest({
-    all: input.threads,
-    threads: input.filteredThreads,
-    delegatedUnderParent: input.delegatedUnderParent,
-    scopedProjectKeys: input.scopedProjectKeys,
-  });
-  const { routeRowThreadKey, filteredThreads } = input;
-  const keyOf = (thread: Thread) =>
-    scopedThreadKey({ environmentId: thread.environmentId, threadId: thread.id });
-  const routeMainKey =
-    routeRowThreadKey === null
-      ? undefined
-      : [...nesting.childrenByMain].find(([, children]) =>
-          children.some((child) => keyOf(child) === routeRowThreadKey),
-        )?.[0];
-  return {
-    ...nesting,
-    routeRowThreadKey: routeMainKey ?? routeRowThreadKey,
-    findRouteRevealThread: (key: string) =>
-      key === routeMainKey
-        ? filteredThreads.find((thread) => keyOf(thread) === key)
-        : input.findRouteRevealThread(key),
-  };
-}
-
-/** 侧栏拖动里“挂到主会话下”的那一段。回调只读 ref，拖动传感器才不会每次重建。 */
 export function useResearchDrag(listRef: { readonly current: HTMLElement | null }) {
   const actions = useResearchActions();
   const [linking, setLinking] = useState(false);

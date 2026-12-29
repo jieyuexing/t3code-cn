@@ -1,3 +1,4 @@
+import { isThreadGroupLead } from "@t3tools/contracts/orchestrationV2";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
@@ -172,6 +173,7 @@ import {
   useServerConfigEnvironmentIds,
   useQuietThreadShells,
   readEnvironmentThreadGroupsEnabled,
+  readEnvironmentThreadGroupLead,
 } from "../state/entities";
 import { usePagePanelRef } from "../state/pagePanel";
 import { environmentPresentations } from "../state/presentation";
@@ -258,11 +260,7 @@ import {
 } from "./sidebar/routeReveal";
 import { isResearchAction } from "~/cn/researchThreads/researchMenu.cn";
 import { useResearchActions } from "~/cn/researchThreads/useResearchActions.cn";
-import {
-  nestedInProjectScope,
-  useResearchDrag,
-  useResearchNesting,
-} from "~/cn/researchThreads/useSidebarResearch.cn";
+import { useResearchDrag } from "~/cn/researchThreads/useSidebarResearch.cn";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { titleRegenerationToast } from "./threadTitleRegenerationToast";
 import { copyThreadReference } from "../lib/copyThreadReference";
@@ -613,8 +611,6 @@ function useSidebarThreads(input: {
   readonly renamingRow: SidebarRenamingRow | null;
   readonly threads: readonly EnvironmentThreadShell[];
   readonly delegatedUnderParent: ReadonlySet<string>;
-  /** fork: threads drawn inside another row; found by search and menus, but listed nowhere. */
-  readonly nestedThreads: readonly EnvironmentThreadShell[];
   readonly routeRowThreadKey: string | null;
   readonly departingThreadKey: string | null;
   // Set in boring mode: the project groups to fold active threads into, in order.
@@ -636,7 +632,6 @@ function useSidebarThreads(input: {
     folderGroups,
     keepEmptyFolders: keepEmpty,
   } = input;
-  const nestedThreads = nestedInProjectScope(input.nestedThreads, scopedProjectKeys);
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
   // fork: allow the Working shelf in boring mode unless the sidebar row panel turns it off.
   const listOff = useSidebarListOptionsOffKey();
@@ -692,7 +687,6 @@ function useSidebarThreads(input: {
       ...partition.activeThreads,
       ...partition.workingThreads,
       ...partition.snoozedThreads,
-      ...nestedThreads,
     ],
     routeRowThreadKey,
     delegatedUnderParent,
@@ -721,7 +715,6 @@ function useSidebarThreads(input: {
   const workingThreads = shown(partition.workingThreads);
   const snoozedThreads = shown(partition.snoozedThreads);
   const settledThreads = shown(partition.settledThreads);
-  const visibleNestedThreads = shown(nestedThreads);
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: resolveOlderSettledScopes({
@@ -836,7 +829,6 @@ function useSidebarThreads(input: {
             ...partition.snoozedThreads,
             ...partition.settledThreads,
           ]),
-      ...nestedThreads,
     ],
     settledVisibleCount,
     settledCount,
@@ -871,17 +863,8 @@ function useSidebarThreads(input: {
     visibleSnoozedThreads,
     visibleWorkingThreads,
     orderedThreadKeys: orderedThreads.map(threadShellKey),
-    threadByKey: new Map(
-      [...orderedThreads, ...visibleNestedThreads].map(
-        (thread) => [threadShellKey(thread), thread] as const,
-      ),
-    ),
-    settledThreadKeys: new Set(
-      [
-        ...settledThreads,
-        ...nestedThreads.filter((thread) => thread.settledOverride === "settled"),
-      ].map(threadShellKey),
-    ),
+    threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
+    settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
     snoozedThreadKeys: new Set(snoozedThreads.map(threadShellKey)),
     sectionByThreadKey,
     pinnedKeys: pinnedThreads.map(threadShellKey),
@@ -1423,18 +1406,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     ? resolveListedAncestorThreadRef(routeThreadRef, threads)
     : null;
   const listedRouteKey = listedRouteRef ? scopedThreadKey(listedRouteRef) : null;
-  const research = useResearchNesting({
-    threads,
-    filteredThreads: listedThreads,
-    delegatedUnderParent,
-    scopedProjectKeys: chosenProjectScope.scopedProjectKeys,
-    routeRowThreadKey: listedRouteKey,
-    findRouteRevealThread: (key) =>
-      key === listedRouteKey
-        ? listedThreads.find((thread) => threadShellKey(thread) === key)
-        : undefined,
-  });
-  const { routeRowThreadKey } = research;
+  const routeRowThreadKey = listedRouteKey;
   // The open draft's first send names its thread in place; a finalized draft reached by
   // navigation resolves through its redirect instead, and still reveals.
   const routeKeyInPlace = routeDraftThread?.promotedTo != null;
@@ -1460,7 +1432,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     isSearching: !showThreadList,
     scopedProjectKeys: chosenProjectScope.scopedProjectKeys,
     delegatedUnderParent,
-    findThread: research.findRouteRevealThread,
+    findThread: (key) => listedThreads.find((thread) => threadShellKey(thread) === key),
   });
   const revealProjectGroup =
     revealHiddenThread === null
@@ -1708,8 +1680,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     renamingRow:
       renamingThreadKey === null ? null : { key: renamingThreadKey, section: renamingSection },
     threads: listedThreads,
-    delegatedUnderParent: research.underParent,
-    nestedThreads: research.nestedThreads,
+    delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
     folderGroups: boringSidebarEnabled
@@ -2910,8 +2881,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const dragActivationY = dragState?.activationY;
   // What dropping the dragged row on `overId` does. Null when the drop changes nothing.
   const planDrop = (activeKey: string, overId: string) => {
-    const target = resolveSidebarDropTarget(sidebarListItems, activeKey, overId, ungroupedFirst);
-    if (target === null) return null;
+    const dropTarget = resolveSidebarDropTarget(
+      sidebarListItems,
+      activeKey,
+      overId,
+      ungroupedFirst,
+    );
+    if (dropTarget === null) return null;
+    let target = dropTarget;
     const outline = groupOutlines.get(activeKey);
     if (outline) {
       const pinned = target.section === "pinned";
@@ -2964,6 +2941,29 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (thread === undefined || listed === undefined) return null;
     // An unpinned member of a pinned group lists under Pinned. A drop there pins it.
     const source = listed === "pinned" && thread.pinnedAt == null ? "active" : listed;
+    const from = thread.group?.id ?? null;
+    const groupLead = isThreadGroupLead(thread);
+    if (from !== null && target.group === from && target.section === listed) {
+      const order = target.section === "pinned" ? target.pinnedOrder : target.activeOrder;
+      if (
+        groupLead ||
+        order.slice(order.indexOf(activeKey) + 1).some((key) => {
+          const row = threadByKey.get(key);
+          return row?.group?.id === from && isThreadGroupLead(row);
+        })
+      )
+        return null;
+    }
+    if (groupLead && target.heir !== undefined) {
+      // 组主显示在组首，只有实际占用组首排序键时才交给下一行。
+      const keys = source === "pinned" ? pinnedKeysById : activeKeysById;
+      const own = keys.get(activeKey);
+      const heir = keys.get(target.heir);
+      if (own != null && heir != null && own > heir) {
+        const { heir: _heir, ...drop } = target;
+        target = drop;
+      }
+    }
     const plan = planSidebarThreadDrop({
       activeKey,
       activeSection: source,
@@ -2984,7 +2984,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       plan.orderKey === undefined
     )
       return null;
-    const from = thread.group?.id ?? null;
     const to = target.group === null ? null : groupOutlinesByGroup.get(target.group)?.group;
     // A thread that comes back from Snoozed or Settled keeps its group wherever it lands.
     const group =
@@ -3692,6 +3691,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 ...(readEnvironmentThreadGroupsEnabled(thread.environmentId)
                   ? { grouped: !!thread.group, subgroup: subgroupParent([thread]) !== null }
                   : {}),
+                ...(thread.group &&
+                readEnvironmentThreadGroupsEnabled(thread.environmentId) &&
+                readEnvironmentThreadGroupLead(thread.environmentId)
+                  ? { groupLead: isThreadGroupLead(thread) }
+                  : {}),
                 branch: thread.branch ?? null,
                 isPinned,
                 isArchived: thread.archivedAt != null,
@@ -3759,6 +3763,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           return;
         }
         switch (clicked.value) {
+          case "set-group-lead":
+          case "clear-group-lead":
+            if (thread.group)
+              void setThreadGroup({
+                environmentId: thread.environmentId,
+                input: {
+                  threadId: thread.id,
+                  group: thread.group,
+                  expectedGroup: thread.group,
+                  groupLead: clicked.value === "set-group-lead",
+                },
+              });
+            return;
           case "group":
             openThreadGroupDialog({ kind: "add", threads: [thread] });
             return;
@@ -4383,7 +4400,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           key={threadKey}
                           sortableId={threadKey}
                           contextDrag={rowsStayPut}
-                          researchThreads={research.childrenByMain.get(threadKey)}
                           sortableDisabled={
                             renamingThreadKey === threadKey ||
                             !draggableThreadKeys.has(threadKey) ||

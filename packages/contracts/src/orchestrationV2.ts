@@ -626,6 +626,18 @@ export const ThreadGroup = Schema.Struct({
 );
 export type ThreadGroup = typeof ThreadGroup.Type;
 
+export function isThreadGroupLead(thread: {
+  readonly group?: ThreadGroup | null | undefined;
+  readonly groupLeadId?: string | null | undefined;
+  readonly archivedAt?: unknown;
+}): boolean {
+  return (
+    thread.archivedAt == null &&
+    thread.groupLeadId != null &&
+    thread.group?.id === thread.groupLeadId
+  );
+}
+
 const iconKey = (icon: ProjectIconOverride | undefined) =>
   icon === undefined
     ? ""
@@ -721,6 +733,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   /** Absent on threads written before tags existed; read as empty. */
   tags: Schema.optional(StoredThreadTags),
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
+  groupLeadId: Schema.optional(Schema.NullOr(ThreadGroupIdentity.fields.id)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
   /** When the last result before the latest quiet scheduled runs came in. Read only while `latestRunQuiet`. */
@@ -2972,6 +2985,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   /** Absent on threads written before tags existed; read as empty. */
   tags: Schema.optional(StoredThreadTags),
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
+  groupLeadId: Schema.optional(Schema.NullOr(ThreadGroupIdentity.fields.id)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
   /** The result a quiet latest run leaves unread. Absent from older servers. */
@@ -3076,6 +3090,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   activeOrderAt: OrchestrationV2ThreadShell.fields.activeOrderAt,
   tags: OrchestrationV2ThreadShell.fields.tags,
   group: OrchestrationV2ThreadShell.fields.group,
+  groupLeadId: OrchestrationV2ThreadShell.fields.groupLeadId,
   toolOverrides: OrchestrationV2ThreadShell.fields.toolOverrides,
   lastResultAt: OrchestrationV2ThreadShell.fields.lastResultAt,
   lastVisitedAt: OrchestrationV2ThreadShell.fields.lastVisitedAt,
@@ -3738,6 +3753,22 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
 ]);
 export type OrchestrationV2DomainEventJson = typeof OrchestrationV2DomainEventJson.Type;
 
+export const ThreadGroupLeadScope = Schema.Struct({
+  threadId: ThreadId,
+  groupId: ThreadGroupIdentity.fields.id,
+  memberGroupId: Schema.NullOr(ThreadGroupIdentity.fields.id),
+  fencedSessionId: Schema.optional(TrimmedNonEmptyString),
+  includeSubgroups: Schema.Boolean,
+});
+export type ThreadGroupLeadScope = typeof ThreadGroupLeadScope.Type;
+
+export const ThreadGroupLeadLaunch = Schema.Struct({
+  threadId: ThreadId,
+  groupId: ThreadGroupIdentity.fields.id,
+  associate: Schema.Boolean,
+});
+export type ThreadGroupLeadLaunch = typeof ThreadGroupLeadLaunch.Type;
+
 export const OrchestrationV2Command = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("thread.stop"),
@@ -3773,6 +3804,7 @@ export const OrchestrationV2Command = Schema.Union([
     ),
     /** The group the new thread starts in. Ignored while Thread groups is off. */
     group: Schema.optional(ThreadGroup),
+    groupLeadLaunch: Schema.optional(ThreadGroupLeadLaunch),
     /** Only the server sets this; a client's thread.create never carries one. */
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
     /** Only the server sets this, with `linkOrigin`, for a linked environment's delegated task. */
@@ -3844,6 +3876,7 @@ export const OrchestrationV2Command = Schema.Union([
     type: Schema.Literal("thread.settle"),
     commandId: CommandId,
     threadId: ThreadId,
+    groupLeadScope: Schema.optional(ThreadGroupLeadScope),
     expectedLatestRunId: Schema.optional(RunId),
     settledAt: Schema.optional(Schema.DateTimeUtc),
   }),
@@ -3859,6 +3892,7 @@ export const OrchestrationV2Command = Schema.Union([
     type: Schema.Literal("thread.unsettle"),
     commandId: CommandId,
     threadId: ThreadId,
+    groupLeadScope: Schema.optional(ThreadGroupLeadScope),
     reason: Schema.Literal("user"),
     // Undo of a settle restores the Active anchor it cleared instead of moving the thread to the top.
     restoreUnsettledAt: Schema.optional(Schema.NullOr(IsoDateTime)),
@@ -3896,6 +3930,7 @@ export const OrchestrationV2Command = Schema.Union([
     type: Schema.Literal("thread.tag.set"),
     commandId: CommandId,
     threadId: ThreadId,
+    groupLeadScope: Schema.optional(ThreadGroupLeadScope),
     tag: ThreadTag,
     tagged: Schema.Boolean,
   }),
@@ -3904,8 +3939,13 @@ export const OrchestrationV2Command = Schema.Union([
     type: Schema.Literal("thread.group.set"),
     commandId: CommandId,
     threadId: ThreadId,
+    groupLeadScope: Schema.optional(ThreadGroupLeadScope),
     group: Schema.NullOr(ThreadGroup),
     expectedGroup: Schema.optional(Schema.NullOr(ThreadGroup)),
+    /** 只更改当前直属分组的主会话身份。 */
+    groupLead: Schema.optional(Schema.Boolean),
+    groupLeadActorThreadId: Schema.optional(Schema.NullOr(ThreadId)),
+    expectedGroupLeadThreadId: Schema.optional(Schema.NullOr(ThreadId)),
     /** fork: Rejected once no other unarchived thread on this machine is in this group. */
     requiredGroupId: Schema.optional(ThreadGroupIdentity.fields.id),
   }),
@@ -4255,6 +4295,7 @@ export const OrchestrationV2Command = Schema.Union([
     sourcePoint: OrchestrationV2ThreadForkSourcePoint,
     title: Schema.optional(TrimmedNonEmptyString),
     sideChat: Schema.optional(Schema.Boolean),
+    keepSourceGrouping: Schema.optional(Schema.Boolean),
     createdAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({

@@ -15,6 +15,7 @@ import {
   OrchestrationV2ContextTransfer,
   OrchestrationV2DispatchCommandResult,
   ThreadGroupIdentity,
+  ThreadGroupLeadScope,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   OrchestratorMcpEnvironmentTarget,
@@ -90,16 +91,68 @@ const commandTool = {
     SecureRandom.SecureRandom,
   ],
 };
+const GroupMember = Schema.Struct({
+  threadId: ThreadId,
+  groupId: Schema.NullOr(ThreadGroupIdentity.fields.id),
+});
+const GroupLeadApproval = Schema.Struct({
+  members: Schema.Array(GroupMember).check(Schema.isMaxLength(100)),
+  digest: Schema.String,
+});
+const GroupLeadResult = Schema.Struct({
+  leadThreadId: ThreadId,
+  groupId: ThreadGroupIdentity.fields.id,
+  members: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        ...GroupMember.fields,
+        title: Schema.String,
+        link: Schema.optional(Schema.String),
+        processed: Schema.Boolean,
+        busy: Schema.Boolean,
+        groupLead: Schema.Boolean,
+      }),
+    ),
+  ),
+  approval: Schema.optional(GroupLeadApproval),
+  changed: Schema.optional(Schema.Array(ThreadId)),
+  skipped: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        threadId: ThreadId,
+        reason: Schema.String,
+      }),
+    ),
+  ),
+});
 // Its own tool, so a machine with Labs → Thread groups off advertises nothing about groups.
 const ThreadGroupTool = Tool.make("t3_thread_group", {
   ...commandTool,
+  success: Schema.Union([OrchestrationV2DispatchCommandResult, GroupLeadResult]),
   description:
-    'Put a thread in a group, or take it out. Omit `threadId` for this thread. `group` needs `group` {id, name, icon?}: threads that share an id form one group across projects and machines. Reuse a group by passing its id, name and icon exactly as `t3_thread_list` shows them, or use a new UUID and a short topic name. For a new group, set `icon` {kind: "lucide", name, color}: the Lucide name that best fits the work (any name on lucide.dev, such as credit-card, flask-conical or rocket) and a color other groups do not use. Changing a group\'s name or icon updates one thread: apply it to every member. To organize loose threads, list with `allProjects` and group only threads that have no group. A thread in another group needs `ungroup` first.',
+    'Put a thread in a group, or take it out. Omit `threadId` for this thread. `group` needs `group` {id, name, icon?}: threads that share an id form one group across projects and machines. Reuse a group by passing its id, name and icon exactly as `t3_thread_list` shows them, or use a new UUID and a short topic name. For a new group, set `icon` {kind: "lucide", name, color}: the Lucide name that best fits the work (any name on lucide.dev, such as credit-card, flask-conical or rocket) and a color other groups do not use. Changing a group\'s name or icon updates one thread: apply it to every member. To organize loose threads, list with `allProjects` and group only threads that have no group. A thread in another group needs `ungroup` first. `set_lead` and `clear_lead` choose or release a direct member. From the current group lead on this environment: `members` lists direct members (includeSubgroups explicitly opts in); `summary` returns links to read on demand; `join_member` adds an ungrouped thread; `associate_member` and `dissociate_member` change only the explicit association. For processing, call `preview_settle` or `preview_restore` with optional threadIds, review the returned members, then pass the returned approval with `settle_members` or `restore_members`. Keep includeSubgroups identical. Each approval can be used once within five minutes. The apply call reports skipped members.',
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
-    action: Schema.Literals(["group", "ungroup"]),
+    action: Schema.Literals([
+      "group",
+      "ungroup",
+      "set_lead",
+      "clear_lead",
+      "members",
+      "summary",
+      "join_member",
+      "associate_member",
+      "dissociate_member",
+      "preview_settle",
+      "preview_restore",
+      "settle_members",
+      "restore_members",
+    ]),
     group: Schema.optional(ThreadGroupIdentity),
+    includeSubgroups: Schema.optional(ThreadGroupLeadScope.fields.includeSubgroups),
+    threadIds: Schema.optional(Schema.Array(ThreadId).check(Schema.isMaxLength(100))),
+    approval: Schema.optional(GroupLeadApproval),
   }),
 })
   .annotate(Tool.Title, "Group a thread")

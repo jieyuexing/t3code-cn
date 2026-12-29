@@ -2,6 +2,8 @@
 
 用法见 [thread-sidebar.md](../docs/user/thread-sidebar.md) 的 “Fixed directory”。
 
+组主在自己的组内首位显示标记。按组筛选和计数只看会话实际分组，手动关联和汇总从原菜单进入。移动端同样按实际组平铺。见 [会话分组与手动关联](research-threads.md)。
+
 ## 现行规则
 
 - 「设置 → 外观 → 侧栏会话行 → 列表与分组」里的「固定目录」，默认开，每台设备各自保存。
@@ -9,9 +11,9 @@
 - 列表面板里只对「工作中」起作用的开关在固定目录打开时置灰。
 - 不改上游「工作中分组」设置的存值，只是打开固定目录时不读它。
 - 项目文件夹视图里不再按发送时间或状态重排会话，只按手动顺序。
-- 组内行缩进，并用一条 1px 的淡竖线连到组头：线对准组箭头中心，嵌套子组逐级缩进、逐级画线，子会话再缩一层。
+- 组内行缩进，并用一条 1px 的淡竖线连到组头：线对准组箭头中心，嵌套子组逐级缩进、逐级画线。手动关联的会话在实际分组下作为普通行显示。
 - 组员标题左缘比没有图标的组名靠右 6px（默认界面字号）。组头有图标时组员不再右移，各组的组员左边缘一致。
-- 最外层组连同子组只有一个项目时，组员行不画项目图标；跨项目时整棵树都保留，图标放在缩进位置，不占箭头那一列。带子会话的行，缩进位置归子会话箭头，图标排到它后面。
+- 最外层组连同子组只有一个项目时，组员行不画项目图标；跨项目时整棵树都保留，图标放在缩进位置，不占箭头那一列。
 - 未分组的行、收起组头的状态显示沿用原样。
 
 - 组头可只看或隐藏整个子树。过滤按组 ID 保存在本机，失效的分组不会挡住列表。搜索仍可找到隐藏会话，当前会话保持可见。列表的恢复入口会显示隐藏会话中需要处理的数量。
@@ -25,9 +27,9 @@
 
 - `apps/web/src/components/sidebar/sidebarFixedTree.cn.tsx`：缩进、竖线和项目图标的判定。
 - `sidebar/sidebarListOptions.cn.ts`：开关。
-- `Sidebar.tsx`、`sidebar/SidebarThreadRow.tsx`、`sidebar/SidebarThreadGroup.tsx`、`cn/researchThreads/ResearchThreadRows.cn.tsx` 只接线。
+- `Sidebar.tsx`、`sidebar/SidebarThreadRow.tsx`、`sidebar/SidebarThreadGroup.tsx` 只接线。
 - 测试：`components/Sidebar.fixedTree.cn.browser.test.tsx`。
-- 手机端和服务端没有改动。
+- 手机端的列表分组和组主设置见 [会话分组与手动关联](research-threads.md)。
 
 ## 同步上游时看这几处
 

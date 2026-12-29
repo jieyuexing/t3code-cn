@@ -1,8 +1,9 @@
+import { isThreadGroupLead } from "@t3tools/contracts/orchestrationV2";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { mSource, msg, type M } from "gt-i18n";
 
 import type { EnvironmentThreadShell } from "./models.ts";
-import { adjacentGroupMembers, placePinnedGroups } from "./threadGroups.ts";
+import { adjacentGroupMembers, flatGroupLeadOrder, placePinnedGroups } from "./threadGroups.ts";
 import { threadGroupTree } from "./threadGroupTree.cn.ts";
 import { sortInboxThreadsByReturn, sortWorkingThreadsBySend } from "./threadInbox.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
@@ -66,7 +67,7 @@ export type OrderRow = Pick<
 > &
   // A group member's move is dated, so it does not drag members created before it.
   Partial<Pick<EnvironmentThreadShell, "activeOrderAt">> &
-  Partial<Pick<EnvironmentThreadShell, "group">>;
+  Partial<Pick<EnvironmentThreadShell, "group" | "groupLeadId">>;
 
 /**
  * The list keeps a group's members together at its first member's place, so
@@ -78,7 +79,15 @@ function resolveStep(
   direction: ThreadMoveDestination,
   index = ordered.findIndex((row) => rowId(row) === movedId),
 ): { readonly movedId: string; readonly destination: ThreadMoveDestination } | null {
-  if (typeof direction !== "string") return { movedId, destination: direction };
+  const moved = ordered[index];
+  if (moved && isThreadGroupLead(moved)) return null;
+  if (typeof direction !== "string") {
+    if (moved?.group && direction.placement === "before") {
+      const target = ordered.find((row) => rowId(row) === direction.targetId);
+      if (target?.group?.id === moved.group.id && isThreadGroupLead(target)) return null;
+    }
+    return { movedId, destination: direction };
+  }
   if (index < 0) return null;
   const groupAt = (at: number) => ordered[at]?.group?.id;
   const lead = (at: number) => {
@@ -89,6 +98,9 @@ function resolveStep(
   const group = groupAt(index);
   if (direction === "up") {
     if (index === 0) return null;
+    const previous = ordered[index - 1]!;
+    if (group !== undefined && previous.group?.id === group && isThreadGroupLead(previous))
+      return null;
     const above = group !== undefined && groupAt(index - 1) === group ? index - 1 : lead(index - 1);
     const targetId = rowId(ordered[above]!);
     return above === index - 1
@@ -98,6 +110,7 @@ function resolveStep(
   const next = ordered[index + 1];
   if (next === undefined) return null;
   if (group !== undefined) {
+    if (isThreadGroupLead(next)) return null;
     // The group stays at its first member's place: a row moving into the lead takes it.
     if (groupAt(index + 1) === group)
       return lead(index) === index
@@ -138,6 +151,7 @@ function savedOrder(row: OrderRow, section: PendingThreadOrder["section"]) {
     key: storedKey(row, section),
     anchor: section === "pinned" ? (row.pinnedAt ?? "") : (row.unsettledAt ?? row.createdAt),
     group: row.group?.id ?? null,
+    lead: isThreadGroupLead(row),
   };
 }
 
@@ -366,9 +380,10 @@ export function threadArrangementPreviewTops(input: {
   const ordered =
     section === "pinned" ? orderPinsAfterMove(pins, keys) : sortPinnedThreadsByOrderKey(pins);
   const placed = [...ordered];
-  placePinnedGroups(placed, active, threadGroupTree(input.threads));
+  const tree = threadGroupTree(input.threads);
+  placePinnedGroups(placed, active, tree);
   const followers = sortPinnedThreadsByOrderKey(placed).filter((thread) => thread.pinnedAt == null);
-  const pinned = adjacentGroupMembers([...ordered, ...followers]);
+  const pinned = flatGroupLeadOrder(adjacentGroupMembers([...ordered, ...followers]), tree);
   const tops = new Map(pinned.map((thread, i) => [rowId(thread), headerHeight + i * rowHeight]));
   if (reorderingPins) return tops;
 
@@ -395,7 +410,10 @@ export function threadArrangementPreviewTops(input: {
       ? sortWorkingThreadsBySend(remaining)
       : input.workingShelfEnabled
         ? sortInboxThreadsByReturn(remaining, input.returnedAt, context)
-        : adjacentGroupMembers(sortActiveThreadsByOrderKey(remaining, undefined, context), true);
+        : flatGroupLeadOrder(
+            adjacentGroupMembers(sortActiveThreadsByOrderKey(remaining, undefined, context), true),
+            tree,
+          );
   }
   sorted.forEach((thread, i) => tops.set(rowId(thread), activeTop + headerHeight + i * rowHeight));
   return tops;
@@ -439,7 +457,12 @@ export function reconcilePendingThreadOrder(
     const id = rowId(row);
     const before = pending.before.get(id);
     const current = savedOrder(row, pending.section);
-    if (before === undefined || current.anchor !== before.anchor || current.group !== before.group)
+    if (
+      before === undefined ||
+      current.anchor !== before.anchor ||
+      current.group !== before.group ||
+      current.lead !== before.lead
+    )
       return null;
     const assigned = pending.assignments.get(id);
     if (assigned !== undefined && current.key === assigned) confirmed.add(id);

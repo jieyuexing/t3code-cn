@@ -1,8 +1,10 @@
+import { isThreadGroupLead } from "@t3tools/contracts/orchestrationV2";
 import {
   threadGroupPathLabel,
   threadSubgroupParent,
 } from "@t3tools/client-runtime/state/thread-group-tree";
 import {
+  threadGroupLeadMenuItem,
   threadGroupRowLayout,
   type ThreadGroupDestination,
   type ThreadGroupParentTarget,
@@ -154,6 +156,8 @@ import {
   addThreadToNewSubgroup,
   joinThreadGroup,
   removeThreadFromGroup,
+  setThreadGroupLead,
+  supportsGroupLead,
   runThreadGroupHeadingAction,
   ungroupThreadGroup,
   type ThreadGroupHeadingChoice,
@@ -1757,9 +1761,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             },
           )}`
         : null;
+  const displayTitle = isThreadGroupLead(thread)
+    ? `${gt`Group lead`} · ${thread.title}`
+    : thread.title;
   const baseAccessibilityLabel = threadListRowAccessibilityLabel(
     {
-      title: thread.title,
+      title: displayTitle,
       variant,
       woke: !pendingSync && showsWoke,
       statusLabel: pendingSync ? undefined : (statusLabel?.label ?? undefined),
@@ -1999,6 +2006,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         (props.canNestThreadGroups === true || !group.parents?.length),
     );
     const grouped = thread.group != null;
+    const lead = supportsGroupLead(thread) ? threadGroupLeadMenuItem(thread, m) : undefined;
+    const leadActions = lead ? [lead] : [];
     const subgroup: MenuAction[] =
       props.canNestThreadGroups === true &&
       threadSubgroupParent(props.threadGroups ?? [], thread.group)
@@ -2018,6 +2027,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             })),
             { id: "group:new", title: gt`New group…`, image: "plus" },
             ...subgroup,
+            ...leadActions,
             { id: "group:remove", title: gt`Remove from group`, image: "minus" },
           ],
         },
@@ -2042,9 +2052,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             ],
           },
       ...subgroup,
+      ...leadActions,
       ...(grouped ? [{ id: "group:remove", title: gt`Remove from group`, image: "minus" }] : []),
     ];
-  }, [gt, props.canGroupThreads, props.canNestThreadGroups, props.threadGroups, thread.group]);
+  }, [gt, m, props.canGroupThreads, props.canNestThreadGroups, props.threadGroups, thread]);
   const researchRole = useAtomValue(researchRolesAtom, (roles) => roles.get(rowIdentity));
   const locale = useLocale();
   const resolveResearch = useMessages();
@@ -2273,6 +2284,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "new-thread-on-branch") onNewThreadOnBranch(thread);
       if (nativeEvent.event === "group:new") addThreadToNewGroup(thread, m);
       if (nativeEvent.event === "group:remove") removeThreadFromGroup(thread, m);
+      if (nativeEvent.event === "group:lead" || nativeEvent.event === "group:release-lead") {
+        void setThreadGroupLead(thread, nativeEvent.event === "group:lead", m);
+      }
       if (nativeEvent.event === "group:subgroup") addThreadToNewSubgroup(thread, m);
       if (nativeEvent.event.startsWith("group:join:")) {
         const id = nativeEvent.event.slice("group:join:".length);
@@ -2503,7 +2517,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       : rowAppearance.foregroundClassName;
   const rowItemContent: ThreadRowItemContent = {
     environmentId: thread.environmentId,
-    title: thread.title,
+    title: displayTitle,
     titleClassName: cn(
       "text-base",
       !recede && "font-t3-medium",
@@ -2897,7 +2911,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
               )}
               numberOfLines={1}
             >
-              {thread.title}
+              {displayTitle}
             </Text>
             {!inFolder && providerNameLabel ? (
               <Text

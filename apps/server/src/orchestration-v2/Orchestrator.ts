@@ -1,3 +1,9 @@
+import {
+  carriesCompanyData,
+  COMPANY_MARKER_TAG,
+  RESEARCH_TAG_PREFIX,
+  researchTagFor,
+} from "@t3tools/contracts/threadTags";
 import { graphemeSegmenter } from "@t3tools/shared/graphemes";
 
 import {
@@ -316,6 +322,10 @@ import {
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
 import {
+  canBeGroupMember,
+  groupMemberBusy,
+  groupMemberMatches,
+  groupMemberProcessed,
   canShareGroup,
   inThreadGroup,
   newGroupFor,
@@ -5307,6 +5317,58 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       nativeThreadId: ref.nativeId,
     });
 
+  const requireGroupLead = Effect.fn("Orchestrator.requireGroupLead")(function* (
+    command: OrchestrationV2Command,
+    scope: { readonly threadId: ThreadId; readonly groupId: string },
+  ) {
+    const lead = yield* findThread(scope.threadId);
+    if (
+      !(yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled ||
+      lead === null ||
+      !canBeGroupMember(lead) ||
+      lead.group?.id !== scope.groupId ||
+      lead.groupLeadId !== scope.groupId
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The group lead changed or is no longer available.",
+      });
+    }
+    return { lead, group: lead.group };
+  });
+
+  const ensureGroupLeadAssociation = Effect.fn("Orchestrator.ensureGroupLeadAssociation")(
+    function* (
+      command: OrchestrationV2Command,
+      lead: OrchestrationV2AppThread,
+      memberId: ThreadId,
+    ) {
+      const savedParent = (lead.tags ?? []).findLast((tag) => tag.startsWith(RESEARCH_TAG_PREFIX));
+      const memberTag = researchTagFor(memberId);
+      const { threads } = yield* projectionStore
+        .getShellSnapshot({ location: "active" })
+        .pipe(mapDispatchError(command));
+      if (
+        threads.some(
+          (item) =>
+            canBeGroupMember(item) &&
+            ((item.id !== lead.id && savedParent === researchTagFor(item.id)) ||
+              (item.id !== memberId &&
+                (item.tags ?? []).findLast((tag) => tag.startsWith(RESEARCH_TAG_PREFIX)) ===
+                  memberTag)),
+        )
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause:
+            "Manual associations have one level. Review the existing links before changing this association.",
+        });
+      }
+    },
+  );
+
   const dispatchThreadCreate = Effect.fn("orchestrationV2.dispatch.threadCreate")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "thread.create" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -5330,11 +5392,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
     // Clients hide groups while the setting is off. A thread one still asks to group starts ungrouped.
+    const leadLaunch =
+      command.groupLeadLaunch === undefined
+        ? undefined
+        : yield* requireGroupLead(command, command.groupLeadLaunch);
+    if (leadLaunch !== undefined && command.groupLeadLaunch?.associate === true) {
+      yield* ensureGroupLeadAssociation(command, leadLaunch.lead, command.threadId);
+    }
     const group =
-      command.group !== undefined &&
+      leadLaunch?.group ??
+      (command.group !== undefined &&
       (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled
         ? command.group
-        : undefined;
+        : undefined);
+    const tags =
+      leadLaunch === undefined
+        ? []
+        : [
+            ...(carriesCompanyData(leadLaunch.lead.tags ?? []) ? [COMPANY_MARKER_TAG] : []),
+            ...(command.groupLeadLaunch?.associate === true
+              ? [researchTagFor(leadLaunch.lead.id)]
+              : []),
+          ];
     const thread: OrchestrationV2AppThread = {
       createdBy: command.createdBy,
       creationSource: command.creationSource,
@@ -5350,6 +5429,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       worktreePath: command.worktreePath,
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
       ...(group === undefined ? {} : { group }),
+      ...(tags.length === 0 ? {} : { tags }),
       activeProviderThreadId: null,
       pullRequests:
         command.reviewPullRequest === undefined
@@ -5824,6 +5904,62 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is deleted.`,
       });
     }
+    if ("groupLeadScope" in command && command.groupLeadScope !== undefined) {
+      const scope = command.groupLeadScope;
+      const { lead, group } = yield* requireGroupLead(command, scope);
+      const target = yield* projectionStore
+        .getThreadShell(command.threadId)
+        .pipe(mapDispatchError(command));
+      const joining = command.type === "thread.group.set";
+      const held = scope.includeSubgroups
+        ? (yield* projectionStore.getUnarchivedThreadGroups().pipe(mapDispatchError(command))).map(
+            (member) => member.group,
+          )
+        : [];
+      if (
+        target === null ||
+        !canBeGroupMember(target) ||
+        ((command.type === "thread.settle" || command.type === "thread.unsettle") &&
+          groupMemberBusy(target)) ||
+        lead.id === thread.id ||
+        (thread.groupLeadId === thread.group?.id && thread.groupLeadId != null) ||
+        (thread.group?.id ?? null) !== scope.memberGroupId ||
+        (scope.fencedSessionId !== undefined &&
+          thread.linkOrigin?.sessionId !== scope.fencedSessionId) ||
+        (carriesCompanyData(thread.tags ?? []) && !carriesCompanyData(lead.tags ?? [])) ||
+        (joining
+          ? thread.group != null ||
+            command.group?.id !== group.id ||
+            command.groupLead !== undefined
+          : !groupMemberMatches(thread.group, group.id, scope.includeSubgroups, held)) ||
+        (command.type === "thread.tag.set" && command.tag !== researchTagFor(lead.id)) ||
+        (command.type === "thread.settle" && groupMemberProcessed(thread)) ||
+        (command.type === "thread.unsettle" && !groupMemberProcessed(thread))
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The thread is outside the confirmed group scope, busy, or has changed state.",
+        });
+      }
+      if (command.type === "thread.tag.set") {
+        const tags = thread.tags ?? [];
+        if (command.tagged) {
+          const association = tags.findLast((tag) => tag.startsWith(RESEARCH_TAG_PREFIX));
+          if (association === command.tag) return;
+          if (association !== undefined) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "Remove the saved manual association before linking to a different thread.",
+            });
+          }
+          yield* ensureGroupLeadAssociation(command, lead, thread.id);
+        } else if (!tags.includes(command.tag)) {
+          return;
+        }
+      }
+    }
     if (
       command.type === "thread.pull-request.watch" &&
       command.watching &&
@@ -5880,6 +6016,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
     }
+    let previousGroupLead: OrchestrationV2AppThread | null = null;
     if (command.type === "thread.group.set") {
       // Older clients drop the icon, so their membership check reads only id and name.
       // fork: a client that knows nesting sends `placedAt` and reads the whole group, so a move,
@@ -5943,7 +6080,60 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "Group monograms must contain at most two characters.",
         });
       }
-      if (sameThreadGroup(storedThreadGroup(command.group, thread.group), thread.group)) return;
+      if (command.groupLead !== undefined) {
+        if (
+          thread.group == null ||
+          command.group?.id !== thread.group.id ||
+          !canBeGroupMember(thread)
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "Only a live, direct member can be the group lead.",
+          });
+        }
+        if (command.groupLead) {
+          const members = yield* projectionStore
+            .getUnarchivedThreadGroups()
+            .pipe(mapDispatchError(command));
+          const previous = members.find(
+            (member) =>
+              member.group.id === thread.group!.id && member.groupLeadId === thread.group!.id,
+          );
+          if (
+            command.expectedGroupLeadThreadId !== undefined &&
+            command.expectedGroupLeadThreadId !== (previous?.threadId ?? null)
+          ) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "The group lead changed. Review the current group lead and try again.",
+            });
+          }
+          if (previous !== undefined && previous.threadId !== thread.id) {
+            previousGroupLead = yield* findThread(previous.threadId);
+          }
+        }
+        if (command.groupLeadActorThreadId !== undefined) {
+          const actor =
+            command.groupLeadActorThreadId === null
+              ? null
+              : yield* findThread(command.groupLeadActorThreadId);
+          if (
+            !carriesCompanyData(actor?.tags ?? []) &&
+            (carriesCompanyData(thread.tags ?? []) ||
+              carriesCompanyData(previousGroupLead?.tags ?? []))
+          ) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "A personal caller cannot change company group leadership.",
+            });
+          }
+        }
+        if (command.groupLead === (thread.groupLeadId === thread.group.id)) return;
+      } else if (sameThreadGroup(storedThreadGroup(command.group, thread.group), thread.group))
+        return;
     }
     if (
       command.type === "thread.metadata.update" &&
@@ -6586,6 +6776,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.archive":
           return {
             ...thread,
+            ...(thread.groupLeadId != null ? { groupLeadId: null } : {}),
             archivedAt: now,
             titleRegeneration: null,
             guestShare: null,
@@ -6712,12 +6903,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.tool-overrides.set":
           return { ...thread, toolOverrides: command.toolOverrides };
         case "thread.group.set": {
+          if (command.groupLead !== undefined)
+            return { ...thread, groupLeadId: command.groupLead ? thread.group!.id : null };
           const group = storedThreadGroup(command.group, thread.group);
+          const groupLeadId = group?.id === thread.groupLeadId ? thread.groupLeadId : null;
           return groupSnoozedUntil === null
-            ? { ...thread, group }
+            ? { ...thread, group, ...(thread.groupLeadId != null ? { groupLeadId } : {}) }
             : {
                 ...thread,
                 group,
+                ...(thread.groupLeadId != null ? { groupLeadId } : {}),
                 snoozedUntil: groupSnoozedUntil,
                 limitRecovery: thread.limitRecovery
                   ? { ...thread.limitRecovery, snooze: false }
@@ -7282,6 +7477,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.provider-switched" as const;
       }
     })();
+    if (previousGroupLead !== null) {
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.tags-updated",
+        threadId: previousGroupLead.id,
+        providerInstanceId: previousGroupLead.providerInstanceId,
+        occurredAt: now,
+        payload: { ...previousGroupLead, groupLeadId: null },
+      });
+    }
     yield* emit(
       events,
       command,
@@ -7938,7 +8145,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled;
     const sourceGroup = sourceProjection.thread.group ?? undefined;
     const madeGroup =
-      groupsFork && sourceGroup === undefined ? newGroupFor(sourceProjection.thread) : undefined;
+      groupsFork && command.keepSourceGrouping !== true && sourceGroup === undefined
+        ? newGroupFor(sourceProjection.thread)
+        : undefined;
     const group = groupsFork ? (sourceGroup ?? madeGroup) : undefined;
     const { targetThread, transfer } = yield* threadForkService
       .plan({
@@ -13046,6 +13255,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: {
           ...rest,
           ...(command.handoff === null ? {} : { handoff: command.handoff }),
+          ...(next === "departed" && thread.groupLeadId != null ? { groupLeadId: null } : {}),
           updatedAt: now,
         },
       });
@@ -20719,6 +20929,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "queued-run.reorder" ||
           // A group the thread already has changes nothing; a launch claims its command id this way.
           command.type === "thread.group.set" ||
+          // 已校验的关联写入可重复提交，标签相同则无需事件。
+          (command.type === "thread.tag.set" && command.groupLeadScope !== undefined) ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),
         (_planned) =>
           new OrchestratorDispatchError({
@@ -21138,8 +21350,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       commandThreadId(command),
       dispatchWithReceiptEffect(command),
     );
+    const groupLeadScope = "groupLeadScope" in command ? command.groupLeadScope : undefined;
+    const leadScope = command.type === "thread.create" ? command.groupLeadLaunch : groupLeadScope;
+    if (leadScope !== undefined && leadScope.threadId !== commandThreadId(command)) {
+      return yield* groupNesting.withPermit(threadDispatch.withLock(leadScope.threadId, dispatch));
+    }
     if (command.type === "thread.group.set") {
-      return yield* groupNesting.withPermit(dispatch);
+      return yield* groupNesting.withPermit(
+        Effect.gen(function* () {
+          const actorId = command.groupLeadActorThreadId;
+          let priorLeadId: ThreadId | undefined;
+          if (command.groupLead === true && command.group !== null) {
+            const groupId = command.group.id;
+            const members = yield* projectionStore
+              .getUnarchivedThreadGroups()
+              .pipe(mapDispatchError(command));
+            priorLeadId = members.find(
+              (member) => member.group.id === groupId && member.groupLeadId === groupId,
+            )?.threadId;
+          }
+          const withPrevious =
+            priorLeadId !== undefined && priorLeadId !== command.threadId
+              ? threadDispatch.withLock(priorLeadId, dispatch)
+              : dispatch;
+          return yield* actorId != null && actorId !== command.threadId && actorId !== priorLeadId
+            ? threadDispatch.withLock(actorId, withPrevious)
+            : withPrevious;
+        }),
+      );
     }
     if (command.type === "thread.create" && command.importedNativeThread !== undefined) {
       // Separate app thread locks cannot serialize the check and write of a shared provider ID.

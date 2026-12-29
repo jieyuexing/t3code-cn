@@ -17,7 +17,11 @@ import {
   type ThreadGroupWrite,
   unsavedThreadGroups,
 } from "@t3tools/client-runtime/state/thread-group-retry";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  atomCommandFailureMessage,
+  isAtomCommandInterrupted,
+  runAtomCommand,
+} from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   threadGroupEditTargets,
@@ -310,5 +314,39 @@ export function runThreadGroupHeadingAction(
       return;
     case "cannot-snooze":
       Dialog.alert(m(msg("Could not snooze group")), m(plan.reason));
+  }
+}
+
+export function supportsGroupLead(thread: Thread) {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(thread.environmentId)?.environment
+      .capabilities.threadGroupLead === true
+  );
+}
+
+export async function setThreadGroupLead(thread: Thread, groupLead: boolean, m: M) {
+  if (
+    thread.group == null ||
+    thread.archivedAt !== null ||
+    !supportsGroupLead(thread) ||
+    !canChange([thread], m)
+  )
+    return;
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.setGroup,
+    {
+      environmentId: thread.environmentId,
+      input: {
+        threadId: thread.id,
+        group: thread.group,
+        expectedGroup: thread.group,
+        groupLead,
+      },
+    },
+    { reportFailure: false },
+  );
+  if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+    Dialog.alert(m(msg("Could not update group")), atomCommandFailureMessage(result, m));
   }
 }

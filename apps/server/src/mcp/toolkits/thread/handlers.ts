@@ -1,3 +1,16 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Synchronous token generation for group previews.
+import * as NodeCrypto from "node:crypto";
+
+import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
+import { isThreadGroupLead } from "@t3tools/contracts/orchestrationV2";
+import { carriesCompanyData, researchTagFor } from "@t3tools/contracts/threadTags";
+import {
+  canBeGroupMember,
+  groupMemberBusy,
+  groupMemberMatches,
+  groupMemberProcessed,
+} from "../../../orchestration-v2/threadGroups.ts";
+import { assertSameLink, fencingLinkOrigin } from "../../linkOrigin.ts";
 import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
 
 import {
@@ -13,6 +26,7 @@ import type {
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -22,6 +36,7 @@ import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
+  assertTargetWithinLimits,
   dispatchFailure,
   newCommandId,
   readCaller,
@@ -184,6 +199,222 @@ const threadGroupsOn = McpInvocationContext.McpInvocationContext.pipe(
         ),
   ),
 );
+
+type GroupInput = typeof ThreadToolkit.tools.t3_thread_group.parametersSchema.Type;
+const groupPreviewLifetimeMs = 5 * 60_000;
+const groupPreviewLimit = 512;
+const groupPreviews = new Map<string, { readonly binding: string; readonly expiresAt: number }>();
+
+function issueGroupPreview(binding: string, now: number): string {
+  const digest = NodeCrypto.randomBytes(32).toString("hex");
+  if (groupPreviews.size >= groupPreviewLimit) {
+    const oldest = groupPreviews.keys().next();
+    if (!oldest.done) groupPreviews.delete(oldest.value);
+  }
+  groupPreviews.set(digest, { binding, expiresAt: now + groupPreviewLifetimeMs });
+  return digest;
+}
+
+function consumeGroupPreview(digest: string, binding: string, now: number): boolean {
+  const preview = groupPreviews.get(digest);
+  if (preview === undefined) return false;
+  if (preview.expiresAt <= now) {
+    groupPreviews.delete(digest);
+    return false;
+  }
+  if (preview.binding !== binding) return false;
+  return groupPreviews.delete(digest);
+}
+
+const groupReadAction = (input: GroupInput) =>
+  input.action === "members" ||
+  input.action === "summary" ||
+  input.action === "preview_settle" ||
+  input.action === "preview_restore";
+const groupOperationError = (message: string) =>
+  new OrchestratorMcpFailure({ code: "invalid_request", message });
+
+const groupLeadOperation = Effect.fn("mcp.groupLeadOperation")(function* (input: GroupInput) {
+  yield* threadGroupsOn;
+  const context = yield* readCaller();
+  const { caller, scope, threads } = context;
+  if (
+    caller === undefined ||
+    !canBeGroupMember(caller) ||
+    !isThreadGroupLead(caller) ||
+    caller.group == null
+  ) {
+    return yield* groupOperationError(
+      "This action requires the current group lead in this environment.",
+    );
+  }
+  const groupId = caller.group.id;
+  const includeSubgroups = input.includeSubgroups === true;
+  const base = { leadThreadId: caller.id, groupId };
+  const company = carriesCompanyData(caller.tags ?? []);
+  const allowedTarget = (target: NonNullable<typeof caller>) =>
+    (!carriesCompanyData(target.tags ?? []) || company) && canBeGroupMember(target);
+  const validateTarget = (target: NonNullable<typeof caller>) =>
+    assertSameLink(context, target).pipe(
+      Effect.andThen(assertTargetWithinLimits(context.limits, target, scope.client)),
+    );
+  const previewBinding = (
+    mode: "settle" | "restore",
+    members: readonly {
+      readonly threadId: ThreadId;
+      readonly groupId: string | null;
+    }[],
+  ) =>
+    canonicalJsonDigest({
+      environmentId: scope.environmentId,
+      callerNamespace: scope.requestNamespace,
+      ...base,
+      includeSubgroups,
+      mode,
+      members,
+    });
+  const preview = input.action === "preview_settle" || input.action === "preview_restore";
+
+  if (groupReadAction(input)) {
+    const { threads: candidates } = yield* threads
+      .getShellSnapshot({ location: "active" })
+      .pipe(Effect.mapError(unavailable));
+    const groups = candidates.flatMap(({ group }) => (group == null ? [] : [group]));
+    const requested = input.threadIds === undefined ? null : new Set(input.threadIds);
+    const seen = new Set<ThreadId>([caller.id]);
+    const members = [];
+    for (const target of candidates) {
+      if (
+        seen.has(target.id) ||
+        (requested !== null && !requested.has(target.id)) ||
+        !allowedTarget(target) ||
+        !groupMemberMatches(target.group, groupId, includeSubgroups, groups) ||
+        !(yield* Effect.isSuccess(validateTarget(target)))
+      )
+        continue;
+      seen.add(target.id);
+      members.push({
+        threadId: target.id,
+        groupId: target.group?.id ?? null,
+        title: target.title,
+        link: McpInvocationContext.threadLinkFor(scope, target.id, target.title),
+        processed: groupMemberProcessed(target),
+        busy: groupMemberBusy(target),
+        groupLead: isThreadGroupLead(target),
+      });
+    }
+    if (!preview) return { ...base, members };
+    const restore = input.action === "preview_restore";
+    const selected = members.filter(
+      (member) => !member.busy && !member.groupLead && member.processed === restore,
+    );
+    if (selected.length > 100) {
+      return yield* groupOperationError(
+        "More than 100 eligible members. Preview a subset with threadIds.",
+      );
+    }
+    const approved = selected.map(({ threadId, groupId }) => ({ threadId, groupId }));
+    return {
+      ...base,
+      members: selected,
+      approval: {
+        members: approved,
+        digest: issueGroupPreview(
+          previewBinding(restore ? "restore" : "settle", approved),
+          yield* Clock.currentTimeMillis,
+        ),
+      },
+    };
+  }
+
+  const fencedSessionId = fencingLinkOrigin(context)?.sessionId;
+  const targetScope = (memberGroupId: string | null) => ({
+    threadId: caller.id,
+    groupId,
+    includeSubgroups,
+    memberGroupId,
+    ...(fencedSessionId === undefined ? {} : { fencedSessionId }),
+  });
+  if (input.action === "settle_members" || input.action === "restore_members") {
+    const restore = input.action === "restore_members";
+    const approval = input.approval;
+    if (
+      approval === undefined ||
+      !consumeGroupPreview(
+        approval.digest,
+        previewBinding(restore ? "restore" : "settle", approval.members),
+        yield* Clock.currentTimeMillis,
+      )
+    ) {
+      return yield* groupOperationError(
+        "Use a fresh, unused approval from a matching preview of this group and environment.",
+      );
+    }
+    const changed: ThreadId[] = [];
+    const skipped: { threadId: ThreadId; reason: string }[] = [];
+    const seen = new Set<ThreadId>();
+    for (const member of approval.members) {
+      if (seen.has(member.threadId)) continue;
+      seen.add(member.threadId);
+      const lookup = yield* threads.getThreadShell(member.threadId).pipe(Effect.result);
+      const target = lookup._tag === "Success" ? lookup.success : null;
+      if (
+        target === null ||
+        !allowedTarget(target) ||
+        !(yield* Effect.isSuccess(validateTarget(target)))
+      ) {
+        skipped.push({
+          threadId: member.threadId,
+          reason: "Unavailable or outside your permissions.",
+        });
+        continue;
+      }
+      const common = {
+        commandId: yield* newCommandId(),
+        threadId: member.threadId,
+        groupLeadScope: targetScope(member.groupId),
+      };
+      const outcome = yield* threads
+        .dispatch(
+          restore
+            ? { ...common, type: "thread.unsettle", reason: "user" }
+            : { ...common, type: "thread.settle" },
+        )
+        .pipe(Effect.mapError(dispatchFailure), Effect.result);
+      if (outcome._tag === "Success") changed.push(member.threadId);
+      else skipped.push({ threadId: member.threadId, reason: outcome.failure.message });
+    }
+    return { ...base, changed, skipped };
+  }
+
+  const id = yield* required(input.threadId, "threadId");
+  const target = yield* threads.getThreadShell(id).pipe(Effect.mapError(unavailable));
+  if (target === null || !allowedTarget(target)) {
+    return yield* groupOperationError("The member is unavailable or outside your permissions.");
+  }
+  yield* validateTarget(target);
+  const common = { threadId: target.id, commandId: yield* newCommandId() };
+  const result = yield* threads
+    .dispatch(
+      input.action === "join_member"
+        ? {
+            ...common,
+            type: "thread.group.set",
+            group: caller.group,
+            expectedGroup: null,
+            groupLeadScope: targetScope(null),
+          }
+        : {
+            ...common,
+            type: "thread.tag.set",
+            tag: researchTagFor(caller.id),
+            tagged: input.action === "associate_member",
+            groupLeadScope: targetScope(target.group?.id ?? null),
+          },
+    )
+    .pipe(Effect.mapError(dispatchFailure));
+  return { sequence: result.sequence };
+});
 
 export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   run_scheduled_task_now: McpToolAccess.writesEnvironment((input) =>
@@ -560,40 +791,101 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       return { sequence: result.sequence };
     }),
   ),
-  t3_thread_group: writesThread((input) =>
-    Effect.gen(function* () {
-      yield* threadGroupsOn;
-      const { threads, projection } = yield* readThread(input.threadId);
-      const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
-      const current = projection.thread.group ?? null;
-      if (input.action === "group" && !input.group) {
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message: "group requires `group` with an id and name.",
-        });
-      }
-      // Repeating a call, or renaming the thread's own group, is safe. Moving is the user's call.
-      if (input.action === "group" && current !== null && current.id !== input.group?.id) {
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message: `Thread is already in the group "${current.name}" (${current.id}). Use ungroup first to move it.`,
-        });
-      }
-      const icon =
-        input.group?.icon ?? (current?.id === input.group?.id ? current?.icon : undefined);
-      const result = yield* threads
-        .dispatch(
-          input.action === "group" && input.group
-            ? {
-                ...common,
-                type: "thread.group.set",
-                group: { ...input.group, ...(icon ? { icon } : {}) },
-                expectedGroup: current,
+  t3_thread_group: McpToolAccess.either(
+    groupReadAction,
+    McpToolAccess.readsAsCaller(groupLeadOperation),
+    McpToolAccess.localWhen(
+      (input) => input.action !== "group" && input.action !== "ungroup",
+      McpToolAccess.writesThreads(
+        (input) =>
+          input.action === "settle_members" || input.action === "restore_members"
+            ? [] // 校验预览后逐个核对批准的成员，可跳过失效项。
+            : [input.threadId],
+        (input) =>
+          Effect.gen(function* () {
+            if (
+              input.action !== "group" &&
+              input.action !== "ungroup" &&
+              input.action !== "set_lead" &&
+              input.action !== "clear_lead"
+            )
+              return yield* groupLeadOperation(input);
+            yield* threadGroupsOn;
+            const { threads, projection } = yield* readThread(input.threadId);
+            const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
+            const current = projection.thread.group ?? null;
+            if (input.action === "group" && !input.group) {
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: "group requires `group` with an id and name.",
+              });
+            }
+            // Repeating a call, or renaming the thread's own group, is safe. Moving is the user's call.
+            if (input.action === "group" && current !== null && current.id !== input.group?.id) {
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: `Thread is already in the group "${current.name}" (${current.id}). Use ungroup first to move it.`,
+              });
+            }
+            if (input.action === "set_lead" || input.action === "clear_lead") {
+              if (current === null)
+                return yield* groupOperationError("The thread is not in a group.");
+              const context = yield* readCaller();
+              const company = carriesCompanyData(context.caller?.tags ?? []);
+              if (!company && carriesCompanyData(projection.thread.tags ?? [])) {
+                return yield* groupOperationError(
+                  "A personal caller cannot change company group leadership.",
+                );
               }
-            : { ...common, type: "thread.group.set", group: null },
-        )
-        .pipe(Effect.mapError(dispatchFailure));
-      return { sequence: result.sequence };
-    }),
+              let expectedGroupLeadThreadId: ThreadId | null = null;
+              if (input.action === "set_lead") {
+                const { threads: shells } = yield* threads
+                  .getShellSnapshot({ location: "active" })
+                  .pipe(Effect.mapError(unavailable));
+                const previous = shells.find(
+                  (shell) => shell.group?.id === current.id && isThreadGroupLead(shell),
+                );
+                if (previous !== undefined) {
+                  if (!company && carriesCompanyData(previous.tags ?? [])) {
+                    return yield* groupOperationError(
+                      "A personal caller cannot replace a company group lead.",
+                    );
+                  }
+                  yield* assertSameLink(context, previous);
+                  yield* assertTargetWithinLimits(context.limits, previous, context.scope.client);
+                  expectedGroupLeadThreadId = previous.id;
+                }
+              }
+              const result = yield* threads
+                .dispatch({
+                  ...common,
+                  type: "thread.group.set",
+                  group: current,
+                  expectedGroup: current,
+                  groupLead: input.action === "set_lead",
+                  groupLeadActorThreadId: context.caller?.id ?? null,
+                  ...(input.action === "set_lead" ? { expectedGroupLeadThreadId } : {}),
+                })
+                .pipe(Effect.mapError(dispatchFailure));
+              return { sequence: result.sequence };
+            }
+            const icon =
+              input.group?.icon ?? (current?.id === input.group?.id ? current?.icon : undefined);
+            const result = yield* threads
+              .dispatch(
+                input.action === "group" && input.group
+                  ? {
+                      ...common,
+                      type: "thread.group.set",
+                      group: { ...input.group, ...(icon ? { icon } : {}) },
+                      expectedGroup: current,
+                    }
+                  : { ...common, type: "thread.group.set", group: null },
+              )
+              .pipe(Effect.mapError(dispatchFailure));
+            return { sequence: result.sequence };
+          }),
+      ),
+    ),
   ),
 });

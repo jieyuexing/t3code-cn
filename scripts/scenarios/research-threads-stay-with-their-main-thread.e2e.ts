@@ -18,14 +18,7 @@ test(
     await t3.open(main);
 
     const row = (threadId: string) => browser.locator(`[data-sidebar-row$=":${threadId}"]`).first();
-    const nested = browser.locator('[data-testid="research-thread-row"]');
-    const nestedTitles = () =>
-      browser.evaluate(() =>
-        Array.from(
-          document.querySelectorAll('[data-testid="research-thread-row"] [dir]'),
-          (title) => title.textContent,
-        ),
-      );
+    const nested = browser.locator('[data-testid="research-thread-row"], [data-research-toggle]');
     const box = async (threadId: string) => {
       const rect = await row(threadId).boundingBox();
       if (!rect) throw new Error("The thread has no row");
@@ -64,7 +57,7 @@ test(
     await screen.getByRole("menuitem", "新建：空白").waitFor();
     await app.screenshot("01-menu");
     await screen.getByRole("menuitem", "新建：空白").tap();
-    await expect(nested).toHaveCount(1);
+    await expect(ownRows).toHaveCount(4);
     await expect(replies).toHaveCount(0);
     await composer.pressSequentially("比较两种缓存");
     await composer.press("Enter");
@@ -73,15 +66,14 @@ test(
 
     // 继承：看得到主会话的回复，且主会话没有因此被放进新分组。
     await pick(main.threadId, "新建：继承当前上下文");
-    await expect(nested).toHaveCount(2);
-    await expect(ownRows).toHaveCount(3);
+    await expect(ownRows).toHaveCount(5);
     await expect(replies).toHaveCount(2);
     await expect(browser.locator("[data-group-within]")).toHaveCount(0);
     await app.screenshot("03-inherited");
 
     // 摘要：原文摘录留在草稿里，没有自动发送。
     await pick(main.threadId, "新建：仅带摘要");
-    await expect(nested).toHaveCount(3);
+    await expect(ownRows).toHaveCount(6);
     await expect(composer).toContainText("先定存储方案");
     await expect(screen.getByText("暂无消息", { exact: true })).toBeVisible();
     await app.screenshot("04-brief-draft");
@@ -96,24 +88,15 @@ test(
     await expect(browser.locator("[data-research-over]")).toHaveCount(1);
     await app.screenshot("05-drag");
     await browser.mouse.up();
-    await expect(nested).toHaveCount(4);
-    await expect(ownRows).toHaveCount(2);
-    expect(await nestedTitles()).toContain("旧的调研");
+    await expect(ownRows).toHaveCount(6);
+    await expect(nested).toHaveCount(0);
 
-    // 收起状态和关联都经得起重载。
-    const toggle = screen.getByRole("button", /^「主线方案」的子会话/);
+    // 关系可在重载后从菜单查回，列表仍按各自分组显示。
     await browser.reload();
-    await expect(nested).toHaveCount(4);
+    await expect(ownRows).toHaveCount(6);
+    await expect(nested).toHaveCount(0);
     await app.screenshot("06-after-reload");
     await row(main.threadId).click();
-    await toggle.tap();
-    await expect(nested).toHaveCount(0);
-    await browser.reload();
-    await expect(toggle).toHaveAttribute("aria-expanded", "false");
-    await expect(nested).toHaveCount(0);
-    await app.screenshot("07-collapsed-after-reload");
-    await toggle.tap();
-    await expect(nested).toHaveCount(4);
 
     // 汇总：接在已有草稿后面，不发送；没有消息的子会话选不了。
     await composer.pressSequentially("我先写到一半");
@@ -128,10 +111,10 @@ test(
     await expect(replies).toHaveCount(2);
     await app.screenshot("09-summary-draft");
 
-    // 解除：回到自己的行，历史还在。
+    // 解除关联保留原位置与历史。
     await pick(existing.threadId, "解除关联");
-    await expect(nested).toHaveCount(3);
-    await expect(ownRows).toHaveCount(3);
+    await expect(nested).toHaveCount(0);
+    await expect(ownRows).toHaveCount(6);
     await row(existing.threadId).click();
     await expect(replies).toHaveCount(1);
     await app.screenshot("10-unlinked");

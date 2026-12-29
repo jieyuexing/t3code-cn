@@ -637,6 +637,13 @@ export function readEnvironmentThreadGroupNesting(environmentId: EnvironmentId):
   );
 }
 
+export function readEnvironmentThreadGroupLead(environmentId: EnvironmentId): boolean {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .threadGroupLead === true
+  );
+}
+
 /** Whether the environment's Labs → Thread groups setting is on. */
 export function readEnvironmentThreadGroupsEnabled(environmentId: EnvironmentId): boolean {
   return (

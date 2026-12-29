@@ -108,17 +108,19 @@ test(
       await before?.();
       await screen.getByRole("menuitem", item).tap();
     };
-    const openThreadId = async (count: number) => {
-      await expect(nested).toHaveCount(count);
-      await expect(
-        browser.locator('[data-testid="research-thread-row"][aria-current]'),
-      ).toHaveCount(1);
-      return decodeURIComponent(new URL(await browser.url()).pathname.split("/").at(-1)!);
+    const currentThreadId = async () =>
+      decodeURIComponent(new URL(await browser.url()).pathname.split("/").at(-1)!);
+    const openThreadId = async (previous: string) => {
+      await expect.poll(currentThreadId).not.toBe(previous);
+      await expect(nested).toHaveCount(0);
+      const id = await currentThreadId();
+      await expect(browser.locator(`[data-sidebar-row$=":${id}"]`).first()).toBeVisible();
+      return id;
     };
 
     try {
       // 弹窗开着时，另一台设备隐藏了一条、又关联了一条：前者不能进汇总，后者不能自动进。
-      await expect(nested).toHaveCount(2);
+      await expect(nested).toHaveCount(0);
       await pick("Summarize child threads…");
       const dialog = screen.getByRole("dialog", "Summarize child threads");
       await expect(dialog.getByRole("checkbox", "Secret research")).toBeChecked();
@@ -134,11 +136,12 @@ test(
       expect(draft).not.toContain("Late research");
 
       // 空白和摘录都守住计划模式和公司资料保护，不带走业务标签。
+      const firstSource = await currentThreadId();
       await pick("New blank");
-      const blankId = await openThreadId(3);
+      const blankId = await openThreadId(firstSource);
       const blank = await read(blankId);
       await pick("New with a brief only");
-      const brief = await read(await openThreadId(4));
+      const brief = await read(await openThreadId(blankId));
       await expect(composer).toContainText("What I want to research");
       for (const thread of [blank, brief]) {
         expect(thread.interactionMode).toBe("plan");
@@ -156,10 +159,11 @@ test(
 
       // 菜单打开后另一台设备才分的组，继承时不能拆掉。
       const group: ThreadGroup = { id: "release-group", name: "Release" };
+      const inheritSource = await currentThreadId();
       await pick("New with this thread's context", () =>
         change({ type: "thread.group.set", threadId: main, group }),
       );
-      const inherited = await read(await openThreadId(5));
+      const inherited = await read(await openThreadId(inheritSource));
       expect(inherited.interactionMode).toBe("plan");
       expect(inherited.group?.id).toBe(group.id);
       expect((await read(main)).group?.id).toBe(group.id);
@@ -176,7 +180,7 @@ test(
         sourcePoint: { type: "latest_stable" },
       });
       await browser.locator(`[data-sidebar-row$=":${fork}"]`).first().waitFor();
-      await expect(nested).toHaveCount(5);
+      await expect(nested).toHaveCount(0);
       expect((await read(fork)).tags ?? []).not.toContain(link);
       await app.screenshot("22-plain-fork-stands-alone");
     } finally {

@@ -1,3 +1,4 @@
+import { threadListRowsAreEqual } from "@t3tools/client-runtime/state/thread-list";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -111,8 +112,6 @@ import type { ThreadPrPresentation } from "../../state/thread-pr-presentation";
 import { ThreadPrDemandProvider } from "../../state/thread-pr-demand";
 import { showMoreOlderSettled } from "../../state/olderSettledShelf";
 import { isThreadListRowItem, type ThreadListRowItem } from "./threadList";
-import { researchRowsAreEqual } from "@t3tools/client-runtime/mobile-research/threads";
-import { RESEARCH_INDENT, ThreadListResearchHeader } from "../research/ThreadListResearchHeader.cn";
 import {
   insertThreadListShelfSpacer,
   ThreadListShelfSpacer,
@@ -575,7 +574,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       return true;
     }
     if (isThreadListRowItem(previous) && isThreadListRowItem(item)) {
-      return researchRowsAreEqual(previous, item);
+      return threadListRowsAreEqual(previous, item);
     }
     if (previous.type === "list-show-more" && item.type === "list-show-more") {
       return previous.hiddenCount === item.hiddenCount && previous.state === item.state;
@@ -726,10 +725,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             simultaneousSwipeGesture={sidebarScrollGesture}
           />
         );
-        return item.nested ? <View style={{ paddingLeft: RESEARCH_INDENT }}>{row}</View> : row;
+        return row;
       }
-      case "list-research":
-        return <ThreadListResearchHeader row={item} pane="sidebar" />;
       case "list-group":
         return (
           <ThreadListGroupHeader
@@ -923,9 +920,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 maintainVisibleContentPosition={maintainVisibleContentPosition}
                 extraData={listExtraData}
                 getItemType={(item) =>
-                  item.type === "list-thread"
-                    ? `list-thread:${item.nested ? "nested:" : ""}${item.item.variant}`
-                    : item.type
+                  item.type === "list-thread" ? `list-thread:${item.item.variant}` : item.type
                 }
                 itemsAreEqual={sidebarItemsAreEqual}
                 keyExtractor={(item) => item.key}
@@ -995,9 +990,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 maintainVisibleContentPosition={maintainVisibleContentPosition}
                 extraData={listExtraData}
                 getItemType={(item) =>
-                  item.type === "list-thread"
-                    ? `list-thread:${item.nested ? "nested:" : ""}${item.item.variant}`
-                    : item.type
+                  item.type === "list-thread" ? `list-thread:${item.item.variant}` : item.type
                 }
                 itemsAreEqual={sidebarItemsAreEqual}
                 keyExtractor={(item) => item.key}

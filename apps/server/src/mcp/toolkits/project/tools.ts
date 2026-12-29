@@ -201,6 +201,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
+    associateWithCaller: Schema.optional(Schema.Boolean),
     scratch: Schema.optional(
       Schema.Boolean.annotate({
         description:

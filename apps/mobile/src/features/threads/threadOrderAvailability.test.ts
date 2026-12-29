@@ -154,3 +154,27 @@ describe("computeThreadMoveAvailability matches the reference planner", () => {
     expect(batch.size).toBe(0);
   });
 });
+
+it("keeps a group lead fixed when arranging its section without moving another row", () => {
+  const group = { id: "work", name: "Work" };
+  const env = "env-w";
+  const lead = { ...makeRow("lead", env, "y", true), group, groupLeadId: group.id };
+  const first = { ...makeRow("first", env, "g", true), group };
+  const second = { ...makeRow("second", env, "m", true), group };
+  const third = { ...makeRow("third", env, "s", true), group };
+  const outside = makeRow("outside", env, "z", true);
+  const input = {
+    ordered: [lead, first, second, third, outside],
+    section: "pinned" as const,
+    reorderableEnvironmentIds: new Set([lead.environmentId]),
+  };
+  const plan = createThreadMovePlanner(input);
+  const directions = computeThreadMoveAvailability(input);
+  expect(plan("env-w:lead", "down")).toBeNull();
+  expect(plan("env-w:lead", { targetId: "env-w:first", placement: "after" })).toBeNull();
+  expect(plan("env-w:first", "up")).toBeNull();
+  expect(plan("env-w:first", { targetId: "env-w:lead", placement: "before" })).toBeNull();
+  expect(directions.get("env-w:lead")).toEqual({ canMoveUp: false, canMoveDown: false });
+  expect(directions.get("env-w:first")?.canMoveUp).toBe(false);
+  expect(plan("env-w:third", "up")?.map(({ id }) => id)).toEqual(["env-w:third"]);
+});

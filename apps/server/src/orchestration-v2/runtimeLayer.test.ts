@@ -108,6 +108,7 @@ import {
   turnItemUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
 import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
+import { groupMemberBusy } from "./threadGroups.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { resolveAutoSettlementAt } from "./ThreadSettlementService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -3474,6 +3475,127 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         })
         .pipe(Effect.flip);
       assert.instanceOf(staleEdit, Orchestrator.OrchestratorDispatchError);
+      const setLead = (id: ThreadId, input: string) =>
+        orchestrator.dispatch({
+          type: "thread.group.set",
+          commandId: CommandId.make(input),
+          threadId: id,
+          group,
+          groupLead: true,
+        });
+      const replacement = ThreadId.make("lifecycle-replacement-lead");
+      yield* orchestrator.dispatch({
+        ...create,
+        commandId: CommandId.make("lifecycle-create-replacement-lead"),
+        threadId: replacement,
+        group,
+      });
+      yield* setLead(threadId, "lifecycle-initial-lead");
+      assert.equal(shellOf(yield* orchestrator.getShellSnapshot()).groupLeadId, group.id);
+      yield* Effect.all(
+        [
+          setLead(replacement, "lifecycle-replace-lead"),
+          setLead(threadId, "lifecycle-reselect-lead"),
+        ],
+        { concurrency: "unbounded" },
+      );
+      const leads = (yield* orchestrator.getShellSnapshot()).threads.filter(
+        (item) => item.groupLeadId === group.id,
+      );
+      assert.equal(leads.length, 1);
+      const leadMaintenance = yield* ProjectionReplay.ProjectionReplay;
+      assert.isTrue((yield* leadMaintenance.rebuild).valid);
+      assert.deepEqual(
+        (yield* orchestrator.getShellSnapshot()).threads
+          .filter((item) => item.groupLeadId === group.id)
+          .map(({ id }) => id),
+        leads.map(({ id }) => id),
+      );
+      const movedGroup = { id: "lifecycle-moved-lead", name: "Moved lead" };
+      for (const destination of [movedGroup, group]) {
+        yield* orchestrator.dispatch({
+          type: "thread.group.set",
+          commandId: CommandId.make(`lifecycle-move-lead-${destination.id}`),
+          threadId: leads[0]!.id,
+          group: destination,
+        });
+        assert.isFalse(
+          (yield* orchestrator.getShellSnapshot()).threads.some((item) => item.groupLeadId != null),
+        );
+      }
+      yield* setLead(replacement, "lifecycle-archive-lead");
+      yield* orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("lifecycle-archive-replacement"),
+        threadId: replacement,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.unarchive",
+        commandId: CommandId.make("lifecycle-unarchive-replacement"),
+        threadId: replacement,
+      });
+      assert.isFalse(
+        (yield* orchestrator.getShellSnapshot()).threads.some(
+          (item) => item.groupLeadId === group.id,
+        ),
+      );
+      assert.equal(shellOf(yield* orchestrator.getShellSnapshot()).group?.id, group.id);
+      const idleShell = shellOf(yield* orchestrator.getShellSnapshot());
+      assert.isFalse(groupMemberBusy(idleShell));
+      assert.isTrue(groupMemberBusy({ ...idleShell, hasActionableProposedPlan: true }));
+      assert.isTrue(groupMemberBusy({ ...idleShell, handoffBlocked: true }));
+      assert.isTrue(groupMemberBusy({ ...idleShell, runningSubagentCount: 1 }));
+      yield* setLead(replacement, "lifecycle-lead-before-company-tag");
+      yield* orchestrator.dispatch({
+        type: "thread.tag.set",
+        commandId: CommandId.make("lifecycle-tag-lead-company"),
+        threadId: replacement,
+        tag: "cn:company",
+        tagged: true,
+      });
+      const protectedReplacement = yield* orchestrator
+        .dispatch({
+          type: "thread.group.set",
+          commandId: CommandId.make("lifecycle-replace-protected-lead"),
+          threadId,
+          group,
+          groupLead: true,
+          groupLeadActorThreadId: threadId,
+          expectedGroupLeadThreadId: replacement,
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(protectedReplacement, Orchestrator.OrchestratorDispatchError);
+      assert.include(
+        String((protectedReplacement as Orchestrator.OrchestratorDispatchError).cause),
+        "company group leadership",
+      );
+      assert.equal(
+        (yield* orchestrator.getThreadProjection(replacement)).thread.groupLeadId,
+        group.id,
+      );
+      const departure = {
+        handoffId: "group-lead-handoff",
+        environmentId: EnvironmentId.make("group-lead-destination"),
+        label: "Destination",
+      };
+      yield* orchestrator.dispatch({
+        type: "thread.handoff.update",
+        commandId: CommandId.make("lifecycle-lead-departing"),
+        threadId: replacement,
+        expected: null,
+        handoff: { ...departure, state: "departing" },
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.handoff.update",
+        commandId: CommandId.make("lifecycle-lead-departed"),
+        threadId: replacement,
+        expected: "departing",
+        handoff: { ...departure, state: "departed", threadId: ThreadId.make("imported-lead") },
+      });
+      const departed = (yield* orchestrator.getThreadProjection(replacement)).thread;
+      assert.isNull(departed.groupLeadId);
+      assert.deepEqual(departed.tags, ["cn:company"]);
+      assert.equal(shellOf(yield* orchestrator.getShellSnapshot()).group?.id, group.id);
       // A new icon is a change, and a client that predates icons still passes the membership check.
       const iconGroup = {
         ...group,

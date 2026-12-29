@@ -36,7 +36,6 @@ import {
   type Thread,
 } from "./researchFlow.cn";
 import { type ResearchMenuId, type ResearchMenuItems, researchMenuItems } from "./researchMenu.cn";
-import { expandResearch } from "./researchCollapse.cn";
 
 // 同一主会话同时只新建一条，连点菜单不会多出空会话。
 const creating = new Set<string>();
@@ -89,16 +88,14 @@ export function useResearchActions() {
     waitForThread: (ref, ready) =>
       waitForResearchThread(appAtomRegistry, environmentThreadShells.threadShellAtom(ref), ready),
     fail,
-    created: (target, mainKey) => {
+    created: (target) => {
       if (target === null) {
         toastManager.add({ type: "info", title: copy.createdUnseen });
         return;
       }
-      expandResearch(mainKey);
       open(target);
     },
-    linked: (title, mainKey, undo) => {
-      if (mainKey !== null) expandResearch(mainKey);
+    linked: (title, _mainKey, undo) => {
       toastManager.add(
         stackedThreadToast({
           type: "success",

@@ -25,6 +25,8 @@ export type ThreadActionMenuId =
   | "snooze"
   | `snooze:${string}`
   | "unsnooze"
+  | "set-group-lead"
+  | "clear-group-lead"
   | GroupMenuId
   | ResearchMenuId
   | "rename"
@@ -118,6 +120,7 @@ export interface ThreadActionMenuState {
   /** False where no inline title editor is rendered, such as sidebar search results. */
   readonly canRename?: boolean;
   readonly grouped?: boolean;
+  readonly groupLead?: boolean;
   /** The groups this thread can join. */
   readonly groups?: ReadonlyArray<ThreadGroup>;
   /** fork：可以在当前分组里新建子组。 */
@@ -637,6 +640,17 @@ export function buildThreadActionMenuItems(
           resolve,
         )
       : []),
+    ...(state.groupLead === undefined || state.isArchived
+      ? []
+      : [
+          {
+            id: state.groupLead ? ("clear-group-lead" as const) : ("set-group-lead" as const),
+            label: state.groupLead
+              ? resolve(msg("Clear group lead"))
+              : resolve(msg("Set as group lead")),
+            icon: "pin",
+          },
+        ]),
     ...(state.research ?? []),
     {
       id: "rename",

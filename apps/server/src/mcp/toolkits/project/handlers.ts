@@ -1,3 +1,4 @@
+import { isThreadGroupLead } from "@t3tools/contracts/orchestrationV2";
 import {
   GitRefName,
   MessageId,
@@ -20,7 +21,12 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
+import {
+  OrchestratorCommandPreviouslyRejectedError,
+  OrchestratorCommandRejectedError,
+  OrchestratorDispatchError,
+  OrchestratorRuntimeModeAboveCeilingError,
+} from "../../../orchestration-v2/Orchestrator.ts";
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
@@ -60,6 +66,7 @@ import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as SpawnGroup from "../../spawnGroup.ts";
 import {
+  dispatchFailure,
   launchCommandId,
   loadCaller,
   newCommandId,
@@ -70,6 +77,13 @@ import {
 import { type ProjectListRow, ProjectToolkit } from "./tools.ts";
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
+const isLaunchDispatchRejection = Schema.is(
+  Schema.Union([
+    OrchestratorDispatchError,
+    OrchestratorCommandRejectedError,
+    OrchestratorCommandPreviouslyRejectedError,
+  ]),
+);
 const isMissingFolderError = Schema.is(WorkspacePaths.WorkspaceRootNotExistsError);
 const isNotFolderError = Schema.is(WorkspacePaths.WorkspaceRootNotDirectoryError);
 
@@ -608,10 +622,31 @@ const launchesThread = McpToolAccess.startsThreads(
         });
       }
       const launchedFrom = McpInvocationContext.callerThread(scope);
+      const groupLeadLaunch =
+        scope.threadGroups === true &&
+        caller !== undefined &&
+        caller.group != null &&
+        isThreadGroupLead(caller) &&
+        input.delegatedFrom === undefined &&
+        input.workflowRun === undefined
+          ? {
+              threadId: caller.id,
+              groupId: caller.group.id,
+              associate: input.associateWithCaller === true,
+            }
+          : undefined;
+      if (!replaying && input.associateWithCaller === true && groupLeadLaunch === undefined) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message:
+            "An explicit group-lead association requires launching from the current group lead.",
+        });
+      }
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,
         threadId,
         projectId,
+        ...(groupLeadLaunch === undefined ? {} : { groupLeadLaunch }),
         ...(reviewPullRequest === undefined ? {} : { reviewPullRequest }),
         title: firstLineTitle(input.title) ?? input.title,
         ...(input.generateTitle === undefined ? {} : { generateTitle: input.generateTitle }),
@@ -662,6 +697,13 @@ const launchesThread = McpToolAccess.startsThreads(
               message: error.message,
             });
           }
+          if (
+            groupLeadLaunch !== undefined &&
+            error._tag === "ThreadLaunchError" &&
+            isLaunchDispatchRejection(error.cause)
+          ) {
+            return dispatchFailure(error.cause);
+          }
           // The administrator's ceiling refuses the mode; say so rather than "unavailable".
           if (error._tag === "ThreadLaunchError" && isAboveCeilingError(error.cause)) {
             return new OrchestratorMcpFailure({
@@ -676,7 +718,7 @@ const launchesThread = McpToolAccess.startsThreads(
       const run = result.projection.runs.find((run) => run.userMessageId === messageId);
       // A retry leaves the thread's group to the user. One that raced the first call only
       // shows as resumed.
-      if (caller !== undefined && !replaying && !result.resumed)
+      if (caller !== undefined && groupLeadLaunch === undefined && !replaying && !result.resumed)
         yield* SpawnGroup.groupSpawnedThread(scope, context.threads, caller.id, (group) =>
           SpawnGroup.joinSpawnGroup(context.threads, thread.id, group),
         );
@@ -721,7 +763,7 @@ const launchesThread = McpToolAccess.startsThreads(
 
 export const layer = McpToolAccess.toLayer(ProjectToolkit, {
   t3_thread_launch: McpToolAccess.afterForwarding(
-    launchesThread,
+    McpToolAccess.localWhen((input) => input.associateWithCaller === true, launchesThread),
     (input, environmentId, launched) =>
       Effect.gen(function* () {
         const { scope, threads, caller } = yield* loadCaller();
@@ -735,9 +777,10 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             runId: launched.runId,
             link: launched.link ?? null,
           });
-        // A task or a workflow step there belongs to its run here, not to a group.
+        // A group lead only manages local members. A task or a workflow step belongs to its run.
         if (
           caller === undefined ||
+          isThreadGroupLead(caller) ||
           Option.isNone(forwarding) ||
           input.delegatedFrom !== undefined ||
           input.workflowRun !== undefined

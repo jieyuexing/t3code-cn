@@ -1,3 +1,4 @@
+import { researchTagFor } from "@t3tools/contracts/threadTags";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -34,6 +35,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
@@ -584,6 +586,251 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.deepEqual(yield* groupOf(first), group);
       assert.deepEqual(yield* groupOf(yield* launch(agent(true), "Second worker")), group);
       assert.deepEqual((yield* listed(agent(true))).group, group);
+
+      const groupCall = (action: string, params: Record<string, unknown> = {}) =>
+        call(agent(true), "t3_thread_group", { action, ...params });
+      const structured = (result: McpSchema.CallToolResult) => {
+        assert.isFalse(result.isError === true, JSON.stringify(result.content));
+        return result.structuredContent as {
+          members?: { threadId: ThreadId }[];
+          approval?: { members: { threadId: ThreadId }[]; digest: string };
+          changed?: ThreadId[];
+          skipped?: { threadId: ThreadId }[];
+        };
+      };
+      const setTag = (threadId: ThreadId, tag: string, tagged: boolean) =>
+        orchestrator.dispatch({
+          type: "thread.tag.set",
+          commandId: CommandId.make(`groups-test:${commands++}`),
+          threadId,
+          tag,
+          tagged,
+        });
+      const remote = { environmentId: "environment:elsewhere" };
+      for (const action of [
+        "set_lead",
+        "clear_lead",
+        "join_member",
+        "associate_member",
+        "dissociate_member",
+        "settle_members",
+        "restore_members",
+      ]) {
+        assert.include(
+          failureOf(yield* groupCall(action, remote))?.message ?? "",
+          "Omit environmentId",
+        );
+      }
+      assert.include(
+        failureOf(
+          yield* call(agent(true), "t3_thread_launch", {
+            ...remote,
+            projectId,
+            title: "A linked association",
+            associateWithCaller: true,
+          }),
+        )?.message ?? "",
+        "Omit environmentId",
+      );
+      assert.include(
+        failureOf(yield* groupCall("group", { ...remote, group }))?.message ?? "",
+        "not linked",
+      );
+      structured(yield* groupCall("set_lead"));
+      assert.equal(((yield* listed(agent(true))) as { groupLead?: boolean }).groupLead, true);
+      const company = yield* launch(agent(true), "Company group member");
+      yield* setTag(company, "cn:company", true);
+      for (const action of ["set_lead", "clear_lead"]) {
+        assert.include(
+          failureOf(yield* groupCall(action, { threadId: company }))?.message ?? "",
+          "company group leadership",
+        );
+      }
+      const setLeadAsUser = (threadId: ThreadId) =>
+        orchestrator.dispatch({
+          type: "thread.group.set",
+          commandId: CommandId.make(`groups-test:${commands++}`),
+          threadId,
+          group: group!,
+          groupLead: true,
+        });
+      yield* setLeadAsUser(company);
+      assert.include(
+        failureOf(yield* groupCall("set_lead"))?.message ?? "",
+        "replace a company group lead",
+      );
+      assert.equal((yield* projections.getThreadShell(company))?.groupLeadId, group?.id);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`groups-test:${commands++}`),
+        threadId: company,
+        messageId: MessageId.make("message:company-group-lead"),
+        text: "Start company work",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const companyScope = {
+        ...agent(true),
+        requestNamespace: "session:company-group-lead",
+        thread: { ...agent(true).thread!, threadId: company },
+      };
+      const companyChild = yield* launch(companyScope, "Company group lead launch");
+      assert.deepEqual(yield* groupOf(companyChild), group);
+      assert.include((yield* projections.getThreadShell(companyChild))?.tags ?? [], "cn:company");
+      yield* setLeadAsUser(parent);
+      const parentAssociation = researchTagFor(first);
+      yield* setTag(parent, parentAssociation, true);
+      assert.include(
+        failureOf(
+          yield* call(agent(true), "t3_thread_launch", {
+            projectId,
+            title: "Would add a second association level",
+            associateWithCaller: true,
+          }),
+        )?.message ?? "",
+        "Manual associations have one level",
+      );
+      yield* setTag(parent, parentAssociation, false);
+      const independent = yield* launch(agent(true), "Independent group member");
+      const associated = yield* launch(agent(true), "Explicitly linked member", {
+        associateWithCaller: true,
+      });
+      assert.deepEqual(yield* groupOf(independent), group);
+      assert.deepEqual(yield* groupOf(associated), group);
+      assert.notInclude(
+        (yield* projections.getThreadShell(independent))?.tags ?? [],
+        researchTagFor(parent),
+      );
+      assert.include(
+        (yield* projections.getThreadShell(associated))?.tags ?? [],
+        researchTagFor(parent),
+      );
+      const stale = researchTagFor(ThreadId.make("missing:original-host"));
+      yield* setTag(independent, stale, true);
+      assert.isTrue((yield* groupCall("associate_member", { threadId: independent })).isError);
+      assert.deepEqual((yield* projections.getThreadShell(independent))?.tags, [stale]);
+      yield* setTag(independent, stale, false);
+      structured(yield* groupCall("associate_member", { threadId: independent }));
+      assert.include(
+        (yield* projections.getThreadShell(independent))?.tags ?? [],
+        researchTagFor(parent),
+      );
+      structured(yield* groupCall("associate_member", { threadId: independent }));
+      assert.deepEqual((yield* projections.getThreadShell(independent))?.tags, [
+        researchTagFor(parent),
+      ]);
+      yield* setTag(independent, stale, true);
+      structured(yield* groupCall("dissociate_member", { threadId: independent }));
+      structured(yield* groupCall("dissociate_member", { threadId: independent }));
+      assert.deepEqual((yield* projections.getThreadShell(independent))?.tags, [stale]);
+      yield* setTag(independent, stale, false);
+
+      const nested = yield* launch(agent(true), "Nested member");
+      yield* setGroup(nested, { id: "sub", name: "Sub", parents: [group!] });
+      const foreign = yield* launch(agent(true), "Same name, unrelated group");
+      yield* setGroup(foreign, { id: "foreign", name: group!.name });
+      const fixtureIds = [parent, nested, independent, associated, foreign, ungrouped, independent];
+      const directRows = structured(yield* groupCall("members", { threadIds: fixtureIds }));
+      assert.sameMembers(
+        directRows.members!.map(({ threadId }) => threadId),
+        [independent, associated],
+      );
+      const recursiveRows = structured(
+        yield* groupCall("summary", {
+          threadIds: fixtureIds,
+          includeSubgroups: true,
+        }),
+      );
+      assert.sameMembers(
+        recursiveRows.members!.map(({ threadId }) => threadId),
+        [nested, independent, associated],
+      );
+      assert.isTrue((yield* groupCall("associate_member", { threadId: foreign })).isError);
+      const joinable = yield* launch(agent(true), "Joined after launch");
+      yield* setGroup(joinable, null);
+      structured(yield* groupCall("join_member", { threadId: joinable }));
+      assert.deepEqual(yield* groupOf(joinable), group);
+
+      const busy = yield* launch(agent(true), "Started after preview");
+      const settle = structured(
+        yield* groupCall("preview_settle", {
+          threadIds: [parent, associated, independent, foreign, nested, busy],
+        }),
+      );
+      assert.sameMembers(
+        settle.approval!.members.map(({ threadId }) => threadId),
+        [associated, independent, busy],
+      );
+      assert.isTrue(
+        (yield* groupCall("settle_members", {
+          approval: settle.approval,
+          includeSubgroups: true,
+        })).isError,
+      );
+      assert.isTrue(
+        (yield* groupCall("settle_members", {
+          approval: { ...settle.approval, members: settle.approval!.members.slice(1) },
+        })).isError,
+      );
+      structured(yield* groupCall("associate_member", { threadId: independent }));
+      yield* setGroup(independent, null);
+      assert.isTrue((yield* groupCall("dissociate_member", { threadId: independent })).isError);
+      assert.include(
+        (yield* projections.getThreadShell(independent))?.tags ?? [],
+        researchTagFor(parent),
+      );
+      yield* setTag(independent, researchTagFor(parent), false);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("start:groups-raced"),
+        threadId: busy,
+        messageId: MessageId.make("message:groups-raced"),
+        text: "Work in progress",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      structured(yield* groupCall("associate_member", { threadId: busy }));
+      assert.include((yield* projections.getThreadShell(busy))?.tags ?? [], researchTagFor(parent));
+      structured(yield* groupCall("dissociate_member", { threadId: busy }));
+      assert.notInclude(
+        (yield* projections.getThreadShell(busy))?.tags ?? [],
+        researchTagFor(parent),
+      );
+      const applied = structured(yield* groupCall("settle_members", { approval: settle.approval }));
+      assert.deepEqual(applied.changed, [associated]);
+      assert.sameMembers(applied.skipped?.map(({ threadId }) => threadId) ?? [], [
+        independent,
+        busy,
+      ]);
+      assert.isNotNull((yield* projections.getThreadShell(associated))?.settledAt);
+      assert.isNull((yield* projections.getThreadShell(independent))?.settledAt);
+      const restore = structured(
+        yield* groupCall("preview_restore", { threadIds: [associated, independent] }),
+      );
+      assert.deepEqual(
+        structured(yield* groupCall("restore_members", { approval: restore.approval })).changed,
+        [associated],
+      );
+      assert.isNull((yield* projections.getThreadShell(associated))?.settledAt);
+      assert.include(
+        (yield* projections.getThreadShell(associated))?.tags ?? [],
+        researchTagFor(parent),
+      );
+      assert.isTrue((yield* groupCall("settle_members", { approval: settle.approval })).isError);
+      const expires = structured(yield* groupCall("preview_settle", { threadIds: [associated] }));
+      const freshPreview = structured(
+        yield* groupCall("preview_settle", { threadIds: [associated] }),
+      );
+      assert.notEqual(expires.approval?.digest, freshPreview.approval?.digest);
+      yield* TestClock.adjust("5 minutes");
+      assert.isTrue((yield* groupCall("settle_members", { approval: expires.approval })).isError);
+      assert.isNull((yield* projections.getThreadShell(associated))?.settledAt);
+      structured(yield* groupCall("clear_lead"));
+      assert.isTrue((yield* groupCall("members")).isError);
 
       // A retry groups nothing: not a thread launched while off, nor one the user took out.
       assert.equal(yield* launch(agent(true), "Launched while off", offRetry), ungrouped);

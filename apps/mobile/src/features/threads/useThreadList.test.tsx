@@ -1,3 +1,4 @@
+import { threadListRowsAreEqual } from "@t3tools/client-runtime/state/thread-list";
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
@@ -15,7 +16,6 @@ import { olderSettledThreads } from "../../state/threads";
 import { makeRawThreadShell } from "../../test-fixtures";
 import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance";
 import { buildThreadListRowItems } from "@t3tools/client-runtime/state/thread-list";
-import { researchRowsAreEqual } from "@t3tools/client-runtime/mobile-research/threads";
 import { isSimpleActiveInsertion } from "./thread-list-scroll-anchor";
 import { useThreadList, useThreadListSnoozePresets } from "./useThreadList";
 
@@ -106,7 +106,9 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
   expect(seen.at(-1)!.items).not.toBe(initial.items);
   // Rows whose labels hold still compare equal, so the recycler leaves them alone.
   expect(
-    seen.at(-1)!.items.filter((item, index) => !researchRowsAreEqual(initial.items[index]!, item)),
+    seen
+      .at(-1)!
+      .items.filter((item, index) => !threadListRowsAreEqual(initial.items[index]!, item)),
   ).toEqual([]);
 
   await act(async () => root.render(<Probe input={{ ...input, environmentId }} tab="chats" />));
@@ -672,7 +674,7 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
       </RegistryContext>,
     ),
   );
-  expect(researchRowsAreEqual(filteredActiveBefore[0]!, latest!.items[0]!)).toBe(true);
+  expect(threadListRowsAreEqual(filteredActiveBefore[0]!, latest!.items[0]!)).toBe(true);
 
   // Search results preserve exact per-row reorderSupported rights.
   await act(async () =>

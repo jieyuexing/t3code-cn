@@ -10,7 +10,6 @@ import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
 import { threadKey } from "../state/entities.ts";
 import { threadRuntimeIsActive, type EnvironmentThreadShell } from "../state/models.ts";
 import {
-  createResearchNester,
   hasResearchContent,
   leaksCompanyData,
   researchChildren,
@@ -18,23 +17,7 @@ import {
   researchLinks,
   researchTagsOf,
 } from "../state/researchThreads.cn.ts";
-import {
-  threadGroupCollapsed,
-  threadGroupPullRequestCount,
-  threadGroupRows,
-} from "../state/threadGroups.ts";
-import {
-  buildThreadListRowItems,
-  filterVisibleThreadListThreads,
-  type ProjectFolderDot,
-  resolveProjectFolderDot,
-  resolveThreadListWokeAt,
-  type ThreadListGroupHeadingPlacement,
-  type ThreadListPendingTask,
-  type ThreadListRowItem,
-  threadListRowsAreEqual,
-  type ThreadListThreadRow,
-} from "../state/threadList.ts";
+import { filterVisibleThreadListThreads } from "../state/threadList.ts";
 import type { ResearchCopy } from "./copy.cn.ts";
 
 export type Thread = EnvironmentThreadShell;
@@ -127,7 +110,11 @@ export function researchMenu(
     disabled,
   });
   const attach = item("attach", copy.attach, "link");
-  if (role === "child" || role === "child-of-hidden") {
+  if (
+    role === "child" ||
+    role === "child-of-hidden" ||
+    (role !== "main" && researchTagsOf(thread).length > 0)
+  ) {
     return [
       ...(role === "child" ? [item("open-main", copy.openMain, "arrow.uturn.backward")] : []),
       attach,
@@ -141,6 +128,7 @@ export function researchMenu(
     item("blank", copy.createBlank, "square.and.pencil"),
     item("add", copy.addExisting, "plus"),
     role === "main" ? item("summary", copy.summarize, "text.alignleft") : attach,
+    ...(researchTagsOf(thread).length > 0 ? [item("unlink", copy.unlink, "minus")] : []),
   ];
 }
 
@@ -154,246 +142,6 @@ export const canHostResearch = (
 /** `hidden` 是服务端按标签隐藏的会话，用 `threadKey` 编的号，和 `keyOf` 的不一样。 */
 export const withoutResearchHidden = (threads: readonly Thread[], hidden: ReadonlySet<string>) =>
   hidden.size === 0 ? threads : threads.filter((thread) => !hidden.has(threadKey(refOf(thread))));
-
-const NONE: ReadonlySet<string> = new Set();
-const NO_LINKS: ReadonlyMap<string, Thread> = new Map();
-
-/** 整个分区里折进主会话的研究线。排序时要跳过它们，不然“上移”会先越过一条看不见的行。 */
-export function nestedResearch(
-  threads: readonly Thread[],
-  now: string,
-  linkable: readonly Thread[] = threads,
-) {
-  return createResearchNester<Thread>()({
-    links: researchLinks(linkable),
-    threads,
-    delegatedUnderParent: NONE,
-    scopedProjectKeys: null,
-    now,
-  });
-}
-
-/** 列表每次重算共用一个，没变的研究线才沿用原来的数组。 */
-export function createResearchListNester() {
-  const nest = createResearchNester<Thread>();
-  return (input: {
-    readonly threads: readonly Thread[];
-    /** 能当研究线或主会话的；列表还显示着服务端隐藏的会话时，比 `threads` 少。 */
-    readonly linkable?: readonly Thread[];
-    readonly projectRefs:
-      | readonly { readonly environmentId: string; readonly projectId: string }[]
-      | null
-      | undefined;
-    /** 搜索结果是平铺的，研究线要能单独搜到。 */
-    readonly searching: boolean;
-    readonly openThreadKey: string | null;
-    readonly now: string;
-  }) => {
-    const { childrenByMain, underParent } = nest({
-      links: input.searching ? NO_LINKS : researchLinks(input.linkable ?? input.threads),
-      threads: input.threads,
-      delegatedUnderParent: NONE,
-      scopedProjectKeys: input.projectRefs
-        ? new Set(input.projectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`))
-        : null,
-      now: input.now,
-    });
-    let openRowKey = input.openThreadKey;
-    for (const [mainKey, children] of childrenByMain) {
-      if (children.some((child) => keyOf(child) === input.openThreadKey)) openRowKey = mainKey;
-    }
-    // 打开的研究线算作主会话那一行，收起的分区才会留着它。
-    return { childrenByMain, delegatedUnderParent: underParent, openRowKey };
-  };
-}
-
-/**
- * 折进主会话的研究线不再单独成行，分组标题就数不到它们，整组操作会漏掉。这里按研究线自己的分组、
- * 机器和是否搞定，各补进一个标题：主会话可能在别的组，或还没搞定。同组有几个标题时跟主会话走。
- */
-export function withResearchGroupMembers(
-  placements: readonly ThreadListGroupHeadingPlacement[] | undefined,
-  childrenByMain: ReadonlyMap<string, readonly Thread[]>,
-  threads: readonly Thread[],
-): readonly ThreadListGroupHeadingPlacement[] {
-  if (!placements || childrenByMain.size === 0) return placements ?? [];
-  const added = new Map<ThreadListGroupHeadingPlacement, Map<string, string[]>>();
-  for (const [mainKey, children] of childrenByMain) {
-    for (const child of children) {
-      const settled = child.settledOverride === "settled";
-      const fits = placements.filter(
-        ({ heading }) =>
-          heading.group.id === child.group?.id &&
-          heading.environmentIds.includes(child.environmentId) &&
-          (heading.section === "settled") === settled &&
-          heading.section !== "snoozed",
-      );
-      const placement = fits.find(({ heading }) => heading.threadKeys.includes(mainKey)) ?? fits[0];
-      if (!placement) continue;
-      const byMain = added.get(placement) ?? new Map<string, string[]>();
-      added.set(placement, byMain.set(mainKey, [...(byMain.get(mainKey) ?? []), keyOf(child)]));
-    }
-  }
-  if (added.size === 0) return placements;
-  const byKey = new Map(threads.map((thread) => [keyOf(thread), thread]));
-  return placements.map((placement) => {
-    const { heading } = placement;
-    const byMain = added.get(placement);
-    if (!byMain) return placement;
-    // 主会话也在这个标题下时紧跟着它，置顶整组才保持原来的顺序。
-    const listed = new Set(heading.threadKeys);
-    const threadKeys = [
-      ...heading.threadKeys.flatMap((key) => [key, ...(byMain.get(key) ?? [])]),
-      ...[...byMain].flatMap(([mainKey, keys]) => (listed.has(mainKey) ? [] : keys)),
-    ];
-    const members = threadKeys.flatMap((key) => byKey.get(key) ?? []);
-    return {
-      ...placement,
-      heading: {
-        ...heading,
-        threadKeys,
-        count: threadKeys.length,
-        dot: heading.collapsed ? resolveProjectFolderDot(members) : null,
-        pullRequestCount: threadGroupPullRequestCount(members),
-      },
-    };
-  });
-}
-
-export interface ResearchHeadingRow {
-  readonly type: "list-research";
-  readonly key: string;
-  readonly main: Thread;
-  readonly count: number;
-  readonly collapsed: boolean;
-  /** 收起时研究线里最要紧的状态。 */
-  readonly dot: ProjectFolderDot | null;
-}
-
-/** `nested` 的行画在主会话下面，多缩进一级。 */
-export type ResearchThreadRow = ThreadListThreadRow & { readonly nested?: true };
-
-export type WithResearchRows<Row> =
-  | Exclude<Row, ThreadListThreadRow>
-  | ResearchThreadRow
-  | ResearchHeadingRow;
-
-/** 和会话分组存在同一份“点过折叠”的偏好里。 */
-export const researchCollapseId = (mainKey: string) => `${MENU_ID}${mainKey}`;
-
-type RowInput = Parameters<typeof buildThreadListRowItems>[0];
-type RowText = Pick<RowInput, "queuedThreadKeys"> &
-  Required<Pick<RowInput, "resolve">> & { readonly now: string };
-
-function researchThreadRows(
-  main: Thread,
-  children: readonly Thread[],
-  shown: readonly Thread[],
-  openThreadKey: string | null,
-  text: RowText,
-): ResearchThreadRow[] {
-  // 借用分组行的紧凑样式：只写出和主会话不同的模型、项目和拉取请求。
-  const group = { id: researchCollapseId(keyOf(main)), name: "research" };
-  const [outline] = threadGroupRows(
-    [main, ...children].map((thread) => ({ ...thread, group })),
-    new Map(),
-  ).values();
-  const active = children.some((child) => keyOf(child) === openThreadKey);
-  const rows = buildThreadListRowItems({
-    items: shown.map((thread, index) => {
-      const settled = thread.settledOverride === "settled";
-      return {
-        thread,
-        outline: { heading: null, differences: outline!.differences, color: undefined },
-        ...(index === shown.length - 1 ? { groupEnd: true } : {}),
-        ...(active ? { groupActive: true } : {}),
-        variant: settled ? "slim" : "card",
-        snoozed: false,
-        pinned: !settled && thread.pinnedAt != null,
-        wokeAt: settled ? null : resolveThreadListWokeAt(thread, { now: text.now }),
-        isLast: false,
-      };
-    }),
-    pendingTasks: [],
-    ...(text.queuedThreadKeys && { queuedThreadKeys: text.queuedThreadKeys }),
-    resolve: text.resolve,
-  });
-  return rows.flatMap((row) =>
-    row.type === "list-thread"
-      ? [{ ...row, nested: true as const, showTrailingDivider: false }]
-      : [],
-  );
-}
-
-/** 在每条主会话的行后面接上它的研究线：一行标题，展开时再加每条线自己的行。 */
-export function withResearchRows<P extends ThreadListPendingTask>(
-  rows: readonly ThreadListRowItem<P>[],
-  input: RowText & {
-    readonly childrenByMain: ReadonlyMap<string, readonly Thread[]>;
-    readonly toggledGroupKeys: ReadonlySet<string> | undefined;
-    readonly openThreadKey: string | null;
-  },
-): WithResearchRows<ThreadListRowItem<P>>[] {
-  if (input.childrenByMain.size === 0) return [...rows];
-  return rows.flatMap((row): WithResearchRows<ThreadListRowItem<P>>[] => {
-    if (row.type !== "list-thread") return [row];
-    const main = row.item.thread;
-    const mainKey = keyOf(main);
-    const children = input.childrenByMain.get(mainKey);
-    if (children === undefined) return [row];
-    const collapsed = threadGroupCollapsed(
-      "active",
-      researchCollapseId(mainKey),
-      input.toggledGroupKeys,
-    );
-    // 收起后仍留着正在看的那条，和会话分组一致。
-    const shown = collapsed
-      ? children.filter((child) => keyOf(child) === input.openThreadKey)
-      : children;
-    const listed = researchThreadRows(main, children, shown, input.openThreadKey, input);
-    const last = listed.at(-1);
-    if (last) {
-      // 分隔线原本在主会话下面，挪到最后一条研究线下面。
-      const inGroup = row.item.outline !== undefined && row.item.groupEnd !== true;
-      listed[listed.length - 1] = {
-        ...last,
-        showTrailingDivider: row.showTrailingDivider && !inGroup,
-      };
-    }
-    return [
-      { ...row, showTrailingDivider: false },
-      {
-        type: "list-research",
-        key: `list-research:${mainKey}`,
-        main,
-        count: children.length,
-        collapsed,
-        dot: collapsed ? resolveProjectFolderDot(children) : null,
-      },
-      ...listed,
-    ];
-  });
-}
-
-export const researchHeadingsAreEqual = (left: ResearchHeadingRow, right: ResearchHeadingRow) =>
-  left.key === right.key &&
-  left.main.title === right.main.title &&
-  left.count === right.count &&
-  left.collapsed === right.collapsed &&
-  left.dot === right.dot;
-
-export function researchRowsAreEqual<P extends ThreadListPendingTask>(
-  left: WithResearchRows<ThreadListRowItem<P>>,
-  right: WithResearchRows<ThreadListRowItem<P>>,
-): boolean {
-  if (left.type === "list-research" || right.type === "list-research") {
-    return left.type === right.type && researchHeadingsAreEqual(left as never, right as never);
-  }
-  if (left.type === "list-thread" && right.type === "list-thread" && left.nested !== right.nested) {
-    return false;
-  }
-  return threadListRowsAreEqual<P>(left, right);
-}
 
 const MAX_CANDIDATES = 100;
 

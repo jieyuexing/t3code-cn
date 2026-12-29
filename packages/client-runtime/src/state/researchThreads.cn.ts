@@ -1,5 +1,12 @@
 // fork: 人工研究子会话。关联只是子会话上的一枚内部标签，不进 lineage，也不改任何历史。
-import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
+import {
+  carriesCompanyData,
+  COMPANY_MARKER_TAG,
+  RESEARCH_TAG_PREFIX,
+  researchTagFor as computeResearchTag,
+} from "@t3tools/contracts/threadTags";
+
+export { carriesCompanyData, COMPANY_MARKER_TAG };
 import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 import { type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -14,34 +21,13 @@ import * as Stream from "effect/Stream";
 
 import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
 import type { CreateResearchThreadInput } from "../operations/researchThread.cn.ts";
-import { threadKey } from "./entities.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
-import { effectiveSnoozed } from "./threadSettled.ts";
-import { filterVisibleThreadListThreads } from "./threadList.ts";
 
 export type { CreateResearchThreadInput };
-
-const RESEARCH_TAG_PREFIX = "cn:research:";
-
-export const COMPANY_MARKER_TAG = "cn:company";
-// 与服务端 autoTagReactor 判断“带过公司标签”的口径一致。
-const COMPANY_TAGS = new Set([
-  COMPANY_MARKER_TAG,
-  "etech",
-  "cn:auto:etech",
-  "cn:auto-visible:etech",
-]);
-
-/** 会话带公司资料，摘录或沿用它的新会话要带上后台保护标记。 */
-export const carriesCompanyData = (tags: readonly string[]) =>
-  tags.some((tag) => COMPANY_TAGS.has(tag.trim().toLowerCase()));
 
 type Tagged = { readonly source: Pick<EnvironmentThreadShell["source"], "tags"> };
 type Linkable = Pick<EnvironmentThreadShell, "archivedAt" | "environmentId" | "id" | "lineage"> &
   Tagged;
-type Nestable = Linkable &
-  Pick<EnvironmentThreadShell, "createdAt" | "handoff" | "projectId" | "settledOverride"> &
-  Parameters<typeof effectiveSnoozed>[0];
 
 /**
  * `source` 的内容写进 `target` 后就没有保护了。发送时没有按标签拦截，标签只管后续派发和工具，
@@ -73,7 +59,7 @@ const tagByMainId = new Map<ThreadId, string>();
 export function researchTagFor(mainId: ThreadId): string {
   let tag = tagByMainId.get(mainId);
   if (tag === undefined) {
-    tag = `${RESEARCH_TAG_PREFIX}${canonicalJsonDigest(mainId)}`;
+    tag = computeResearchTag(mainId);
     tagByMainId.set(mainId, tag);
   }
   return tag;
@@ -237,123 +223,6 @@ export function researchLinkProblem<T extends Linkable>(
   if (mainKeysOf(links).has(childKey)) return "has-children";
   const current = links.get(childKey);
   return current !== undefined && keyOf(current) === mainKey ? "linked" : null;
-}
-
-export interface ResearchNesting<T> {
-  /** 主会话 key → 画在它下面的研究线，按创建时间。 */
-  readonly childrenByMain: ReadonlyMap<string, readonly T[]>;
-  readonly nestedThreads: readonly T[];
-  /** 不再单独成行的会话：委派子会话加上已画在主会话下的研究线。 */
-  readonly underParent: ReadonlySet<string>;
-}
-
-const projectKey = (thread: Pick<EnvironmentThreadShell, "environmentId" | "projectId">) =>
-  `${thread.environmentId}:${thread.projectId}`;
-
-export const isInProjectScope = (
-  thread: Pick<EnvironmentThreadShell, "environmentId" | "projectId">,
-  scopedProjectKeys: ReadonlySet<string> | null,
-) => scopedProjectKeys?.has(projectKey(thread)) ?? true;
-
-interface ResearchNestingInput<T> {
-  readonly links: ResearchLinks<T>;
-  readonly threads: readonly T[];
-  readonly delegatedUnderParent: ReadonlySet<string>;
-  readonly scopedProjectKeys: ReadonlySet<string> | null;
-  readonly now: string;
-}
-
-/**
- * 哪些研究线画在主会话下。两者都要通过当前筛选；主会话已收起而研究线还在进行，
- * 或研究线自己在稍后提醒里时，研究线单独列出，不被一起藏起来。
- */
-function nestResearchThreads<T extends Nestable>(
-  input: ResearchNestingInput<T>,
-): ReadonlyMap<string, readonly T[]> {
-  const nested = new Map<string, T[]>();
-  if (input.links.size === 0) return nested;
-  const visible = new Map(
-    filterVisibleThreadListThreads(input.threads, {
-      delegatedUnderParent: input.delegatedUnderParent,
-    }).map((thread) => [keyOf(thread), thread]),
-  );
-  const inScope = (thread: T) => isInProjectScope(thread, input.scopedProjectKeys);
-  const snoozed = (thread: T) => effectiveSnoozed(thread, { now: input.now });
-  for (const [key, linked] of input.links) {
-    const child = visible.get(key);
-    const mainKey = keyOf(linked);
-    const main = visible.get(mainKey);
-    if (child === undefined || main === undefined || snoozed(child)) continue;
-    if (projectKey(child) !== projectKey(main) && !(inScope(child) && inScope(main))) continue;
-    const mainAway = main.settledOverride === "settled" || snoozed(main);
-    if (mainAway && child.settledOverride !== "settled") continue;
-    const siblings = nested.get(mainKey);
-    if (siblings) siblings.push(child);
-    else nested.set(mainKey, [child]);
-  }
-  for (const children of nested.values()) {
-    children.sort(
-      (left, right) =>
-        left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
-    );
-  }
-  return nested;
-}
-
-const sameItems = <T>(left: readonly T[], right: readonly T[]) =>
-  left.length === right.length && left.every((item, index) => item === right[index]);
-
-/**
- * 没变的研究线沿用上次的数组，主会话的行才不用跟着每次状态更新重画。输入都没变时整份沿用；
- * 有研究线或主会话设了稍后提醒时，结果随时间变，每次重算。
- */
-export function createResearchNester<T extends Nestable>() {
-  let previous: ReadonlyMap<string, readonly T[]> = new Map();
-  let last: {
-    readonly input: ResearchNestingInput<T>;
-    readonly result: ResearchNesting<T>;
-  } | null = null;
-  const nest = (input: ResearchNestingInput<T>): ResearchNesting<T> => {
-    const childrenByMain = new Map(nestResearchThreads(input));
-    for (const [key, children] of childrenByMain) {
-      const last = previous.get(key);
-      if (last && sameItems(last, children)) childrenByMain.set(key, last);
-    }
-    previous = childrenByMain;
-    const nestedThreads = [...childrenByMain.values()].flat();
-    return {
-      childrenByMain,
-      nestedThreads,
-      underParent:
-        nestedThreads.length === 0
-          ? input.delegatedUnderParent
-          : new Set([
-              ...input.delegatedUnderParent,
-              ...nestedThreads.map(({ environmentId, id }) =>
-                threadKey({ environmentId, threadId: id }),
-              ),
-            ]),
-    };
-  };
-  return (input: ResearchNestingInput<T>): ResearchNesting<T> => {
-    if (
-      last !== null &&
-      last.input.links === input.links &&
-      last.input.threads === input.threads &&
-      last.input.delegatedUnderParent === input.delegatedUnderParent &&
-      last.input.scopedProjectKeys === input.scopedProjectKeys
-    ) {
-      return last.result;
-    }
-    const result = nest(input);
-    const timed = input.threads.some(
-      (thread) =>
-        thread.snoozedUntil != null &&
-        (input.links.has(keyOf(thread)) || mainKeysOf(input.links).has(keyOf(thread))),
-    );
-    last = timed ? null : { input, result };
-    return result;
-  };
 }
 
 const BRIEF_REQUESTS = 3;

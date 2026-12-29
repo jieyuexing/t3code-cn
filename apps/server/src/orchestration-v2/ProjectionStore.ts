@@ -1125,7 +1125,11 @@ export interface ProjectionStoreV2Shape {
   ) => Effect.Effect<Record<ThreadId, string>, ProjectionStoreV2Error>;
   /** fork: The group of every unarchived thread that has one, settled threads included. */
   readonly getUnarchivedThreadGroups: () => Effect.Effect<
-    ReadonlyArray<{ readonly threadId: ThreadId; readonly group: ThreadGroup }>,
+    ReadonlyArray<{
+      readonly threadId: ThreadId;
+      readonly group: ThreadGroup;
+      readonly groupLeadId?: string | undefined;
+    }>,
     ProjectionStoreV2Error
   >;
   readonly getThreadWorktreePaths: (options?: {
@@ -2811,6 +2815,9 @@ export function threadShellFromProjection(
     autoSettleDisabledAt: projection.thread.autoSettleDisabledAt ?? null,
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     ...(projection.thread.group ? { group: projection.thread.group } : {}),
+    ...(projection.thread.groupLeadId === undefined
+      ? {}
+      : { groupLeadId: projection.thread.groupLeadId }),
     ...(projection.thread.tags?.length ? { tags: projection.thread.tags } : {}),
     ...(projection.thread.toolOverrides === undefined
       ? {}
@@ -3100,6 +3107,9 @@ function shellFromState(input: {
     autoSettleDisabledAt: input.state.thread.autoSettleDisabledAt ?? null,
     pinOrderKey: input.state.thread.pinOrderKey ?? null,
     ...(input.state.thread.group ? { group: input.state.thread.group } : {}),
+    ...(input.state.thread.groupLeadId === undefined
+      ? {}
+      : { groupLeadId: input.state.thread.groupLeadId }),
     ...(input.state.thread.tags?.length ? { tags: input.state.thread.tags } : {}),
     ...(input.state.thread.toolOverrides === undefined
       ? {}
@@ -15238,8 +15248,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const getUnarchivedThreadGroups = Effect.fn("ProjectionStore.getUnarchivedThreadGroups")(
       function* () {
         // The index holds only grouped active threads, so no other payload is read.
-        const rows = yield* sql<{ readonly thread_id: string; readonly group_json: string }>`
-          SELECT thread_id, json_extract(payload_json, '$.group') AS group_json
+        const rows = yield* sql<{
+          readonly thread_id: string;
+          readonly group_json: string;
+          readonly group_lead_id: string | null;
+        }>`
+          SELECT thread_id, json_extract(payload_json, '$.group') AS group_json,
+            json_extract(payload_json, '$.groupLeadId') AS group_lead_id
           FROM orchestration_v2_projection_threads
             INDEXED BY orchestration_v2_projection_threads_active_group_idx
           WHERE deleted_at IS NULL AND archived_at IS NULL
@@ -15248,7 +15263,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         `;
         return yield* Effect.forEach(rows, (row) =>
           decodeThreadGroup(row.group_json).pipe(
-            Effect.map((group) => ({ threadId: ThreadId.make(row.thread_id), group })),
+            Effect.map((group) => ({
+              threadId: ThreadId.make(row.thread_id),
+              group,
+              groupLeadId: row.group_lead_id ?? undefined,
+            })),
           ),
         );
       },

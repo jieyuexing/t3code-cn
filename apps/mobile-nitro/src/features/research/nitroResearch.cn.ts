@@ -1,13 +1,11 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { waitForResearchThread } from "@t3tools/client-runtime/state/research-threads";
-import { toggleThreadGroupCollapse } from "@t3tools/client-runtime/state/thread-groups";
 import { COMPOSER_CONTEXT_MAX_RECORDS } from "@t3tools/contracts/composerContext";
 
 import { createResearchActions } from "@t3tools/client-runtime/mobile-research/actions";
 import { researchCopy } from "@t3tools/client-runtime/mobile-research/copy";
 import {
   keyOf,
-  researchCollapseId,
   researchMenu,
   researchRoles,
   type Thread,
@@ -25,7 +23,6 @@ import {
   readComposerDraft,
   waitForComposerDraftsLoaded,
 } from "../../state/composerDrafts.ts";
-import { readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { researchListedAtom } from "../../state/researchVisibility.cn.ts";
 import { environmentOperateScopesAtom } from "../../state/threadList.ts";
@@ -47,16 +44,6 @@ export const readResearchMenu = (thread: Thread) =>
     researchRoles(readThreads(), readListed()).get(keyOf(thread)),
     researchCopy(currentLocale()),
   );
-
-export function toggleResearch(mainKey: string) {
-  void savePreferences({
-    threadListToggledGroups: toggleThreadGroupCollapse(
-      readPreferences().threadListToggledGroups,
-      "active",
-      researchCollapseId(mainKey),
-    ),
-  });
-}
 
 const shownPage = () => {
   const { name, threadRef } = appAtomRegistry.get(activeNavigationRouteAtom);
@@ -89,14 +76,6 @@ export const researchActions = createResearchActions({
       environmentId: threadRef.environmentId,
       threadId: threadRef.threadId,
     }),
-  expand: (mainKey) => {
-    const id = researchCollapseId(mainKey);
-    void savePreferences({
-      threadListToggledGroups: readPreferences().threadListToggledGroups.filter(
-        (key) => key !== id,
-      ),
-    });
-  },
   readDraft: async (ref) => {
     await waitForComposerDraftsLoaded();
     return readComposerDraft(scopedThreadKey(ref));

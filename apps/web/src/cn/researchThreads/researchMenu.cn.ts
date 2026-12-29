@@ -1,6 +1,10 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { researchChildren, researchLinks } from "@t3tools/client-runtime/state/research-threads";
+import {
+  researchChildren,
+  researchLinks,
+  researchTagsOf,
+} from "@t3tools/client-runtime/state/research-threads";
 import { type ContextMenuItem } from "@t3tools/contracts/ipc";
 import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 
@@ -42,6 +46,7 @@ export function researchMenuItems(
     icon: "list-tree",
     children,
   });
+  const hasSavedLink = researchTagsOf(thread).length > 0;
   const unlink = { id: "research:unlink" as const, label: copy.unlink };
   // 直接打开的隐藏会话不能当主会话，只留解除关联。
   if (
@@ -49,7 +54,7 @@ export function researchMenuItems(
       ({ environmentId, id }) => environmentId === thread.environmentId && id === thread.id,
     )
   ) {
-    return main ? [submenu([unlink])] : [];
+    return hasSavedLink ? [submenu([unlink])] : [];
   }
   const attach = { id: "research:attach" as const, label: copy.attach, icon: "list-tree" };
   if (main) {
@@ -74,6 +79,7 @@ export function researchMenuItems(
       { id: "research:blank", label: copy.createBlank },
       { id: "research:add", label: copy.addExisting, separatorBefore: true },
       ...(hasChildren ? [{ id: "research:summary" as const, label: copy.summarize }] : []),
+      ...(hasSavedLink ? [unlink] : []),
     ]),
   ];
 }

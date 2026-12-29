@@ -1,3 +1,4 @@
+import { threadGroupLeadMenuItem } from "@t3tools/client-runtime/state/thread-groups";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -16,6 +17,7 @@ import { useNowAfter, useThreadListNow } from "../../state/threadList.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
 import { alert, chooseOption } from "../../ui/uikit.ts";
 import * as Actions from "../home/threadListActions.ts";
+import { setThreadGroupLead } from "../home/threadGroupActions.ts";
 import { readResearchMenu, researchActions } from "../research/nitroResearch.cn";
 
 export function useThreadTitleMenu(
@@ -50,8 +52,13 @@ export function useThreadTitleMenu(
   };
   const snooze = { id: "snooze", title: m(msg("Snooze until")) };
   const research = { id: "research", title: researchCopy(locale).menu };
+  const lead =
+    config.settings.threadGroupsEnabled && config.environment.capabilities.threadGroupLead
+      ? threadGroupLeadMenuItem(thread, m)
+      : undefined;
   const items = [
     ...(menu.snooze ? [pin, snooze, primary] : [pin, primary]),
+    ...(lead ? [lead] : []),
     ...(readResearchMenu(thread).length > 0 ? [research] : []),
   ];
   return {
@@ -59,6 +66,7 @@ export function useThreadTitleMenu(
     onSelect: async (id: string) => {
       if (id === pin.id) return void Actions[pin.id](thread);
       if (id === primary.id) return void Actions[primary.id](thread);
+      if (lead && id === lead.id) return void setThreadGroupLead(thread, lead.id === "group:lead");
       if (id === research.id) {
         const choices = readResearchMenu(thread).filter((item) => !item.disabled);
         const picked = await chooseOption(

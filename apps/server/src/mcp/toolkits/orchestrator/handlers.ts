@@ -15,7 +15,11 @@ import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
 
 // A linked machine with Thread groups on answers with groups; this machine's setting still decides.
-const withoutGroup = <T extends { readonly group?: unknown }>({ group: _, ...thread }: T) => thread;
+const withoutGroup = <T extends { readonly group?: unknown; readonly groupLead?: unknown }>({
+  group: _,
+  groupLead: __,
+  ...thread
+}: T) => thread;
 
 const UNMATCHED_WAIT_CODES = {
   finished: "task_not_found_finished",

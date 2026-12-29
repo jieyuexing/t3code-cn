@@ -13,10 +13,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { presentThreadShell } from "./models.ts";
 import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
-import { filterVisibleThreadListThreads } from "./threadList.ts";
 import {
-  createResearchNester,
-  isInProjectScope,
   isResearchThreadReady,
   researchBrief,
   researchChildren,
@@ -48,25 +45,8 @@ type Thread = ReturnType<typeof thread>;
 
 const pairs = (threads: Thread[]) =>
   [...researchLinks(threads)].map(([key, main]) => [key, main.id] as const);
-const nest = (threads: Thread[], scoped: string[] | null = null, listed = threads) =>
-  createResearchNester<Thread>()({
-    links: researchLinks(threads),
-    threads: listed,
-    delegatedUnderParent: new Set(),
-    scopedProjectKeys: scoped && new Set(scoped),
-    now: "2026-06-21T00:00:00.000Z",
-  });
-const nestedIds = (...args: Parameters<typeof nest>) =>
-  nest(...args).nestedThreads.map(({ id }) => id);
 const problem = (threads: Thread[], child: Thread, main: Thread) =>
   researchLinkProblem(researchLinks(threads), child, main);
-
-const none: ReadonlySet<string> = new Set();
-const settled = { settledOverride: "settled" as const };
-const snoozed = {
-  snoozedAt: v2ThreadShell.createdAt,
-  snoozedUntil: Schema.decodeSync(Schema.DateTimeUtcFromString)("2027-01-01T00:00:00.000Z"),
-};
 
 describe("waitForResearchThread", () => {
   const main = thread("main", { runtimeMode: "approval-required" });
@@ -193,82 +173,6 @@ describe("researchSummarySources", () => {
     const visible = all.filter(({ id }) => id !== "hidden");
     const sources = researchSummarySources(visible, researchLinks(all), main, picked);
     expect(sources.map(({ id }) => id)).toEqual(["kept"]);
-  });
-});
-
-describe("createResearchNester", () => {
-  const main = thread("main");
-  const child = thread("child", { mains: ["main"] });
-
-  it("nests a child only when both pass the filter", () => {
-    expect(nestedIds([main, child])).toEqual(["child"]);
-    expect(nestedIds([main, child], null, [child])).toEqual([]);
-    expect(nestedIds([main, child], null, [main])).toEqual([]);
-  });
-
-  it("takes a nested child out of the list, so it never shows twice", () => {
-    const { underParent } = nest([main, child]);
-    expect(
-      filterVisibleThreadListThreads([main, child], { delegatedUnderParent: underParent }),
-    ).toEqual([main]);
-  });
-
-  it("does not let a project filter hide or leak a child from another project", () => {
-    const far = thread("child", { project: "far", mains: ["main"] });
-    expect(nestedIds([main, far])).toEqual(["child"]);
-    expect(nestedIds([main, far], ["env:far"])).toEqual([]);
-    expect(nestedIds([main, far], ["env:project"])).toEqual([]);
-    expect(nestedIds([main, far], ["env:project", "env:far"])).toEqual(["child"]);
-  });
-
-  it("keeps nested threads outside the final project scope out of search", () => {
-    const threads = [main, child];
-    const { nestedThreads } = nest(threads, ["env:other"]);
-    expect(
-      nestedThreads.filter((nested) => isInProjectScope(nested, new Set(["env:other"]))),
-    ).toEqual([]);
-    expect(nestedThreads.filter((nested) => isInProjectScope(nested, null))).toEqual([child]);
-  });
-
-  it("reuses the whole result until an input changes, unless a snooze can end", () => {
-    const nester = createResearchNester<Thread>();
-    const run = (threads: Thread[], now: string) =>
-      nester({
-        links: researchLinks(threads),
-        threads,
-        delegatedUnderParent: none,
-        scopedProjectKeys: null,
-        now,
-      });
-    const awake = [main, child];
-    expect(run(awake, "2026-06-21T00:00:00.000Z")).toBe(run(awake, "2026-06-22T00:00:00.000Z"));
-    const asleep = [main, thread("child", { mains: ["main"], ...snoozed })];
-    expect(run(asleep, "2026-06-21T00:00:00.000Z").nestedThreads).toEqual([]);
-    expect(run(asleep, "2027-02-01T00:00:00.000Z").nestedThreads).toHaveLength(1);
-  });
-
-  it("lists running research on its own once its main thread is put away", () => {
-    expect(nestedIds([thread("main", settled), child])).toEqual([]);
-    expect(nestedIds([thread("main", snoozed), child])).toEqual([]);
-    expect(nestedIds([main, thread("child", { mains: ["main"], ...snoozed })])).toEqual([]);
-    const doneChild = thread("child", { mains: ["main"], ...settled });
-    expect(nestedIds([main, doneChild])).toEqual(["child"]);
-    expect(nestedIds([thread("main", settled), doneChild])).toEqual(["child"]);
-  });
-
-  it("keeps unchanged child lists, so their main rows do not render again", () => {
-    const nester = createResearchNester<Thread>();
-    const run = (threads: Thread[]) =>
-      nester({
-        links: researchLinks(threads),
-        threads,
-        delegatedUnderParent: new Set(),
-        scopedProjectKeys: null,
-        now: "2026-06-21T00:00:00.000Z",
-      }).childrenByMain.get("env:main");
-    const first = run([main, child]);
-    expect(run([thread("main", { title: "Renamed" }), child])).toBe(first);
-    expect(run([main, thread("child", { mains: ["main"], title: "Renamed" })])).not.toBe(first);
   });
 });
 

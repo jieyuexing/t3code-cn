@@ -1,5 +1,9 @@
 // fork: 嵌套分组。分组没有独立记录，层级由成员副本的 `group.parents` 拼出来。
-import { sameThreadGroup, sameThreadGroupPlacement } from "@t3tools/contracts/orchestrationV2";
+import {
+  isThreadGroupLead,
+  sameThreadGroup,
+  sameThreadGroupPlacement,
+} from "@t3tools/contracts/orchestrationV2";
 
 import type { EnvironmentThreadShell } from "./models.ts";
 
@@ -12,6 +16,7 @@ export type ThreadGroupTree = ReadonlyMap<string, ThreadGroup> & {
 type Grouped = {
   readonly group?: ThreadGroup | null | undefined;
   readonly archivedAt?: string | null | undefined;
+  readonly groupLeadId?: string | null | undefined;
 };
 type Listed = Grouped & {
   readonly archivedAt: string | null;
@@ -150,6 +155,13 @@ export function adjacentNestedMembers<T extends Grouped>(
       entries = entries
         .filter(([key]) => typeof key === "string")
         .concat(entries.filter(([key]) => typeof key !== "string"));
+    }
+    if (depth > 0) {
+      entries.sort(
+        ([a], [b]) =>
+          Number(typeof b !== "string" && isThreadGroupLead(b)) -
+          Number(typeof a !== "string" && isThreadGroupLead(a)),
+      );
     }
     return entries.flatMap(([key, unit]) =>
       typeof key === "string" ? order(unit, depth + 1) : unit,

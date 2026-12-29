@@ -1,3 +1,4 @@
+import { isThreadGroupLead } from "@t3tools/contracts/orchestrationV2";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 import {
@@ -1232,7 +1233,12 @@ function listItemFromShell(
     ...threadSettlement(shell),
     ...threadSnooze(shell, nowMs),
     pinned: shell.pinnedAt != null,
-    ...(scope.threadGroups === true && shell.group ? { group: shell.group } : {}),
+    ...(scope.threadGroups === true && shell.group
+      ? {
+          group: shell.group,
+          ...(isThreadGroupLead(shell) ? { groupLead: true as const } : {}),
+        }
+      : {}),
     ...threadBackgroundWork(shell),
     waitingForInput: shell.pendingRuntimeRequest !== null,
     parentThreadId: shell.lineage.parentThreadId,
@@ -1445,7 +1451,12 @@ function threadDetail(
     ...threadSettlement(projection.thread),
     ...threadSnooze(shell, nowMs),
     ...(shell.pinnedAt != null ? { pinned: true } : {}),
-    ...(scope.threadGroups === true && shell.group ? { group: shell.group } : {}),
+    ...(scope.threadGroups === true && shell.group
+      ? {
+          group: shell.group,
+          ...(isThreadGroupLead(shell) ? { groupLead: true as const } : {}),
+        }
+      : {}),
     ...(backgroundWork.blockedOnThreadWait ? { blockedOnThreadWait: true } : {}),
     ...(pendingBackgroundTasks.length === 0 ? {} : { pendingBackgroundTasks }),
     createdAt: DateTime.formatIso(projection.thread.createdAt),

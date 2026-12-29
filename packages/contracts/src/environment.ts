@@ -217,6 +217,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadGroups: Schema.optionalKey(Schema.Boolean),
   /** fork: Server keeps a thread group's `parents`, so groups can nest. */
   threadGroupNesting: Schema.optionalKey(Schema.Boolean),
+  threadGroupLead: Schema.optionalKey(Schema.Boolean),
   /** Server's `/mcp` narrows an OAuth client's modes from `T3-Mode-Limit`, so
       a linked environment's calls keep its agent's limits. Another environment
       links to this one only when it is set. */

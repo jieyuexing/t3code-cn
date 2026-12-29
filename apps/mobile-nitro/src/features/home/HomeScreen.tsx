@@ -8,6 +8,7 @@ import type {
 import {
   buildThreadListItems,
   canLeadThreadList,
+  type ThreadListThreadRow,
   buildThreadListRowItems,
   getThreadListOrderedSection,
   resolveOlderSettledScopes,
@@ -104,15 +105,6 @@ import {
   View,
 } from "nitro-ui-renderer";
 
-import {
-  createResearchListNester,
-  nestedResearch,
-  researchHeadingsAreEqual,
-  type ResearchThreadRow,
-  withoutResearchHidden,
-  withResearchGroupMembers,
-  withResearchRows,
-} from "@t3tools/client-runtime/mobile-research/threads";
 import { useMessages } from "../../i18n/messages.ts";
 import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 import {
@@ -191,9 +183,7 @@ import {
   threadJumpIndex,
   useHardwareKeyboardCommand,
 } from "../keyboard/hardwareKeyboardCommands.ts";
-import { researchHiddenKeysAtom } from "../../state/researchVisibility.cn.ts";
 import { threadGroupNestingEnvironmentIdsAtom } from "../../state/threadGroupNesting.cn.ts";
-import { RESEARCH_INDENT, ResearchHeader } from "../research/ResearchHeader.cn";
 import { openPendingTask, PendingTaskRow } from "./PendingTaskRow.tsx";
 import { useScreenSize } from "../thread/embedWidth.ts";
 import {
@@ -237,8 +227,6 @@ type Rows = {
   thread: ThreadRowData;
   threadGroup: ThreadRowData;
   threadSlim: ThreadRowData;
-  research: Parameters<typeof ResearchHeader>[0];
-  researchThread: ThreadRowData;
   pending: {
     readonly task: PendingTask;
     readonly showDivider: boolean;
@@ -294,12 +282,6 @@ const chatRenderers: ListRenderers<Rows> = {
   thread: ({ item }) => <ThreadListRow {...item.data} />,
   threadGroup: ({ item }) => <ThreadListRow {...item.data} />,
   threadSlim: ({ item }) => <ThreadListRow {...item.data} />,
-  research: ({ item }) => <ResearchHeader {...item.data} />,
-  researchThread: ({ item }) => (
-    <View layout={{ paddingLeft: RESEARCH_INDENT }}>
-      <ThreadListRow {...item.data} />
-    </View>
-  ),
   pending: ({ item }) => (
     <PendingTaskRow
       task={item.data.task}
@@ -390,8 +372,6 @@ function measureChatRows(
     thread: measured("thread"),
     threadGroup: measured("threadGroup"),
     threadSlim: measured("threadSlim"),
-    research: measured("research"),
-    researchThread: measured("researchThread"),
     pending: measured("pending"),
     projectFolder: measured("projectFolder"),
     projectFolderMore: measured("projectFolderMore"),
@@ -413,11 +393,7 @@ function measureChatRows(
 const sameThreadRow = (left: { data: ThreadRowData }, right: { data: ThreadRowData }) =>
   threadRowsEqual(left.data, right.data);
 
-function threadRowCellType({
-  item,
-  nested,
-}: ResearchThreadRow): "thread" | "threadGroup" | "threadSlim" | "researchThread" {
-  if (nested) return "researchThread";
+function threadRowCellType({ item }: ThreadListThreadRow): "thread" | "threadGroup" | "threadSlim" {
   if (item.outline !== undefined) return "threadGroup";
   return item.variant === "slim" ? "threadSlim" : "thread";
 }
@@ -439,10 +415,6 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   thread: sameThreadRow,
   threadGroup: sameThreadRow,
   threadSlim: sameThreadRow,
-  research: (left, right) =>
-    researchHeadingsAreEqual(left.data.row, right.data.row) &&
-    left.data.sidebarPane === right.data.sidebarPane,
-  researchThread: sameThreadRow,
   pending: (left, right) =>
     left.data.task === right.data.task &&
     left.data.jumpHint === right.data.jumpHint &&
@@ -975,28 +947,6 @@ function ChatsContent() {
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
   } = listEnvironments;
-  const [nestResearch] = useState(createResearchListNester);
-  const researchHidden = useAtomValueWhileVisible(researchHiddenKeysAtom, focused);
-  const linkable = useMemo(
-    () => withoutResearchHidden(threads, researchHidden),
-    [threads, researchHidden],
-  );
-  const research = useMemo(
-    () =>
-      nestResearch({
-        threads,
-        linkable,
-        projectRefs,
-        searching: query.trim() !== "",
-        openThreadKey: selectedThreadKey,
-        now: layoutTime,
-      }),
-    [nestResearch, threads, linkable, projectRefs, query, selectedThreadKey, layoutTime],
-  );
-  const underMain = useMemo(
-    () => nestedResearch(threads, layoutTime, linkable).underParent,
-    [threads, layoutTime, linkable],
-  );
   const moveAvailability = useMemo(() => {
     const sections = activeReorderDisabled
       ? (["pinned"] as const)
@@ -1014,7 +964,6 @@ function ChatsContent() {
             section,
             pendingOrder,
             now: layoutTime,
-            delegatedUnderParent: underMain,
           }),
         }),
       ]),
@@ -1026,7 +975,6 @@ function ChatsContent() {
     activeReorderEnvironmentIds,
     pendingOrder,
     layoutTime,
-    underMain,
   ]);
   const {
     threadListWorkingShelfExpanded: workingShelfExpanded,
@@ -1092,8 +1040,7 @@ function ChatsContent() {
         isWorking: inbox.isWorking,
         snoozedShelfExpanded,
         settledShelfExpanded,
-        selectedThreadKey: research.openRowKey,
-        delegatedUnderParent: research.delegatedUnderParent,
+        selectedThreadKey: selectedThreadKey,
         toggledGroupKeys,
         isListedSettled,
         unloadedSettledCount,
@@ -1107,7 +1054,6 @@ function ChatsContent() {
       searchMatches,
       searchProjectTitleByKey,
       searchEnvironmentLabelById,
-      research,
       settledVisibleCount,
       layoutTime,
       workingShelfEnabled,
@@ -1116,6 +1062,7 @@ function ChatsContent() {
       inbox,
       snoozedShelfExpanded,
       settledShelfExpanded,
+      selectedThreadKey,
       toggledGroupKeys,
       isListedSettled,
       unloadedSettledCount,
@@ -1141,7 +1088,7 @@ function ChatsContent() {
   }, [allPendingTasks, environmentFilter, projectRefs, searchQuery]);
   const snoozeLabelNow = `${now.slice(0, 16)}:00.000Z`;
   const items = useMemo(() => {
-    const rows = buildThreadListRowItems({
+    return buildThreadListRowItems({
       items: layout.items,
       pendingTasks,
       projectFolders: layout.projectFolders,
@@ -1156,23 +1103,11 @@ function ChatsContent() {
       settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
       snoozeLabelNow,
       moveAvailability,
-      groupHeadings: withResearchGroupMembers(
-        layout.groupHeadings,
-        research.childrenByMain,
-        threads,
-      ),
-      resolve: m,
-    });
-    return withResearchRows(rows, {
-      childrenByMain: research.childrenByMain,
-      toggledGroupKeys,
-      openThreadKey: selectedThreadKey,
-      now: layoutTime,
+      groupHeadings: layout.groupHeadings,
       resolve: m,
     });
   }, [
     layout,
-    threads,
     pendingTasks,
     workingShelfExpanded,
     snoozedShelfExpanded,
@@ -1180,10 +1115,6 @@ function ChatsContent() {
     snoozeLabelNow,
     moveAvailability,
     m,
-    research,
-    toggledGroupKeys,
-    selectedThreadKey,
-    layoutTime,
   ]);
   const jumpRows = useMemo(
     () => items.filter((entry) => entry.type === "list-thread" || entry.type === "list-pending"),
@@ -1356,7 +1287,7 @@ function ChatsContent() {
   );
   const syncingEnvironmentIds = useAtomValueWhileVisible(staleThreadRowEnvironmentIdsAtom, focused);
   const contextFor = useCallback(
-    (item: ResearchThreadRow): ThreadRowContext => {
+    (item: ThreadListThreadRow): ThreadRowContext => {
       const { thread, pinned } = item.item;
       const environmentId = thread.environmentId;
       const matchKey = threadSearchMatchKey({ environmentId, threadId: thread.id });
@@ -1386,11 +1317,9 @@ function ChatsContent() {
           listEnvironments.autoSettleOptOutEnvironmentIds.has(environmentId),
         titleRegenerationSupported:
           listEnvironments.titleRegenerationEnvironmentIds.has(environmentId),
-        reorderSupported:
-          !item.nested &&
-          (pinned
-            ? pinReorderEnvironmentIds.has(environmentId)
-            : !activeReorderDisabled && activeReorderEnvironmentIds.has(environmentId)),
+        reorderSupported: pinned
+          ? pinReorderEnvironmentIds.has(environmentId)
+          : !activeReorderDisabled && activeReorderEnvironmentIds.has(environmentId),
         searchMatch,
         // Only rows that show the query get it, so a new one does not render the others.
         searchQuery: searchMatch ? rowSearchQuery : "",
@@ -1611,12 +1540,6 @@ function ChatsContent() {
             context: contextFor(entry),
             jumpHint: jumpHintByKey?.get(entry.key),
           },
-        });
-      } else if (entry.type === "list-research") {
-        listRows.push({
-          type: "research",
-          key: entry.key,
-          data: { row: entry, sidebarPane: inSidebar },
         });
       } else if (entry.type === "list-group") {
         listRows.push({

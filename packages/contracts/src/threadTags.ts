@@ -1,3 +1,5 @@
+import { canonicalJsonDigest } from "./canonicalDigest.ts";
+import type { ThreadId } from "./baseSchemas.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -16,3 +18,16 @@ export type ThreadTag = typeof ThreadTag.Type;
 export const StoredThreadTags = Schema.Array(Schema.String).pipe(
   Schema.catchDecoding(() => Effect.succeedSome([])),
 );
+
+export const RESEARCH_TAG_PREFIX = "cn:research:";
+export const researchTagFor = (id: ThreadId) => `${RESEARCH_TAG_PREFIX}${canonicalJsonDigest(id)}`;
+
+export const COMPANY_MARKER_TAG = "cn:company";
+const COMPANY_TAGS = new Set([
+  COMPANY_MARKER_TAG,
+  "etech",
+  "cn:auto:etech",
+  "cn:auto-visible:etech",
+]);
+export const carriesCompanyData = (tags: readonly string[]) =>
+  tags.some((tag) => COMPANY_TAGS.has(tag.trim().toLowerCase()));

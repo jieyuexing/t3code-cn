@@ -45,7 +45,6 @@ export function sidebarTreeRow(
 /** 组员标题停在没有图标的组名右侧 6px。组头有图标时不再右移，各组的组员左边缘保持一致。 */
 export const TREE_ROW_PADDING_CLASS_NAME = "ps-8";
 /** 主会话的研究线再缩一层。 */
-export const TREE_RESEARCH_INDENT_CLASS_NAME = "ms-6";
 
 /** 一行画几条竖线：外层组收起时，只有当前打开的会话还留着，组头列到收起的那一层为止。 */
 export function sidebarTreeLevels(

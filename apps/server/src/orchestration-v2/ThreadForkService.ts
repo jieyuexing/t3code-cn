@@ -1,3 +1,4 @@
+import { RESEARCH_TAG_PREFIX } from "@t3tools/contracts/threadTags";
 import { ContextTransferId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestrationV2Actor,
@@ -17,9 +18,6 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-
-// 与 client-runtime 的 RESEARCH_TAG_PREFIX 一致。
-const RESEARCH_TAG_PREFIX = "cn:research:";
 
 export interface ThreadForkPlanV2 {
   readonly targetThread: OrchestrationV2AppThread;
@@ -118,6 +116,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         rollbackRequestId: _rollbackRequestId,
         // A side chat or a hidden fork joins no group, and no fork does while Thread groups is off.
         group: _group,
+        groupLeadId: _groupLeadId,
         ...inherited
       } = input.sourceProjection.thread;
       const contextThreadId = input.sideChat ? null : sideChatContextThreadId(sourceLineage);

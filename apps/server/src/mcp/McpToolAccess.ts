@@ -363,6 +363,12 @@ export const either = <P, A, E, R, A2, E2, R2>(
   );
 };
 
+/** Some actions in a forwarding tool still operate on local work only. */
+export const localWhen = <P, A, E, R>(
+  predicate: (params: P) => boolean,
+  declaration: Declaration<(params: P) => Effect.Effect<A, E, R>>,
+) => either(predicate, declare(checkedHandler(declaration), undefined), declaration);
+
 /**
  * `declaration`, whose result from a linked environment then goes through
  * `forwarded` here, for what this environment records about the call.

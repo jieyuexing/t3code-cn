@@ -81,6 +81,7 @@ export const createResearchThread = Effect.fn("EnvironmentCommands.createResearc
             sourceThreadId: main.id,
             targetThreadId,
             sourcePoint: { type: "latest_stable" },
+            keepSourceGrouping: true,
           }
         : {
             type: "thread.create",

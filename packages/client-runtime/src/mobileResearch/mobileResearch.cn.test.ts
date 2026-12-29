@@ -1,3 +1,4 @@
+import { buildThreadListItems } from "../state/threadList.ts";
 import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { ThreadTag } from "@t3tools/contracts/threadTags";
@@ -14,27 +15,18 @@ import { type EnvironmentThreadShell, presentThreadShell } from "../state/models
 import { v2ThreadShell } from "../state/orchestrationV2TestFixtures.ts";
 import { researchTagFor, researchTagsOf } from "../state/researchThreads.cn.ts";
 import { hiddenThreadKeys } from "../state/threadTagFilter.ts";
-import {
-  buildThreadListItems,
-  buildThreadListRowItems,
-  resolveThreadGroupHeadingAction,
-} from "../state/threadList.ts";
 import { createResearchActions, type ResearchHost } from "./actions.cn.ts";
 import { researchCopy } from "./copy.cn.ts";
 import {
-  createResearchListNester,
   initialResearchPicks,
   keepsResearchPlanMode,
   keyOf,
   refOf,
-  researchCollapseId,
   researchMenu,
   researchRoles,
   researchSheet,
   type ThreadRef,
-  withResearchGroupMembers,
   withoutResearchHidden,
-  withResearchRows,
 } from "./threads.cn.ts";
 
 const env = EnvironmentId.make("env");
@@ -175,7 +167,6 @@ function world(
     watchPage: () => () => !options.left,
     open: (ref) => opened.push(ref.threadId),
     pick: (request) => picks.push(request),
-    expand: () => {},
     readDraft: async (ref) => {
       const current = drafts.get(draftKey(ref)) ?? { text: "", records: [] };
       options.during?.("draft", changes);
@@ -674,121 +665,85 @@ describe("links changed elsewhere", () => {
   });
 });
 
-describe("withResearchGroupMembers", () => {
-  const group = (id: string) => ({ id, name: id }) as NonNullable<Thread["group"]>;
-  const now = "2026-06-21T00:00:00.000Z";
-  const main = thread("main", { group: group("g") });
-  const same = thread("same", { main: "main", group: group("g") });
-  const other = thread("other", { main: "main", group: group("h") });
-  const settled = thread("settled", {
-    main: "main",
-    group: group("g"),
-    settledOverride: "settled",
+it("keeps manually linked rows within their own group, settlement shelf and environment", () => {
+  const group = { id: "work", name: "Work" };
+  const other = { id: "other", name: "Other" };
+  const subgroup = { id: "subgroup", name: "Subgroup", parents: [group] };
+  const remote = EnvironmentId.make("remote");
+  const order = (day: number, activeOrderKey: string) => ({
+    createdAt: `2026-06-${String(day).padStart(2, "0")}T00:00:00.000Z`,
+    activeOrderKey,
+    activeOrderAt: "2026-06-15T00:00:00.000Z",
   });
-  const threads = [main, same, other, settled];
-  const heading = (section: "active" | "settled") => ({
-    key: `group:${section}:g`,
-    group: group("g"),
-    section,
-    count: 1,
-    partial: false,
-    collapsed: false,
-    active: false,
-    dot: null,
-    pullRequestCount: 0,
-    sharedWakeAt: null,
-    environmentIds: [env],
-    threadKeys: ["env:main"],
-  });
-  const children = new Map([["env:main", [same, other, settled]]]);
-
-  it("counts and settles the group's own research threads, not another group's", () => {
-    const [placement] = withResearchGroupMembers(
-      [{ index: 0, heading: heading("active") }],
-      children,
+  const threads = [
+    thread("sub-member", { ...order(12, "g"), group: subgroup, main: "lead" }),
+    thread("same", { ...order(11, "h"), group, main: "lead" }),
+    thread("same", { ...order(10, "i"), environmentId: remote, group, main: "lead" }),
+    thread("cross", { ...order(9, "j"), group: other, main: "lead" }),
+    thread("loose", { ...order(8, "k"), main: "lead" }),
+    thread("done", { ...order(7, "m"), group, main: "lead", settledOverride: "settled" }),
+    thread("lead", { ...order(2, "y"), group, groupLeadId: group.id }),
+    thread("lead", { ...order(1, "z"), environmentId: remote, group, groupLeadId: group.id }),
+  ];
+  const list = (environmentId: EnvironmentId | null) =>
+    buildThreadListItems({
       threads,
-    );
-    expect(placement!.heading).toMatchObject({ count: 2, threadKeys: ["env:main", "env:same"] });
-    const plan = resolveThreadGroupHeadingAction({
-      heading: placement!.heading,
-      action: "settle",
-      threads,
-      now,
-    });
-    expect(plan).toMatchObject({ kind: "settle", threads: [{ id: "main" }, { id: "same" }] });
-  });
-
-  it("reopens settled research with its group though its main thread is still active", () => {
-    const g = group("g");
-    const done = { group: g, settledOverride: "settled" } as const;
-    const elsewhere = { environmentId: EnvironmentId.make("other") };
-    const all = [
-      main,
-      same,
-      other,
-      settled,
-      thread("plain", done),
-      // 同名分组在别的机器上，标题下没有那台机器的会话。
-      thread("remote-main", elsewhere),
-      { ...thread("remote", { main: "remote-main", ...done }), ...elsewhere },
-      // 主会话在别的组，研究线自己在这一组。
-      thread("outside", { group: group("h") }),
-      thread("visitor", { main: "outside", group: g }),
-      thread("visitor-done", { main: "outside", ...done }),
-    ];
-    const research = createResearchListNester()({
-      threads: all,
-      projectRefs: null,
-      searching: false,
-      openThreadKey: null,
-      now,
-    });
-    const layout = buildThreadListItems({
-      threads: all,
-      environmentId: null,
+      environmentId,
       searchQuery: "",
-      now,
-      delegatedUnderParent: research.delegatedUnderParent,
+      now: "2026-06-21T00:00:00.000Z",
+      toggledGroupKeys: new Set(["settled:work"]),
     });
-    const headings = (placements: typeof layout.groupHeadings) =>
-      Object.fromEntries(placements!.map(({ heading }) => [heading.key, heading.threadKeys]));
-    expect(headings(layout.groupHeadings)["group:settled:g"]).toEqual(["env:plain"]);
-    const placements = withResearchGroupMembers(layout.groupHeadings, research.childrenByMain, all);
-    expect(headings(placements)).toEqual({
-      "group:active:g": ["env:main", "env:same", "env:visitor"],
-      "group:active:h": ["env:outside", "env:other"],
-      "group:settled:g": ["env:plain", "env:settled", "env:visitor-done"],
-    });
-    const { heading: shelf } = placements.find(({ heading }) => heading.section === "settled")!;
-    expect(shelf.count).toBe(3);
-    expect(
-      resolveThreadGroupHeadingAction({ heading: shelf, action: "settle", threads: all, now }),
-    ).toMatchObject({
-      kind: "unsettle",
-      threads: [{ id: "plain" }, { id: "settled" }, { id: "visitor-done" }],
-    });
-  });
+  const layout = list(null);
+  const headings = Object.fromEntries(
+    layout.groupHeadings!.map(({ heading }) => [heading.key, heading.threadKeys]),
+  );
+  expect(headings["group:active:work"]).toEqual([
+    "env:lead",
+    "remote:lead",
+    "env:same",
+    "remote:same",
+  ]);
+  expect(headings["group:active:subgroup"]).toEqual(["env:sub-member"]);
+  expect(headings["group:active:other"]).toEqual(["env:cross"]);
+  expect(headings["group:settled:work"]).toEqual(["env:done"]);
+  const itemKeys = (view: typeof layout) => view.items.map(({ thread }) => keyOf(thread));
+  expect(itemKeys(layout)).toEqual([
+    "env:lead",
+    "remote:lead",
+    "env:same",
+    "remote:same",
+    "env:sub-member",
+    "env:cross",
+    "env:loose",
+    "env:done",
+  ]);
+  expect(itemKeys(list(remote))).toEqual(["remote:lead", "remote:same"]);
+  expect(threads.map((item) => researchTagsOf(item))).toEqual([
+    ...Array.from({ length: 6 }, () => [researchTagFor(ThreadId.make("lead"))]),
+    [],
+    [],
+  ]);
 });
 
-it("nests nothing under or from a thread this client hides, though the list still shows it", () => {
+it("lets a member remove its saved link when the source is unavailable", () => {
+  const orphan = thread("orphan", { main: "missing" });
+  expect(researchMenu(orphan, undefined, copy).map(({ action }) => action)).toEqual([
+    "attach",
+    "unlink",
+  ]);
+  expect(researchTagsOf(orphan)).toEqual([researchTagFor(ThreadId.make("missing"))]);
+});
+
+it("returns only the available candidates for manual linking", () => {
   const main = thread("main", { tags: ["secret"] });
   const child = thread("child", { main: "main", tags: ["private"] });
-  const nest = (linkable: readonly Thread[]) =>
-    createResearchListNester()({
-      threads: [main, child],
-      linkable,
-      projectRefs: null,
-      searching: false,
-      openThreadKey: null,
-      now: "2026-06-21T00:00:00.000Z",
-    }).childrenByMain.size;
   const without = (...hiddenTags: string[]) =>
     withoutResearchHidden(
       [main, child],
       hiddenThreadKeys([{ environmentId: env, hiddenTags, threads: [main.source, child.source] }]),
     );
   expect(without("secret").map(({ id }) => id)).toEqual(["child"]);
-  expect([nest(without()), nest(without("secret")), nest(without("private"))]).toEqual([1, 0, 0]);
+  expect(without("private").map(({ id }) => id)).toEqual(["main"]);
 });
 
 it("keeps plan mode only for research threads and the main threads they report to", () => {
@@ -814,49 +769,4 @@ it("offers a research thread no way back to a main thread this client hides", ()
   expect(menu(main, [main])).toEqual(["inherit", "brief", "blank", "add", "attach"]);
   expect(menu(child, [main, child])).toEqual(["open-main", "attach", "unlink"]);
   expect(menu(child, [child])).toEqual(["attach", "unlink"]);
-});
-
-describe("withResearchRows", () => {
-  const main = thread("main");
-  const threads = [main, thread("one", { main: "main" }), thread("two", { main: "main" })];
-  const list = (openThreadKey: string | null, toggledGroupKeys: ReadonlySet<string>) => {
-    const now = "2026-06-21T00:00:00.000Z";
-    const resolve = ((message: string) => message) as never;
-    const research = createResearchListNester()({
-      threads,
-      projectRefs: null,
-      searching: false,
-      openThreadKey,
-      now,
-    });
-    const { items } = buildThreadListItems({
-      threads,
-      environmentId: null,
-      searchQuery: "",
-      settledLimit: 10,
-      now,
-      selectedThreadKey: research.openRowKey,
-      delegatedUnderParent: research.delegatedUnderParent,
-    });
-    const rows = withResearchRows(buildThreadListRowItems({ items, pendingTasks: [], resolve }), {
-      childrenByMain: research.childrenByMain,
-      toggledGroupKeys,
-      openThreadKey,
-      now,
-      resolve,
-    });
-    return rows.map((row) => row.key);
-  };
-
-  it("lists research under its main thread, and keeps the open one when collapsed", () => {
-    const heading = [`list-thread:env:main`, `list-research:env:main`];
-    expect(list(null, new Set())).toEqual([
-      ...heading,
-      "list-thread:env:one",
-      "list-thread:env:two",
-    ]);
-    const collapsed = new Set([researchCollapseId("env:main")]);
-    expect(list(null, collapsed)).toEqual(heading);
-    expect(list("env:two", collapsed)).toEqual([...heading, "list-thread:env:two"]);
-  });
 });

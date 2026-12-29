@@ -1,3 +1,4 @@
+import { isThreadGroupLead } from "@t3tools/contracts/orchestrationV2";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import { toServerClock } from "@t3tools/client-runtime/clock";
@@ -42,6 +43,7 @@ import {
   type ThreadListVariant,
 } from "@t3tools/client-runtime/state/thread-list";
 import {
+  threadGroupLeadMenuItem,
   threadGroupRowLayout,
   type ThreadGroupRow,
 } from "@t3tools/client-runtime/state/thread-groups";
@@ -111,6 +113,8 @@ import {
   addThreadToNewSubgroup,
   joinThreadGroup,
   removeThreadFromGroup,
+  setThreadGroupLead,
+  supportsGroupLead,
 } from "./threadGroupActions.ts";
 import { threadPrBadge } from "./threadPrBadge.ts";
 import { rememberActiveThreadSearch } from "./threadSearchHistory.ts";
@@ -863,6 +867,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         tone,
         environmentId: thread.environmentId,
         title: thread.title,
+        ...(isThreadGroupLead(thread) ? { titlePrefix: `${m(msg("Group lead"))} · ` } : {}),
         titleColor: card.muteTitle ? tone.muted : tone.foreground,
         titleDimmed: thread.titleRegeneration != null,
         searchQuery: context.titleQuery,
@@ -1041,7 +1046,8 @@ function defaultThreadCard(
 ) {
   const { thread, context, live } = props;
   const card = threadCardStatus(thread, props.wokeAt, context);
-  const cardTitleParts = searchTitleParts(thread.title, context.titleQuery);
+  const titlePrefix = isThreadGroupLead(thread) ? `${m(msg("Group lead"))} · ` : "";
+  const cardTitleParts = searchTitleParts(thread.title, context.titleQuery, titlePrefix);
   const pr = threadPrBadge(thread);
   const provider = threadCardProvider(thread, context);
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
@@ -1082,6 +1088,7 @@ function defaultThreadCard(
               card.fade || thread.titleRegeneration != null ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE
             }
           >
+            {titlePrefix}
             {thread.title}
           </Text>
         ) : (
@@ -1295,7 +1302,8 @@ function ThreadListRowView(props: ThreadRowData) {
   const triageOnly = !denied && !canOperate;
 
   const regenerating = thread.titleRegeneration != null;
-  const folderTitleParts = searchTitleParts(thread.title, context.titleQuery);
+  const titlePrefix = isThreadGroupLead(thread) ? `${m(msg("Group lead"))} · ` : "";
+  const folderTitleParts = searchTitleParts(thread.title, context.titleQuery, titlePrefix);
 
   // The snooze gate only changes at the queued-turn grace expiry, so wake just past it.
   const snoozeGateExpiryMs = context.snoozeSupported
@@ -1428,6 +1436,10 @@ function ThreadListRowView(props: ThreadRowData) {
         return;
       case "group:new":
         void addThreadToNewGroup(thread);
+        return;
+      case "group:lead":
+      case "group:release-lead":
+        void setThreadGroupLead(thread, id === "group:lead");
         return;
       case "group:remove":
         removeThreadFromGroup(thread);
@@ -1803,6 +1815,7 @@ function ThreadListRowView(props: ThreadRowData) {
               iosRenderer="core-text"
               style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
             >
+              {titlePrefix}
               {thread.title}
             </Text>
           ) : (
@@ -2125,6 +2138,8 @@ function threadRowMenu(input: {
         group.id !== thread.group?.id && (input.canNestThreadGroups || !group.parents?.length),
     );
     const grouped = thread.group != null;
+    const lead = supportsGroupLead(thread) ? threadGroupLeadMenuItem(thread, m) : undefined;
+    const leadActions = lead ? [lead] : [];
     const subgroup: RowMenuAction[] =
       input.canNestThreadGroups && threadSubgroupParent(input.threadGroups, thread.group)
         ? [{ id: "group:subgroup", title: m(msg("New subgroup…")), image: "folder.badge.plus" }]
@@ -2142,6 +2157,7 @@ function threadRowMenu(input: {
             })),
             { id: "group:new", title: m(msg("New group…")), image: "plus" },
             ...subgroup,
+            ...leadActions,
             { id: "group:remove", title: m(msg("Remove from group")), image: "minus" },
           ],
         },
@@ -2166,6 +2182,7 @@ function threadRowMenu(input: {
             ],
           },
       ...subgroup,
+      ...leadActions,
       ...(grouped
         ? [{ id: "group:remove", title: m(msg("Remove from group")), image: "minus" }]
         : []),

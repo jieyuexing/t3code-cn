@@ -59,7 +59,22 @@ test(
     // 同一段拖动停在会话上松手，仍然是关联。
     await dragPast();
     await browser.mouse.up();
-    await expect(nested).toHaveCount(1);
+    await expect(nested).toHaveCount(0);
+    const point = await centerOf(rowOf(dragged.threadId));
+    await browser.evaluate(({ x, y }) => {
+      document.elementFromPoint(x, y)?.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          button: 2,
+          clientX: x,
+          clientY: y,
+        }),
+      );
+      return null;
+    }, point);
+    await screen.getByRole("menuitem", "Child threads", { exact: true }).hover();
+    await screen.getByRole("menuitem", "Remove from main thread").waitFor();
     await app.screenshot("24-still-links");
   },
 );

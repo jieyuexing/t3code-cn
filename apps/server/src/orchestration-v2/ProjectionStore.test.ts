@@ -471,6 +471,59 @@ it.effect("loads a shell snapshot while the writer connection is occupied", () =
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect("reads a group lead and unchanged legacy tags after reopening SQLite", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "group-lead-readback-" });
+    const dbPath = path.join(directory, "statev2.sqlite");
+    const projectionLayer = () =>
+      ProjectionStore.layer.pipe(
+        Layer.provide(NodeCrypto.layerDigest),
+        Layer.provide(SqlitePersistence.layerFromPath(dbPath)),
+      );
+    const lead = ThreadId.make("thread:group-lead:source");
+    const member = ThreadId.make("thread:group-lead:member");
+    const group = { id: "group-lead-group", name: "Group" };
+    const tags = ["cn:research:persisted-tag", "cn:company"];
+    const now = yield* DateTime.now;
+    yield* Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      yield* store.apply(
+        threadCreatedEvent(
+          "group-lead-created",
+          makeThread(lead, now, {
+            group,
+            groupLeadId: group.id,
+          }),
+        ),
+      );
+      yield* store.apply(
+        threadCreatedEvent(
+          "group-member-created",
+          makeThread(member, now, {
+            group,
+            tags,
+          }),
+        ),
+      );
+    }).pipe(Effect.provide(projectionLayer()), Effect.scoped);
+    yield* Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const { threads } = yield* store.getShellSnapshot();
+      assert.equal(threads.find((thread) => thread.id === lead)?.groupLeadId, group.id);
+      assert.isUndefined(threads.find((thread) => thread.id === member)?.groupLeadId);
+      assert.deepEqual((yield* store.getThreadProjection(member)).thread.tags, tags);
+      assert.deepEqual(
+        (yield* store.getUnarchivedThreadGroups())
+          .filter((thread) => thread.groupLeadId === group.id)
+          .map(({ threadId }) => threadId),
+        [lead],
+      );
+    }).pipe(Effect.provide(projectionLayer()), Effect.scoped);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("routes full projection reads to readers and retains uncommitted writer state", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;

@@ -17,15 +17,10 @@ import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural } from "gt-i18n";
 
-import {
-  nestedResearch,
-  withoutResearchHidden,
-} from "@t3tools/client-runtime/mobile-research/threads";
 import { m } from "../../i18n/messages.ts";
 import { readPreferences } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { researchHiddenKeysAtom } from "../../state/researchVisibility.cn.ts";
 import { environmentSession, readEnvironmentScope } from "../../state/server.ts";
 import {
   connectedEnvironmentIdsAtom,
@@ -818,11 +813,6 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
     threads: listed,
     section,
     now: nowIso,
-    delegatedUnderParent: nestedResearch(
-      listed,
-      nowIso,
-      withoutResearchHidden(listed, appAtomRegistry.get(researchHiddenKeysAtom)),
-    ).underParent,
   });
   const assignments = createThreadMovePlanner({
     allThreads: shells,

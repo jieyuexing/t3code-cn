@@ -1,3 +1,4 @@
+import { isThreadGroupLead } from "@t3tools/contracts/orchestrationV2";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -26,16 +27,9 @@ import {
 } from "@t3tools/client-runtime/state/thread-sort";
 import { RESEARCH_DROP_CLASS_NAME } from "../../cn/researchThreads/researchDropClassName.cn";
 import {
-  researchRowArrowKeys,
-  ResearchSummary,
-  ResearchThreadRows,
-  ResearchToggle,
-} from "../../cn/researchThreads/ResearchThreadRows.cn";
-import {
   SidebarTreeLines,
   TREE_ROW_CLASS_NAME,
   TREE_ROW_PADDING_CLASS_NAME,
-  TREE_RESEARCH_INDENT_CLASS_NAME,
   type SidebarTreeRow,
 } from "./sidebarFixedTree.cn";
 import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
@@ -917,7 +911,6 @@ type SidebarThreadRowProps = {
   /** Outline rows: the group's color, drawn behind the row. */
   groupTint?: ProjectIconColor | undefined;
   /** fork：画在这一行下面的子会话。 */
-  researchThreads?: readonly SidebarThreadSummary[] | undefined;
   layout: SidebarRowLayout;
   navigationParent?: string | undefined;
   /** Read by the list motion, which fades a row that moves into or out of Working. */
@@ -1381,15 +1374,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         ...sortable.listeners,
       }
     : { style: undefined };
-  const researchRows = props.researchThreads ? (
-    <ResearchThreadRows
-      main={thread}
-      threads={props.researchThreads}
-      indentClassName={props.tree && TREE_RESEARCH_INDENT_CLASS_NAME}
-      onOpen={onThreadActivate}
-      onContextMenu={onContextMenu}
-    />
-  ) : null;
   const destinationVerb = sortable?.isDragging
     ? props.dropVerb
     : props.sweepAction === "unsnooze"
@@ -1427,14 +1411,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     (["top", "middle", "bottom"] as const).some((line) =>
       props.layout[line].some((token) => token.id === "title" && token.form === "wrap"),
     );
-  // fork: 子会话的收起箭头在标题那一行最前面。
-  const childToggle = props.researchThreads ? (
-    <ResearchToggle
-      main={thread}
-      threads={props.researchThreads}
-      row={{ variant, tree: props.tree, dragInGroup: props.dragInGroup, titleWraps }}
-    />
-  ) : null;
   // fork: in folder and outline rows the hover controls float over the end of the line instead of
   // taking room, so what they cover fades rather than the title rewrapping. A working duration is
   // as wide as the controls and leaves nothing covered.
@@ -1443,7 +1419,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     // fork: 改名和按住 ⌘ 时按钮不显示，已唤醒的按钮自己占位，都没有盖住条数。
     !isRenaming &&
     !jumpHintLabel &&
-    !(childToggle && isWoke) &&
     !(
       variant === "outline" &&
       props.section === "working" &&
@@ -1451,9 +1426,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ) &&
     (snoozeMenuOpen
       ? "[mask-image:linear-gradient(to_left,transparent_2.25rem,black_3.25rem)]"
-      : "group-any-hover/sidebar-row:[mask-image:linear-gradient(to_left,transparent_2.25rem,black_3.25rem)] group-has-[:focus-visible:not([data-research-toggle])]/sidebar-row:[mask-image:linear-gradient(to_left,transparent_2.25rem,black_3.25rem)]");
-  // fork: 非卡片行的渐隐套在标题和条数外面，条数占走多少，标题露出的部分都和没有子会话时一样。
-  const titleShell = childToggle !== null && variant !== "card";
+      : "group-any-hover/sidebar-row:[mask-image:linear-gradient(to_left,transparent_2.25rem,black_3.25rem)] group-has-[:focus-visible]/sidebar-row:[mask-image:linear-gradient(to_left,transparent_2.25rem,black_3.25rem)]");
   const title = isRenaming ? (
     <ThreadRenameInput
       title={renamingTitle}
@@ -1464,8 +1437,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       // Stretched, so a spacer on the title's line cannot take half the field.
       className={cn(
         sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, true),
-        // fork: 有收起箭头时改名框不往左探，免得盖住箭头。
-        variant !== "card" && (props.researchThreads ? "-me-1" : "-mx-1"),
+        variant !== "card" && "-mx-1",
       )}
     />
   ) : (
@@ -1474,7 +1446,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       className={cn(
         "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
         sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
-        !titleShell && coveredByControlsClassName,
+        coveredByControlsClassName,
         shouldRecede ? "font-normal" : "font-medium",
         isRegeneratingTitle
           ? "relative truncate text-muted-foreground"
@@ -1504,6 +1476,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       )}
       dir={textDirection(thread.title)}
     >
+      {isThreadGroupLead(thread) ? (
+        <span data-group-lead className="me-1 font-medium text-primary">
+          {gt`Group lead`}
+        </span>
+      ) : null}
       {thread.title}
       {isRegeneratingTitle ? (
         <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
@@ -1949,8 +1926,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const topTokens = tokensFor("top").filter((token) => token !== slotTime);
   // The pin sits after a leading project icon, where it sat before the line could be arranged.
   const leadingTopTokens = topTokens[0]?.id === "projectIcon" ? 1 : 0;
-  const cardToggle = (line: "top" | "middle" | "bottom") =>
-    variant === "card" && titleLine === line ? childToggle : null;
   const metaLine = bottomFolds ? null : (
     <div
       className={cn(
@@ -1963,7 +1938,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           (titleWraps ? (titleGrows ? "min-h-5 items-start" : "h-10 items-start") : "h-5"),
       )}
     >
-      {cardToggle("bottom")}
       {renderLine("bottom", tokensFor("bottom"))}
     </div>
   );
@@ -2009,29 +1983,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       hoverControlRenders &&
         !isWoke &&
         !isRenaming &&
-        "group-any-hover/sidebar-row:pointer-events-none group-any-hover/sidebar-row:opacity-0 group-has-[:focus-visible:not([data-research-toggle])]/sidebar-row:opacity-0",
+        "group-any-hover/sidebar-row:pointer-events-none group-any-hover/sidebar-row:opacity-0 group-has-[:focus-visible]/sidebar-row:opacity-0",
       // The open menu takes the row's hover, so it holds the label where hover put it.
       snoozeMenuOpen && hoverControlRenders && !isWoke && "pointer-events-none opacity-0",
-    );
-    const titleWithSummary = titleShell ? (
-      <span
-        className={cn(
-          "flex items-center",
-          sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, true),
-          coveredByControlsClassName,
-        )}
-      >
-        {title}
-        {props.researchThreads ? (
-          <ResearchSummary
-            main={thread}
-            threads={props.researchThreads}
-            className={cn("transition-opacity", labelYieldsClassName, jumpHintLabel && "hidden")}
-          />
-        ) : null}
-      </span>
-    ) : (
-      title
     );
     return (
       <li
@@ -2068,7 +2022,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               tabIndex={0}
               data-sidebar-row={threadKey}
               data-sidebar-parent={props.navigationParent}
-              onKeyDownCapture={childToggle ? researchRowArrowKeys : undefined}
               aria-label={accessibility.label}
               aria-current={accessibility.current}
               data-testid={
@@ -2105,7 +2058,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         >
           {/* `contents` keeps one-line rows a single flex row. */}
           <div className={stacked ? "flex min-h-6 min-w-0 items-center gap-2.5" : "contents"}>
-            {childToggle}
             {inFolder || !shows("projectIcon") ? null : (
               <span
                 className={cn(
@@ -2132,17 +2084,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 data-sidebar-tree-icon={props.tree ? "" : undefined}
                 className={cn(
                   "flex shrink-0 items-center justify-start",
-                  // fork: 有收起箭头时留白归箭头，图标排在它后面。
-                  childToggle
-                    ? "-me-1.5"
-                    : cn("-me-2.5", props.tree ? "-ms-3.5 w-3.5" : "-ms-5.5 w-5.5"),
+                  "-me-2.5",
+                  props.tree ? "-ms-3.5 w-3.5" : "-ms-5.5 w-5.5",
                 )}
               >
                 {projectFavicon}
               </span>
             ) : null}
             {draftIndicator}
-            {titleWithSummary}
+            {title}
             {outline ? (
               // The title keeps most of the line: a long machine or model name truncates first.
               <span
@@ -2318,7 +2268,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             <SidebarThreadTagLine>{renderLine("bottom", tagLineTokens)}</SidebarThreadTagLine>
           ) : null}
         </ThreadHoverCardTrigger>
-        {researchRows}
         {props.tree && !sortable?.isDragging ? (
           // 放在行面之后，选中和悬停的底色盖不住竖线。
           <SidebarTreeLines levels={props.treeLevels ?? 0} />
@@ -2357,7 +2306,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             tabIndex={0}
             data-sidebar-row={threadKey}
             data-sidebar-parent={props.navigationParent}
-            onKeyDownCapture={childToggle ? researchRowArrowKeys : undefined}
             aria-label={accessibility.label}
             aria-current={accessibility.current}
             data-testid="sidebar-row-card"
@@ -2396,7 +2344,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 LINE_BADGE_ROOM_CLASS_NAME,
               )}
             >
-              {cardToggle("top")}
               {draftIndicator}
               {renderLine("top", topTokens.slice(0, leadingTopTokens))}
               {/* Left of the status slot, the pin would slide when hover swaps the
@@ -2404,16 +2351,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               {pinIndicator}
               {hostPressureIcon}
               {renderLine("top", topTokens.slice(leadingTopTokens))}
-              {props.researchThreads ? (
-                <ResearchSummary
-                  main={thread}
-                  threads={props.researchThreads}
-                  card={{
-                    hasControls: hasStatusSlotControls,
-                    hidden: snoozeMenuOpen || Boolean(jumpHintLabel),
-                  }}
-                />
-              ) : null}
             </div>
             {sortable?.isDragging ? (
               dragDestination
@@ -2525,14 +2462,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   : "h-5 items-center",
               )}
             >
-              {cardToggle("middle")}
               {titleLineItems}
             </div>
           )}
           {metaLine}
         </div>
       </ThreadHoverCardTrigger>
-      {researchRows}
     </li>
   );
 });
