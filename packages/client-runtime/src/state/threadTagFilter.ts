@@ -4,6 +4,7 @@ import {
   isListedThreadLineage,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
+import { carriesCompanyData } from "@t3tools/contracts/threadTags";
 
 import { threadKey } from "./entities.ts";
 
@@ -61,6 +62,17 @@ function hasHiddenTag(
   return hiddenTags?.some((tag) => tags?.includes(tag) === true) === true;
 }
 
+/** fork: company threads no longer get a visible `ETECH` tag, so hiding it reads their markers. */
+function hidesCompanyThread(
+  tags: ReadonlyArray<string> | undefined,
+  hiddenTags: ReadonlyArray<string> | null,
+): boolean {
+  return (
+    hiddenTags?.some((tag) => tag.trim().toLowerCase() === "etech") === true &&
+    carriesCompanyData(tags ?? [])
+  );
+}
+
 /**
  * Keys of threads the tag filter hides. Children (subagents, side chats, delegated tasks) follow
  * their parent; while any environment hides tags, a child whose parent is not loaded stays hidden.
@@ -94,6 +106,11 @@ export function hiddenThreadKeys(
     const entry = byKey.get(key);
     if (entry === undefined) return false;
     const { thread, environment } = entry;
+    // fork: a company child stays hidden even when its parent is visible.
+    if (hidesCompanyThread(thread.tags, environment.hiddenTags)) {
+      hiddenByKey.set(key, true);
+      return true;
+    }
     const parentKey = visibilityParentKey(environment.environmentId, thread);
     const followsParent =
       parentKey !== null && (byKey.has(parentKey) || alreadyHidden.has(parentKey));

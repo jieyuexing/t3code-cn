@@ -108,3 +108,65 @@ describe("hiddenThreadKeys", () => {
     expect(visibleLinkedThreads(rows, local, loaded, NO_HIDDEN_THREADS, false)).toBe(rows);
   });
 });
+
+describe("hiddenThreadKeys with a hidden ETECH tag", () => {
+  const ids = (
+    threads: ReadonlyArray<ReturnType<typeof thread>>,
+    hiddenTags: Array<string> | null,
+    ...archivePage: [alreadyHidden?: Set<string>, loadedElsewhere?: Set<string>]
+  ) =>
+    [
+      ...hiddenThreadKeys([{ environmentId: local, threads, hiddenTags }], ...archivePage),
+    ].toSorted();
+  const keys = (...names: Array<string>) => names.map((id) => key(local, id)).toSorted();
+
+  const company = [
+    thread("marker", ["cn:company"]),
+    thread("legacy", [" Etech "]),
+    thread("auto", ["cn:auto:etech"]),
+    thread("auto-visible", ["CN:Auto-Visible:ETECH"]),
+  ];
+  const unprotected = [
+    thread("plain", []),
+    thread("untagged", ["cn:untag:etech"]),
+    thread("grouped", ["cn:grouped:etech"]),
+  ];
+
+  it("hides threads that carry company data however the setting is spelled", () => {
+    for (const setting of ["ETECH", " etech "]) {
+      expect(ids([...company, ...unprotected], [setting])).toEqual(
+        keys("marker", "legacy", "auto", "auto-visible"),
+      );
+    }
+  });
+
+  it("leaves company threads alone unless ETECH is hidden, and other tags exact", () => {
+    expect(ids(company, null)).toEqual([]);
+    expect(ids(company, ["private", "cn"])).toEqual([]);
+    expect(ids([thread("cased", ["Private"])], ["private", "ETECH"])).toEqual([]);
+  });
+
+  it("keeps a company child hidden under a visible parent, live or archived", () => {
+    const parent = { id: "plain", relationship: "subagent" } as const;
+    const children = [
+      thread("company-subagent", ["cn:company"], parent),
+      thread("company-task", ["cn:company"], undefined, { environmentId: local, id: "plain" }),
+      thread("grandchild", [], { id: "company-subagent", relationship: "subagent" }),
+      thread("ordinary-subagent", ["private"], parent),
+    ];
+    const expected = keys("company-subagent", "company-task", "grandchild");
+    expect(ids([thread("plain", []), ...children], ["ETECH", "private"])).toEqual(expected);
+    expect(ids(children, ["ETECH", "private"], new Set(), new Set(keys("plain")))).toEqual(
+      expected,
+    );
+  });
+
+  it("hides the children of a company thread across environments", () => {
+    const task = thread("task", [], undefined, { environmentId: local, id: "marker" });
+    const hidden = hiddenThreadKeys([
+      { environmentId: local, threads: company.slice(0, 1), hiddenTags: ["ETECH"] },
+      { environmentId: linked, threads: [task, thread("own", ["cn:company"])], hiddenTags: null },
+    ]);
+    expect([...hidden].toSorted()).toEqual([key(linked, "task"), key(local, "marker")].toSorted());
+  });
+});
