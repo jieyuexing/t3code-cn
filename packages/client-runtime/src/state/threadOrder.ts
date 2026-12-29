@@ -497,7 +497,7 @@ function createGroupLeadMovePlanner(input: {
       ? null
       : placeAt([moved], target.position, unit, probe);
   };
-  return (id: string, destination: ThreadMoveDestination, probe = false) => {
+  const planDirect = (id: string, destination: ThreadMoveDestination, probe: boolean) => {
     const unit = unitOf(id);
     if (!writable.has(id) || (unit !== undefined && groups.fixed.has(id))) return null;
     if (typeof destination !== "string") {
@@ -543,6 +543,246 @@ function createGroupLeadMovePlanner(input: {
       ? moveUnitBefore(unit, adjacentUnit, probe)
       : (moveUnitBefore(adjacentUnit, unit, probe) ??
           placeWholeUnit(unit, adjacentUnit.position + 1, probe));
+  };
+
+  const canWriteKey = (id: string) =>
+    writable.has(id) && (!pinned || orderedById.get(id)?.pinnedAt != null);
+  const groupsWithImplicitKeys = new Set(
+    input.ordered.flatMap((row) =>
+      row.group && storedKey(row, input.section) === null ? [row.group.id] : [],
+    ),
+  );
+  const contextualRows = new Map<string, OrderRow[]>();
+  for (const row of context) {
+    if (!row.group) continue;
+    const rows = contextualRows.get(row.group.id) ?? [];
+    rows.push(row);
+    contextualRows.set(row.group.id, rows);
+  }
+  const anchors = units.map(unitAnchor);
+  const anchorKeys = anchors.map((id) => (id === null ? null : (keys.get(id) ?? null)));
+  const tiedStart: number[] = [];
+  const tiedEnd: number[] = [];
+  const blocked = [0];
+  const nested = [0];
+  for (const unit of units) {
+    const pos = unit.position;
+    const previous = units[pos - 1];
+    tiedStart.push(
+      previous && sameLane(previous, unit) && anchorKeys[pos] === anchorKeys[pos - 1]
+        ? tiedStart[pos - 1]!
+        : pos,
+    );
+    blocked.push(blocked[pos]! + Number(unit.members.some((id) => !canWriteKey(id))));
+    nested.push(
+      nested[pos]! + Number(unit.members.some((id) => (groups.paths.get(id)?.length ?? 0) > 1)),
+    );
+  }
+  for (let pos = units.length - 1; pos >= 0; pos -= 1) {
+    const next = units[pos + 1];
+    tiedEnd[pos] =
+      next && sameLane(units[pos]!, next) && anchorKeys[pos] === anchorKeys[pos + 1]
+        ? tiedEnd[pos + 1]!
+        : pos;
+  }
+  const boundary = (pos: number, unit: Unit) =>
+    units[pos] && sameLane(units[pos]!, unit) ? pos : null;
+  const keyAt = (pos: number | null) => (pos === null ? null : anchorKeys[pos]!);
+  // oxlint-disable-next-line effecttsgo/global-date -- 投影使用与调用方写入时相同的本机时钟。
+  const occurredAt = new Date().toISOString();
+  const projected = (
+    slice: readonly Unit[],
+    assignments: readonly { id: string; orderKey: string }[],
+  ) => {
+    const saved = new Map(assignments.map(({ id, orderKey }) => [id, orderKey]));
+    const inputRows = slice.flatMap((unit) =>
+      unit.members.map((id) => {
+        const row = orderedById.get(id)!;
+        const key = saved.get(id);
+        return key === undefined
+          ? row
+          : pinned
+            ? { ...row, pinOrderKey: key }
+            : { ...row, activeOrderKey: key, activeOrderAt: occurredAt };
+      }),
+    );
+    const ordered = pinned
+      ? sortPinnedThreadsByOrderKey(inputRows)
+      : sortActiveThreadsByOrderKey(
+          inputRows,
+          undefined,
+          slice.flatMap((unit) =>
+            unit.group === undefined ? [] : (contextualRows.get(unit.group) ?? []),
+          ),
+        );
+    return flatGroupLeadOrder(adjacentGroupMembers(ordered, !pinned), tree).map(rowId);
+  };
+  const repairRange = (start: number, end: number, goal: () => readonly Unit[], probe: boolean) => {
+    const lane = units[start]!;
+    // 只有边界无可插入的键才扩大范围。菜单用前缀计数判断可写性，无需为同键区间逐行生成写入。
+    const left = boundary(start - 1, lane);
+    const right = boundary(end + 1, lane);
+    let windows = [{ start, end }];
+    if (left !== null && keyAt(left) === null) windows = [{ start: tiedStart[left]!, end }];
+    else if (left !== null && right !== null && keyAt(left) === keyAt(right)) {
+      const prefix = { start: tiedStart[left]!, end };
+      const suffix = { start, end: tiedEnd[right]! };
+      windows =
+        prefix.end - prefix.start <= suffix.end - suffix.start
+          ? [prefix, suffix]
+          : [suffix, prefix];
+    }
+    for (const window of windows) {
+      if (
+        blocked[window.end + 1] !== blocked[window.start] ||
+        nested[window.end + 1] !== nested[window.start]
+      )
+        continue;
+      const lower = keyAt(boundary(window.start - 1, lane));
+      const upper = keyAt(boundary(window.end + 1, lane));
+      if (tryBetween(lower, upper) === null) continue;
+      if (probe) return [];
+      const ordered = [
+        ...units.slice(window.start, start),
+        ...goal(),
+        ...units.slice(end + 1, window.end + 1),
+      ];
+      let previous = lower;
+      return ordered.flatMap((unit) =>
+        unit.members.map((id) => {
+          const orderKey = tryBetween(previous, upper)!;
+          previous = orderKey;
+          return { id, orderKey };
+        }),
+      );
+    }
+    return null;
+  };
+
+  return (id: string, destination: ThreadMoveDestination, probe = false) => {
+    const unit = unitOf(id);
+    if (!unit || !canWriteKey(id) || groups.fixed.has(id))
+      return planDirect(id, destination, probe);
+    const position = unit.position;
+    const members = orderedById.get(id)?.group
+      ? direct.get(orderedById.get(id)!.group!.id)
+      : undefined;
+    const index = indexInGroup.get(id);
+    const after =
+      typeof destination === "string" ? destination === "down" : destination.placement === "after";
+    const targetId =
+      typeof destination !== "string"
+        ? destination.targetId
+        : index === undefined
+          ? null
+          : (members?.[index + (after ? 1 : -1)] ?? null);
+
+    let start = position;
+    let end = position;
+    let reorder: () => Unit[];
+    let siblingTarget: string | null = null;
+    const targetScope = targetId === null ? undefined : unitOf(targetId);
+    if (targetId && targetScope === unit && members) {
+      const first = groups.fixed.has(targetId);
+      const target = first ? members[0]! : targetId;
+      const insertAfter = !first && after;
+      const targetIndex = indexInGroup.get(target)!;
+      if (index === targetIndex || index === targetIndex + (insertAfter ? 1 : -1)) return null;
+      siblingTarget = target;
+      reorder = () => {
+        const peers = threadOrderAfterMove(members, id, {
+          targetId: target,
+          placement: insertAfter ? "after" : "before",
+        })!;
+        let at = 0;
+        return [
+          {
+            ...unit,
+            members: unit.members.map((row) => (groups.fixed.has(row) ? row : peers[at++]!)),
+          },
+        ];
+      };
+    } else {
+      if (
+        typeof destination !== "string" &&
+        (destination.section === "settled" || targetScope === unit)
+      )
+        return planDirect(id, destination, probe);
+      let slot: number;
+      if (typeof destination === "string") {
+        const target = units[position + (after ? 1 : -1)];
+        if (!target || !sameLane(unit, target)) return null;
+        slot = target.position + (after ? 1 : 0);
+      } else {
+        if (targetId !== null && !targetScope) return null;
+        slot = targetScope ? targetScope.position + (after ? 1 : 0) : after ? units.length : 0;
+        if (!pinned)
+          slot = unit.group === undefined ? Math.max(slot, firstLoose) : Math.min(slot, firstLoose);
+      }
+      start = Math.min(position, slot);
+      end = Math.max(position, slot - 1);
+      if (start === end) return null;
+      reorder = () => {
+        const ordered = units.slice(start, end + 1);
+        ordered.splice(position - start, 1);
+        ordered.splice(slot > position ? slot - start - 1 : slot - start, 0, unit);
+        return ordered;
+      };
+    }
+    let targetOrder: Unit[] | undefined;
+    const goal = () => (targetOrder ??= reorder());
+    const left = boundary(start - 1, unit);
+    const right = boundary(end + 1, unit);
+    // 子树可以占多个平铺组头，涉及这些位置时沿用现有规划。
+    if (nested[(right ?? end) + 1] !== nested[left ?? start])
+      return planDirect(id, destination, probe);
+    const affected = units.slice(start, end + 1);
+    const needsProjection =
+      affected.some(
+        (block) =>
+          (block.group !== undefined && groupsWithImplicitKeys.has(block.group)) ||
+          tiedStart[block.position] !== tiedEnd[block.position],
+      ) || affected.some((block) => keyAt(block.position) === null);
+    if (probe && repairRange(start, end, goal, true)) return [];
+    const fast = planDirect(id, destination, probe && !needsProjection);
+    if (fast && !needsProjection) return fast;
+    const check = (candidate: ReturnType<typeof planDirect>) => {
+      if (!candidate?.length || candidate.some(({ id }) => !canWriteKey(id))) return null;
+      const wanted = [
+        ...(left === null ? [] : [units[left]!]),
+        ...goal(),
+        ...(right === null ? [] : [units[right]!]),
+      ].flatMap((item) => item.members);
+      const actual = projected(units.slice(left ?? start, (right ?? end) + 1), candidate);
+      return wanted.every((id, index) => actual[index] === id) ? candidate : null;
+    };
+    const valid = check(fast);
+    if (valid) return valid;
+
+    if (siblingTarget) {
+      const siblingOrder = goal()[0]!.members.filter((id) => !groups.fixed.has(id));
+      const placeSibling = (member: string) => {
+        const at = siblingOrder.indexOf(member);
+        return check(
+          bounded(
+            [member],
+            siblingOrder[at - 1] ?? edge(start - 1, unit),
+            siblingOrder[at + 1] ?? null,
+          ),
+        );
+      };
+      const local = placeSibling(id) ?? placeSibling(siblingTarget);
+      if (local) return local;
+    } else if (end === start + 1) {
+      // 交换两块时，优先尝试只改要提前的块的占位会话。
+      const front = unitAnchor(units[end]);
+      const back = unitAnchor(units[start]);
+      if (front !== null) {
+        const local = check(bounded([front], edge(start - 1, unit), back));
+        if (local) return local;
+      }
+    }
+    return repairRange(start, end, goal, probe);
   };
 }
 
