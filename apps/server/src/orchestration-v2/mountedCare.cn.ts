@@ -37,9 +37,9 @@ import { installThreadHistory } from "./threadHistory.cn.ts";
 import { canBeGroupMember, groupMemberBusy } from "./threadGroups.ts";
 
 /** 人刚动过的会话不代为整理。 */
-export const MOUNTED_QUIET_MS = 30 * 60_000;
+const MOUNTED_QUIET_MS = 30 * 60_000;
 /** 版本凭据的有效期；过期要重新读进度。 */
-export const MOUNTED_VERSION_TTL_MS = 30 * 60_000;
+const MOUNTED_VERSION_TTL_MS = 30 * 60_000;
 
 const UPDATE_LIMIT = 8;
 const TITLE_CHARS = 120;
@@ -722,20 +722,17 @@ export const noteHumanCommand = (care: MountedCare["Service"], command: Orchestr
 export const forgetHumanCommand = (care: MountedCare["Service"], command: OrchestrationV2Command) =>
   care.untouch(command.commandId).pipe(Effect.ignoreCause);
 
-export const mountedTagOf = (thread: Pick<OrchestrationV2ThreadShell, "tags">) =>
+const mountedTagOf = (thread: Pick<OrchestrationV2ThreadShell, "tags">) =>
   thread.tags?.findLast((tag) => tag.startsWith(RESEARCH_TAG_PREFIX));
 
 /** 只认子会话上的显式直接挂载；同组、委派、同名都不算。 */
-export const isMountedUnder = (
-  actor: OrchestrationV2ThreadShell,
-  child: OrchestrationV2ThreadShell,
-) =>
+const isMountedUnder = (actor: OrchestrationV2ThreadShell, child: OrchestrationV2ThreadShell) =>
   child.id !== actor.id &&
   canBeGroupMember(child) &&
   mountedTagOf(child) === researchTagFor(actor.id);
 
 /** 挂载只有一层：自己正挂在别人下面的会话不能当主会话。 */
-export const canCareForMounted = Effect.fn("MountedCare.canCare")(function* (
+const canCareForMounted = Effect.fn("MountedCare.canCare")(function* (
   actor: OrchestrationV2ThreadShell,
 ) {
   if (!canBeGroupMember(actor)) return false;
@@ -775,7 +772,7 @@ const companyAllows = Effect.fn("MountedCare.companyAllows")(function* (
     );
 });
 
-export const mountedAccess = Effect.fn("MountedCare.access")(function* (
+const mountedAccess = Effect.fn("MountedCare.access")(function* (
   viewer: MountedViewer,
   child: OrchestrationV2ThreadShell,
 ) {
@@ -1013,7 +1010,7 @@ const inverse = { rename: "rename", settle: "restore", restore: "settle" } as co
 export const inverseOperation = (operation: MountedOperation): MountedOperation =>
   inverse[operation];
 
-export const operationOf = (command: MountedCareCommand): MountedOperation =>
+const operationOf = (command: MountedCareCommand): MountedOperation =>
   command.type === "thread.settle"
     ? "settle"
     : command.type === "thread.unsettle"
@@ -1114,7 +1111,7 @@ export const checkMountedWrite = Effect.fn("MountedCare.checkWrite")(function* (
   return { refusal: null, restore: record?.before };
 });
 
-export const clipText = (text: string, limit: number) => {
+const clipText = (text: string, limit: number) => {
   const trimmed = text.trim();
   return trimmed.length > limit ? `${trimmed.slice(0, limit).toWellFormed()}…` : trimmed;
 };
