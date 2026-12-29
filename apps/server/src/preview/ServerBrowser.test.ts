@@ -5140,6 +5140,48 @@ it.effect("an explicit headed open fails instead of falling back to headless", (
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect(
+  "an explicit headed open on a stuck desktop page times out and leaves no tab behind",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { broker, tabId } = yield* ready;
+        const manager = yield* Manager.PreviewManager;
+        const stalled = Promise.withResolvers<void>();
+        const answered = Promise.withResolvers<void>();
+        const open = (mode: "headed" | "headless") =>
+          broker.invoke<PreviewAutomationStatus>({
+            scope,
+            operation: "open",
+            input: { mode, show: false, reuseExistingTab: false },
+          });
+        desktopSetup = () => {
+          stalled.resolve();
+          return answered.promise;
+        };
+        desktopRendersNext = true;
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            vi.useRealTimers();
+            answered.resolve();
+          }),
+        );
+        const outcome = yield* open("headed").pipe(Effect.flip, Effect.forkScoped);
+        yield* Effect.promise(() => stalled.promise);
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(15_000));
+        expect(yield* Fiber.join(outcome)).toMatchObject({
+          _tag: "PreviewAutomationTimeoutError",
+          timeoutMs: 15_000,
+        });
+        const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
+        expect(sessions.map((session) => session.tabId)).toEqual([tabId]);
+        vi.useRealTimers();
+        expect(yield* open("headless")).toMatchObject({ mode: "headless", isolated: true });
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
 it.effect("a tab in a minimized T3 window counts as background even while its panel shows it", () =>
   Effect.scoped(
     Effect.gen(function* () {
