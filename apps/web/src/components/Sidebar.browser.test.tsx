@@ -947,6 +947,15 @@ describe("sidebar thread click", () => {
 describe("sidebar rename", () => {
   it("keeps the row while it is renamed, and ends the rename when the row leaves", async () => {
     using stack = new DisposableStack();
+    // 用例要验证结束编辑后会话移入折叠的「工作中」分区，固定目录不会这样分区。
+    const optionsKey = "t3code.cn.sidebarListOptionsOff";
+    const previousOptions = localStorage.getItem(optionsKey);
+    localStorage.setItem(optionsKey, '["fixedTree"]');
+    stack.defer(() =>
+      previousOptions === null
+        ? localStorage.removeItem(optionsKey)
+        : localStorage.setItem(optionsKey, previousOptions),
+    );
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
     __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
