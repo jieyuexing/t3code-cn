@@ -340,6 +340,57 @@ it.effect.each([false, true])(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect.each([false, true])(
+  "keeps a settled thread's latest settlement, which authorizes its cleanup (offline=%s)",
+  (offline) =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const prune = () => maintenance.pruneEventStore(Effect.void, { offline });
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:prune-settled");
+      const thread = makeThread(threadId, now);
+      const settled = { ...thread, settledOverride: "settled" as const, settledAt: now };
+      const write = (
+        type: "thread.settled" | "thread.unsettled" | "thread.metadata-updated",
+        name: string,
+        payload: OrchestrationV2AppThread,
+      ) =>
+        sink.write({
+          events: [
+            {
+              id: EventId.make(`event:prune-settled:${name}`),
+              type,
+              threadId,
+              providerInstanceId,
+              occurredAt: now,
+              payload,
+            },
+          ],
+        });
+      yield* sink.write({ events: [threadCreated(thread, now)] });
+      yield* write("thread.settled", "first", settled);
+      yield* write("thread.unsettled", "reopened", thread);
+      yield* write("thread.settled", "latest", settled);
+      yield* write("thread.metadata-updated", "renamed", settled);
+
+      yield* prune();
+      yield* TestClock.adjust("1 day");
+      assert.equal((yield* prune()).deletedEventCount, 2);
+      assert.deepEqual(yield* remainingEventIds(threadId), [
+        "event:turn-item-compaction:thread",
+        "event:prune-settled:latest",
+        "event:prune-settled:renamed",
+      ]);
+      assert.deepEqual(yield* projections.getCurrentSettlement(threadId), {
+        eventId: EventId.make("event:prune-settled:latest"),
+        settlementId: EventId.make("event:prune-settled:latest"),
+        keepResources: false,
+      });
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect.each([
   { offline: false, otherStreams: 0 },
   { offline: true, otherStreams: 0 },

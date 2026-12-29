@@ -242,6 +242,14 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               -- Codex usage history reads the selection a run attempt started with.
               WHEN event.event_type = 'run.updated'
                 AND ${isRunning} THEN 0
+              -- A settled thread's latest settlement says what may still be cleaned up for it.
+              WHEN event.event_type = 'thread.settled'
+                AND event.stream_version = (
+                  SELECT MAX(settlement.stream_version) FROM orchestration_events AS settlement
+                  WHERE settlement.aggregate_kind = event.aggregate_kind
+                    AND settlement.stream_id = event.stream_id
+                    AND settlement.event_type = 'thread.settled'
+                ) THEN 0
               -- The newest row keeps each stream's high water, stream_version, and snapshot sequence.
               WHEN event.stream_version = (
                 SELECT MAX(newer.stream_version) FROM orchestration_events AS newer
@@ -337,6 +345,13 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                 AND sequence <= ${head}
                 AND event_type IN ('subagent.updated', 'turn-item.updated')
                 AND ${promptSequence} IS NOT NULL
+            `;
+            // A settled thread's latest settlement says what may still be cleaned up for it.
+            yield* sql`
+              INSERT OR IGNORE INTO _prune_keep_sequences (sequence)
+              SELECT MAX(sequence) FROM orchestration_events
+              WHERE aggregate_kind = 'thread' AND event_type = 'thread.settled'
+              GROUP BY stream_id
             `;
             yield* sql`
               DELETE FROM orchestration_events

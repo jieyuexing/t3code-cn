@@ -36,6 +36,8 @@ import * as ThreadViewers from "./ThreadViewers.ts";
 import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
+import * as MountedCare from "./mountedCare.cn.ts";
+import { guardCompanyDataTarget } from "../mcp/dispatchBalancer.cn.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
@@ -184,6 +186,8 @@ const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
   ),
 );
 
+const layerMountedCare = MountedCare.layerWith(guardCompanyDataTarget);
+
 const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -197,6 +201,7 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
       layerProviderAuthServiceProvided,
       layerRunExecutionServiceProvided,
       TurnItemPositionStore.layer,
+      layerMountedCare,
     ),
   ),
 );
@@ -253,6 +258,7 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
       ProviderSwitchService.layer,
       layerRunExecutionServiceProvided,
       ThreadForkService.layer,
+      layerMountedCare,
     ),
   ),
 );
@@ -423,6 +429,7 @@ export const layerCore = Layer.mergeAll(
   layerProviderSessionManagerProvided,
   layerProviderAuthServiceProvided,
   layerProviderRuntimeRecoveryProvided,
+  layerMountedCare,
   layerProjectionMaintenanceProvided,
   layerLegacyV1ThreadImporterProvided,
   layerProviderContinuationWorkerProvided,

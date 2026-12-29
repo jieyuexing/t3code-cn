@@ -71,6 +71,8 @@ import {
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
+import { researchTagFor } from "@t3tools/contracts/threadTags";
+import { collectMountedUpdates, MountedCare } from "./mountedCare.cn.ts";
 import { withMessageReferences } from "./NotificationMailbox.ts";
 import {
   backgroundCompactionApplyReason,
@@ -474,6 +476,7 @@ export const layer: Layer.Layer<
   | EventSink.EventSinkV2
   | ContextHandoffService.ContextHandoffServiceV2
   | IdAllocator.IdAllocatorV2
+  | MountedCare
   | FileSystem.FileSystem
   | Path.Path
   | ServerConfig.ServerConfig
@@ -507,6 +510,7 @@ export const layer: Layer.Layer<
     const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+    const mountedCare = yield* MountedCare;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
@@ -2232,6 +2236,26 @@ export const layer: Layer.Layer<
             pullRequests: projection.thread.pullRequests,
             compactionMessageIds: compactionMessageIds(),
           });
+      // 只搭主会话本来就要发的提示：命令、纯续接和另起上下文的定时运行不带，留到下一轮。
+      const carriesMountedUpdates =
+        !slashCommand &&
+        !goalCommand &&
+        !isProviderCommand(providerMessage) &&
+        !compactionMessageIds().has(run.userMessageId) &&
+        groupedCommandName(userText) === undefined &&
+        run.freshContext !== true &&
+        (!manualResume || unsentResumeMessage !== undefined);
+      // 正文到交给提供方前一刻才生成，这里只决定发送要不要经过那一步。
+      const mayCarryMountedUpdates =
+        carriesMountedUpdates &&
+        (yield* mountedCare.mountedThreadIds(researchTagFor(threadId)).pipe(
+          Effect.flatMap((ids) =>
+            ids.length > 0
+              ? Effect.succeed(true)
+              : Effect.map(mountedCare.cursors(threadId), (cursors) => cursors.size > 0),
+          ),
+          Effect.orElseSucceed(() => false),
+        ));
       const turnContext = [
         !compactionMessageIds().has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
@@ -3300,6 +3324,7 @@ export const layer: Layer.Layer<
         pendingAttachments(retryHandoff).length > 0 ||
         sideChatHandoffForThread(loadedProviderThread) !== undefined ||
         turnContext !== "" ||
+        mayCarryMountedUpdates ||
         noteContinuation;
       // Pending context turns the resume into a prompted turn, which needs no native resume.
       if (
@@ -3624,7 +3649,54 @@ export const layer: Layer.Layer<
             ),
             ...(pendingSideChatHandoff === undefined ? [] : [pendingSideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, turnContext]
+          // 读不出进度不该挡住这一轮；游标没动，下一轮再报。
+          const mountedCandidate =
+            !mayCarryMountedUpdates || compact
+              ? null
+              : yield* collectMountedUpdates({
+                  threadId,
+                  runId,
+                  attemptId: attempt.id,
+                  modes: resolvedRuntimePolicy,
+                  model: run.modelSelection,
+                  maxChars:
+                    PROVIDER_SEND_TURN_MAX_INPUT_CHARS -
+                    2_000 -
+                    delivery.context.length -
+                    sideChatContext.length -
+                    turnContext.length -
+                    (turnInput.resume ? userText : turnInput.message.text).length,
+                }).pipe(
+                  Effect.provideService(MountedCare, mountedCare),
+                  Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("Failed to read mounted session updates", {
+                      runId,
+                      cause,
+                    }).pipe(Effect.as(null)),
+                  ),
+                );
+          if (mountedCandidate !== null && !(yield* isCurrentAttemptInStatus("running"))) return;
+          // The cached list only spares a path the adapter's live lookup, which has the final say.
+          const cachedName = groupedCommandName(
+            turnInput.resume ? userText : turnInput.message.text,
+          );
+          const cachedCommand = cachedName !== undefined && (yield* isCachedCommand(cachedName));
+          // 最后一次等待：从放行到交给提供方之间不再查询。
+          const mounted =
+            mountedCandidate === null
+              ? { text: "", threadIds: [] }
+              : yield* mountedCandidate.release.pipe(
+                  Effect.provideService(MountedCare, mountedCare),
+                  Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("Failed to release mounted session updates", {
+                      runId,
+                      cause,
+                    }).pipe(Effect.as({ text: "", threadIds: [] })),
+                  ),
+                );
+          const context = [delivery.context, sideChatContext, turnContext, mounted.text]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
@@ -3657,9 +3729,8 @@ export const layer: Layer.Layer<
             ownText === providerMessage.text
               ? groupedCommandName(ownText)
               : undefined;
-          // The cached list only spares a path the adapter's live lookup, which has the final say.
           const bareCommand =
-            commandName !== undefined && (yield* isCachedCommand(commandName))
+            commandName !== undefined && cachedCommand
               ? {
                   text: ownText,
                   onSend: Effect.sync(() => {
@@ -3745,6 +3816,12 @@ export const layer: Layer.Layer<
           yield* inlineDeliveryLock.withPermits(1)(
             Effect.gen(function* () {
               if (promptDroppedOnTerminal) return;
+              // 只记提供方收下的那批；记不下就当没收下，下一轮重报。
+              if (!ranBareCommand && mounted.threadIds.length > 0) {
+                yield* mountedCare
+                  .acceptDelivery(threadId, attempt.id, mounted.threadIds)
+                  .pipe(Effect.ignoreCause({ log: true }));
+              }
               // After provider acceptance, failed delivery bookkeeping must not stop live ingestion.
               const nativeThreadId = targetThread.nativeThreadRef?.nativeId;
               yield* Effect.forEach(

@@ -127,6 +127,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { resolveProjectScripts, settleProjectScript } from "@t3tools/shared/projectScripts";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { modelSwitchSince } from "./modelSwitch.ts";
@@ -332,6 +333,13 @@ import {
   parentMovedSince,
   storedThreadGroup,
 } from "./threadGroups.ts";
+import {
+  checkMountedWrite,
+  MountedCare,
+  mountedCareOf,
+  type MountedCareCommand,
+  type MountedFields,
+} from "./mountedCare.cn.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
@@ -2188,6 +2196,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const commandReceipts = yield* CommandReceiptStoreV2;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const projects = yield* ProjectStore.ProjectStoreV2;
+  const mountedCareStore = yield* MountedCare;
   const taskFolderStore = yield* TaskFolderStore.TaskFolderStore;
   const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
   const projectionStore = yield* ProjectionStoreV2;
@@ -5961,6 +5970,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
     }
+    const mountedScope = mountedCareOf(command);
+    let mountedRestore: MountedFields | undefined;
+    if (mountedScope !== undefined) {
+      const project = yield* projects.get(thread.projectId).pipe(mapDispatchError(command));
+      const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+      const checked = yield* checkMountedWrite(
+        command as MountedCareCommand,
+        thread.worktreePath !== null &&
+          Option.isSome(project) &&
+          settleProjectScript(
+            resolveProjectScripts(settings, {
+              id: project.value.projectId,
+              scripts: project.value.scripts,
+            }),
+          ) !== null,
+      ).pipe(
+        Effect.provideService(MountedCare, mountedCareStore),
+        Effect.provideService(ProjectionStoreV2, projectionStore),
+        mapDispatchError(command),
+      );
+      if (checked.refusal !== null) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: checked.refusal,
+        });
+      }
+      mountedRestore = checked.restore;
+    }
     if (
       command.type === "thread.pull-request.watch" &&
       command.watching &&
@@ -6808,7 +6846,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
             // A settled group origin keeps anchoring its group by its reopen time, unless a later
             // drag placed it instead: then the reopen time would lift the group above that drop.
-            unsettledAt: thread.activeOrderKey == null ? (thread.unsettledAt ?? null) : null,
+            // 撤回代为恢复时放回记录里的原值，不留下恢复那一刻。
+            unsettledAt:
+              mountedRestore !== undefined
+                ? mountedRestore.unsettledAt === null
+                  ? null
+                  : DateTime.makeUnsafe(mountedRestore.unsettledAt)
+                : thread.activeOrderKey == null
+                  ? (thread.unsettledAt ?? null)
+                  : null,
             pinnedAt: null,
             pinOrderKey: null,
             activeOrderKey: null,
@@ -6825,8 +6871,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const alreadyPinnedActive = thread.settledOverride === "active";
           return {
             ...thread,
-            settledOverride: "active",
+            settledOverride: mountedRestore?.settledOverride === null ? null : "active",
             settledAt: null,
+            // 撤回代为搞定时，连同它清掉的“有新结果”一起放回。
+            ...(mountedRestore === undefined
+              ? {}
+              : {
+                  lastResultAt:
+                    mountedRestore.lastResultAt === undefined
+                      ? undefined
+                      : mountedRestore.lastResultAt === null
+                        ? null
+                        : DateTime.makeUnsafe(mountedRestore.lastResultAt),
+                }),
             unsettledAt: alreadyPinnedActive
               ? (thread.unsettledAt ?? null)
               : restoredUnsettledAt === undefined
@@ -6973,7 +7030,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   };
           return {
             ...thread,
-            ...(command.title === undefined ? {} : { title: command.title, titleRenamed: true }),
+            ...(command.title === undefined
+              ? {}
+              : {
+                  title: command.title,
+                  titleRenamed:
+                    mountedRestore === undefined
+                      ? true
+                      : (mountedRestore.titleRenamed ?? undefined),
+                }),
             ...(command.limitRecovery === undefined ? {} : { limitRecovery }),
             ...(command.limitRecovery !== undefined &&
             limitRecovery?.snooze === true &&
@@ -7504,6 +7569,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: command.threadId,
       providerInstanceId: updatedThread.providerInstanceId,
       occurredAt: now,
+      ...(mountedScope !== undefined && eventType === "thread.settled"
+        ? { keepResources: true as const }
+        : {}),
       payload: updatedThread,
     });
     if (command.type === "thread.pull-request.watch" && command.watching) {
@@ -21359,8 +21427,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     const groupLeadScope = "groupLeadScope" in command ? command.groupLeadScope : undefined;
     const leadScope = command.type === "thread.create" ? command.groupLeadLaunch : groupLeadScope;
-    if (leadScope !== undefined && leadScope.threadId !== commandThreadId(command)) {
-      return yield* groupNesting.withPermit(threadDispatch.withLock(leadScope.threadId, dispatch));
+    const actorThreadId = leadScope?.threadId ?? mountedCareOf(command)?.actorThreadId;
+    if (actorThreadId !== undefined && actorThreadId !== commandThreadId(command)) {
+      return yield* groupNesting.withPermit(threadDispatch.withLock(actorThreadId, dispatch));
     }
     if (command.type === "thread.group.set") {
       return yield* groupNesting.withPermit(
@@ -22730,6 +22799,7 @@ export const layer: Layer.Layer<
   | EffectOutbox.EffectOutboxV2
   | EventSinkV2
   | IdAllocator.IdAllocatorV2
+  | MountedCare
   | ProjectStore.ProjectStoreV2
   | ProviderAdapterRegistryV2
   | ProviderSessionManagerV2

@@ -2675,6 +2675,9 @@ const OrchestrationV2EventBase = Schema.Struct({
   // Ends runtime state no work is driving (restart recovery, Stop on something stale): the
   // records change, the thread's activity time does not.
   cleanup: Schema.optional(Schema.Literal(true)),
+  // A settlement that only tidies the thread: its terminals stay open and no settle script is
+  // queued or run.
+  keepResources: Schema.optional(Schema.Literal(true)),
   occurredAt: Schema.DateTimeUtc,
 });
 

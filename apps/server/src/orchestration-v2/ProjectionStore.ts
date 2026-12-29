@@ -15,6 +15,7 @@ import {
   TurnItemId,
   NodeId,
   ProjectId,
+  EventId,
 } from "@t3tools/contracts/baseSchemas";
 import { type GuestShareListResult, pendingGuestMessageCount } from "@t3tools/contracts/guestShare";
 import {
@@ -90,6 +91,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { HANDOFF_COMMAND_OUTPUT_CHARS } from "@t3tools/provider-core/server/handoffBudget";
 import { makeThreadFind } from "./ThreadFind.ts";
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
+import { installThreadHistory } from "./threadHistory.cn.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity";
 import {
@@ -1303,6 +1305,19 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
   ) => Effect.Effect<
     Pick<ProjectionProviderControlContext, "run" | "providerThread" | "providerTurn">,
+    ProjectionStoreV2Error
+  >;
+  /**
+   * The settlement in effect, or null when the thread is not settled or none was recorded.
+   * `eventId` is its latest `thread.settled`. `settlementId` is the one that settled the thread:
+   * repeating it keeps the id, leaving settled ends it. Times are not identities.
+   */
+  readonly getCurrentSettlement: (threadId: ThreadId) => Effect.Effect<
+    {
+      readonly eventId: EventId;
+      readonly settlementId: EventId;
+      readonly keepResources: boolean;
+    } | null,
     ProjectionStoreV2Error
   >;
   readonly getThreadProviderContext: (
@@ -3221,6 +3236,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const digests = yield* Digest.Digest;
+    yield* installThreadHistory.pipe(Effect.orDie);
 
     // SQLite uses the partial conversation index of migration 082 only for this exact predicate.
     const CONVERSATION_INDEX_EXCLUDED_TYPES = sql.literal(
@@ -3610,7 +3626,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               const payloadJson = yield* encodeThreadPayload(event.payload);
               const payload = parseEncodedPayload(payloadJson);
               const settledAt = nullableStringField(payload, "settledAt");
-              if (
+              if (event.type === "thread.settled" && event.keepResources === true) {
+                // This settlement runs no script and, applied in commit order, supersedes every
+                // queued one; undoing a restore even reuses an earlier settledAt.
+                writes.push(sql`
+                  DELETE FROM pending_settle_scripts WHERE thread_id = ${event.threadId}
+                `);
+              } else if (
                 event.type === "thread.settled" &&
                 event.payload.settledOverride === "settled" &&
                 event.payload.worktreePath !== null &&
@@ -9684,6 +9706,36 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
 
+    const getCurrentSettlement: ProjectionStoreV2Shape["getCurrentSettlement"] = (threadId) =>
+      sql<{
+        readonly eventId: string;
+        readonly settlementId: string;
+        readonly keepResources: number;
+      }>`
+        SELECT
+          history.settled_event_id AS "eventId",
+          history.settlement_id AS "settlementId",
+          history.keep_resources AS "keepResources"
+        FROM orchestration_v2_projection_threads AS thread
+        JOIN cn_thread_history AS history ON history.thread_id = thread.thread_id
+        WHERE thread.thread_id = ${threadId}
+          AND thread.deleted_at IS NULL
+          AND json_extract(thread.payload_json, '$.settledOverride') = 'settled'
+          AND history.settled_event_id IS NOT NULL
+          AND history.settlement_id IS NOT NULL
+      `.pipe(
+        Effect.map(([row]) =>
+          row === undefined
+            ? null
+            : {
+                eventId: EventId.make(row.eventId),
+                settlementId: EventId.make(row.settlementId),
+                keepResources: row.keepResources === 1,
+              },
+        ),
+        Effect.mapError(controlReadError(threadId)),
+      );
+
     const getThreadProviderContext: ProjectionStoreV2Shape["getThreadProviderContext"] = (
       threadId,
       targetInstanceId,
@@ -15493,6 +15545,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getInheritedBackgroundTurnItems: readOnReader(getInheritedBackgroundTurnItems),
       getRuntimeRecoveryProjection: readOnReader(getRuntimeRecoveryProjection),
       getRunningTurnContext: readOnReader(getRunningTurnContext),
+      getCurrentSettlement: readOnReader(getCurrentSettlement),
       getThreadProviderContext: readOnReader(getThreadProviderContext),
       getRuntimeResponseContext: readOnReader(getRuntimeResponseContext),
       getCheckpointContext: readOnReader(getCheckpointContext),
