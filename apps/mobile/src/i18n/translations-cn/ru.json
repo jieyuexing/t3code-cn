@@ -212,7 +212,6 @@
   "050792a403aeb802": "Copy image address",
   "7ebd1429de6f1543": "Download and share image",
   "0c1a37dfe5d1efc3": ["Tabs (", ["count"], "/", ["max"], ")"],
-  "022b6f21a444ab8a": "All 8 tabs are in use. New pages open in the current tab.",
   "abd652514586e718": "+ New tab (X home)",
   "f75948ebb1afa828": "Bookmarks",
   "58d0525463d26ed0": [" · ", ["index"], "/", ["count"]],
@@ -254,8 +253,6 @@
   "1a0fc8b598ac71f2": "Large desktop script. Enable on mobile when needed.",
   "1d487dc5b3bc2704": ["Enable ", ["name"]],
   "ed50794df9be55af": "Script commands for this page",
-  "77caa41d8ec3723e": "Look up / Translate",
-  "a1c026ecc46d3084": "Translate to English / Polish",
   "69347341ec140d4b": "Added to vocabulary",
   "d659e2e158dea335": "Can’t reach the computer. Nothing was saved.",
   "f1d1878e819697c5": ["Couldn’t save: ", ["reason"]],
@@ -448,5 +445,8 @@
   "2e26d75032930a20": "Saving…",
   "bf60f16a47a457d7": "the lookup tool",
   "6b183ef84ea52415": "Open",
-  "4e51d5cd02090ec4": "More"
+  "4e51d5cd02090ec4": "More",
+  "484a902ac92a4610": "All 8 tabs in use. New pages reuse this one.",
+  "06800f53832573eb": "Look up",
+  "ee9ce1e0c26a9a4b": "To English"
 }

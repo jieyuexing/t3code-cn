@@ -69,8 +69,8 @@ type Keyed<T> = {
 };
 
 export const STUDY_MODE_LABELS = {
-  lookup: msg("Look up / Translate"),
-  compose: msg("Translate to English / Polish"),
+  lookup: msg({ context: "browser selection toolbar" })`Look up`,
+  compose: msg({ context: "browser selection toolbar" })`To English`,
 };
 
 export function StudySheet(props: {

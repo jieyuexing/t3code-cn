@@ -103,11 +103,7 @@ export function BrowserTabsSheet(props: {
           />
         ))}
         <Row
-          title={
-            full
-              ? gt`All 8 tabs are in use. New pages open in the current tab.`
-              : gt`+ New tab (X home)`
-          }
+          title={full ? gt`All 8 tabs in use. New pages reuse this one.` : gt`+ New tab (X home)`}
           onPress={props.onNewTab}
         />
       </ScrollView>
