@@ -46,6 +46,7 @@ import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isDelegatedResultItem, isLaunchNoticeItem } from "./NotificationMailbox.ts";
+import { subagentAncestors } from "./companyTagGuard.cn.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeProviderFailureTurnItem } from "@t3tools/provider-core/server/failure";
@@ -689,21 +690,15 @@ export const layer: Layer.Layer<
       return events;
     });
 
-    // 原生子会话的快照可能早于本轮加上的保护。仅在首次创建时核对持久记录。
+    // 原生子会话的快照可能早于本轮加上的保护。仅在首次创建时沿已存父链核对。
     const withParentCompanyMarker = Effect.fnUntraced(function* (child: OrchestrationV2AppThread) {
-      const { parentThreadId, relationshipToParent } = child.lineage;
-      if (relationshipToParent !== "subagent" || parentThreadId === null) return child;
-      if (carriesCompanyData(child.tags ?? [])) return child;
-      const parent = yield* projections.findThread(parentThreadId);
-      if (parent === null) return child;
-      if (!carriesCompanyData(parent.tags ?? [])) {
-        // 协调子会话可能先于根会话受保护而创建。按已存父记录核对根会话。
-        const { relationshipToParent, rootThreadId } = parent.lineage;
-        if (relationshipToParent !== "subagent" || rootThreadId === parent.id) return child;
-        const root = yield* projections.findThread(rootThreadId);
-        if (!carriesCompanyData(root?.tags ?? [])) return child;
-      }
-      return { ...child, tags: [...(child.tags ?? []), COMPANY_MARKER_TAG] };
+      const isProtected = (thread: OrchestrationV2AppThread) =>
+        carriesCompanyData(thread.tags ?? []);
+      if (isProtected(child)) return child;
+      const ancestors = yield* subagentAncestors(child, projections.findThread, isProtected);
+      return ancestors.some(isProtected)
+        ? { ...child, tags: [...(child.tags ?? []), COMPANY_MARKER_TAG] }
+        : child;
     });
 
     const normalize: (

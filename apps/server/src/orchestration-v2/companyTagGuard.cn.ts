@@ -1,4 +1,7 @@
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import { carriesCompanyData, COMPANY_MARKER_TAG } from "@t3tools/contracts/threadTags";
+import * as Effect from "effect/Effect";
 
 export const COMPANY_TAG = "ETECH";
 export const COMPANY_TAG_KEY = COMPANY_TAG.toLowerCase();
@@ -28,3 +31,30 @@ export function applyThreadTagSet(
     ? [...next, COMPANY_MARKER_TAG]
     : next;
 }
+
+/**
+ * 子代理沿已存父链上溯到首个非子代理会话（含它本身），不越过分叉找来源。
+ * 父记录缺失、成环或 `until` 命中即停。
+ */
+export const subagentAncestors =
+  /* Runs inside the caller's span. */
+  Effect.fnUntraced(function* <E, R>(
+    thread: Pick<OrchestrationV2AppThread, "id" | "lineage">,
+    findThread: (id: ThreadId) => Effect.Effect<OrchestrationV2AppThread | null, E, R>,
+    until?: (ancestor: OrchestrationV2AppThread) => boolean,
+  ) {
+    const ancestors: Array<OrchestrationV2AppThread> = [];
+    const seen = new Set([thread.id]);
+    let { lineage } = thread;
+    while (lineage.relationshipToParent === "subagent") {
+      const parentId = lineage.parentThreadId;
+      if (parentId === null || seen.has(parentId)) break;
+      seen.add(parentId);
+      const parent = yield* findThread(parentId);
+      if (parent === null) break;
+      ancestors.push(parent);
+      if (until?.(parent)) break;
+      lineage = parent.lineage;
+    }
+    return ancestors;
+  });

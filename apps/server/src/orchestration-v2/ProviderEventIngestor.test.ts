@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  EnvironmentId,
   MessageId,
   NodeId,
   PlanId,
@@ -254,24 +255,80 @@ describe("ProviderEventIngestor progress writes", () => {
 
 const driver = ProviderDriverKind.make("claudeAgent");
 
-const setParentTags = (tags: ReadonlyArray<string>) =>
+const setTags = (id: ThreadId, tags: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const eventSink = yield* EventSink.EventSinkV2;
-    const parent = yield* projections.getThread(threadId);
+    const thread = yield* projections.getThread(id);
     const now = yield* DateTime.now;
     yield* eventSink.write({
       events: [
         {
-          id: yield* idAllocator.allocate.event({ threadId }),
+          id: yield* idAllocator.allocate.event({ threadId: id }),
           type: "thread.tags-updated",
-          threadId,
+          threadId: id,
           occurredAt: now,
-          payload: { ...parent, tags, updatedAt: now },
+          payload: { ...thread, tags, updatedAt: now },
         },
       ],
     });
+  });
+
+const setParentTags = (tags: ReadonlyArray<string>) => setTags(threadId, tags);
+
+/** Stores a thread with the given lineage as it is, without the ingestor. */
+const store = (
+  base: OrchestrationV2AppThread,
+  id: string,
+  lineage: Partial<OrchestrationV2AppThread["lineage"]>,
+  over: Partial<OrchestrationV2AppThread> = {},
+) =>
+  Effect.gen(function* () {
+    const idAllocator = yield* IdAllocator.IdAllocatorV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const thread = {
+      ...base,
+      ...over,
+      id: ThreadId.make(id),
+      lineage: { ...base.lineage, ...lineage },
+    };
+    yield* eventSink.write({
+      events: [
+        {
+          id: yield* idAllocator.allocate.event({ threadId: thread.id }),
+          type: "thread.created",
+          threadId: thread.id,
+          occurredAt: thread.createdAt,
+          payload: thread,
+        },
+      ],
+    });
+    return thread;
+  });
+
+const subagentOf = (parent: string) => ({
+  parentThreadId: ThreadId.make(parent),
+  relationshipToParent: "subagent" as const,
+});
+
+/** A fork of the root, and a coordinator under it that predates any protection. */
+const forkWithCoordinator = Effect.gen(function* () {
+  const root = yield* turnStartSnapshot;
+  const fork = yield* store(root, "thread:F", {
+    parentThreadId: root.id,
+    relationshipToParent: "fork",
+  });
+  const coordinator = yield* nativeChild(fork, "thread:coordinator");
+  yield* announce(coordinator);
+  return { fork, coordinator };
+});
+
+const announceUnder = (parent: OrchestrationV2AppThread, id: string) =>
+  Effect.gen(function* () {
+    const child = yield* nativeChild(parent, id);
+    yield* announce(child);
+    return yield* storedTags(child.id);
   });
 
 /** The child an adapter builds from the parent snapshot it holds, however old. */
@@ -427,6 +484,78 @@ describe("ProviderEventIngestor native child protection", () => {
         yield* announce(appThread);
         assert.deepEqual(yield* storedTags(appThread.id), []);
       }
+    }).pipe(Effect.provide(layer)),
+  );
+});
+
+describe("ProviderEventIngestor native child protection across lineage", () => {
+  it.effect("follows a fork's own protection and stops at the fork", () =>
+    Effect.gen(function* () {
+      const { fork, coordinator } = yield* forkWithCoordinator;
+      yield* setTags(fork.id, ["cn:company"]);
+      assert.deepEqual(yield* announceUnder(fork, "thread:direct"), ["cn:company"]);
+      assert.deepEqual(yield* announceUnder(coordinator, "thread:member"), ["cn:company"]);
+      assert.deepEqual(yield* storedTags(coordinator.id), []);
+      assert.deepEqual(yield* storedTags(threadId), []);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("does not cross a fork to its protected source", () =>
+    Effect.gen(function* () {
+      const { fork, coordinator } = yield* forkWithCoordinator;
+      yield* setParentTags(["cn:company"]);
+      assert.deepEqual(yield* announceUnder(fork, "thread:direct"), []);
+      assert.deepEqual(yield* announceUnder(coordinator, "thread:member"), []);
+      assert.deepEqual(yield* storedTags(fork.id), []);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("finds protection held only by a middle layer", () =>
+    Effect.gen(function* () {
+      const root = yield* turnStartSnapshot;
+      const outer = yield* store(root, "thread:outer", subagentOf(root.id));
+      const middle = yield* store(root, "thread:A", subagentOf(outer.id), { tags: ["etech"] });
+      const inner = yield* store(root, "thread:inner", subagentOf(middle.id));
+      assert.deepEqual(yield* announceUnder(inner, "thread:new"), ["cn:company"]);
+      assert.deepEqual(yield* storedTags(inner.id), []);
+      assert.deepEqual(yield* storedTags(outer.id), []);
+      assert.deepEqual(yield* storedTags(root.id), []);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("stops at a missing parent or a cycle", () =>
+    Effect.gen(function* () {
+      const root = yield* turnStartSnapshot;
+      yield* setParentTags(["cn:company"]);
+      const gap = yield* store(root, "thread:gap", subagentOf("thread:never-stored"));
+      assert.deepEqual(yield* announceUnder(gap, "thread:below-gap"), []);
+
+      const first = yield* store(root, "thread:loop-a", subagentOf("thread:loop-b"));
+      yield* store(root, "thread:loop-b", subagentOf("thread:loop-a"), { tags: [] });
+      assert.deepEqual(yield* announceUnder(first, "thread:in-loop"), []);
+      const itself = yield* store(root, "thread:self", subagentOf("thread:self"), { tags: [] });
+      assert.deepEqual(yield* announceUnder(itself, "thread:below-self"), []);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("never resolves a remote parent id to a local thread", () =>
+    Effect.gen(function* () {
+      const root = yield* turnStartSnapshot;
+      yield* setParentTags(["cn:company"]);
+      const remote = yield* store(
+        root,
+        "thread:remote-delegated",
+        { rootThreadId: ThreadId.make("thread:remote-delegated") },
+        {
+          tags: [],
+          delegatedFrom: {
+            environmentId: EnvironmentId.make("environment:elsewhere"),
+            threadId: root.id,
+            title: "Remote parent",
+          },
+        },
+      );
+      assert.deepEqual(yield* announceUnder(remote, "thread:under-remote"), []);
     }).pipe(Effect.provide(layer)),
   );
 });

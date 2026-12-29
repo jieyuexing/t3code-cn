@@ -49,6 +49,7 @@ import {
   parseAutoTagsDocument,
 } from "./autoTagReactor.cn.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { ProjectionStoreReadError } from "./ProjectionStore.ts";
 import { readEtechMcpThreadContext, shouldEnableEtechMcp } from "../mcp/etechMcpPolicy.cn.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
@@ -643,6 +644,7 @@ describe("AutoTagReactor behavior", () => {
     readonly rules?: ReadonlyArray<AutoTagRule>;
     readonly failGrouping?: boolean;
     readonly failTagWrite?: (tag: string) => boolean;
+    readonly failRead?: (id: ThreadId) => boolean;
     readonly removeGroupAfterEvent?: number;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
   }) =>
@@ -650,6 +652,7 @@ describe("AutoTagReactor behavior", () => {
       const threadMap = new Map(options.threads.map((t) => [t.id, { ...t }]));
       type DispatchedCommand = Parameters<Orchestrator.OrchestratorV2["Service"]["dispatch"]>[0];
       const dispatches: Array<DispatchedCommand> = [];
+      const reads: Array<ThreadId> = [];
 
       const reactor = yield* makeAutoTagReactorWithDeps({
         loadDocument: () => ({ version: 1, rules: options.rules ?? RULES }),
@@ -679,7 +682,13 @@ describe("AutoTagReactor behavior", () => {
             }),
         },
         projections: {
-          findThread: (id) => Effect.succeed(threadMap.get(id) ?? null),
+          findThread: (id) =>
+            Effect.suspend(() => {
+              reads.push(id);
+              return options.failRead?.(id)
+                ? Effect.fail(new ProjectionStoreReadError({ threadId: id, cause: "read" }))
+                : Effect.succeed(threadMap.get(id) ?? null);
+            }),
           getUnarchivedThreadGroups: () =>
             Effect.succeed(
               [...threadMap.values()].flatMap((thread) =>
@@ -723,7 +732,7 @@ describe("AutoTagReactor behavior", () => {
       const tagCommands = dispatches.flatMap((d) =>
         d.type === "thread.tag.set" ? [[d.threadId, d.tag, d.tagged] as const] : [],
       );
-      return { dispatches, groupCommands, tagCommands, threadMap };
+      return { dispatches, groupCommands, tagCommands, threadMap, reads };
     });
 
   const commandItem = (threadId: ThreadId, id: string, input: string) =>
@@ -978,6 +987,127 @@ describe("AutoTagReactor behavior", () => {
       expect(threadMap.get(SUB_THREAD_ID)?.tags).toEqual(FIRST_HIT);
       expect(threadMap.get(ROOT_THREAD_ID)?.tags).toEqual(["cn:company"]);
       expect(groupCommands).toHaveLength(0);
+    }),
+  );
+
+  const OUTER_ID = ThreadId.make("outer-subagent");
+  const subagentOf = (id: ThreadId, parentThreadId: ThreadId, rootThreadId = ROOT_THREAD_ID) =>
+    makeThread(id, {
+      lineage: { parentThreadId, relationshipToParent: "subagent", rootThreadId },
+    });
+  const marked = (threadMap: Map<ThreadId, OrchestrationV2AppThread>) =>
+    [...threadMap.values()]
+      .filter((thread) => thread.tags?.includes("cn:company"))
+      .map((thread) => thread.id)
+      .sort();
+  const hit = (threadId: ThreadId, id = "hit") => readItem(threadId, id, "work/AGENTS.md");
+
+  it.effect("a child under a fork protects the fork, not the fork's source", () =>
+    Effect.gen(function* () {
+      const threads = [
+        makeThread(ROOT_THREAD_ID),
+        forkOf({}),
+        subagentOf(OUTER_ID, FORK_THREAD_ID),
+        subagentOf(SUB_THREAD_ID, OUTER_ID),
+      ];
+      const direct = yield* runWithHarness({ threads, events: [hit(OUTER_ID)] });
+      expect(marked(direct.threadMap)).toEqual([FORK_THREAD_ID, OUTER_ID].sort());
+      const nested = yield* runWithHarness({ threads, events: [hit(SUB_THREAD_ID)] });
+      expect(marked(nested.threadMap)).toEqual([FORK_THREAD_ID, SUB_THREAD_ID].sort());
+      const titled = { ...threads[3]!, title: "1211_gwh 修复" };
+      const byTitle = yield* runWithHarness({
+        threads: [...threads.slice(0, 3), titled],
+        events: [makeThreadEvent("thread.created", titled)],
+      });
+      expect(marked(byTitle.threadMap)).toEqual([FORK_THREAD_ID, SUB_THREAD_ID].sort());
+    }),
+  );
+
+  it.effect("reads the ancestors once, and only after a real hit", () =>
+    Effect.gen(function* () {
+      const threads = [
+        makeThread(ROOT_THREAD_ID),
+        forkOf({}),
+        subagentOf(OUTER_ID, FORK_THREAD_ID),
+        subagentOf(SUB_THREAD_ID, OUTER_ID),
+      ];
+      const miss = (n: number) => readItem(SUB_THREAD_ID, `miss-${n}`, "README.md");
+      const quiet = yield* runWithHarness({ threads, events: [miss(1), miss(2)] });
+      expect(quiet.reads).toEqual([SUB_THREAD_ID, SUB_THREAD_ID]);
+      const busy = yield* runWithHarness({
+        threads,
+        events: [miss(1), hit(SUB_THREAD_ID, "1"), hit(SUB_THREAD_ID, "2"), miss(2)],
+      });
+      expect(busy.reads.filter((id) => id === OUTER_ID)).toEqual([OUTER_ID]);
+    }),
+  );
+
+  it.effect("keeps the root rule when the parent chain is missing or loops", () =>
+    Effect.gen(function* () {
+      for (const threads of [
+        [subagentOf(SUB_THREAD_ID, OUTER_ID)],
+        [subagentOf(SUB_THREAD_ID, OUTER_ID), subagentOf(OUTER_ID, SUB_THREAD_ID)],
+      ]) {
+        const { threadMap } = yield* runWithHarness({
+          threads: [makeThread(ROOT_THREAD_ID), ...threads],
+          events: [hit(SUB_THREAD_ID)],
+        });
+        expect(marked(threadMap)).toEqual([ROOT_THREAD_ID, SUB_THREAD_ID].sort());
+      }
+    }),
+  );
+
+  it.effect("protects the child when a parent read fails, and finds the owner next time", () =>
+    Effect.gen(function* () {
+      let failures = 1;
+      const { threadMap } = yield* runWithHarness({
+        threads: [
+          makeThread(ROOT_THREAD_ID),
+          forkOf({}),
+          subagentOf(SUB_THREAD_ID, FORK_THREAD_ID),
+        ],
+        failRead: (id) => id === FORK_THREAD_ID && failures-- > 0,
+        events: [hit(SUB_THREAD_ID, "1"), hit(SUB_THREAD_ID, "2")],
+      });
+      expect(marked(threadMap)).toEqual([FORK_THREAD_ID, SUB_THREAD_ID].sort());
+    }),
+  );
+
+  it.effect("keeps the side chat and remote delegation rules", () =>
+    Effect.gen(function* () {
+      const sideChat = forkOf({
+        lineage: {
+          parentThreadId: ROOT_THREAD_ID,
+          relationshipToParent: "fork",
+          rootThreadId: ROOT_THREAD_ID,
+          sideChat: true,
+        },
+      });
+      const own = yield* runWithHarness({
+        threads: [makeThread(ROOT_THREAD_ID), sideChat],
+        events: [hit(FORK_THREAD_ID)],
+      });
+      expect(marked(own.threadMap)).toEqual([FORK_THREAD_ID, ROOT_THREAD_ID].sort());
+      const below = yield* runWithHarness({
+        threads: [makeThread(ROOT_THREAD_ID), sideChat, subagentOf(SUB_THREAD_ID, FORK_THREAD_ID)],
+        events: [hit(SUB_THREAD_ID)],
+      });
+      expect(marked(below.threadMap)).toEqual(
+        [FORK_THREAD_ID, ROOT_THREAD_ID, SUB_THREAD_ID].sort(),
+      );
+
+      const remote = makeThread(SUB_THREAD_ID, {
+        delegatedFrom: {
+          environmentId: EnvironmentId.make("environment:elsewhere"),
+          threadId: ROOT_THREAD_ID,
+          title: "Remote parent",
+        },
+      });
+      const delegated = yield* runWithHarness({
+        threads: [makeThread(ROOT_THREAD_ID), remote],
+        events: [hit(SUB_THREAD_ID)],
+      });
+      expect(marked(delegated.threadMap)).toEqual([SUB_THREAD_ID]);
     }),
   );
 

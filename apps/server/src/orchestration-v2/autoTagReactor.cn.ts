@@ -28,7 +28,12 @@ import * as Stream from "effect/Stream";
 import * as ServerConfig from "../config.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { forkParked } from "../serverActivation.ts";
-import { COMPANY_GROUPED_TAG, COMPANY_TAG, COMPANY_TAG_KEY } from "./companyTagGuard.cn.ts";
+import {
+  COMPANY_GROUPED_TAG,
+  COMPANY_TAG,
+  COMPANY_TAG_KEY,
+  subagentAncestors,
+} from "./companyTagGuard.cn.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { canShareGroup } from "./threadGroups.ts";
@@ -1254,8 +1259,8 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
 
   // Maps ThreadId -> markers (cn:company / grouping state) confirmed written or not needed.
   const satisfiedTagsByThread = new Map<ThreadId, Set<string>>();
-  // Maps event ThreadId -> rootThreadId (or null when non-delegated) to skip redundant lookups while streaming.
-  const rootByEventThread = new Map<ThreadId, ThreadId | null>();
+  // Maps event ThreadId -> the threads its hits protect, to skip redundant lookups while streaming.
+  const targetsByEventThread = new Map<ThreadId, ReadonlyArray<ThreadId>>();
 
   const markSatisfied = (threadId: ThreadId, marker: string) => {
     if (satisfiedTagsByThread.size >= MAX_CACHE_ENTRIES) satisfiedTagsByThread.clear();
@@ -1267,13 +1272,13 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
   const isSatisfiedOnThread = (threadId: ThreadId, marker: string): boolean =>
     satisfiedTagsByThread.get(threadId)?.has(marker) ?? false;
 
-  // 后台保护要覆盖委派子会话和它的根会话；归组状态只看发生访问的会话。
-  const needsProtection = (eventThreadId: ThreadId): boolean => {
-    if (!isSatisfiedOnThread(eventThreadId, COMPANY_MARKER_TAG)) return true;
-    if (!rootByEventThread.has(eventThreadId)) return true;
-    const rootThreadId = rootByEventThread.get(eventThreadId) ?? null;
-    return rootThreadId !== null && !isSatisfiedOnThread(rootThreadId, COMPANY_MARKER_TAG);
-  };
+  // 后台保护要覆盖子会话和它实际所属的会话；归组状态只看发生访问的会话。
+  const needsProtection = (eventThreadId: ThreadId): boolean =>
+    !isSatisfiedOnThread(eventThreadId, COMPANY_MARKER_TAG) ||
+    (targetsByEventThread
+      .get(eventThreadId)
+      ?.some((threadId) => !isSatisfiedOnThread(threadId, COMPANY_MARKER_TAG)) ??
+      true);
   const needsGrouping = (threadId: ThreadId): boolean =>
     !isSatisfiedOnThread(threadId, COMPANY_GROUPED_TAG);
 
@@ -1388,6 +1393,28 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
     );
   });
 
+  // 子代理沿父链找所属会话，不能直接取 rootThreadId：分叉沿用来源的根。
+  const protectionTargets = Effect.fnUntraced(function* (thread: OrchestrationV2AppThread) {
+    const cached = targetsByEventThread.get(thread.id);
+    if (cached) return cached;
+    let targets = autoTagTargetsForThread(thread);
+    if (thread.lineage.relationshipToParent === "subagent") {
+      const ancestors = yield* subagentAncestors(thread, projections.findThread).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      // 读失败时先保护自身，不缓存，下次命中再找。
+      if (ancestors === null) return [thread.id];
+      const owner = ancestors.at(-1);
+      // 缺父记录或成环时找不到所属会话，沿用根会话规则。
+      if (owner && owner.lineage.relationshipToParent !== "subagent") {
+        targets = [thread.id, ...autoTagTargetsForThread(owner)];
+      }
+    }
+    if (targetsByEventThread.size >= MAX_CACHE_ENTRIES) targetsByEventThread.clear();
+    targetsByEventThread.set(thread.id, targets);
+    return targets;
+  });
+
   const protectExplicitCompanyInput = (
     threadId: ThreadId,
     message: OrchestrationV2ConversationMessage,
@@ -1425,10 +1452,6 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
         const thread = yield* projections.findThread(event.threadId);
         if (thread === null || thread.deletedAt !== null) return;
 
-        const targets = autoTagTargetsForThread(thread);
-        if (rootByEventThread.size >= MAX_CACHE_ENTRIES) rootByEventThread.clear();
-        rootByEventThread.set(event.threadId, targets.length > 1 ? targets[1]! : null);
-
         const project = yield* projects
           .getById(thread.projectId)
           .pipe(Effect.orElseSucceed(() => Option.none()));
@@ -1446,7 +1469,9 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
             narrowHit ||
             matchAutoTagMetadataRule(rule, { title: event.payload.title, projectTitle })
           ) {
-            for (const targetThreadId of targets) yield* protect(targetThreadId, event.id);
+            for (const targetThreadId of yield* protectionTargets(thread)) {
+              yield* protect(targetThreadId, event.id);
+            }
           }
           // 归组只看发生命中的会话，不经父子关系传给根会话。
           if (narrowHit) yield* groupOnFirstHit(event.threadId, event.id);
@@ -1478,10 +1503,6 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
       const thread = yield* projections.findThread(event.threadId);
       if (thread === null || thread.deletedAt !== null) return;
 
-      const targets = autoTagTargetsForThread(thread);
-      if (rootByEventThread.size >= MAX_CACHE_ENTRIES) rootByEventThread.clear();
-      rootByEventThread.set(event.threadId, targets.length > 1 ? targets[1]! : null);
-
       const project = yield* projects
         .getById(thread.projectId)
         .pipe(Effect.orElseSucceed(() => Option.none()));
@@ -1508,7 +1529,9 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
         ) {
           continue;
         }
-        for (const targetThreadId of targets) yield* protect(targetThreadId, item.id);
+        for (const targetThreadId of yield* protectionTargets(thread)) {
+          yield* protect(targetThreadId, item.id);
+        }
         // 真实访问公司路径、命令或工具才归组，且只落在发生访问的会话。
         if (!needsGrouping(event.threadId)) continue;
         const command =
