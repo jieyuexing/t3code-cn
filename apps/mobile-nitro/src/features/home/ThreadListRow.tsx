@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { isThreadGroupLead } from "@t3tools/contracts/orchestrationV2";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
@@ -69,7 +70,7 @@ import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
 import { msg, type Msg } from "gt-i18n";
 import { sameProjects } from "@t3tools/client-runtime/state/project-grouping";
-import { memo, type ReactNode, useRef } from "react";
+import { memo, type ReactElement, type ReactNode, useRef } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Platform } from "nitro-ui-core";
@@ -88,6 +89,8 @@ import type { DetailRoutes } from "../../routes.ts";
 import { beginNewChat, updateNewChat } from "../../state/newChat.ts";
 import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
+import { type LeadTitleWeight, resolveLeadTitleWeight } from "../../state/preferences.logic.ts";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentServerConfigsAtom, useNowAfter } from "../../state/threadList.ts";
@@ -124,24 +127,23 @@ import {
   searchTitleParts,
   ThreadRowLines,
   type ThreadRowItemContent,
-  TITLE_TEXT_LAYOUT,
+  type ThreadRowRole,
+  TIME_STYLE,
+  TITLE_ROLES,
+  titleWeight,
 } from "./ThreadRowLines.tsx";
 
 // apps/mobile's ThreadListRow (features/threads/thread-list-items.tsx) and its metrics: body
-// text 16/23, label text 13/17, a 20 pt project icon, 20/10 row padding.
-const TITLE_LINE_HEIGHT = 23;
+// text 16/23, label text 13/17, a 20 pt project icon, 20 pt of side padding. fork: titles and
+// vertical padding step down by role; see TITLE_ROLES.
 const METADATA_LINE_HEIGHT = 17;
 const PROJECT_ICON_SIZE = 20;
 const TITLE_INSET = PROJECT_ICON_SIZE + 8;
 
-const CARD_CONTAINER_LAYOUT = {
-  paddingLeft: 20,
-  paddingRight: 20,
-  paddingTop: 10,
-  paddingBottom: 10,
-} as const;
+/** The platform's touch height; margins around a row do not count toward it. */
+const ROW_MIN_HEIGHT = Platform.OS === "android" ? 48 : 44;
 const SLIM_CONTAINER_LAYOUT = {
-  minHeight: 44,
+  minHeight: ROW_MIN_HEIGHT,
   flexDirection: "row" as const,
   alignItems: "center" as const,
   gap: 8,
@@ -154,64 +156,119 @@ const SLIM_CONTAINER_LAYOUT = {
 // from the column edges with 12 pt of their own padding, and no dividers.
 const SIDEBAR_ROW_RADIUS = Platform.OS === "android" ? 20 : 12;
 const SIDEBAR_ROW_LAYOUT = { marginLeft: 8, marginRight: 8 } as const;
-const SIDEBAR_CARD_CONTAINER_LAYOUT = {
-  ...CARD_CONTAINER_LAYOUT,
-  paddingLeft: 12,
-  paddingRight: 12,
-};
-const GROUP_ROW_MIN_HEIGHT = Platform.OS === "android" ? 48 : 44;
-const GROUP_CARD_CONTAINER_LAYOUT = {
-  ...CARD_CONTAINER_LAYOUT,
-  minHeight: GROUP_ROW_MIN_HEIGHT,
-  justifyContent: "center" as const,
-};
-const SIDEBAR_GROUP_CARD_CONTAINER_LAYOUT = {
-  ...SIDEBAR_CARD_CONTAINER_LAYOUT,
-  minHeight: GROUP_ROW_MIN_HEIGHT,
-  justifyContent: "center" as const,
-};
 const GROUP_CONTENT_LAYOUT = { paddingLeft: TITLE_INSET } as const;
-const GROUP_RAIL_ELBOW_WIDTH = 8;
-const GROUP_RAIL_RADIUS = 4;
-const GROUP_RAIL_STROKE = 1;
-const GROUP_RAIL_SCREEN_LAYOUT = {
+/** How far a mounted child's title sits right of its main thread's. */
+const MOUNT_INDENT = 9;
+const MOUNTED_CONTENT_LAYOUT = { paddingLeft: TITLE_INSET + MOUNT_INDENT } as const;
+// The row clips what runs past it, so the lines need no measured row height.
+const MOUNT_LINE_OVERSHOOT = 200;
+const MOUNT_START_LAYOUT = {
   position: "absolute" as const,
-  left: CARD_CONTAINER_LAYOUT.paddingLeft + 6,
-  top: 0,
-  bottom: 0,
-  width: GROUP_RAIL_ELBOW_WIDTH,
+  left: 0,
+  top: "100%" as const,
+  width: 1,
+  height: MOUNT_LINE_OVERSHOOT,
 };
-const GROUP_RAIL_SIDEBAR_LAYOUT = {
+// A blank line in the title's font sizes this box, so the elbow meets the title's center at any
+// system text size.
+const MOUNT_RULER_LAYOUT = {
   position: "absolute" as const,
-  left: SIDEBAR_CARD_CONTAINER_LAYOUT.paddingLeft + 6,
+  left: -MOUNT_INDENT,
   top: 0,
-  bottom: 0,
-  width: GROUP_RAIL_ELBOW_WIDTH,
+  width: 6,
 };
-const GROUP_RAIL_CONTINUATION_LAYOUT = {
+const MOUNT_STEM_LAYOUT = {
+  position: "absolute" as const,
+  left: 0,
+  top: -MOUNT_LINE_OVERSHOOT,
+  bottom: "50%" as const,
+  width: 1,
+};
+const MOUNT_ARM_LAYOUT = {
   position: "absolute" as const,
   left: 0,
   top: "50%" as const,
-  marginTop: -GROUP_RAIL_RADIUS,
-  bottom: 0,
-  width: GROUP_RAIL_STROKE,
+  width: 6,
+  height: 1,
 };
-const GROUP_RAIL_ELBOW_CLIP_LAYOUT = {
+const MOUNT_THROUGH_LAYOUT = {
   position: "absolute" as const,
-  left: 0,
+  left: -MOUNT_INDENT,
+  top: -MOUNT_LINE_OVERSHOOT,
+  bottom: -MOUNT_LINE_OVERSHOOT,
+  width: 1,
+};
+
+function makeRoleLayouts(role: ThreadRowRole, paddingVertical: number) {
+  const { lineHeight, textLayout } = TITLE_ROLES[role];
+  // Padding only tightens what is drawn; every card keeps the touch height.
+  const card = {
+    paddingLeft: 20,
+    paddingRight: 20,
+    paddingTop: paddingVertical,
+    paddingBottom: paddingVertical,
+    minHeight: ROW_MIN_HEIGHT,
+    justifyContent: "center" as const,
+  };
+  const sidebarCard = { ...card, paddingLeft: 12, paddingRight: 12 };
+  return {
+    card,
+    sidebarCard,
+    mountedCard: { ...card, overflow: "hidden" as const },
+    mountedSidebarCard: { ...sidebarCard, overflow: "hidden" as const },
+    topRow: {
+      flexDirection: "row" as const,
+      alignItems: "flex-start" as const,
+      gap: 8,
+      minHeight: lineHeight * 2,
+    },
+    titleHeight: { height: lineHeight, justifyContent: "center" as const },
+    title: { flex: 1, ...textLayout },
+    // Reaches up to the sub row's margin and down to the card's edge, so it never takes a tap
+    // from the status above or the next row.
+    prPressable: {
+      flexDirection: "row" as const,
+      alignItems: "center" as const,
+      gap: 4,
+      marginTop: -4,
+      paddingTop: 4,
+      marginBottom: -paddingVertical,
+      paddingBottom: paddingVertical,
+      marginLeft: -2,
+      paddingLeft: 10,
+      marginRight: -10,
+      paddingRight: 10,
+    },
+  };
+}
+
+// apps/mobile's sidebar pane pads cards by 12 pt, the screen by 20.
+const ROLE_LAYOUTS = {
+  lead: makeRoleLayouts("lead", 10),
+  member: makeRoleLayouts("member", 8),
+  child: makeRoleLayouts("child", 6),
+};
+
+const threadRowRole = (thread: EnvironmentThreadShell, mounted: boolean): ThreadRowRole =>
+  isThreadGroupLead(thread) ? "lead" : mounted ? "child" : "member";
+
+const GROUP_RAIL_SCREEN_LAYOUT = {
+  position: "absolute" as const,
+  left: 20 + 6,
   top: 0,
-  width: GROUP_RAIL_ELBOW_WIDTH,
-  height: "50%" as const,
-  overflow: "hidden" as const,
+  bottom: 0,
+  width: 1,
 };
-// Only the left edge, bottom edge and the corner between them show through the clipping parent.
-const GROUP_RAIL_ELBOW_INNER_LAYOUT = {
+const GROUP_RAIL_SIDEBAR_LAYOUT = { ...GROUP_RAIL_SCREEN_LAYOUT, left: 12 + 6 };
+/** Space after a group's last row, where the next row belongs to no group. */
+const GROUP_END_LAYOUT = { paddingBottom: 6 } as const;
+const NO_GROUP_END_LAYOUT = { paddingBottom: 0 } as const;
+const ROLE_LABEL_LAYOUT = {
   position: "absolute" as const,
   left: 0,
   bottom: 0,
-  top: -(GROUP_RAIL_RADIUS + 2),
-  right: -(GROUP_RAIL_RADIUS + 2),
-  borderWidth: GROUP_RAIL_STROKE,
+  width: 1,
+  height: 1,
 };
 // apps/mobile pads slim rows and shelf headers there by 0.75 rem, which is 10.5 pt.
 const SIDEBAR_SLIM_CONTAINER_LAYOUT = {
@@ -221,7 +278,6 @@ const SIDEBAR_SLIM_CONTAINER_LAYOUT = {
 };
 const FOLDER_ROW_LAYOUT = {
   ...SLIM_CONTAINER_LAYOUT,
-  minHeight: 38,
   paddingTop: 6,
   paddingBottom: 6,
   paddingLeft: 48,
@@ -231,23 +287,7 @@ const SIDEBAR_FOLDER_ROW_LAYOUT = {
   paddingLeft: 38.5,
   paddingRight: 10.5,
 } as const;
-const TOP_ROW_LAYOUT = {
-  flexDirection: "row" as const,
-  alignItems: "flex-start" as const,
-  gap: 8,
-  minHeight: TITLE_LINE_HEIGHT * 2,
-};
-const PROJECT_ICON_WRAP_LAYOUT = { height: TITLE_LINE_HEIGHT, justifyContent: "center" as const };
 const FLEX_ONE_LAYOUT = { flex: 1 } as const;
-const CARD_TITLE_LAYOUT = { ...FLEX_ONE_LAYOUT, ...TITLE_TEXT_LAYOUT };
-const STATUS_CLUSTER_LAYOUT = {
-  flexDirection: "row" as const,
-  alignItems: "center" as const,
-  gap: 6,
-  minHeight: TITLE_LINE_HEIGHT,
-  // apps/mobile's 17 pt label line sits 1 pt above the title line's center.
-  paddingBottom: 2,
-};
 const ROW_CENTER_LAYOUT = { flexDirection: "row" as const, alignItems: "center" as const };
 const PROVIDER_CLUSTER_LAYOUT = {
   flexDirection: "row" as const,
@@ -263,16 +303,6 @@ const ENV_ROW_LAYOUT = {
   gap: 4,
 };
 const FLEX_SHRINK_ONE_LAYOUT = { flexShrink: 1 } as const;
-const PR_PRESSABLE_LAYOUT = {
-  flexDirection: "row" as const,
-  alignItems: "center" as const,
-  gap: 4,
-  marginTop: -10,
-  marginBottom: -10,
-  marginRight: -10,
-  marginLeft: -2,
-  padding: 10,
-};
 const SUB_ROW_INSET_LAYOUT = {
   marginTop: 4,
   flexDirection: "row" as const,
@@ -296,10 +326,6 @@ const SELECTION_WRAP_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "flex-start" as const,
   gap: 12,
-};
-const SELECTION_CHECKBOX_WRAP_LAYOUT = {
-  height: TITLE_LINE_HEIGHT,
-  justifyContent: "center" as const,
 };
 const SELECTION_CHECKBOX_LAYOUT = {
   width: 22,
@@ -360,7 +386,7 @@ function buildThemeRowStyles(theme: Theme) {
     secondary: theme.threadSelectedForeground,
     muted: theme.threadSelectedForegroundMuted,
     tertiary: theme.threadSelectedForegroundMuted,
-    time: theme.threadSelectedForeground,
+    time: theme.threadSelectedForegroundMuted,
     status: theme.threadSelectedForeground,
   };
   return {
@@ -763,6 +789,10 @@ interface ThreadCardProps {
   readonly context: CardContext;
   /** Set for a thread in a group: the row shows only what differs from its siblings. */
   readonly outline?: ThreadGroupRow | undefined;
+  /** fork: the thread is manually mounted under another. */
+  readonly mounted?: boolean;
+  /** The group lead's weight for the app font; semibold in the Thread rows preview. */
+  readonly leadWeight?: LeadTitleWeight;
   /** The card's colors on its surface; the screen's when omitted. */
   readonly tone?: ThreadRowTone;
   /** Omitted for a sample in the Thread rows preview: its badges and status do nothing. */
@@ -867,7 +897,9 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         tone,
         environmentId: thread.environmentId,
         title: thread.title,
-        ...(isThreadGroupLead(thread) ? { titlePrefix: `${m(msg("Group lead"))} · ` } : {}),
+        role: threadRowRole(thread, props.mounted === true),
+        leadWeight: props.leadWeight,
+        reserveProjectIcon: outline !== undefined,
         titleColor: card.muteTitle ? tone.muted : tone.foreground,
         titleDimmed: thread.titleRegeneration != null,
         searchQuery: context.titleQuery,
@@ -1013,7 +1045,7 @@ function renderStatusControl(input: {
         fontWeight={hasStatus ? "bold" : "regular"}
         color={color}
         layout={hasStatus ? MARGIN_LEFT_4_LAYOUT : undefined}
-        style={fadeStyle}
+        style={hasStatus || card.fade ? fadeStyle : TIME_STYLE}
       >
         {card.showsWoke
           ? m(msg({ context: "thread came back from snooze" })`Woke`)
@@ -1046,8 +1078,10 @@ function defaultThreadCard(
 ) {
   const { thread, context, live } = props;
   const card = threadCardStatus(thread, props.wokeAt, context);
-  const titlePrefix = isThreadGroupLead(thread) ? `${m(msg("Group lead"))} · ` : "";
-  const cardTitleParts = searchTitleParts(thread.title, context.titleQuery, titlePrefix);
+  const role = threadRowRole(thread, props.mounted === true);
+  const title = TITLE_ROLES[role];
+  const layouts = ROLE_LAYOUTS[role];
+  const cardTitleParts = searchTitleParts(thread.title, context.titleQuery);
   const pr = threadPrBadge(thread);
   const provider = threadCardProvider(thread, context);
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
@@ -1057,9 +1091,9 @@ function defaultThreadCard(
   const error = threadCardError(thread, card.status, theme, tone);
   return (
     <>
-      <View layout={TOP_ROW_LAYOUT}>
+      <View layout={layouts.topRow}>
         {project === null ? null : (
-          <View layout={PROJECT_ICON_WRAP_LAYOUT}>
+          <View layout={layouts.titleHeight}>
             {props.projectIconReplacement ?? (
               <ProjectFavicon
                 environmentId={thread.environmentId}
@@ -1078,22 +1112,23 @@ function defaultThreadCard(
         )}
         {cardTitleParts === null ? (
           <Text
-            fontSize={16}
-            lineHeight={TITLE_LINE_HEIGHT}
-            fontWeight={card.recede ? "regular" : "medium"}
+            fontSize={title.fontSize}
+            lineHeight={title.lineHeight}
+            fontWeight={titleWeight(role, card.recede, props.leadWeight)}
             color={card.muteTitle ? tone.muted : tone.foreground}
             numberOfLines={2}
-            layout={CARD_TITLE_LAYOUT}
+            layout={layouts.title}
             style={
               card.fade || thread.titleRegeneration != null ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE
             }
           >
-            {titlePrefix}
             {thread.title}
           </Text>
         ) : (
           <View layout={FLEX_ONE_LAYOUT}>
             <HighlightedTitle
+              role={role}
+              leadWeight={props.leadWeight}
               parts={cardTitleParts}
               color={card.muteTitle ? tone.muted : tone.foreground}
               style={
@@ -1104,7 +1139,7 @@ function defaultThreadCard(
             />
           </View>
         )}
-        <View layout={STATUS_CLUSTER_LAYOUT}>
+        <View layout={title.trailingLayout}>
           {props.hasQueuedMessages ? (
             <Icon name="tray.and.arrow.up" size={12} color={tone.muted} opacity={fadeOpacity} />
           ) : null}
@@ -1181,7 +1216,7 @@ function defaultThreadCard(
           onPress={() => {
             if (pr !== null) live.onOpenPullRequest(pr);
           }}
-          layout={pr === null ? COLLAPSED_LAYOUT : PR_PRESSABLE_LAYOUT}
+          layout={pr === null ? COLLAPSED_LAYOUT : layouts.prPressable}
         >
           <Icon
             name={pr === null ? "" : pr.icon}
@@ -1241,33 +1276,66 @@ function defaultThreadCard(
 const GROUP_RAIL_OPACITY = { idle: 0.2, active: 0.4 } as const;
 const GROUP_RAIL_ANDROID_LIGHT_OPACITY = { idle: 0.3, active: 0.5 } as const;
 
+/**
+ * The web sidebar's group line: a thin vertical line beside every row of the group. Right angles
+ * are left to manual mounts.
+ */
 function ThreadGroupRail(props: {
-  readonly end: boolean;
   readonly active: boolean;
   readonly sidebarPane: boolean;
   readonly theme: Theme;
 }) {
-  const { theme, sidebarPane, active, end } = props;
+  const { theme, sidebarPane, active } = props;
   const color = sidebarPane ? theme.drawerForeground : theme.foreground;
   const opacities =
     theme.appearance === "dark" || Platform.OS !== "android"
       ? GROUP_RAIL_OPACITY
       : GROUP_RAIL_ANDROID_LIGHT_OPACITY;
-  const opacity = active ? opacities.active : opacities.idle;
   return (
     <View
       isUserInteractionEnabled={false}
       layout={sidebarPane ? GROUP_RAIL_SIDEBAR_LAYOUT : GROUP_RAIL_SCREEN_LAYOUT}
-      style={{ opacity }}
-    >
-      {end ? null : <View layout={GROUP_RAIL_CONTINUATION_LAYOUT} style={{ background: color }} />}
-      <View layout={GROUP_RAIL_ELBOW_CLIP_LAYOUT}>
-        <View
-          layout={GROUP_RAIL_ELBOW_INNER_LAYOUT}
-          style={{ borderColor: color, cornerRadius: GROUP_RAIL_RADIUS }}
-        />
+      style={{ background: color, opacity: active ? opacities.active : opacities.idle }}
+    />
+  );
+}
+
+/** fork: the right-angle line from a main thread down to the children mounted right under it. */
+function ThreadMountLines(props: {
+  readonly line: NonNullable<ThreadListThreadRow["mountLine"]>;
+  readonly role: ThreadRowRole;
+  readonly sidebarPane: boolean;
+  readonly theme: Theme;
+}) {
+  const { theme, line } = props;
+  const style = {
+    background: props.sidebarPane ? theme.drawerForeground : theme.foreground,
+    opacity: theme.appearance === "dark" || Platform.OS !== "android" ? 0.25 : 0.3,
+  };
+  if (line === "start") {
+    return <View isUserInteractionEnabled={false} layout={MOUNT_START_LAYOUT} style={style} />;
+  }
+  const title = TITLE_ROLES[props.role];
+  return (
+    <>
+      {line === "through" ? (
+        <View isUserInteractionEnabled={false} layout={MOUNT_THROUGH_LAYOUT} style={style} />
+      ) : null}
+      <View isUserInteractionEnabled={false} layout={MOUNT_RULER_LAYOUT}>
+        <Text
+          fontSize={title.fontSize}
+          lineHeight={title.lineHeight}
+          numberOfLines={1}
+          style={{ opacity: 0 }}
+        >
+          {"\u00a0"}
+        </Text>
+        {line === "end" ? (
+          <View isUserInteractionEnabled={false} layout={MOUNT_STEM_LAYOUT} style={style} />
+        ) : null}
+        <View isUserInteractionEnabled={false} layout={MOUNT_ARM_LAYOUT} style={style} />
       </View>
-    </View>
+    </>
   );
 }
 
@@ -1302,8 +1370,13 @@ function ThreadListRowView(props: ThreadRowData) {
   const triageOnly = !denied && !canOperate;
 
   const regenerating = thread.titleRegeneration != null;
-  const titlePrefix = isThreadGroupLead(thread) ? `${m(msg("Group lead"))} · ` : "";
-  const folderTitleParts = searchTitleParts(thread.title, context.titleQuery, titlePrefix);
+  const mounted = item.item.mountedUnder !== undefined;
+  const role = threadRowRole(thread, mounted);
+  const leadWeight = useAtomValue(preferencesAtom, (preferences) =>
+    resolveLeadTitleWeight(preferences.fontId, Platform.OS),
+  );
+  const slimTitle = TITLE_ROLES[role];
+  const folderTitleParts = searchTitleParts(thread.title, context.titleQuery);
 
   // The snooze gate only changes at the queued-turn grace expiry, so wake just past it.
   const snoozeGateExpiryMs = context.snoozeSupported
@@ -1717,39 +1790,57 @@ function ThreadListRowView(props: ThreadRowData) {
         )
       : !inFolder);
   const selectionCheckbox = renderSelectionCheckbox(replacesProjectIcon);
-  const cardLayout = grouped
-    ? sidebarPane
-      ? SIDEBAR_GROUP_CARD_CONTAINER_LAYOUT
-      : GROUP_CARD_CONTAINER_LAYOUT
-    : variant === "card"
-      ? sidebarPane
-        ? SIDEBAR_CARD_CONTAINER_LAYOUT
-        : CARD_CONTAINER_LAYOUT
+  const { mountLine } = item;
+  const connected = mountLine === "through" || mountLine === "end";
+  const cardLayout =
+    grouped || variant === "card"
+      ? ROLE_LAYOUTS[role][
+          mountLine === undefined
+            ? sidebarPane
+              ? "sidebarCard"
+              : "card"
+            : sidebarPane
+              ? "mountedSidebarCard"
+              : "mountedCard"
+        ]
       : null;
   const body =
     cardLayout !== null ? (
       grouped ? (
-        <View layout={GROUP_CONTENT_LAYOUT}>
-          {threadCardLines(
-            {
-              thread,
-              wokeAt: item.item.wokeAt,
-              pinned: item.item.pinned,
-              hasQueuedMessages: item.hasQueuedMessages,
-              timeLabel: item.timeLabel,
-              context,
-              tone,
-              live,
-              outline,
-            },
-            theme,
-            m,
-          )}
-          {snoozedRow && item.snoozeWakeLabelText ? (
-            <Text fontSize={12} color={tone.muted}>
-              {item.snoozeWakeLabelText}
-            </Text>
-          ) : null}
+        <View layout={connected ? MOUNTED_CONTENT_LAYOUT : GROUP_CONTENT_LAYOUT}>
+          {/* The lines are placed against this box, whose left edge is the title's. */}
+          <View>
+            {mountLine === undefined ? null : (
+              <ThreadMountLines
+                line={mountLine}
+                role={role}
+                sidebarPane={sidebarPane}
+                theme={theme}
+              />
+            )}
+            {threadCardLines(
+              {
+                thread,
+                wokeAt: item.item.wokeAt,
+                pinned: item.item.pinned,
+                hasQueuedMessages: item.hasQueuedMessages,
+                timeLabel: item.timeLabel,
+                context,
+                tone,
+                live,
+                outline,
+                mounted,
+                leadWeight,
+              },
+              theme,
+              m,
+            )}
+            {snoozedRow && item.snoozeWakeLabelText ? (
+              <Text fontSize={12} color={tone.muted}>
+                {item.snoozeWakeLabelText}
+              </Text>
+            ) : null}
+          </View>
         </View>
       ) : (
         (usesCustomLayout ? threadCardLines : defaultThreadCard)(
@@ -1762,6 +1853,8 @@ function ThreadListRowView(props: ThreadRowData) {
             context,
             tone,
             live,
+            mounted,
+            leadWeight,
             ...(replacesProjectIcon ? { projectIconReplacement: selectionCheckbox } : {}),
           },
           theme,
@@ -1805,9 +1898,9 @@ function ThreadListRowView(props: ThreadRowData) {
         <View layout={FLEX_ONE_LAYOUT}>
           {folderTitleParts === null ? (
             <Text
-              fontSize={16}
-              lineHeight={TITLE_LINE_HEIGHT}
-              fontWeight={inFolder && !folderCard?.recede ? "medium" : "regular"}
+              fontSize={slimTitle.fontSize}
+              lineHeight={slimTitle.lineHeight}
+              fontWeight={titleWeight(role, !inFolder || folderCard?.recede === true, leadWeight)}
               color={
                 tone.status ?? (inFolder && !folderCard?.muteTitle ? tone.foreground : tone.muted)
               }
@@ -1815,11 +1908,12 @@ function ThreadListRowView(props: ThreadRowData) {
               iosRenderer="core-text"
               style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
             >
-              {titlePrefix}
               {thread.title}
             </Text>
           ) : (
             <HighlightedTitle
+              role={role}
+              leadWeight={leadWeight}
               parts={folderTitleParts}
               color={
                 tone.status ?? (inFolder && !folderCard?.muteTitle ? tone.foreground : tone.muted)
@@ -1869,12 +1963,12 @@ function ThreadListRowView(props: ThreadRowData) {
               size={12}
               color={tone.status === null ? theme.working : tone.muted}
             />
-            <Text fontSize={14} color={tone.status === null ? theme.working : tone.muted}>
+            <Text fontSize={13} color={tone.status === null ? theme.working : tone.muted}>
               {item.snoozeWakeLabelText}
             </Text>
           </View>
         ) : (
-          <Text fontSize={14} color={tone.tertiary}>
+          <Text fontSize={13} color={tone.tertiary} style={TIME_STYLE}>
             {item.timeLabel}
           </Text>
         )}
@@ -1885,7 +1979,7 @@ function ThreadListRowView(props: ThreadRowData) {
     selectionMode && cardLayout && !replacesProjectIcon ? (
       <View layout={cardLayout} style={syncStyle}>
         <View layout={SELECTION_WRAP_LAYOUT}>
-          <View layout={SELECTION_CHECKBOX_WRAP_LAYOUT}>{selectionCheckbox}</View>
+          <View layout={ROLE_LAYOUTS[role].titleHeight}>{selectionCheckbox}</View>
           <View layout={FLEX_ONE_LAYOUT}>{body}</View>
         </View>
       </View>
@@ -1904,6 +1998,29 @@ function ThreadListRowView(props: ThreadRowData) {
     : rowSelected
       ? rowStyles.selectedBg
       : rowStyles.screenBg;
+  const roleLabel = [
+    isThreadGroupLead(thread) ? m(msg("Group lead")) : "",
+    mounted ? m(msg`Child thread of “${{ title: item.item.mountedUnder?.title ?? "" }}”`) : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const spokenTitle = roleLabel === "" ? thread.title : `${roleLabel} · ${thread.title}`;
+  // fork: space, not a line, follows a group. Padding stays inside the list cell's measured
+  // height; grouped cells are their own cell type, so the wrapper never changes on reuse.
+  const spaced = (child: ReactElement) =>
+    grouped ? (
+      <View
+        layout={
+          item.item.groupEnd === true && item.showTrailingDivider
+            ? GROUP_END_LAYOUT
+            : NO_GROUP_END_LAYOUT
+        }
+      >
+        {child}
+      </View>
+    ) : (
+      child
+    );
   const rowContent = (
     <>
       {outline?.color ? (
@@ -1915,23 +2032,32 @@ function ThreadListRowView(props: ThreadRowData) {
       ) : null}
       {grouped ? (
         <ThreadGroupRail
-          end={item.item.groupEnd === true}
           active={item.item.groupActive === true}
           sidebarPane={sidebarPane}
           theme={theme}
         />
       ) : null}
       {bodyWithSelection}
-      {((variant === "card" && !grouped) || item.item.groupEnd === true) &&
-      item.showTrailingDivider &&
-      !sidebarPane ? (
+      {/* A Nitro View takes no accessibility label, so clear text carries the row's role. */}
+      {roleLabel === "" ? null : (
+        <Text
+          fontSize={12}
+          numberOfLines={1}
+          iosRenderer="label"
+          color="#00000000"
+          layout={ROLE_LABEL_LAYOUT}
+        >
+          {roleLabel}
+        </Text>
+      )}
+      {variant === "card" && !grouped && item.showTrailingDivider && !sidebarPane ? (
         <View layout={DIVIDER_LAYOUT} style={rowStyles.dividerBg} />
       ) : null}
       {props.jumpHint ? <ThreadJumpHintBadge label={props.jumpHint} /> : null}
     </>
   );
   if (selectionMode) {
-    return (
+    return spaced(
       <View style={background} {...(sidebarPane ? { layout: SIDEBAR_ROW_LAYOUT } : {})}>
         <View isUserInteractionEnabled={false}>{rowContent}</View>
         <MenuOverlay
@@ -1940,11 +2066,11 @@ function ThreadListRowView(props: ThreadRowData) {
           onPress={() => context.onToggleMultiSelect(thread)}
           accessibilityTitle={
             multiSelected
-              ? m(msg`${{ title: thread.title }} (selected)`)
-              : m(msg`${{ title: thread.title }} (not selected)`)
+              ? m(msg`${{ title: spokenTitle }} (selected)`)
+              : m(msg`${{ title: spokenTitle }} (not selected)`)
           }
         />
-      </View>
+      </View>,
     );
   }
   const row = (
@@ -1955,7 +2081,7 @@ function ThreadListRowView(props: ThreadRowData) {
 
   // The swipe view stays mounted while the row cannot swipe: swiping becomes available once the
   // host answers, and a row whose root changed then would be built a second time.
-  return (
+  return spaced(
     <SwipeActions
       actions={swipeActionSpecs}
       hasActions={canSwipe}
@@ -1973,7 +2099,7 @@ function ThreadListRowView(props: ThreadRowData) {
       <ContextMenu items={menuItems} onSelect={(id) => void handleAction(id, shownPresets("menu"))}>
         {row}
       </ContextMenu>
-    </SwipeActions>
+    </SwipeActions>,
   );
 }
 

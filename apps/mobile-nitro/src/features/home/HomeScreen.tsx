@@ -132,6 +132,7 @@ import {
 } from "../../state/olderSettledShelf.ts";
 import type { Preferences } from "../../state/preferences.logic.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
+import { researchHiddenKeysAtom } from "../../state/researchVisibility.cn.ts";
 import {
   environmentOperateScopesAtom,
   threadGroupEnvironmentIdsAtom,
@@ -1018,9 +1019,12 @@ function ChatsContent() {
       ),
     [countUnloadedSettled, threads, olderSettledScopes],
   );
+  // The list shows tag-hidden threads; only the mount hint may not name or join them.
+  const researchHiddenKeys = useAtomValue(researchHiddenKeysAtom);
   const layout = useMemo(
     () =>
       buildThreadListItems({
+        researchHiddenKeys,
         pendingOrder,
         threads,
         environmentId: environmentFilter === "all" ? null : environmentFilter,
@@ -1046,6 +1050,7 @@ function ChatsContent() {
         unloadedSettledCount,
       }),
     [
+      researchHiddenKeys,
       pendingOrder,
       threads,
       environmentFilter,

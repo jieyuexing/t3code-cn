@@ -59,7 +59,10 @@ export function ThreadHostPressureIcon(props: {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={props.note.detail}
-      hitSlop={8}
+      // fork: its neighbours sit 5.25pt away sideways and about 4pt below, so it widens itself and
+      // takes less hitSlop there.
+      className="px-0.5"
+      hitSlop={{ top: 8, bottom: 4, left: 5, right: 5 }}
       onPress={() => showThreadHostPressureNote(props.note)}
       onLongPress={() => undefined}
       style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}

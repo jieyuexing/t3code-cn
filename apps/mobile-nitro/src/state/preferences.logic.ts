@@ -171,6 +171,18 @@ export function resolveMobileFontId(
   return preference ?? (platformOs === "android" ? "dm-sans" : "system");
 }
 
+/**
+ * fork: a group lead's title weight. DM Sans has no 600 face and the renderer draws semibold with
+ * the heading's 500, so it takes the 700 face, as apps/mobile maps semibold.
+ */
+export function resolveLeadTitleWeight(
+  preference: MobileFontId | null | undefined,
+  platformOs: string,
+) {
+  return resolveMobileFontId(preference, platformOs) === "dm-sans" ? "bold" : "semibold";
+}
+export type LeadTitleWeight = ReturnType<typeof resolveLeadTitleWeight>;
+
 export const FollowUpBehavior = Schema.Literals(["queue", "steer"]);
 export type FollowUpBehavior = typeof FollowUpBehavior.Type;
 

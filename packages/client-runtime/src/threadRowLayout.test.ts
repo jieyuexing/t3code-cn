@@ -10,6 +10,8 @@ import {
   setSidebarRowLineKept,
   setSidebarRowTokenForm,
   SIDEBAR_ROW_ITEMS,
+  splitThreadRowTitleLine,
+  type SidebarRowToken,
   storedSidebarRowLayout,
   withoutSidebarRowItem,
   type SidebarRowLayout,
@@ -107,4 +109,33 @@ it("takes the newest agent set across servers, and none older than a local edit"
   });
   expect(newestAgentSidebarRowLayout(configs, "2026-11-29")).toBeNull();
   expect(newestAgentSidebarRowLayout([config("")], "")).toBeNull();
+});
+
+describe("a narrow card's title line", () => {
+  const tokens = (line: string) =>
+    (line ? (line.split(" ") as ReadonlyArray<SidebarRowToken["id"]>) : []).map((id, index) => ({
+      id,
+      form: null,
+      key: `${id}${index}`,
+    }));
+  const ids = (slice: ReadonlyArray<{ readonly id: string }>) =>
+    slice.map((token) => token.id).join(" ");
+
+  it.each([
+    ["projectIcon title pullRequest", "", "projectIcon title", "pullRequest", true],
+    ["title spacer spacer pullRequest", "", "title spacer spacer", "pullRequest", true],
+    ["projectIcon time title issues", "projectIcon time", "title", "issues", true],
+    ["projectIcon pullRequest title", "projectIcon pullRequest", "title", "", true],
+    ["title issues spacer pullRequest", "", "title", "issues spacer pullRequest", false],
+    ["projectIcon spacer title time", "projectIcon spacer", "title", "time", false],
+    ["title spacer issues spacer", "", "title", "spacer issues spacer", false],
+  ])("splits %s", (line, before, head, after, fills) => {
+    const split = splitThreadRowTitleLine(tokens(line));
+    expect([ids(split.before), ids(split.head), ids(split.after), split.fills]).toEqual([
+      before,
+      head,
+      after,
+      fills,
+    ]);
+  });
 });

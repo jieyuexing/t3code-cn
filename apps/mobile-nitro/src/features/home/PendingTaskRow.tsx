@@ -4,6 +4,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { msg } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -24,8 +25,9 @@ import { alert, confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge.tsx";
 import { themeRowStyles } from "./ThreadListRow.tsx";
+import { TITLE_ROLES } from "./ThreadRowLines.tsx";
 
-const TITLE_LINE_HEIGHT = 23;
+const TITLE_LINE_HEIGHT = TITLE_ROLES.member.lineHeight;
 const PROJECT_ICON_SIZE = 20;
 
 /** apps/mobile's confirmation before a pending task leaves the outbox; delivery waits meanwhile. */
@@ -192,8 +194,10 @@ export function PendingTaskRow(props: {
         layout={{
           paddingLeft: sidebarPane ? 12 : 20,
           paddingRight: sidebarPane ? 12 : 20,
-          paddingTop: 10,
-          paddingBottom: 10,
+          paddingTop: 8,
+          paddingBottom: 8,
+          minHeight: Platform.OS === "android" ? 48 : 44,
+          justifyContent: "center",
         }}
       >
         <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
@@ -213,7 +217,7 @@ export function PendingTaskRow(props: {
             </View>
           )}
           <Text
-            fontSize={16}
+            fontSize={TITLE_ROLES.member.fontSize}
             lineHeight={TITLE_LINE_HEIGHT}
             fontWeight="medium"
             color={tone.foreground}

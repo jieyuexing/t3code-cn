@@ -404,7 +404,7 @@ export function ThreadGroupHeader(props: {
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        marginTop: 4,
+        marginTop: 6,
         paddingLeft: 20,
         paddingRight: sidebarPane ? 12 : 4,
       }}

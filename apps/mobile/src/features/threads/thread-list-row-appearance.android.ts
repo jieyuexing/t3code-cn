@@ -30,6 +30,9 @@ export const THREAD_LIST_GROUP_INSETS = {
 /** The group connector's opacity in light mode; dark mode uses 0.2 and 0.4. */
 export const THREAD_LIST_GROUP_RAIL_LIGHT_OPACITY = { idle: 0.3, active: 0.5 };
 
+/** A manual mount's right-angle line. */
+export const THREAD_LIST_MOUNT_LINE_OPACITY = { light: 0.3, dark: 0.25 };
+
 export const selectedThreadRowColors = {
   foregroundClassName: "text-thread-selected-foreground",
   mutedForegroundClassName: "text-thread-selected-foreground-muted",

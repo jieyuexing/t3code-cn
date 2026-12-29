@@ -280,6 +280,25 @@ export function withoutSidebarRowItem(
 export type SidebarRowVisibleLine = Exclude<SidebarRowLine, "hidden">;
 
 /**
+ * fork: on the title line only the title, a project icon right before it and the spacers right
+ * after it stay together; every other item wraps at its own width. A spacer anywhere else takes
+ * the line's free space, so the head then stays as wide as its content and `fills` is false.
+ */
+export function splitThreadRowTitleLine(tokens: ReadonlyArray<SidebarRowToken>) {
+  const title = tokens.findIndex((token) => token.id === "title");
+  const start = tokens[title - 1]?.id === "projectIcon" ? title - 1 : title;
+  let end = title + 1;
+  while (tokens[end]?.id === "spacer") end++;
+  const fills = tokens.every((token, i) => token.id !== "spacer" || (i > title && i < end));
+  return {
+    before: tokens.slice(0, start),
+    head: tokens.slice(start, fills ? end : title + 1),
+    after: tokens.slice(fills ? end : title + 1),
+    fills,
+  };
+}
+
+/**
  * What each line of a thread row holds, or null when it folds away. A line with nothing but
  * agents and spacers folds, and its agents join the title's line. A kept line holds its place
  * unless it has no items at all, which would only add an empty row to every card. A spacer counts:

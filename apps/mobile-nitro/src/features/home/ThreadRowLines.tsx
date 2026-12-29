@@ -3,6 +3,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { ThreadRowProviderInstance } from "@t3tools/client-runtime/state/thread-provider-instance";
 import {
   resolveSidebarRowLines,
+  splitThreadRowTitleLine,
   type SidebarRowLayout,
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
@@ -19,58 +20,125 @@ import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages, type MessageResolver } from "../../i18n/messages.ts";
+import type { LeadTitleWeight } from "../../state/preferences.logic.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon, type ProjectFaviconSource } from "../../ui/ProjectFavicon.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
 
-const TITLE_LINE_HEIGHT = 23;
 const METADATA_LINE_HEIGHT = 17;
 const PROJECT_ICON_SIZE = 20;
 
-// One object per shape, so a re-rendered row hands the native view the layout it already has.
-const lineLayouts = new Map<number, ReturnType<typeof makeLineLayout>>();
+/** fork: group leads, mounted children and everyone else, as apps/mobile sizes their titles. */
+export type ThreadRowRole = "lead" | "member" | "child";
 
-function makeLineLayout(isTitleLine: boolean, first: boolean, inset: boolean) {
+function makeTitleRole(fontSize: number, lineHeight: number, lift: number) {
+  return {
+    fontSize,
+    lineHeight,
+    // UIKit puts a tall line's extra leading above its text and apps/mobile splits it, so the
+    // title drew lower than there. The margins cancel, so the row keeps its height.
+    textLayout: Platform.OS === "ios" ? { marginTop: -lift, marginBottom: lift } : undefined,
+    trailingLayout: {
+      flexDirection: "row" as const,
+      alignItems: "center" as const,
+      gap: 6,
+      minHeight: lineHeight,
+      // apps/mobile's 17 pt label line sits 1 pt above the title line's center.
+      paddingBottom: lift,
+    },
+    // Title lines use flex-start so wrapped titles stay anchored; center sibling items on line 1.
+    shrinkLayout: { flexShrink: 1, minHeight: lineHeight, justifyContent: "center" as const },
+    noneLayout: { flexShrink: 0, minHeight: lineHeight, justifyContent: "center" as const },
+  };
+}
+
+export const TITLE_ROLES = {
+  lead: makeTitleRole(16, 23, 2),
+  member: makeTitleRole(14, 19, 1),
+  child: makeTitleRole(13, 17, 0),
+} as const;
+
+export const titleWeight = (
+  role: ThreadRowRole,
+  recede: boolean,
+  leadWeight: LeadTitleWeight = "semibold",
+) => (role === "lead" ? leadWeight : role === "child" || recede ? "regular" : "medium");
+
+// One object per shape, so a re-rendered row hands the native view the layout it already has.
+const lineLayouts = new Map<string, ReturnType<typeof makeLineLayout>>();
+
+function makeLineLayout(
+  minHeight: number,
+  isTitleLine: boolean,
+  first: boolean,
+  inset: boolean,
+  wraps: boolean,
+) {
   return {
     flexDirection: "row" as const,
     alignItems: isTitleLine ? ("flex-start" as const) : ("center" as const),
+    // What no longer fits beside the title or the status moves down instead of being clipped.
+    flexWrap: wraps ? ("wrap" as const) : ("nowrap" as const),
     gap: 8,
+    // A wrapped line starts past the 6 pt a badge above reaches down.
+    rowGap: 6,
     marginTop: first ? 0 : 4,
     // A kept line holds its height even when it has nothing to show.
-    minHeight: isTitleLine ? TITLE_LINE_HEIGHT : METADATA_LINE_HEIGHT,
+    minHeight,
     paddingLeft: inset ? PROJECT_ICON_SIZE + 8 : 0,
   };
 }
 
-function lineLayout(isTitleLine: boolean, first: boolean, inset: boolean) {
-  const key = (isTitleLine ? 4 : 0) + (first ? 2 : 0) + (inset ? 1 : 0);
+function lineLayout(
+  role: ThreadRowRole,
+  isTitleLine: boolean,
+  first: boolean,
+  inset: boolean,
+  wraps: boolean,
+) {
+  const minHeight = isTitleLine ? TITLE_ROLES[role].lineHeight : METADATA_LINE_HEIGHT;
+  const key = `${minHeight}:${isTitleLine}:${first}:${inset}:${wraps}`;
   let layout = lineLayouts.get(key);
   if (layout === undefined) {
-    layout = makeLineLayout(isTitleLine, first, inset);
+    layout = makeLineLayout(minHeight, isTitleLine, first, inset, wraps);
     lineLayouts.set(key, layout);
   }
   return layout;
 }
 
-const TITLE_TRAILING_LAYOUT = {
+// The trailing slot stays at the row's end on whichever line it lands. Its items wrap in an inner
+// row, because a wrapping box would no longer center a single line.
+function makeTrailingBox(minHeight: number, paddingBottom: number) {
+  return {
+    justifyContent: "center" as const,
+    minHeight,
+    paddingBottom,
+    marginLeft: "auto" as const,
+    flexShrink: 1,
+    maxWidth: "100%" as const,
+  };
+}
+const METADATA_TRAILING_BOX = makeTrailingBox(METADATA_LINE_HEIGHT, 0);
+const TITLE_TRAILING_BOXES = {
+  lead: makeTrailingBox(TITLE_ROLES.lead.lineHeight, TITLE_ROLES.lead.trailingLayout.paddingBottom),
+  member: makeTrailingBox(
+    TITLE_ROLES.member.lineHeight,
+    TITLE_ROLES.member.trailingLayout.paddingBottom,
+  ),
+  child: makeTrailingBox(
+    TITLE_ROLES.child.lineHeight,
+    TITLE_ROLES.child.trailingLayout.paddingBottom,
+  ),
+} as const;
+const TRAILING_ITEMS_LAYOUT = {
   flexDirection: "row" as const,
+  flexWrap: "wrap" as const,
   alignItems: "center" as const,
+  justifyContent: "flex-end" as const,
   gap: 6,
-  minHeight: TITLE_LINE_HEIGHT,
-  // apps/mobile's 17 pt label line sits 1 pt above the title line's center.
-  paddingBottom: 2,
-};
-// UIKit puts a tall line's extra leading above its text and apps/mobile splits it, so the title
-// drew 2 pt lower than there. The margins cancel, so the row keeps its height.
-export const TITLE_TEXT_LAYOUT =
-  Platform.OS === "ios" ? ({ marginTop: -2, marginBottom: 2 } as const) : undefined;
-const METADATA_TRAILING_LAYOUT = {
-  flexDirection: "row" as const,
-  alignItems: "center" as const,
-  gap: 6,
-  minHeight: METADATA_LINE_HEIGHT,
+  rowGap: 4,
 };
 const INLINE_ROW_LAYOUT = {
   flexDirection: "row" as const,
@@ -86,20 +154,29 @@ const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
 const FLEX_GROW_LAYOUT = { flex: 1 } as const;
 const FLEX_SHRINK_LAYOUT = { flexShrink: 1 } as const;
 const FLEX_NONE_LAYOUT = { flexShrink: 0 } as const;
-// Title lines use flex-start so wrapped titles stay anchored; center sibling items on line 1.
-const TITLE_LINE_SHRINK_LAYOUT = {
-  flexShrink: 1,
-  minHeight: TITLE_LINE_HEIGHT,
-  justifyContent: "center",
-} as const;
-const TITLE_LINE_NONE_LAYOUT = {
-  flexShrink: 0,
-  minHeight: TITLE_LINE_HEIGHT,
-  justifyContent: "center",
-} as const;
 // The title keeps room for a few letters beside badges that do not shrink.
-const TITLE_GROW_LAYOUT = { flex: 1, minWidth: 48 } as const;
-const TITLE_SHRINK_LAYOUT = { flexShrink: 1, minWidth: 48 } as const;
+const TITLE_MIN_WIDTH = 48;
+const TITLE_GROW_LAYOUT = { flex: 1, minWidth: TITLE_MIN_WIDTH } as const;
+const TITLE_SHRINK_LAYOUT = { flexShrink: 1, minWidth: TITLE_MIN_WIDTH } as const;
+// The title and what stays with it. Badges around them move down once the title would get less
+// than `reserve`.
+function makeHeadLayout(reserve: number) {
+  return {
+    flexDirection: "row" as const,
+    alignItems: "flex-start" as const,
+    gap: 8,
+    flex: 1,
+    minWidth: reserve,
+  };
+}
+// Beside a spacer of its own the head takes only its content's width.
+const CONTENT_HEAD_LAYOUT = {
+  flexDirection: "row",
+  alignItems: "flex-start",
+  gap: 8,
+  flexShrink: 1,
+  maxWidth: "100%",
+} as const;
 const BADGE_PRESSABLE_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
@@ -110,24 +187,38 @@ const BADGE_PRESSABLE_LAYOUT = {
   marginRight: -10,
   padding: 10,
 };
+// Card lines sit 4 pt apart inside 6 pt or more of card padding; reach no further than that.
+const CARD_BADGE_PRESSABLE_LAYOUT = {
+  ...BADGE_PRESSABLE_LAYOUT,
+  marginTop: -4,
+  paddingTop: 4,
+  marginBottom: -6,
+  paddingBottom: 6,
+};
 const FADE_OPACITY = 0.55;
 const FADE_STYLE = { opacity: FADE_OPACITY } as const;
-const HIGHLIGHTED_TITLE_LAYOUT = {
-  flexDirection: "row" as const,
-  overflow: "hidden" as const,
-  flexShrink: 1,
-  ...TITLE_TEXT_LAYOUT,
-};
+/** fork: timestamps sit behind titles and status. */
+export const TIME_STYLE = { opacity: 0.7 } as const;
+const HIGHLIGHTED_TITLE_LAYOUTS = Object.fromEntries(
+  Object.entries(TITLE_ROLES).map(([role, title]) => [
+    role,
+    {
+      flexDirection: "row" as const,
+      overflow: "hidden" as const,
+      flexShrink: 1,
+      ...title.textLayout,
+    },
+  ]),
+) as Record<ThreadRowRole, { flexDirection: "row"; overflow: "hidden"; flexShrink: 1 }>;
 const TITLE_PART_SHRINK_LAYOUT = { flexShrink: 1 } as const;
 const TITLE_PART_KEEP_LAYOUT = { flexShrink: 0 } as const;
 
 /** A title's parts when a search matches it, for {@link HighlightedTitle}; null otherwise. */
-export function searchTitleParts(title: string, query: string | undefined, prefix = "") {
+export function searchTitleParts(title: string, query: string | undefined) {
   if (query === undefined || query.trim() === "") return null;
   const ranges = findSearchTokenRanges(title, query);
   if (ranges.length === 0) return null;
-  const parts = splitSearchText(title, ranges);
-  return prefix === "" ? parts : [{ text: prefix, start: -1, highlighted: false }, ...parts];
+  return splitSearchText(title, ranges);
 }
 
 /** A searched title on one line, the matches bold and the rest regular, like Claude's results. */
@@ -135,25 +226,37 @@ export function HighlightedTitle(props: {
   readonly parts: ReadonlyArray<SearchTextPart>;
   readonly color: string;
   readonly style?: { readonly opacity: number } | undefined;
+  readonly role?: ThreadRowRole | undefined;
+  readonly leadWeight?: LeadTitleWeight | undefined;
 }) {
+  const role = props.role ?? "member";
+  const title = TITLE_ROLES[role];
+  const weight = titleWeight(role, true, props.leadWeight);
+  // A bold lead leaves no heavier face for the match, so the rest of the title steps back instead.
+  const restStyle =
+    role === "lead" && weight === "bold"
+      ? { opacity: (props.style?.opacity ?? 1) * 0.6 }
+      : props.style;
   return (
-    <View layout={HIGHLIGHTED_TITLE_LAYOUT}>
+    <View layout={HIGHLIGHTED_TITLE_LAYOUTS[role]}>
       {props.parts.map((part) => (
         <Text
           key={part.start}
-          fontSize={16}
-          lineHeight={TITLE_LINE_HEIGHT}
-          fontWeight={part.highlighted ? "bold" : "regular"}
+          fontSize={title.fontSize}
+          lineHeight={title.lineHeight}
+          fontWeight={part.highlighted ? "bold" : weight}
           color={props.color}
           numberOfLines={1}
           // The parts meet at spaces, and core-text gives a trailing space no width.
           iosRenderer="label"
-          layout={
-            part.highlighted || part.start === -1
-              ? TITLE_PART_KEEP_LAYOUT
-              : TITLE_PART_SHRINK_LAYOUT
-          }
-          {...(props.style === undefined ? {} : { style: props.style })}
+          layout={part.highlighted ? TITLE_PART_KEEP_LAYOUT : TITLE_PART_SHRINK_LAYOUT}
+          {...(part.highlighted
+            ? props.style === undefined
+              ? {}
+              : { style: props.style }
+            : restStyle === undefined
+              ? {}
+              : { style: restStyle })}
         >
           {part.text}
         </Text>
@@ -175,7 +278,9 @@ export interface ThreadRowItemContent {
   readonly tone?: { readonly foreground: string; readonly tertiary: string; readonly time: string };
   readonly environmentId: EnvironmentId;
   readonly title: string;
-  readonly titlePrefix?: string;
+  readonly role?: ThreadRowRole;
+  /** The group lead's weight for the app font; semibold when absent. */
+  readonly leadWeight?: LeadTitleWeight | undefined;
   readonly titleColor?: string;
   readonly titleDimmed?: boolean;
   /** The list's search; the title shows its matches bold. */
@@ -184,6 +289,8 @@ export interface ThreadRowItemContent {
   readonly recede?: boolean;
   /** Dims the whole card while its thread is busy. */
   readonly fade?: boolean;
+  /** A group row keeps the icon's column while its project loads, so titles stay aligned. */
+  readonly reserveProjectIcon?: boolean;
   readonly project: {
     readonly title: string;
     readonly workspaceRoot: string | null;
@@ -249,41 +356,49 @@ export function renderThreadRowToken(
   content: ThreadRowItemContent,
   theme: Theme,
   m: MessageResolver = mNow,
+  issuesLayout: typeof BADGE_PRESSABLE_LAYOUT = BADGE_PRESSABLE_LAYOUT,
 ): ReactNode {
   const fade = content.fade === true;
   const opacity = fade ? FADE_OPACITY : 1;
   const dimStyle = fade ? FADE_STYLE : undefined;
   const foreground = content.tone?.foreground ?? theme.foreground;
   const tertiary = content.tone?.tertiary ?? theme.tertiary;
+  const role = content.role ?? "member";
 
   switch (token.id) {
     case "title": {
-      const parts = searchTitleParts(content.title, content.searchQuery, content.titlePrefix);
+      const parts = searchTitleParts(content.title, content.searchQuery);
       if (parts !== null) {
         return (
           <HighlightedTitle
             parts={parts}
+            role={role}
+            leadWeight={content.leadWeight}
             color={content.titleColor ?? foreground}
             style={content.titleDimmed || fade ? FADE_STYLE : undefined}
           />
         );
       }
+      const title = TITLE_ROLES[role];
       return (
         <Text
-          fontSize={16}
-          lineHeight={TITLE_LINE_HEIGHT}
-          fontWeight={content.recede === true ? "regular" : "medium"}
+          fontSize={title.fontSize}
+          lineHeight={title.lineHeight}
+          fontWeight={titleWeight(role, content.recede === true, content.leadWeight)}
           color={content.titleColor ?? foreground}
           numberOfLines={token.form === "truncate" ? 1 : 2}
           ellipsizeMode="tail"
-          {...(TITLE_TEXT_LAYOUT === undefined ? {} : { layout: TITLE_TEXT_LAYOUT })}
+          {...(title.textLayout === undefined ? {} : { layout: title.textLayout })}
           style={content.titleDimmed || fade ? FADE_STYLE : undefined}
         >
-          {`${content.titlePrefix ?? ""}${content.title}`}
+          {content.title}
         </Text>
       );
     }
     case "projectIcon":
+      if (content.project === null && content.reserveProjectIcon) {
+        return <View layout={{ width: PROJECT_ICON_SIZE, height: PROJECT_ICON_SIZE }} />;
+      }
       return content.project === null ? null : (
         <ProjectFavicon
           environmentId={content.environmentId}
@@ -399,7 +514,7 @@ export function renderThreadRowToken(
         </View>
       );
       return content.issueAction ? (
-        <Pressable onPress={content.issueAction} layout={BADGE_PRESSABLE_LAYOUT}>
+        <Pressable onPress={content.issueAction} layout={issuesLayout}>
           {badge}
         </Pressable>
       ) : (
@@ -461,13 +576,14 @@ export function renderThreadRowToken(
           color={content.tone?.time ?? theme.tertiary}
           numberOfLines={1}
           iosRenderer="core-text"
-          style={dimStyle}
+          style={fade ? FADE_STYLE : TIME_STYLE}
         >
           {content.timeLabel}
         </Text>
       );
     case "spacer":
-      return <View layout={FLEX_GROW_LAYOUT} />;
+      // Its wrapper grows. A growing child too would stretch a wrapped line to the row's height.
+      return <View />;
     case "terminals":
       return null;
   }
@@ -486,6 +602,7 @@ export function ThreadRowLines(props: {
   const theme = useTheme();
   const m = useMessages();
   const { content, layout } = props;
+  const role = content.role ?? "member";
   const status = props.status ?? null;
   const titleLine =
     VISIBLE_ROW_LINES.find((line) => layout[line].some((token) => token.id === "title")) ?? "top";
@@ -500,7 +617,7 @@ export function ThreadRowLines(props: {
             props.projectIconReplacement !== undefined &&
             content.project !== null
           ? props.projectIconReplacement
-          : renderThreadRowToken(token, content, theme, m);
+          : renderThreadRowToken(token, content, theme, m, CARD_BADGE_PRESSABLE_LAYOUT);
     nodes.set(token, node);
     return node;
   };
@@ -534,13 +651,17 @@ export function ThreadRowLines(props: {
     )
     .some((token) => token.id === "projectIcon" && content.project !== null);
 
-  const renderItems = (tokens: ReadonlyArray<SidebarRowToken>, onTitleLine: boolean) =>
+  const renderItems = (
+    tokens: ReadonlyArray<SidebarRowToken>,
+    onTitleLine: boolean,
+    line = tokens,
+  ) =>
     tokens.map((token) => {
       const node = itemNode(token);
       if (node === null) return null;
       const grows =
         token.id === "spacer" ||
-        (token.id === "title" && !tokens.some((other) => other.id === "spacer"));
+        (token.id === "title" && !line.some((other) => other.id === "spacer"));
       return (
         <View
           key={token.key}
@@ -553,8 +674,8 @@ export function ThreadRowLines(props: {
                 ? FLEX_GROW_LAYOUT
                 : onTitleLine
                   ? isTextItem(token)
-                    ? TITLE_LINE_SHRINK_LAYOUT
-                    : TITLE_LINE_NONE_LAYOUT
+                    ? TITLE_ROLES[role].shrinkLayout
+                    : TITLE_ROLES[role].noneLayout
                   : isTextItem(token)
                     ? FLEX_SHRINK_LAYOUT
                     : FLEX_NONE_LAYOUT
@@ -575,13 +696,20 @@ export function ThreadRowLines(props: {
         const isTitleLine = line === titleLine;
         const shown =
           line === "top" && slotTime ? tokens.filter((token) => token !== slotTime) : tokens;
+        const trails = line === "top" && showsTopTrailing;
+        // Items with nothing to show must not count, or they would hide the leading icon.
+        const split = isTitleLine
+          ? splitThreadRowTitleLine(shown.filter((token) => itemNode(token) !== null))
+          : null;
         return (
           <View key={line}>
             <View
               layout={lineLayout(
+                role,
                 isTitleLine,
                 first,
                 hasLeadingProjectIcon && lineIndex > titleLineIndex,
+                isTitleLine || trails,
               )}
             >
               {line === errorLine && props.error ? (
@@ -602,13 +730,39 @@ export function ThreadRowLines(props: {
                     isTitleLine,
                   )}
                 </>
+              ) : split ? (
+                <>
+                  {renderItems(split.before, true, shown)}
+                  <View
+                    layout={
+                      split.fills
+                        ? makeHeadLayout(
+                            // The title's minimum, then the icon and a gap for each other item.
+                            split.head.reduce(
+                              (width, { id }) =>
+                                width +
+                                (id === "title"
+                                  ? TITLE_MIN_WIDTH
+                                  : (id === "projectIcon" ? PROJECT_ICON_SIZE : 0) + 8),
+                              0,
+                            ),
+                          )
+                        : CONTENT_HEAD_LAYOUT
+                    }
+                  >
+                    {renderItems(split.head, true, shown)}
+                  </View>
+                  {renderItems(split.after, true, shown)}
+                </>
               ) : (
-                renderItems(shown, isTitleLine)
+                renderItems(shown, false)
               )}
-              {line === "top" && showsTopTrailing ? (
-                <View layout={isTitleLine ? TITLE_TRAILING_LAYOUT : METADATA_TRAILING_LAYOUT}>
-                  {props.topTrailing}
-                  {trailing}
+              {trails ? (
+                <View layout={isTitleLine ? TITLE_TRAILING_BOXES[role] : METADATA_TRAILING_BOX}>
+                  <View layout={TRAILING_ITEMS_LAYOUT}>
+                    {props.topTrailing}
+                    {trailing}
+                  </View>
                 </View>
               ) : null}
             </View>

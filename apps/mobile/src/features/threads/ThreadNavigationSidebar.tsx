@@ -662,6 +662,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             outline={item.item.outline}
             groupEnd={item.item.groupEnd}
             groupActive={item.item.groupActive}
+            mountedUnder={item.item.mountedUnder?.title}
+            mountLine={item.mountLine}
+            showTrailingDivider={item.showTrailingDivider}
             canGroupThreads={rowPermissions.canGroupThreads}
             canNestThreadGroups={rowPermissions.canNestThreadGroups}
             threadGroups={listedThreadGroups}

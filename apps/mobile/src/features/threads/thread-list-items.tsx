@@ -17,6 +17,7 @@ import {
   THREAD_LIST_FOLDER_ROW_CONTENT_CLASS_NAME,
   THREAD_LIST_GROUP_INSETS,
   THREAD_LIST_GROUP_RAIL_LIGHT_OPACITY,
+  THREAD_LIST_MOUNT_LINE_OPACITY,
   THREAD_LIST_ROW_CONTENT_CLASS_NAME,
   THREAD_LIST_ROW_DIVIDERS,
   THREAD_LIST_SIDEBAR_FOLDER_ROW_CONTENT_CLASS_NAME,
@@ -90,6 +91,7 @@ import {
   type AccessibilityActionEvent,
   type GestureResponderEvent,
   type TextLayoutEvent,
+  type ViewStyle,
 } from "react-native";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 
@@ -108,6 +110,7 @@ import type {
   ThreadListProjectFolderMoreListItem,
   ThreadListVariant,
 } from "@t3tools/client-runtime/state/thread-list";
+import type { MountLine } from "@t3tools/client-runtime/state/research-threads";
 import type { HomeProjectScope } from "../home/homeThreadList";
 import {
   ProviderIcon,
@@ -189,6 +192,8 @@ import {
 import {
   threadListRowAccessibilityLabel,
   threadListShowMoreAccessibilityLabel,
+  threadRowCardStyle,
+  threadRowHeadStyle,
 } from "./threadList";
 import { QueuedMessageIcon } from "./queued-message-icon";
 import { shouldFadeThreadRow } from "./thread-row-emphasis";
@@ -203,6 +208,7 @@ import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 import {
   resolveSidebarRowLines,
+  splitThreadRowTitleLine,
   type SidebarRowLayout,
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
@@ -354,6 +360,10 @@ export type ThreadRowStatusValue =
       readonly timerStartedAt: string | null;
     };
 
+// fork: padding cancelled by negative margin grows a badge's touch target without moving it, no
+// further than the 5.25pt to its neighbours and the 3.5pt to the next line.
+const BADGE_TOUCH_CLASS_NAME = "-mx-1.5 -my-1 flex-row items-center gap-1 px-1.5 py-1";
+
 /** A thread row's run status, shared by the thread list and the Thread rows preview. */
 export function ThreadRowStatus(props: {
   readonly environmentId: EnvironmentId;
@@ -366,7 +376,7 @@ export function ThreadRowStatus(props: {
   if (value.kind === "woke") {
     return (
       <Pressable
-        className="-m-2.5 flex-row items-center gap-1 p-2.5"
+        className={cn(BADGE_TOUCH_CLASS_NAME, "shrink")}
         accessibilityRole="button"
         accessibilityLabel={gt`Dismiss Woke notification`}
         onPress={value.onDismiss}
@@ -384,7 +394,7 @@ export function ThreadRowStatus(props: {
         />
         <Text
           className={cn(
-            "text-xs font-t3-bold",
+            "shrink text-xs font-t3-bold",
             selected ? selectedThreadRowColors.foregroundClassName : "text-adaptive-sky-600-400",
           )}
         >
@@ -395,7 +405,7 @@ export function ThreadRowStatus(props: {
   }
   const { label } = value;
   return (
-    <View className="flex-row items-center gap-1">
+    <View className="shrink flex-row items-center gap-1">
       <SymbolView
         name={label.icon}
         size={STATUS_ICON_SIZE}
@@ -407,7 +417,7 @@ export function ThreadRowStatus(props: {
       />
       <Text
         className={cn(
-          "text-xs font-t3-bold",
+          "shrink text-xs font-t3-bold",
           selected ? selectedThreadRowColors.foregroundClassName : label.className,
         )}
       >
@@ -718,18 +728,11 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
   );
 });
 
-const GROUP_RAIL_ELBOW_WIDTH = 8;
-const GROUP_RAIL_RADIUS = 4;
-
 /**
- * The web sidebar's group connector: a line under the heading's chevron that branches into the
- * middle of each row with a rounded elbow and ends at the last row's elbow.
+ * The web sidebar's group line: a thin vertical line under the heading's chevron beside every
+ * row of the group. Right angles are left to manual mounts.
  */
-function ThreadGroupRail(props: {
-  readonly end: boolean;
-  readonly active: boolean;
-  readonly sidebarPane: boolean;
-}) {
+function ThreadGroupRail(props: { readonly active: boolean; readonly sidebarPane: boolean }) {
   const color = props.sidebarPane ? "border-drawer-foreground" : "border-foreground";
   const opacity =
     useControlTheme().colorScheme === "dark"
@@ -740,46 +743,102 @@ function ThreadGroupRail(props: {
       pointerEvents="none"
       importantForAccessibility="no-hide-descendants"
       accessibilityElementsHidden
-      className={props.sidebarPane ? undefined : THREAD_LIST_GROUP_INSETS.railClassName}
+      className={cn(color, !props.sidebarPane && THREAD_LIST_GROUP_INSETS.railClassName)}
       style={{
         position: "absolute",
         ...(props.sidebarPane ? { left: THREAD_LIST_SIDEBAR_ROW_STYLE.paddingHorizontal } : {}),
         marginLeft: 6,
         top: 0,
         bottom: 0,
-        width: GROUP_RAIL_ELBOW_WIDTH,
+        borderLeftWidth: 1,
         opacity: props.active ? opacity.active : opacity.idle,
       }}
+    />
+  );
+}
+
+/** How far a mounted child's title sits right of its main thread's. */
+const MOUNT_INDENT = 9;
+// The row clips what runs past it, so the lines need no measured row height.
+const MOUNT_LINE_OVERSHOOT = 200;
+
+/** fork: the right-angle line from a main thread down to the children mounted right under it. */
+function ThreadMountLines(props: {
+  readonly line: MountLine;
+  readonly titleCenter: number;
+  readonly sidebarPane: boolean;
+}) {
+  const color = props.sidebarPane ? "border-drawer-foreground" : "border-foreground";
+  const scheme = useControlTheme().colorScheme === "dark" ? "dark" : "light";
+  const opacity = THREAD_LIST_MOUNT_LINE_OPACITY[scheme];
+  const vertical = (style: ViewStyle) => (
+    <View className={color} style={{ position: "absolute", borderLeftWidth: 1, ...style }} />
+  );
+  return (
+    <View
+      pointerEvents="none"
+      importantForAccessibility="no-hide-descendants"
+      accessibilityElementsHidden
+      className="absolute inset-0"
+      style={{ opacity }}
     >
-      {props.end ? null : (
-        <View
-          className={color}
-          style={{
-            position: "absolute",
-            left: 0,
-            top: "50%",
-            marginTop: -GROUP_RAIL_RADIUS,
-            bottom: 0,
-            borderLeftWidth: 1,
-          }}
-        />
+      {props.line === "start" ? (
+        vertical({ left: 0, top: "100%", height: MOUNT_LINE_OVERSHOOT })
+      ) : (
+        <>
+          {vertical({
+            left: -MOUNT_INDENT,
+            top: -MOUNT_LINE_OVERSHOOT,
+            ...(props.line === "through"
+              ? { bottom: -MOUNT_LINE_OVERSHOOT }
+              : { height: MOUNT_LINE_OVERSHOOT + props.titleCenter + 1 }),
+          })}
+          <View
+            className={color}
+            style={{
+              position: "absolute",
+              left: -MOUNT_INDENT,
+              top: props.titleCenter,
+              width: 6,
+              borderTopWidth: 1,
+            }}
+          />
+        </>
       )}
-      <View
-        className={color}
-        style={{
-          position: "absolute",
-          left: 0,
-          top: 0,
-          width: GROUP_RAIL_ELBOW_WIDTH,
-          height: "50%",
-          borderLeftWidth: 1,
-          borderBottomWidth: 1,
-          borderBottomLeftRadius: GROUP_RAIL_RADIUS,
-        }}
-      />
     </View>
   );
 }
+
+/** fork: group leads, members and mounted children. Padding only tightens what is drawn. */
+const THREAD_ROW_ROLES = {
+  lead: {
+    text: "body",
+    titleClassName: "text-base font-t3-semibold",
+    paddingClassName: "py-2.5",
+    paddingVertical: 10,
+  },
+  member: {
+    text: "footnote",
+    titleClassName: "text-sm",
+    paddingClassName: "py-2",
+    paddingVertical: 8,
+  },
+  child: {
+    text: "label",
+    titleClassName: "text-xs font-t3-regular",
+    paddingClassName: "py-1.5",
+    paddingVertical: 6,
+  },
+} as const;
+
+/** Space after a group's last row, where the next row belongs to no group. */
+const GROUP_END_STYLE = { marginBottom: 6 } satisfies ViewStyle;
+
+/** Rows look compact but keep the platform's touch height; margins around them do not count. */
+const TOUCH_ROW_CLASS_NAME = "min-h-[44px] justify-center android:min-h-[48px]";
+
+/** Timestamps sit behind titles and status. */
+const TIME_STYLE = { opacity: 0.7 } satisfies ViewStyle;
 
 const GROUP_MENU_ACTION_IDS = {
   newThread: "group:new-thread",
@@ -1023,7 +1082,7 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
   return (
     <View
       className={cn(
-        "mt-1 flex-row items-center pr-1",
+        "mt-1.5 flex-row items-center pr-1",
         !sidebarPane && THREAD_LIST_GROUP_INSETS.headingClassName,
       )}
       style={{
@@ -1401,7 +1460,7 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
     environmentId: pendingTask.environmentId,
     title: pendingTask.title,
     titleClassName: cn(
-      "text-base font-t3-medium",
+      "text-sm font-t3-medium",
       selected ? selectedThreadRowColors.foregroundClassName : rowAppearance.foregroundClassName,
     ),
     project: props.project,
@@ -1526,17 +1585,28 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
                 accessibilityRole="button"
                 accessibilityState={{ selected: props.selected ?? false }}
                 key={pendingTask.key}
-                className={rowAppearance.className}
+                className={cn(rowAppearance.className, TOUCH_ROW_CLASS_NAME)}
                 interactionClassName={rowAppearance.interactionClassName}
                 interactionOpacity={rowAppearance.interactionOpacity}
                 onPress={() => onSelectPendingTask(pendingTask)}
-                style={rowAppearance.cardStyle}
+                style={threadRowCardStyle(
+                  rowAppearance.cardStyle,
+                  sidebarPane,
+                  THREAD_ROW_ROLES.member.paddingVertical,
+                )}
               >
                 {sidebarPane ? (
                   rowContent
                 ) : (
                   <View>
-                    <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{rowContent}</View>
+                    <View
+                      className={cn(
+                        THREAD_LIST_ROW_CONTENT_CLASS_NAME,
+                        THREAD_ROW_ROLES.member.paddingClassName,
+                      )}
+                    >
+                      {rowContent}
+                    </View>
                     {THREAD_LIST_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
                       <View className="ml-5 h-px bg-border-subtle" />
                     ) : null}
@@ -1558,6 +1628,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   readonly groupEnd?: boolean;
   /** The group holds the selected thread, which brightens its connector. */
   readonly groupActive?: boolean;
+  /** fork: the title of the thread this one is manually mounted under. */
+  readonly mountedUnder?: string | undefined;
+  /** fork: set on adjacent rows that a manual mount connects. */
+  readonly mountLine?: MountLine | undefined;
   readonly thread: EnvironmentThreadShell;
   readonly variant: ThreadListVariant;
   readonly hasQueuedMessages?: boolean;
@@ -1638,7 +1712,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   readonly preview?: boolean;
 }) {
   const { width: windowWidth } = useWindowDimensions();
-  const metrics = useThreadRowMetrics();
+  const role = isThreadGroupLead(props.thread)
+    ? "lead"
+    : props.mountedUnder === undefined
+      ? "member"
+      : "child";
+  const rowRole = THREAD_ROW_ROLES[role];
+  const metrics = useThreadRowMetrics(rowRole.text);
   const gt = useGT();
   const m = useMessages();
   const {
@@ -1761,12 +1841,17 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             },
           )}`
         : null;
-  const displayTitle = isThreadGroupLead(thread)
+  // Roles show as type size and lines; a screen reader hears them by name.
+  const namedTitle = isThreadGroupLead(thread)
     ? `${gt`Group lead`} · ${thread.title}`
     : thread.title;
+  const spokenTitle =
+    props.mountedUnder === undefined
+      ? namedTitle
+      : `${namedTitle}, ${m(msg`Child thread of “${{ title: props.mountedUnder }}”`)}`;
   const baseAccessibilityLabel = threadListRowAccessibilityLabel(
     {
-      title: displayTitle,
+      title: spokenTitle,
       variant,
       woke: !pendingSync && showsWoke,
       statusLabel: pendingSync ? undefined : (statusLabel?.label ?? undefined),
@@ -2517,10 +2602,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       : rowAppearance.foregroundClassName;
   const rowItemContent: ThreadRowItemContent = {
     environmentId: thread.environmentId,
-    title: displayTitle,
+    title: thread.title,
+    reserveProjectIcon: props.outline !== undefined,
     titleClassName: cn(
-      "text-base",
-      !recede && "font-t3-medium",
+      rowRole.titleClassName,
+      role === "member" && !recede && "font-t3-medium",
       titleColor,
       isRegeneratingTitle && "opacity-55",
     ),
@@ -2562,7 +2648,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         : rowAppearance.tertiaryIconTintClassName,
       mutedIcon: rowAppearance.mutedIconTintClassName,
       time: selected
-        ? selectedThreadRowColors.foregroundClassName
+        ? selectedThreadRowColors.mutedForegroundClassName
         : rowAppearance.tertiaryForegroundClassName,
       providerSurfaceColor: rowAppearance.providerIconSurfaceColor,
     },
@@ -2571,7 +2657,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
   const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure);
   const statusNode = pendingSync ? (
-    <Text className={cn("text-xs", rowItemContent.tone.time)}>{pendingLabel}</Text>
+    <Text className={cn("shrink text-xs", rowItemContent.tone.time)}>{pendingLabel}</Text>
   ) : showsWoke ? (
     <ThreadRowStatus
       environmentId={thread.environmentId}
@@ -2710,13 +2796,26 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     </View>
   );
 
+  const mounted = props.mountLine === "through" || props.mountLine === "end";
   const fadedCardContent = props.outline ? (
     <View>
-      <View className="pl-2" style={{ marginLeft: metrics.projectIconSize }}>
-        {dimmedCardContent}
-        {snoozedRow && snoozeWakeLabelText ? (
-          <Text className={cn("text-xs", rowItemContent.tone.text)}>{snoozeWakeLabelText}</Text>
-        ) : null}
+      <View
+        className="pl-2"
+        style={{ marginLeft: metrics.projectIconSize + (mounted ? MOUNT_INDENT : 0) }}
+      >
+        <View>
+          {props.mountLine ? (
+            <ThreadMountLines
+              line={props.mountLine}
+              titleCenter={metrics.titleLineHeight / 2}
+              sidebarPane={sidebarPane}
+            />
+          ) : null}
+          {dimmedCardContent}
+          {snoozedRow && snoozeWakeLabelText ? (
+            <Text className={cn("text-xs", rowItemContent.tone.text)}>{snoozeWakeLabelText}</Text>
+          ) : null}
+        </View>
       </View>
     </View>
   ) : (
@@ -2759,10 +2858,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
 
   const selectionHint = multiSelected ? gt`Deselects this thread.` : gt`Selects this thread.`;
   const rowBackgroundClassName = rowAppearance.className;
-  const cardStyle =
-    multiSelected && !selected
-      ? { ...rowAppearance.cardStyle, backgroundColor: theme["--color-thread-hover"] }
-      : rowAppearance.cardStyle;
+  const groupEndStyle =
+    grouped && props.groupEnd && props.showTrailingDivider ? GROUP_END_STYLE : undefined;
+  const cardStyle = [
+    threadRowCardStyle(rowAppearance.cardStyle, sidebarPane, rowRole.paddingVertical),
+    multiSelected && !selected ? { backgroundColor: theme["--color-thread-hover"] } : undefined,
+    groupEndStyle,
+  ];
   const slimStyle =
     multiSelected && !selected
       ? { ...rowAppearance.style, backgroundColor: theme["--color-thread-hover"] }
@@ -2811,10 +2913,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         key={`${thread.environmentId}:${thread.id}`}
         interactionClassName={rowAppearance.interactionClassName}
         interactionOpacity={rowAppearance.interactionOpacity}
-        className={cn(
-          rowBackgroundClassName,
-          grouped && "min-h-[44px] justify-center android:min-h-[48px]",
-        )}
+        className={cn(rowBackgroundClassName, TOUCH_ROW_CLASS_NAME)}
         accessibilityHint={
           selectionMode ? selectionHint : props.preview ? undefined : gt`Opens the thread`
         }
@@ -2829,20 +2928,16 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           <ThreadGroupTint color={props.outline.color} end={props.groupEnd === true} />
         ) : null}
         {grouped ? (
-          <ThreadGroupRail
-            end={props.groupEnd === true}
-            active={props.groupActive === true}
-            sidebarPane={sidebarPane}
-          />
+          <ThreadGroupRail active={props.groupActive === true} sidebarPane={sidebarPane} />
         ) : null}
         {sidebarPane ? (
           selectableCardContent
         ) : (
           <View>
-            <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{selectableCardContent}</View>
-            {THREAD_LIST_ROW_DIVIDERS &&
-            props.showTrailingDivider !== false &&
-            (!grouped || props.groupEnd) ? (
+            <View className={cn(THREAD_LIST_ROW_CONTENT_CLASS_NAME, rowRole.paddingClassName)}>
+              {selectableCardContent}
+            </View>
+            {THREAD_LIST_ROW_DIVIDERS && props.showTrailingDivider !== false && !grouped ? (
               <View className="ml-5 h-px bg-border-subtle" />
             ) : null}
           </View>
@@ -2860,7 +2955,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         accessibilityRole={selectionMode ? "checkbox" : "button"}
         accessibilityState={selectionMode ? { checked: multiSelected } : { selected }}
         {...accessibility}
-        className={rowBackgroundClassName}
+        className={cn(rowBackgroundClassName, TOUCH_ROW_CLASS_NAME)}
         {...rowPress(close)}
         style={slimStyle}
       >
@@ -2904,14 +2999,14 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           <View className="min-w-0 flex-1">
             <Text
               className={cn(
-                "text-base",
-                inFolder && !recede && "font-t3-medium",
+                rowRole.titleClassName,
+                role === "member" && inFolder && !recede && "font-t3-medium",
                 inFolder || selected ? titleColor : rowAppearance.mutedForegroundClassName,
                 (isRegeneratingTitle || (inFolder && fadeCard)) && "opacity-55",
               )}
               numberOfLines={1}
             >
-              {displayTitle}
+              {thread.title}
             </Text>
             {!inFolder && providerNameLabel ? (
               <Text
@@ -2992,11 +3087,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           ) : (
             <Text
               className={cn(
-                inFolder ? "text-xs tabular-nums" : "font-mono text-sm tabular-nums",
+                inFolder ? "text-xs tabular-nums" : "font-mono text-xs tabular-nums",
                 selected
                   ? selectedThreadRowColors.mutedForegroundClassName
                   : rowAppearance.tertiaryForegroundClassName,
               )}
+              style={TIME_STYLE}
             >
               {timeLabel}
             </Text>
@@ -3069,9 +3165,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
 
 export type ThreadRowMetrics = ReturnType<typeof useThreadRowMetrics>;
 
-export function useThreadRowMetrics() {
+export function useThreadRowMetrics(titleRole: "body" | "footnote" | "label" = "footnote") {
   const { fontScale } = useWindowDimensions();
-  const titleTypography = useScaledTextRole("body");
+  const titleTypography = useScaledTextRole(titleRole);
+  // Icons keep one column width, so titles of every role start at the same edge.
+  const bodyTypography = useScaledTextRole("body");
   const metadataTypography = useScaledTextRole("label");
   // Android's nonlinear system text scaling can differ from the fontScale estimate.
   const [androidTitleLineHeight, setTitleLineHeight] = useState(
@@ -3082,7 +3180,7 @@ export function useThreadRowMetrics() {
   return {
     titleLineHeight,
     metadataLineHeight: metadataTypography.lineHeight * fontScale,
-    projectIconSize: titleTypography.fontSize * 1.25 * fontScale,
+    projectIconSize: bodyTypography.fontSize * 1.25 * fontScale,
     machineIconSize: metadataTypography.fontSize * fontScale,
     onTitleTextLayout:
       Platform.OS === "android"
@@ -3101,6 +3199,8 @@ export interface ThreadRowItemContent {
   readonly environmentId: EnvironmentId;
   readonly title: string;
   readonly titleClassName: string;
+  /** A group row keeps the icon's column while its project loads, so titles stay aligned. */
+  readonly reserveProjectIcon?: boolean;
   readonly project:
     | (Pick<
         ComponentProps<typeof ProjectFavicon>,
@@ -3190,6 +3290,10 @@ export function threadRowItemNode(
         </Text>
       );
     case "projectIcon":
+      if (!project && content.reserveProjectIcon) {
+        const size = metrics.projectIconSize;
+        return <View style={{ width: size, height: size }} />;
+      }
       return project ? (
         <ProjectFavicon
           environmentId={content.environmentId}
@@ -3264,7 +3368,7 @@ export function threadRowItemNode(
       );
       return content.issueAction ? (
         <Pressable
-          className="-m-2.5 flex-row items-center gap-1 p-2.5"
+          className={BADGE_TOUCH_CLASS_NAME}
           accessibilityRole="button"
           accessibilityLabel={content.issueAction.label}
           onPress={content.issueAction.onPress}
@@ -3310,9 +3414,7 @@ export function threadRowItemNode(
       );
       return content.pullRequestAction ? (
         <Pressable
-          // Padding cancelled by negative margin grows the touch target into
-          // the row padding without moving the badge.
-          className="-m-2.5 flex-row items-center gap-1 p-2.5"
+          className={BADGE_TOUCH_CLASS_NAME}
           accessibilityRole="button"
           accessibilityLabel={content.pullRequestAction.label}
           onPress={content.pullRequestAction.onPress}
@@ -3366,13 +3468,14 @@ export function threadRowItemNode(
       ) : null;
     case "time":
       return content.timeLabel ? (
-        <Text className={cn("text-xs tabular-nums", tone.time)}>
+        <Text className={cn("text-xs tabular-nums", tone.time)} style={TIME_STYLE}>
           {content.activeDate ? `${content.activeDate}  ` : ""}
           {content.timeLabel}
         </Text>
       ) : null;
     case "spacer":
-      return <View className="flex-1" />;
+      // Its wrapper grows. A growing child too would stretch a wrapped line to the row's height.
+      return <View />;
     case "terminals":
       return null;
   }
@@ -3382,6 +3485,11 @@ const isTextItem = (token: SidebarRowToken) =>
   token.id === "title" ||
   token.id === "projectName" ||
   ((token.id === "branch" || token.id === "environment") && token.form !== "compact");
+
+/** fork: title line heights a title keeps beside its icon, about four characters. */
+const TITLE_RESERVE_LINES = 3;
+/** fork: the title's `min-w-12`, which three small lines fall short of. */
+const TITLE_MIN_WIDTH = 42;
 
 const VISIBLE_ROW_LINES = ["top", "middle", "bottom"] as const;
 
@@ -3451,13 +3559,17 @@ export function ThreadRowLines(props: {
     .some((token) => token.id === "projectIcon" && content.project)
     ? metrics.projectIconSize + 8
     : 0;
-  const renderItems = (tokens: ReadonlyArray<SidebarRowToken>, onTitleLine: boolean) =>
+  const renderItems = (
+    tokens: ReadonlyArray<SidebarRowToken>,
+    onTitleLine: boolean,
+    line = tokens,
+  ) =>
     tokens.map((token) => {
       const node = itemNode(token);
       if (node === null) return null;
       const grows =
         token.id === "spacer" ||
-        (token.id === "title" && !tokens.some((other) => other.id === "spacer"));
+        (token.id === "title" && !line.some((other) => other.id === "spacer"));
       // Title lines use items-start so wrapped titles stay anchored; center sibling items on line 1.
       const alignToTitleFirstLine = onTitleLine && token.id !== "title" && token.id !== "spacer";
       return (
@@ -3483,13 +3595,23 @@ export function ThreadRowLines(props: {
         const lineIndex = VISIBLE_ROW_LINES.indexOf(line);
         const shown =
           line === "top" && slotTime ? tokens.filter((token) => token !== slotTime) : tokens;
+        const trails = line === "top" && showsTopTrailing;
+        // Items with nothing to show must not count, or they would hide the leading icon.
+        const split = isTitleLine
+          ? splitThreadRowTitleLine(shown.filter((token) => itemNode(token) !== null))
+          : null;
+        const headReserve =
+          Math.max(TITLE_RESERVE_LINES * metrics.titleLineHeight, TITLE_MIN_WIDTH) +
+          (split?.head[0]?.id === "projectIcon" ? metrics.projectIconSize + 8 : 0);
         return (
           <View key={line}>
             <View
               className={cn(
                 "flex-row gap-2",
+                // Rows 12.25 apart: a wrapped warning icon reaches 8pt up, a badge above it 3.5pt down.
+                (isTitleLine || trails) && "flex-wrap gap-y-3.5",
                 visibleIndex > 0 && "mt-1",
-                isTitleLine ? "items-start" : "items-center",
+                isTitleLine ? "items-start" : "content-center items-center",
               )}
               style={{
                 // A kept line holds its height even when it has nothing to show.
@@ -3507,12 +3629,23 @@ export function ThreadRowLines(props: {
                     isTitleLine,
                   )}
                 </>
+              ) : split ? (
+                <>
+                  {renderItems(split.before, true, shown)}
+                  <View
+                    className="flex-row items-start gap-2"
+                    style={threadRowHeadStyle(split.fills ? headReserve : null)}
+                  >
+                    {renderItems(split.head, true, shown)}
+                  </View>
+                  {renderItems(split.after, true, shown)}
+                </>
               ) : (
-                renderItems(shown, isTitleLine)
+                renderItems(shown, false)
               )}
-              {line === "top" && showsTopTrailing ? (
+              {trails ? (
                 <View
-                  className="ml-auto flex-row items-center gap-1.5"
+                  className="ml-auto max-w-full shrink flex-row flex-wrap content-center items-center justify-end gap-1.5 gap-y-3.5"
                   style={{
                     minHeight: isTitleLine ? metrics.titleLineHeight : metrics.metadataLineHeight,
                   }}

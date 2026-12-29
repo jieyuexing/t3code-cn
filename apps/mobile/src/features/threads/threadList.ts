@@ -10,11 +10,34 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { mSource, msg, part as gtPart, plural } from "gt-react-native";
+import type { ViewStyle } from "react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 
 export type ThreadListRowItem = SharedThreadListRowItem<PendingNewTask>;
+
+/**
+ * A card row's outer style. The sidebar pane pads there; full width pads its content instead,
+ * though Android has an outer style there too.
+ */
+export function threadRowCardStyle(
+  cardStyle: ViewStyle | undefined,
+  sidebarPane: boolean,
+  paddingVertical: number,
+): ViewStyle | undefined {
+  return sidebarPane ? { ...cardStyle, paddingVertical } : cardStyle;
+}
+
+/**
+ * Badges wrap once the head would drop under `reserve`, and `maxWidth` keeps a head alone on a
+ * narrower line inside it. It must not shrink: Yoga ignores the basis of a line's only child that
+ * both grows and shrinks. A null `reserve` leaves the head at its content's width.
+ */
+export function threadRowHeadStyle(reserve: number | null): ViewStyle {
+  if (reserve === null) return { flexShrink: 1, maxWidth: "100%", minWidth: 0 };
+  return { flexGrow: 1, flexShrink: 0, flexBasis: reserve, maxWidth: "100%", minWidth: 0 };
+}
 
 export function isThreadListRowItem(value: { readonly type: string }): value is ThreadListRowItem {
   return (

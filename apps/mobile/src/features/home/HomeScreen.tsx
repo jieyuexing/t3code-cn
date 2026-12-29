@@ -858,6 +858,8 @@ export function HomeScreen(props: HomeScreenProps) {
         outline={item.item.outline}
         groupEnd={item.item.groupEnd}
         groupActive={item.item.groupActive}
+        mountedUnder={item.item.mountedUnder?.title}
+        mountLine={item.mountLine}
         canGroupThreads={rowPermissions.canGroupThreads}
         canNestThreadGroups={rowPermissions.canNestThreadGroups}
         threadGroups={listedThreadGroups}

@@ -43,6 +43,10 @@ import type { MessageResolver } from "../../i18n/messages";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { makeRawThreadShell, makeThreadShellFixture } from "../../test-fixtures";
 import { threadJumpTarget } from "../keyboard/threadKeyboardShortcuts";
+import type { MobileThemeVariables } from "../../lib/mobileTheme";
+import { threadRowCardStyle, threadRowHeadStyle } from "./threadList";
+import * as iosRows from "./thread-list-row-appearance";
+import * as androidRows from "./thread-list-row-appearance.android";
 import {
   buildThreadListItems,
   buildThreadListRowItems,
@@ -2531,4 +2535,36 @@ describe("reordering pins alongside a visible group lead that follows its group"
       expect(result.after).toEqual(["b0", "a1", ...(override.groupLeadId === null ? ["a0"] : [])]);
     },
   );
+});
+
+// Full width pads a card row's content, so its outer style must not pad as well.
+describe.each([
+  ["ios", iosRows],
+  ["android", androidRows],
+] as const)("compact card row style on %s", (_, platform) => {
+  it("pads the outer style only in the sidebar pane", () => {
+    const outer = (sidebarPane: boolean) => {
+      const theme = {} as MobileThemeVariables;
+      const { cardStyle } = platform.getThreadListRowAppearance(theme, sidebarPane, false);
+      return threadRowCardStyle(cardStyle, sidebarPane, 6);
+    };
+    expect(outer(false)?.paddingVertical).toBeUndefined();
+    expect(outer(true)?.paddingVertical).toBe(6);
+  });
+});
+
+describe("a narrow card's title line", () => {
+  it("keeps the head's reserved width without letting it pass the row", () => {
+    // Yoga drops the basis of a line's only child that both grows and shrinks.
+    expect(threadRowHeadStyle(120)).toMatchObject({
+      flexBasis: 120,
+      flexGrow: 1,
+      flexShrink: 0,
+      maxWidth: "100%",
+    });
+  });
+
+  it("sizes the head by its content when a spacer elsewhere takes the free space", () => {
+    expect(threadRowHeadStyle(null)).toEqual({ flexShrink: 1, maxWidth: "100%", minWidth: 0 });
+  });
 });

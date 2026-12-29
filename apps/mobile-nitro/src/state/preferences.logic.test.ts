@@ -7,6 +7,7 @@ import {
   DEFAULT_PREFERENCES,
   encodePreferences,
   resolveAppearance,
+  resolveLeadTitleWeight,
 } from "./preferences.logic.ts";
 
 describe("decodePreferences", () => {
@@ -197,5 +198,16 @@ describe("appearance helpers", () => {
       isCodeFontSizeCustom: false,
       isTerminalFontSizeCustom: false,
     });
+  });
+});
+
+describe("resolveLeadTitleWeight", () => {
+  it.each([
+    [null, "android", "bold"],
+    ["system", "android", "semibold"],
+    [null, "ios", "semibold"],
+    ["dm-sans", "ios", "bold"],
+  ] as const)("font %s on %s draws a group lead %s", (preference, platform, weight) => {
+    expect(resolveLeadTitleWeight(preference, platform)).toBe(weight);
   });
 });
