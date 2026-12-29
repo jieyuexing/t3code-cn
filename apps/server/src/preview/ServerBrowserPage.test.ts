@@ -605,6 +605,7 @@ describe("server browser snapshot screenshot", () => {
       [0.85, 0.25],
       [0.85, 0.75],
     ];
+    if (!("data" in screenshot)) throw new Error("the snapshot has no picture");
     const pixels = (await page.evaluate(`(async () => {
       const bytes = Uint8Array.from(atob(${JSON.stringify(screenshot.data)}), (char) => char.charCodeAt(0));
       const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));

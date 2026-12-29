@@ -66,6 +66,7 @@ import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import { flattenBitmapOntoWhite } from "./flattenOntoWhite.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
 import * as BrowserSession from "./BrowserSession.ts";
+import { quietPopupOptions } from "./BackgroundPopups.cn.ts";
 import * as BrowserPrivacy from "./BrowserPrivacy.cn.ts";
 import * as BrowserExtensions from "./extensions/BrowserExtensions.cn.ts";
 import {
@@ -1798,7 +1799,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           if (BrowserExtensions.shouldBlockExtensionUrl(details.url)) return { action: "deny" };
           const action = previewWindowOpenAction(details);
           if (action === "popup") {
-            return { action: "allow", overrideBrowserWindowOptions: POPUP_WINDOW_OPTIONS };
+            return {
+              action: "allow",
+              overrideBrowserWindowOptions: { ...POPUP_WINDOW_OPTIONS, ...quietPopupOptions(wc) },
+            };
           }
           if (action === "deny") return { action: "deny" };
           if (action === "new-tab") {

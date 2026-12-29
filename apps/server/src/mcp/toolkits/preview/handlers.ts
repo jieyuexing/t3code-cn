@@ -42,7 +42,8 @@ import { PreviewSnapshotToolkit, PreviewStandardToolkit, PreviewToolkit } from "
  * `true` would silently override it for every `preview_open`.
  */
 function normalizePreviewOpenInput(input: PreviewAutomationOpenInput): PreviewAutomationOpenInput {
-  const open = input.open ?? input.show;
+  const open =
+    input.display === undefined ? (input.open ?? input.show) : input.display === "foreground";
   return {
     ...input,
     ...(open === undefined ? {} : { open, show: open }),
@@ -199,19 +200,16 @@ const handlers = {
   // Models often pass a dev server as both `url` and `target`; the target knows the environment.
   preview_open: McpToolAccess.actsAsCaller(({ target, url, ...input }) =>
     Effect.gen(function* () {
-      const opened = yield* invokeTargeted<PreviewAutomationStatus>(
-        "open",
-        normalizePreviewOpenInput(
-          target === undefined && url !== undefined ? { ...input, url } : input,
-        ),
+      const open = normalizePreviewOpenInput(
+        target === undefined && url !== undefined ? { ...input, url } : input,
       );
+      const opened = yield* invokeTargeted<PreviewAutomationStatus>("open", open);
       if (target === undefined || opened.tabId === null) return opened;
       return yield* invokeTargeted<PreviewAutomationStatus>("navigate", {
         target,
         tabId: opened.tabId,
-        ...((input.open ?? input.show) === true
-          ? { [PreviewAutomationBroker.explicitReveal]: true }
-          : {}),
+        ...(input.display ? { [PreviewAutomationBroker.wantedDisplay]: input.display } : {}),
+        ...(open.open === true ? { [PreviewAutomationBroker.explicitReveal]: true } : {}),
       });
     }),
   ),
@@ -245,12 +243,19 @@ const handlers = {
             message: `${action} does not take modifiers; only press does.`,
           }),
         )
-      : decodeActInput[action](input).pipe(
-          Effect.mapError(
-            (cause) =>
-              new OrchestratorMcpFailure({ code: "invalid_request", message: cause.message }),
-          ),
-        )
+      : input.coordinateSpace !== undefined && action !== "click" && action !== "hover"
+        ? Effect.fail(
+            new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: `${action} does not take coordinateSpace; only click and hover do.`,
+            }),
+          )
+        : decodeActInput[action](input).pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestratorMcpFailure({ code: "invalid_request", message: cause.message }),
+            ),
+          )
     ).pipe(
       Effect.flatMap((decoded) =>
         invokeTargeted<object>(

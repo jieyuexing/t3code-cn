@@ -17,7 +17,7 @@ const BoundedUrl = Schema.String.check(Schema.isTrimmed())
   .check(Schema.isMaxLength(2048));
 const URL_GUIDANCE = "Absolute http(s) URL, or a bare host (https; http for loopback).";
 const PROFILE_GUIDANCE =
-  "Profile id or name from preview_status, for a new tab. Default: the user's. A tab keeps its profile.";
+  "Profile id or name from preview_status, for a new tab. Default: the user's, none if mode=headless. A tab keeps its profile.";
 const OptionalTimeoutMs = Schema.optional(
   Schema.Int.check(Schema.isGreaterThan(0)).check(Schema.isLessThanOrEqualTo(60_000)),
 ).annotate({ description: "Default 15000." });
@@ -71,6 +71,15 @@ export const PreviewAutomationProfile = Schema.Struct({
 });
 export type PreviewAutomationProfile = typeof PreviewAutomationProfile.Type;
 
+/** 服务端经标签的 CDP 中继问桌面端：T3 窗口是否最小化或隐藏，答不出时没有 `hidden`。 */
+export const PREVIEW_WINDOW_HIDDEN_METHOD = "T3.windowHidden";
+
+/** `headed`: a tab in the desktop app, with the user's browser profile. `headless`: the server's own Chromium. */
+export const PreviewBrowserMode = Schema.Literals(["headed", "headless"]);
+export type PreviewBrowserMode = typeof PreviewBrowserMode.Type;
+export const PreviewDisplay = Schema.Literals(["foreground", "background"]);
+export type PreviewDisplay = typeof PreviewDisplay.Type;
+
 const VISIBLE_DESCRIPTION =
   "True while a client shows this tab: a streamed live view, or the desktop app's own browser panel.";
 
@@ -87,6 +96,13 @@ export const PreviewAutomationStatus = Schema.Struct({
   visible: Schema.Boolean.annotate({ description: VISIBLE_DESCRIPTION }),
   /** Set when `visible` is false for an open tab, so an agent can tell the user where to find it. */
   notVisibleReason: Schema.optional(Schema.String),
+  mode: Schema.optional(PreviewBrowserMode),
+  /** Where the tab really is: a minimized T3 window counts as background even while `visible`. */
+  display: Schema.optional(PreviewDisplay),
+  /** Headless only: the tab has its own cookies, shared only with popups it opened. */
+  isolated: Schema.optional(Schema.Boolean),
+  /** Why the tab is not where the caller wanted it, or why nobody can tell. */
+  displayReason: Schema.optional(Schema.String),
   /** Set when a connected desktop app did not take the tab, so it lacks the user's browser profile. */
   profileWarning: Schema.optional(Schema.String),
   tabId: Schema.NullOr(PreviewTabId),
@@ -139,6 +155,7 @@ export const PreviewAutomationStatus = Schema.Struct({
         ownedByCaller: Schema.optional(Schema.Boolean),
         visible: Schema.optional(Schema.Boolean.annotate({ description: VISIBLE_DESCRIPTION })),
         profileId: Schema.optional(BrowserProfileId),
+        mode: Schema.optional(PreviewBrowserMode),
       }),
     ),
   ),
@@ -179,12 +196,32 @@ export const PreviewAutomationOpenInput = Schema.Struct({
   profileId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).annotate({
     description: PROFILE_GUIDANCE,
   }),
+  mode: Schema.optional(
+    PreviewBrowserMode.annotate({
+      description:
+        "headed: desktop app tab with the user's logins; fails without the app. headless: separate browser; a new tab has no logins unless profileId, a reused one keeps its profile. For a clean private tab: headless, reuseExistingTab=false, no tabId or profileId. Fixed per tab.",
+    }),
+  ),
+  display: Schema.optional(
+    PreviewDisplay.annotate({
+      description: "Replaces `open`. Also moves an open tab. Never raises the T3 window.",
+    }),
+  ),
 }).check(
   Schema.makeFilter(
     (input) =>
       !(input.tabId !== undefined && input.reuseExistingTab === false) ||
       "tabId cannot be combined with reuseExistingTab=false.",
   ),
+  Schema.makeFilter((input) => {
+    const open = input.open ?? input.show;
+    return (
+      input.display === undefined ||
+      open === undefined ||
+      open === (input.display === "foreground") ||
+      "open and display contradict each other. Pass display only."
+    );
+  }),
 );
 export type PreviewAutomationOpenInput = typeof PreviewAutomationOpenInput.Type;
 
@@ -296,12 +333,16 @@ export type PreviewAutomationSetColorSchemeResult =
 const Locator = TrimmedNonEmptyString;
 const LegacySelector = TrimmedNonEmptyString;
 
+/** Unit of `x` and `y`: CSS pixels, or pixels of the last image `preview_snapshot` returned without `save`. */
+const PreviewCoordinateSpace = Schema.Literals(["css", "screenshot"]);
+
 const PointerTargetFields = {
   ...PreviewAutomationTabTargetFields,
   selector: Schema.optional(LegacySelector),
   locator: Schema.optional(Locator),
   x: Schema.optional(Schema.Finite),
   y: Schema.optional(Schema.Finite),
+  coordinateSpace: Schema.optional(PreviewCoordinateSpace),
   timeoutMs: OptionalTimeoutMs,
 };
 
@@ -311,12 +352,14 @@ const singlePointerTarget = Schema.makeFilter(
     readonly locator?: string | undefined;
     readonly x?: number | undefined;
     readonly y?: number | undefined;
+    readonly coordinateSpace?: "css" | "screenshot" | undefined;
   }) => {
     const selectorModes =
       Number(input.selector !== undefined) + Number(input.locator !== undefined);
     const hasX = input.x !== undefined;
     const hasY = input.y !== undefined;
     if (hasX !== hasY) return "Coordinates require both x and y.";
+    if (input.coordinateSpace !== undefined && !hasX) return "coordinateSpace needs x and y.";
     const coordinateModes = hasX && hasY ? 1 : 0;
     return selectorModes + coordinateModes === 1 || "Provide exactly one target.";
   },
@@ -466,6 +509,12 @@ export const PreviewAutomationActInput = Schema.Struct({
   selector: Schema.optional(LegacySelector),
   x: Schema.optional(Schema.Finite),
   y: Schema.optional(Schema.Finite),
+  coordinateSpace: Schema.optional(
+    PreviewCoordinateSpace.annotate({
+      description:
+        "screenshot: x,y are pixels of your last `preview_snapshot` image (not `save`). Some page changes since then are refused, not all: if the page may have changed, take a new image or use a locator. Default css.",
+    }),
+  ),
   button: Schema.optional(Schema.Literals(["left", "right", "middle"])),
   clickCount: Schema.optional(Schema.Int),
   text: Schema.optional(Schema.String),
@@ -558,6 +607,8 @@ export const PreviewAutomationSnapshot = Schema.Struct({
     width: Schema.Int,
     height: Schema.Int,
   }),
+  /** Set when the picture is missing, dropped or not to be trusted. A dropped one measures 0x0. */
+  screenshotNote: Schema.optional(Schema.String),
   /** The capture before `screenshot` was capped for the agent, when requested and larger. */
   fullScreenshot: Schema.optional(
     Schema.Struct({ data: Schema.String, width: Schema.Int, height: Schema.Int }),

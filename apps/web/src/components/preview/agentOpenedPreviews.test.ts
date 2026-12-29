@@ -429,6 +429,30 @@ describe("startAgentOpenedPreviews", () => {
     expect(readThreadPreviewState(ref).activeTabId).toBe("tab_a");
   });
 
+  it("takes the float away each time an agent moves its tab to the background", () => {
+    using _following = following();
+    reconcilePreviewServerSessions(ref, { sessions: [], serverEpoch, revision: 1 });
+    const tab = serverTab({ tabId: "tab_agent" });
+    for (const [round, id] of ["first", "second"].entries()) {
+      navigated(2 + round * 2, { ...tab, revealRequest: { id, force: true } });
+      expect(floatingTabId(), id).toBe("tab_agent");
+      navigated(3 + round * 2, { ...tab, reveal: false });
+      expect(floatingTabId(), id).toBeNull();
+      expect(browserTabs() ?? [], id).toEqual([]);
+    }
+  });
+
+  it("leaves a tab the user has open in the panel when its agent moves it to the background", () => {
+    using _following = following();
+    reconcilePreviewServerSessions(ref, { sessions: [], serverEpoch, revision: 1 });
+    const tab = serverTab({ tabId: "tab_agent" });
+    navigated(2, tab);
+    useRightPanelStore.getState().revealSurface(ref, "browser:tab_agent");
+    navigated(3, { ...tab, reveal: false });
+    expect(browserTabs()).toEqual(["browser:tab_agent"]);
+    expect(useRightPanelStore.getState().byThreadKey[threadKey]?.isOpen).toBe(true);
+  });
+
   it("makes the tab the panel falls back to the active preview when the server closes its tab", () => {
     using _following = following();
     // Tab B was touched last, so the latest-tab fallback differs from the panel's first tab.

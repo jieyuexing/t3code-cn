@@ -16,6 +16,7 @@ import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import { answersWindowHidden, keepPopupsQuiet } from "./BackgroundPopups.cn.ts";
 import { createCdpRelayConnection, type CdpRelayConnection } from "./CdpRelay.ts";
 import {
   type FrameDetachWatch,
@@ -176,6 +177,7 @@ interface AttachedTab {
    */
   relayedPresses: number;
   readonly onLocalInput: (event: Electron.Event, input: { readonly type: string }) => void;
+  readonly popups: ReturnType<typeof keepPopupsQuiet>;
   focusEmulated: boolean;
   focusChange: Promise<void> | null;
   /** The server's streamed viewer size, which the renderer gives the webview while it hides it. */
@@ -623,6 +625,7 @@ export const make = Effect.gen(function* () {
       // Still sent in turn, so the queue keeps moving, but no longer kept focused.
       for (const waiting of tab.waitingScreenshots) waiting.held = false;
       dropFocusHolds(tab);
+      tab.popups.showWaiting();
     }
   };
 
@@ -729,6 +732,8 @@ export const make = Effect.gen(function* () {
     const relay: CdpRelayConnection = createCdpRelayConnection(
       {
         send: (method, params, sessionId, owner, received) => {
+          const windowHidden = answersWindowHidden(webContents, method);
+          if (windowHidden) return windowHidden;
           // A child session's screencast is not the page's, such as a late one on a detached session.
           const stream =
             sessionId === undefined && method === "Page.startScreencast"
@@ -767,7 +772,10 @@ export const make = Effect.gen(function* () {
               current === undefined || stale()
                 ? sendUnlessStale()
                 : paintUntilAnswered(tab, sendUnlessStale);
-            return change === null ? run() : change.then(run);
+            // Chromium answers a focus change on the page's thread, which an open dialog holds.
+            return change === null || method === "Page.handleJavaScriptDialog"
+              ? run()
+              : change.then(run);
           };
           return method === "Page.captureScreenshot"
             ? takeScreenshot(
@@ -907,6 +915,7 @@ export const make = Effect.gen(function* () {
     tab.relay = null;
     tab.downloadCompletions.clear();
     tab.debuggee.debugger.off("message", tab.onMessage);
+    tab.popups.dispose();
     tab.debuggee.webContents.off("before-mouse-event", tab.onLocalInput);
     tab.debuggee.webContents.off("before-input-event", tab.onLocalInput);
     tab.debuggee.webContents.off("input-event", tab.onLocalInput);
@@ -943,8 +952,14 @@ export const make = Effect.gen(function* () {
       agentOwnsPage: false,
       relayedPresses: 0,
       onLocalInput: (_event, input) => {
-        if (LOCAL_PRESS.has(input.type) && tab.relayedPresses === 0) tab.agentOwnsPage = false;
+        if (!LOCAL_PRESS.has(input.type) || tab.relayedPresses > 0) return;
+        tab.agentOwnsPage = false;
+        tab.popups.showWaiting();
       },
+      popups: keepPopupsQuiet(debuggee.webContents, {
+        shown: () => shownTabs.get(id) === true,
+        agentActing: () => tab.agentOwnsPage && agentTurns.has(key.threadId),
+      }),
       focusEmulated: false,
       focusChange: null,
       viewerSize: null,
@@ -980,6 +995,7 @@ export const make = Effect.gen(function* () {
           else if (tab.leave?.state === "approved") return;
         }
         if (method === "Page.javascriptDialogClosed") {
+          tab.popups.answered();
           if (tab.leave?.state === "blocked") return;
           if (tab.leave?.state === "approved") {
             tab.leave = null;
@@ -1084,6 +1100,7 @@ export const make = Effect.gen(function* () {
     }
     if (shownTabs.get(id) === shown) return;
     shownTabs.set(id, shown);
+    tabs.get(id)?.popups.showWaiting();
     if (tabs.get(id)?.stopWaiting === null) emit({ type: "shown", ...key, shown });
   };
 
@@ -1164,6 +1181,7 @@ export const make = Effect.gen(function* () {
       [...tabs.values()],
       (tab) => {
         dropRelay(tab);
+        tab.popups.showWaiting();
         // Announced once its first page is up.
         if (tab.stopWaiting !== null) return Effect.void;
         return PubSub.publishAll(outbox, announcement(tab.key));

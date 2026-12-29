@@ -42,7 +42,19 @@ const withPreviewScope = Function.flow(
   ),
 );
 
-it.effect("preview_open navigates the opened tab to a dev server in one tool call", () =>
+it.effect.each([
+  { shown: { open: false }, sent: { open: false, show: false }, reveals: false },
+  {
+    shown: { display: "background" as const },
+    sent: { display: "background", open: false, show: false },
+    reveals: false,
+  },
+  {
+    shown: { display: "foreground" as const },
+    sent: { display: "foreground", open: true, show: true },
+    reveals: true,
+  },
+])("preview_open navigates the opened tab to a dev server in one tool call: $shown", (row) =>
   Effect.gen(function* () {
     const scope = yield* McpInvocationContext.McpInvocationContext;
     const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
@@ -74,7 +86,10 @@ it.effect("preview_open navigates the opened tab to a dev server in one tool cal
         connectionId: event.connectionId,
         requestId: event.request.requestId,
         ok: true,
-        result: event.request.operation === "open" ? { ...status, url: "about:blank" } : status,
+        result:
+          event.request.operation === "open"
+            ? { ...status, url: "about:blank", displayReason: "Nobody is looking." }
+            : status,
       });
     }).pipe(Effect.forkScoped);
     yield* Deferred.await(connected);
@@ -85,17 +100,75 @@ it.effect("preview_open navigates the opened tab to a dev server in one tool cal
       .handle("preview_open", {
         url: "http://localhost:3000",
         target,
-        open: false,
+        ...row.shown,
         reuseExistingTab: false,
       })
       .pipe(Stream.unwrap, Stream.runCollect);
-    expect(results.at(-1)?.result).toEqual(status);
+    expect(results.at(-1)?.result, "not the reason from before the page loaded").toEqual(status);
     expect(requests.map(({ operation, input }) => ({ operation, input }))).toEqual([
-      { operation: "open", input: { open: false, show: false, reuseExistingTab: false } },
-      { operation: "navigate", input: { target } },
+      { operation: "open", input: { ...row.sent, reuseExistingTab: false } },
+      {
+        operation: "navigate",
+        input: {
+          target,
+          ...("display" in row.shown
+            ? { [PreviewAutomationBroker.wantedDisplay]: row.shown.display }
+            : {}),
+          ...(row.reveals ? { [PreviewAutomationBroker.explicitReveal]: true } : {}),
+        },
+      },
     ]);
     expect(requests[1]?.tabId).toBe(tabId);
     expect(requests[1]?.tabIdExplicit).toBe(true);
+  }).pipe(withPreviewScope),
+);
+
+it.effect("preview_open leaves the tab alone when the server refuses its profile", () =>
+  Effect.gen(function* () {
+    const scope = yield* McpInvocationContext.McpInvocationContext;
+    const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+    const connected = yield* Deferred.make<void>();
+    const requests: Array<readonly [string, unknown]> = [];
+    const events = yield* broker.connect({
+      clientId: "client-1",
+      environmentId: scope.environmentId,
+    });
+    yield* Stream.runForEach(events, (event) => {
+      if (event.type === "connected") return Deferred.succeed(connected, undefined);
+      requests.push([event.request.operation, event.request.input]);
+      return broker.respond({
+        clientId: "client-1",
+        connectionId: event.connectionId,
+        requestId: event.request.requestId,
+        ok: false,
+        error: { _tag: "PreviewAutomationExecutionError", message: "another browser profile" },
+      });
+    }).pipe(Effect.forkScoped);
+    yield* Deferred.await(connected);
+    const toolkit = yield* PreviewStandardToolkit.pipe(
+      Effect.provide(McpToolAccess.HandlersLayer.layer(layerStandard)),
+    );
+    const asked = { mode: "headless" as const, profileId: "incognito" };
+    yield* toolkit
+      .handle("preview_open", {
+        ...asked,
+        tabId: PreviewTabId.make("shared-tab"),
+        target: { kind: "environment-port", port: 3000 },
+      })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.flip);
+    expect(requests).toEqual([["open", expect.objectContaining(asked)]]);
+  }).pipe(withPreviewScope),
+);
+
+it.effect("preview_act refuses coordinateSpace on an action without coordinates", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* PreviewStandardToolkit.pipe(
+      Effect.provide(McpToolAccess.HandlersLayer.layer(layerStandard)),
+    );
+    const refused = yield* toolkit
+      .handle("preview_act", { action: "press", key: "a", coordinateSpace: "screenshot" })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.flip);
+    expect(refused).toMatchObject({ message: expect.stringContaining("only click and hover do") });
   }).pipe(withPreviewScope),
 );
 

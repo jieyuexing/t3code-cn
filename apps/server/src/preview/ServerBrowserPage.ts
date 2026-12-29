@@ -25,6 +25,7 @@ import * as Schema from "effect/Schema";
 import type { CDPSession, ConsoleMessage, Frame, Locator, Page } from "playwright-core";
 import * as NodeCrypto from "node:crypto";
 import * as NodeUtil from "node:util";
+import { NO_FRAME, withoutFrame } from "./PreviewStill.cn.ts";
 import { BrowserControlInterrupted } from "./SessionControl.ts";
 import { rawAsset } from "../rawAsset.ts";
 
@@ -32,7 +33,7 @@ const isBrowserControlInterrupted = Schema.is(BrowserControlInterrupted);
 
 const MAX_EVALUATION_BYTES = 64_000;
 const MAX_VISIBLE_TEXT_LENGTH = 20_000;
-const MAX_SCREENSHOT_WIDTH = 1280;
+export const MAX_SCREENSHOT_WIDTH = 1280;
 // Two attempts must fit in a snapshot's 10-second deadline.
 const SCREENSHOT_TIMEOUT_MS = 3_000;
 // Bound isolated-world JPEG shrinking so a JS dialog or busy page falls back instead of dropping stills.
@@ -557,7 +558,7 @@ const withViewportBoxes = async (page: Page, tree: string) => {
 };
 
 /** Chromium sizes the capture, so the reported size is read from the PNG header. */
-const pngSize = (base64: string) => {
+export const pngSize = (base64: string) => {
   const header = Buffer.from(base64.slice(0, 32), "base64");
   return { width: header.readUInt32BE(16), height: header.readUInt32BE(20) };
 };
@@ -594,10 +595,10 @@ const scaledSize = (size: { readonly width: number; readonly height: number }, s
     : size;
 
 /**
- * A page's display ratio and CSS viewport, read in an isolated world since page script can
+ * A page's display ratio, CSS viewport, document and visual viewport, read in an isolated world since page script can
  * reassign `devicePixelRatio`, `innerWidth`, and `innerHeight` in its own, and its page zoom.
  */
-const readPageMetrics = async (cdp: CDPSession) => {
+export const readPageMetrics = async (cdp: CDPSession) => {
   const { frameTree } = await cdp.send("Page.getFrameTree");
   const { executionContextId } = await cdp.send("Page.createIsolatedWorld", {
     frameId: frameTree.frame.id,
@@ -619,7 +620,11 @@ const readPageMetrics = async (cdp: CDPSession) => {
         readonly width: number;
         readonly height: number;
       };
-      return { ratio, width, height, zoom };
+      const { scale, offsetX, offsetY, pageX, pageY } = cssVisualViewport;
+      const { loaderId, url, urlFragment = "" } = frameTree.frame;
+      // A single-page app changes only the address when it shows another page.
+      const document = `${loaderId} ${url}${urlFragment}`;
+      return { ratio, width, height, zoom, document, scale, offsetX, offsetY, pageX, pageY };
     }
   }
   throw new Error(
@@ -785,7 +790,7 @@ export const catchUp = (page: Page, cdp: CDPSession) =>
 export const captureFinalRecordingFrame = (cdp: CDPSession, quality: number) =>
   answered(settle(cdp).then(() => captureViewport(cdp, { format: "jpeg", quality })));
 
-const shrinkPng = (cdp: CDPSession, png: string, scale: number) => {
+export const shrinkPng = (cdp: CDPSession, png: string, scale: number) => {
   const size = pngSize(png);
   return shrinkImage(
     cdp,
@@ -866,7 +871,7 @@ const capture = async (
     ),
     // A cheap real frame still sizes the screenshot; computing it from metrics drifted from the PNG.
     track("screenshot", () =>
-      metadataOnly
+      (metadataOnly
         ? captureViewport(input.cdp, { format: "jpeg", quality: 10 }).then((data) => ({
             data,
             full: undefined,
@@ -878,7 +883,8 @@ const capture = async (
                   full: input.fullScreenshot ? full : undefined,
                 }
               : { data: full, full: undefined },
-          ),
+          )
+      ).catch(withoutFrame),
     ),
   ]);
   void pageAndScreenshot.catch(Function.constVoid);
@@ -933,9 +939,13 @@ const capture = async (
     networkEntries: [...input.networkEntries],
     actionTimeline: [...input.actionTimeline],
     // Reports the size the PNG path would have shrunk to.
-    screenshot: metadataOnly
-      ? scaledSize(jpegSize(data), scale)
-      : { mimeType: "image/png" as const, data, ...pngSize(data) },
+    ...(data === ""
+      ? NO_FRAME
+      : {
+          screenshot: metadataOnly
+            ? scaledSize(jpegSize(data), scale)
+            : { mimeType: "image/png" as const, data, ...pngSize(data) },
+        }),
     ...(full !== undefined ? { fullScreenshot: { data: full, ...pngSize(full) } } : {}),
   };
 };
@@ -970,7 +980,9 @@ const runSnapshot = async (input: SnapshotInput, metadataOnly: boolean) => {
 };
 
 export const snapshot = (input: SnapshotInput) =>
-  runSnapshot(input, false) as Promise<PreviewAutomationSnapshot>;
+  runSnapshot(input, false) as Promise<
+    PreviewAutomationSnapshot | PreviewAutomationSnapshotMetadata
+  >;
 
 export const snapshotMetadata = (input: SnapshotInput) =>
   runSnapshot(input, true) as Promise<PreviewAutomationSnapshotMetadata>;

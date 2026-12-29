@@ -174,6 +174,32 @@ function freshlyRevealedServerTabs(
   });
 }
 
+/**
+ * An agent moved its tab to the background: take away the float and the panel tab it left
+ * behind, so the next reveal floats again. A tab the user has open in the panel stays there.
+ */
+function closeConcealedFloats(
+  threadRef: ScopedThreadRef,
+  previous: ThreadPreviewState,
+  next: ThreadPreviewState,
+): void {
+  dockFloatingPreviewInPanel(threadRef);
+  const hostRef = rightPanelHostRef(threadRef);
+  for (const floatRef of hostRef === threadRef ? [threadRef] : [threadRef, hostRef]) {
+    const miniPlayer = usePreviewMiniPlayerStore.getState();
+    const source = miniPlayer.byThreadKey[scopedThreadKey(floatRef)]?.source;
+    if (source?.kind !== "browser") continue;
+    if (previewMiniPlayerSourceThreadRef(floatRef, source).threadId !== threadRef.threadId)
+      continue;
+    const concealed =
+      previous.sessions[source.tabId]?.reveal === true &&
+      next.sessions[source.tabId]?.reveal === false;
+    if (!concealed) continue;
+    miniPlayer.close(floatRef);
+    useRightPanelStore.getState().closeSurface(threadRef, `browser:${source.tabId}`);
+  }
+}
+
 function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void {
   const atom = previewStateAtom(threadKey);
   let previous = appAtomRegistry.get(atom);
@@ -187,6 +213,7 @@ function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void
         autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
       });
     }
+    if (before.sessions !== next.sessions) closeConcealedFloats(threadRef, before, next);
     if (
       before.sessions !== next.sessions ||
       before.listLoaded !== next.listLoaded ||

@@ -157,7 +157,8 @@ export const PreviewSnapshotTool = safeBrowserTool(
       ),
       save: Schema.optional(
         Schema.Boolean.annotate({
-          description: "Write PNG, return `screenshotPath`.",
+          description:
+            "Write PNG, return `screenshotPath`; a dropped picture has none, only `screenshotNote`.",
         }),
       ),
     }),

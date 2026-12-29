@@ -51,10 +51,25 @@ import {
   type PreviewAutomationSetColorSchemeInput,
   type PreviewAutomationSnapshotInput,
   type PreviewAutomationStatus,
+  type PreviewDisplay,
   type PreviewAutomationTypeInput,
   type PreviewAutomationUploadInput,
   type PreviewAutomationWaitForInput,
 } from "@t3tools/contracts/previewAutomation";
+import {
+  displayReason,
+  makeTabModes,
+  waitUntilHidden,
+  WINDOW_UNCONFIRMED,
+  windowHidden,
+} from "./PreviewModes.cn.ts";
+import {
+  checkPicture,
+  forgetPicture,
+  rememberPicture,
+  toCssPoint,
+  untilDrawn,
+} from "./PreviewStill.cn.ts";
 import { AgentScope, agentScopeLauncherScript } from "@t3tools/shared/AgentScope";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -670,6 +685,7 @@ const make = Effect.gen(function* () {
   }>();
 
   const closedPendingTabs = new Set<string>();
+  const tabModes = makeTabModes();
   const adoptedPages = new Map<
     string,
     { readonly page: Page; readonly openerTabId: string; readonly desktopMissed: boolean }
@@ -768,6 +784,12 @@ const make = Effect.gen(function* () {
           ...(tab.dialog.authChallengeId ? { authChallengeId: tab.dialog.authChallengeId } : {}),
         }
       : null;
+
+  /** A popup shares its opener's context, so ask by context rather than by tab. */
+  const isIsolated = (tab: ServerTab) =>
+    [...tabs.values()].some(
+      (owner) => owner.isolatedContext && owner.page.context() === tab.page.context(),
+    );
 
   const updateFileChooserInterception = (tab: ServerTab) => {
     // Only agents and streamed controllers can answer intercepted uploads; native desktop views use the OS picker.
@@ -1315,6 +1337,7 @@ const make = Effect.gen(function* () {
         ? await connectDesktop(snapshot)
         : null;
     if (desktop) opened.push(desktop.close);
+    else tabModes.assertHeadlessAllowed(tabKey(snapshot.threadId, snapshot.tabId));
     if (desktop) deadline?.start();
     const answered = <A>(step: Promise<A>) =>
       deadline?.abandon ? Promise.race([step, deadline.stalled]) : step;
@@ -1381,7 +1404,11 @@ const make = Effect.gen(function* () {
       },
       isolatedContext,
       desktop: desktop === null ? null : { close: desktop.close },
-      desktopMissed: adopted?.desktopMissed ?? (desktopChannel.available && desktop === null),
+      desktopMissed:
+        adopted?.desktopMissed ??
+        (desktopChannel.available &&
+          desktop === null &&
+          !tabModes.choseHeadless(tabKey(snapshot.threadId, snapshot.tabId))),
       profileId: snapshot.profileId,
       openerTabId: adopted?.openerTabId,
       downloads: [],
@@ -2492,7 +2519,11 @@ const make = Effect.gen(function* () {
     }
     const loadError = loadErrorOf(tab);
     const statusUrl = statusUrlOf(tab, loadError);
-    const [viewport, title] = await Promise.all([
+    const askWindow = () =>
+      tab.desktop && !hasActiveViewer(tab) && isVisible(tab, explicitReveal)
+        ? windowHidden(tab.cdp, STATUS_READ_MS)
+        : undefined;
+    const [viewport, title, asked] = await Promise.all([
       // A late measurement still lands in desktopViewport for the next status.
       tab.desktop
         ? withinStatusDeadline(desktopStatusViewport(tab), () => tab.desktopViewport)
@@ -2503,7 +2534,11 @@ const make = Effect.gen(function* () {
             tab.page.title().catch(() => ""),
             () => "",
           ).then((title) => title || null),
+      askWindow(),
     ]);
+    // The tab may have come on screen during those reads, so its window is still unasked.
+    const late = asked === undefined ? askWindow() : undefined;
+    const hidden = late ? await late : asked;
     tab.control.assertOpen();
     // Viewers and desktop reports can change during the title and viewport reads.
     const visible = isVisible(tab, explicitReveal);
@@ -2511,6 +2546,10 @@ const make = Effect.gen(function* () {
       available: true,
       visible,
       ...(visible ? {} : { notVisibleReason: NOT_VISIBLE_REASON }),
+      mode: tab.desktop ? "headed" : "headless",
+      display: visible && !hidden && hidden !== null ? "foreground" : "background",
+      ...(visible && hidden === null ? { displayReason: WINDOW_UNCONFIRMED } : {}),
+      ...(tab.desktop ? {} : { isolated: isIsolated(tab) }),
       ...(tab.desktopMissed ? { profileWarning: DESKTOP_MISSED_WARNING } : {}),
       tabId: tab.tabId,
       url: statusUrl,
@@ -2538,6 +2577,7 @@ const make = Effect.gen(function* () {
           ownedByCaller: candidate.control.agentId === agentSessionId,
           visible: candidate === tab ? visible : isVisible(candidate),
           ...(candidate.profileId === undefined ? {} : { profileId: candidate.profileId }),
+          mode: candidate.desktop ? ("headed" as const) : ("headless" as const),
         })),
       ...profileStatus(),
       downloads: tab.downloads.map(({ fileName, path, sizeBytes, url, completedAt }) => ({
@@ -2548,6 +2588,22 @@ const make = Effect.gen(function* () {
         completedAt,
       })),
     };
+  };
+
+  const statusAfterDisplay = async (
+    tab: ServerTab,
+    request: PreviewAutomationRequest,
+    explicitReveal: boolean,
+    wanted: PreviewDisplay | undefined,
+  ): Promise<PreviewAutomationStatus> => {
+    const status = await statusWithTitle(tab, request.agentSessionId, explicitReveal);
+    if (status.displayReason) return status;
+    const reason = displayReason(wanted, status, {
+      desktopAvailable: desktopChannel.available,
+      viewers: tab.viewers.size,
+      watched: hasActiveViewer(tab),
+    });
+    return reason === undefined ? status : { ...status, displayReason: reason };
   };
 
   const resolveNavigationUrl = (input: PreviewAutomationNavigateInput) => {
@@ -3160,7 +3216,21 @@ const make = Effect.gen(function* () {
             ? found
             : undefined;
         const navigationTimeout = Math.min(request.timeoutMs, NAVIGATION_TIMEOUT_MS);
-        const profileId = existing ? undefined : resolveOpenProfile(open.profileId);
+        tabModes.assertCanOpen(open.mode, {
+          current: existing && (existing.desktop ? "headed" : "headless"),
+          desktopAvailable: desktopChannel.available,
+          reused: existing && {
+            named: request.tabIdExplicit === true,
+            isolated: isIsolated(existing),
+            profileId: existing.profileId,
+          },
+          profileId: () => open.profileId && resolveOpenProfile(open.profileId),
+        });
+        // An explicit headless tab gets its own context, never the user's default profile.
+        const profileId =
+          existing || (open.mode === "headless" && open.profileId === undefined)
+            ? undefined
+            : resolveOpenProfile(open.profileId);
         if (!existing) closeIdleAgentTabs();
         const tab =
           existing ??
@@ -3173,6 +3243,12 @@ const make = Effect.gen(function* () {
                 runtime: "server",
                 reveal: false,
                 automationOwner: request.agentSessionId,
+                ...(open.mode === "headless" ? { headless: true } : {}),
+                beforePublish: (snapshot) => {
+                  const key = tabKey(snapshot.threadId, snapshot.tabId);
+                  if (open.mode === "headed") tabModes.requireHeaded(key);
+                  if (open.mode === "headless") tabModes.chooseHeadless(key);
+                },
               },
               { reclaimIdleSlot: true },
             ),
@@ -3250,8 +3326,11 @@ const make = Effect.gen(function* () {
                 }
                 tab.onViewerActive = null;
               }
+            } else if (existing && open.display === "background") {
+              await runPromise(manager.conceal({ threadId: tab.threadId, tabId: tab.tabId }));
+              await waitUntilHidden(() => isVisible(tab), deadlineMs);
             }
-            return statusWithTitle(tab, request.agentSessionId, reveal === true);
+            return statusAfterDisplay(tab, request, reveal === true, open.display);
           },
           deadlineMs,
         );
@@ -3388,13 +3467,21 @@ const make = Effect.gen(function* () {
     deadlineMs: number,
     signal: AbortSignal,
   ) => {
+    if (tab.desktop && (request.operation === "type" || request.operation === "press"))
+      await untilDrawn(tab.cdp, deadlineMs);
     // One deadline for the whole action. Time spent queued behind other work, or waiting for a page
     // that wakes up, counts against it.
     const timeoutMs = Math.max(1, Math.floor(deadlineMs - performance.now()));
-    const input: unknown = { ...(request.input as object), timeoutMs };
+    const agent = request.agentSessionId ?? "";
+    const input: unknown = await toCssPoint(tab, agent, {
+      ...(request.input as object),
+      timeoutMs,
+    });
     switch (request.operation) {
       case "navigate": {
-        const navigateInput = request.input as PreviewAutomationNavigateInput;
+        const navigateInput = request.input as PreviewAutomationNavigateInput & {
+          readonly [PreviewAutomationBroker.wantedDisplay]?: PreviewDisplay;
+        };
         await recordAction(tab, "navigate", () =>
           navigate(
             tab,
@@ -3405,10 +3492,11 @@ const make = Effect.gen(function* () {
             deadlineMs - request.timeoutMs,
           ),
         );
-        return statusWithTitle(
+        return statusAfterDisplay(
           tab,
-          request.agentSessionId,
+          request,
           PreviewAutomationBroker.explicitReveal in navigateInput,
+          navigateInput[PreviewAutomationBroker.wantedDisplay],
         );
       }
       case "resize": {
@@ -3496,10 +3584,21 @@ const make = Effect.gen(function* () {
           renderScale: tab.desktop ? "display" : RENDER_SCALE,
           fullScreenshot: snapshotInput?.fullScreenshot,
         } as const;
+        const take = async () =>
+          checkPicture(tab.cdp, await ServerBrowserPage.snapshot(rendering), {
+            full: snapshotInput?.fullScreenshot === true,
+            deadlineMs,
+          });
+        // This picture has another size than the page.
+        if (tab.desktopResizeUndrawn) forgetPicture(tab.page, agent);
+        // Saving can still fail, and then the agent sees no picture.
+        const pointable = !snapshotInput?.fullScreenshot && !tab.desktopResizeUndrawn;
         const snapshot = await withScreencastsPaused(tab, () =>
           snapshotInput?.pixelsRequired === false
             ? ServerBrowserPage.snapshotMetadata(rendering)
-            : ServerBrowserPage.snapshot(rendering),
+            : pointable
+              ? rememberPicture(tab, agent, take)
+              : take(),
         );
         const loadError = loadErrorOf(tab);
         return loadError ? { ...snapshot, url: loadError.url, loadError } : snapshot;
@@ -3619,6 +3718,7 @@ const make = Effect.gen(function* () {
       }
       const key = tabKey(event.threadId, event.tabId);
       const tab = tabs.get(key);
+      if (event.type === "closed") tabModes.forget(key);
       if (event.type === "closed" && !tab && pendingTabs.has(key)) closedPendingTabs.add(key);
       if (!tab) return;
       if (event.type === "closed") {

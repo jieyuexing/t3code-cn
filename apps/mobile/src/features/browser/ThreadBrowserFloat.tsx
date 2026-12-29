@@ -57,7 +57,7 @@ export function ThreadBrowserFloat(props: {
   }
   const focused = useIsFocused();
   const foreground = useAppForeground();
-  const tab = tabs.find((entry) => entry.tabId === tabId) ?? null;
+  const tab = tabs.find((entry) => entry.tabId === tabId && entry.reveal !== false) ?? null;
   const onOpen = props.onOpen;
   const open = () => {
     if (tabId === null) return;

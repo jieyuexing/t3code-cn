@@ -52,7 +52,7 @@ export function ThreadBrowserFloat(props: {
   }
   const focused = useIsFocused();
   const foreground = useAppForeground();
-  const tab = tabs.find((entry) => entry.tabId === tabId) ?? null;
+  const tab = tabs.find((entry) => entry.tabId === tabId && entry.reveal !== false) ?? null;
   if (!tab || !focused) return null;
   return (
     <FloatingBrowserPlayer

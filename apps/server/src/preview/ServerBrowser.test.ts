@@ -10,6 +10,7 @@ import { it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PreviewTabId } from "@t3tools/contracts/preview";
 import type {
+  PreviewAutomationOperation,
   PreviewAutomationResizeResult,
   PreviewAutomationSnapshot,
   PreviewAutomationSnapshotMetadata,
@@ -40,6 +41,8 @@ import * as DesktopChannel from "./DesktopBrowserChannel.ts";
 import * as Manager from "./Manager.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
+import { pagePainting } from "./ServerBrowserContexts.ts";
+import { untilDrawn } from "./PreviewStill.cn.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import { SessionControl } from "./SessionControl.ts";
@@ -4992,4 +4995,692 @@ it.live(
         expect(JSON.stringify(failure)).toMatch(/recorder|encoder/i);
       }),
     ).pipe(Effect.provide(layer)),
+);
+
+it.effect("only a desktop tab waits for a frame before typing and key presses", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      desktopRendersNext = true;
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { mode: "headed", show: false, reuseExistingTab: false },
+      });
+      const press = (tab: PreviewTabId, { page, sessions }: ReturnType<typeof makeContext>) =>
+        Effect.gen(function* () {
+          const order: Array<string> = [];
+          for (const session of sessions) {
+            const send = session.send.getMockImplementation()!;
+            session.send.mockImplementation(async (method, input) => {
+              const script = (input as { functionDeclaration?: string } | undefined)
+                ?.functionDeclaration;
+              if (!script?.includes("requestAnimationFrame")) return send(method, input);
+              order.push("drawn");
+              return { result: { value: true } };
+            });
+          }
+          const keyboard = { press: async (key: string) => void order.push(key) };
+          Object.assign(page, { keyboard });
+          yield* broker.invoke({ scope, tabId: tab, operation: "press", input: { key: "a" } });
+          return order;
+        });
+      const desktop = desktopConnections.at(-1)!.context;
+      expect({
+        headless: yield* press(tabId, contexts[0]!),
+        desktop: yield* press(PreviewTabId.make(opened.tabId!), desktop),
+      }).toEqual({ headless: ["a"], desktop: ["drawn", "a"] });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live(
+  "a page that drew before it was hidden still takes keys; one that never drew does not",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { page } = yield* realPage("");
+        const cdp = yield* Effect.promise(() => page.context().newCDPSession(page));
+        const setPainting = (yield* Effect.promise(() => pagePainting(page)))!;
+        const url = "data:text/html,<input><p>text</p>";
+        const hidden = Effect.promise(() =>
+          page.waitForFunction("document.visibilityState === 'hidden'", undefined, { polling: 20 }),
+        );
+        const answer = Effect.promise(() =>
+          untilDrawn(cdp, Number.POSITIVE_INFINITY).then(
+            () => "goes ahead",
+            (cause: Error) => cause.message,
+          ),
+        );
+        yield* Effect.promise(() => page.goto(url));
+        yield* Effect.promise(() =>
+          page.waitForFunction("performance.getEntriesByType('paint').length > 0"),
+        );
+        setPainting(false);
+        yield* hidden;
+        const drew = yield* answer;
+        yield* Effect.promise(() => page.goto(`${url}again`));
+        yield* hidden;
+        expect({ drew, never: yield* answer }).toEqual({
+          drew: "goes ahead",
+          never: expect.stringContaining("nothing was typed"),
+        });
+        setPainting(true);
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.effect("keeps old opens on the default profile and isolates only an explicit headless tab", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker } = yield* ready;
+      const report = yield* browser.profileReporter;
+      yield* report({
+        profiles: [{ id: "profile-work", name: "Work", kind: "persistent" }],
+        defaultProfileId: "profile-work",
+      });
+      contextRequests.length = 0;
+      const open = (input: object, agent = scope) =>
+        broker.invoke<PreviewAutomationStatus>({
+          scope: agent,
+          operation: "open",
+          input: { reuseExistingTab: false, show: false, ...input },
+        });
+
+      yield* open({});
+      yield* open({ profileId: "default" });
+      yield* open({ mode: "headless", profileId: "default" });
+      expect(contextRequests).toEqual([
+        { profileId: "profile-work", isolated: false },
+        { profileId: "default", isolated: false },
+        { profileId: "default", isolated: false },
+      ]);
+
+      contextRequests.length = 0;
+      const first = yield* open({ mode: "headless" });
+      yield* open({ mode: "headless" }, asSession("agent-b"));
+      expect(contextRequests.map(({ isolated }) => isolated)).toEqual([true, true]);
+      expect(first).toMatchObject({ mode: "headless", display: "background" });
+
+      const isolated = contexts.at(-2)!;
+      yield* broker.invoke({
+        scope,
+        tabId: PreviewTabId.make(first.tabId!),
+        operation: "close",
+        input: {},
+      });
+      expect(isolated.close).toHaveBeenCalled();
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("an explicit headed open fails instead of falling back to headless", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      const headed = (input: object) =>
+        broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { mode: "headed", show: false, ...input },
+        });
+
+      // The desktop is connected but does not take the tab.
+      const missed = yield* headed({ reuseExistingTab: false }).pipe(Effect.flip);
+      expect(missed.message).toContain("did not take it");
+      const moved = yield* headed({ tabId }).pipe(Effect.flip);
+      expect(moved.message).toContain("cannot become headed");
+      const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
+      expect(sessions.map((session) => session.tabId)).toEqual([tabId]);
+
+      desktopRendersNext = true;
+      expect(yield* headed({ reuseExistingTab: false })).toMatchObject({ mode: "headed" });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "an explicit headed open on a stuck desktop page times out and leaves no tab behind",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { broker, tabId } = yield* ready;
+        const manager = yield* Manager.PreviewManager;
+        const stalled = Promise.withResolvers<void>();
+        const answered = Promise.withResolvers<void>();
+        const open = (mode: "headed" | "headless") =>
+          broker.invoke<PreviewAutomationStatus>({
+            scope,
+            operation: "open",
+            input: { mode, show: false, reuseExistingTab: false },
+          });
+        desktopSetup = () => {
+          stalled.resolve();
+          return answered.promise;
+        };
+        desktopRendersNext = true;
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            vi.useRealTimers();
+            answered.resolve();
+          }),
+        );
+        const outcome = yield* open("headed").pipe(Effect.flip, Effect.forkScoped);
+        yield* Effect.promise(() => stalled.promise);
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(15_000));
+        expect(yield* Fiber.join(outcome)).toMatchObject({
+          _tag: "PreviewAutomationTimeoutError",
+          timeoutMs: 15_000,
+        });
+        const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
+        expect(sessions.map((session) => session.tabId)).toEqual([tabId]);
+        vi.useRealTimers();
+        expect(yield* open("headless")).toMatchObject({ mode: "headless", isolated: true });
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a tab in a minimized T3 window counts as background even while its panel shows it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker } = yield* ready;
+      desktopRendersNext = true;
+      let answer: () => Promise<Record<string, unknown>> = async () => ({ hidden: false });
+      const open = (tabId?: PreviewTabId) =>
+        broker.invoke<PreviewAutomationStatus>({
+          scope,
+          ...(tabId ? { tabId } : {}),
+          operation: "open",
+          input: {
+            mode: "headed",
+            display: "foreground",
+            ...(tabId ? {} : { reuseExistingTab: false }),
+          },
+        });
+      const tabId = PreviewTabId.make((yield* open()).tabId!);
+      shownDesktopTabs.add(tabId);
+      for (const session of desktopConnections.at(-1)!.context.sessions) {
+        const send = session.send.getMockImplementation()!;
+        session.send.mockImplementation(async (method, input) =>
+          method === "T3.windowHidden" ? answer() : send(method, input),
+        );
+      }
+      expect(yield* open(tabId)).toMatchObject({ visible: true, display: "foreground" });
+      answer = async () => ({ hidden: true });
+      const minimized = {
+        visible: true,
+        display: "background",
+        displayReason: expect.stringContaining("minimized or hidden"),
+      };
+      expect(yield* open(tabId)).toMatchObject(minimized);
+
+      // Opening a dev server goes on to load it, and the window can change meanwhile.
+      const load = broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "navigate",
+        input: { url: "http://localhost:3000/", [Broker.wantedDisplay]: "foreground" },
+      });
+      expect(yield* load).toMatchObject(minimized);
+      answer = async () => ({ hidden: false });
+      const restored = yield* load;
+      expect(restored).toMatchObject({ display: "foreground" });
+      expect(restored.displayReason).toBeUndefined();
+
+      const status = broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      // Nobody knows whether the window shows, so the tab does not claim the foreground.
+      const unknown = {
+        display: "background",
+        displayReason: expect.stringContaining("could not confirm"),
+      };
+      for (const reply of [
+        () => Promise.reject(new Error("closed")),
+        () => new Promise<Record<string, unknown>>(() => {}),
+        async () => ({}),
+      ]) {
+        answer = reply;
+        expect(yield* load).toMatchObject(unknown);
+        expect(yield* status).toMatchObject(unknown);
+      }
+
+      // The panel shows the tab only while its title loads, after the first look at the window.
+      answer = async () => ({ hidden: true });
+      const { page } = desktopConnections.at(-1)!.context;
+      const appears = () =>
+        page.title.mockImplementationOnce(async () => {
+          await Promise.resolve();
+          shownDesktopTabs.add(tabId);
+          return "Title";
+        });
+      shownDesktopTabs.delete(tabId);
+      appears();
+      expect(yield* status).toMatchObject({ visible: true, display: "background" });
+      answer = async () => ({ hidden: false });
+      shownDesktopTabs.delete(tabId);
+      appears();
+      expect(yield* status).toMatchObject({ visible: true, display: "foreground" });
+
+      answer = async () => ({ hidden: true });
+      page.emit("dialog", {
+        type: () => "confirm",
+        message: () => "Leave?",
+        defaultValue: () => "",
+      });
+      expect(yield* status).toMatchObject({ dialog: { type: "confirm" }, display: "background" });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("a tab moves between foreground and background without losing its page", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      const { page } = contexts[0]!;
+      page.goto.mockClear();
+      const show = (display: string) =>
+        broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "open",
+          input: { display, ...(display === "foreground" ? { open: true } : { open: false }) },
+        });
+      const reveal = manager
+        .list({ threadId: scope.thread.threadId })
+        .pipe(Effect.map(({ sessions }) => sessions.find((tab) => tab.tabId === tabId)?.reveal));
+
+      const shown = yield* show("foreground");
+      expect(yield* reveal).toBe(true);
+      expect(shown).toMatchObject({
+        display: "background",
+        displayReason: expect.stringContaining("showing this thread"),
+      });
+      const hidden = yield* show("background");
+      expect(yield* reveal).toBe(false);
+      expect(hidden).toMatchObject({ tabId, display: "background" });
+      expect(hidden.displayReason).toBeUndefined();
+
+      const browser = yield* ServerBrowser.ServerBrowser;
+      yield* browser.attachViewer(viewerInput(tabId, false));
+      expect(yield* show("background")).toMatchObject({
+        display: "foreground",
+        displayReason: expect.stringContaining("client is watching"),
+      });
+      expect(page.goto).not.toHaveBeenCalled();
+      expect(page.reload).not.toHaveBeenCalled();
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "an explicit headless open refuses to reuse a signed-in tab and never blames the app",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { broker } = yield* ready;
+        const report = yield* (yield* ServerBrowser.ServerBrowser).profileReporter;
+        yield* report({
+          profiles: [{ id: "profile-work", name: "Work", kind: "persistent" }],
+          defaultProfileId: "profile-work",
+        });
+        const agent = asSession("agent-headless");
+        const open = (input: object, tabId?: string | null) =>
+          broker.invoke<PreviewAutomationStatus>({
+            scope: agent,
+            operation: "open",
+            input: { show: false, ...input },
+            ...(tabId ? { tabId: PreviewTabId.make(tabId) } : {}),
+          });
+
+        const shared = yield* open({ reuseExistingTab: false });
+        expect(shared).toMatchObject({ mode: "headless", isolated: false });
+        const refused = yield* open({ mode: "headless" }).pipe(Effect.flip);
+        expect(refused.message).toContain("reuseExistingTab=false");
+        // Asking for another profile must not load the page in this one.
+        const page = contexts.at(-1)!.page;
+        page.goto.mockClear();
+        const url = "http://localhost/other";
+        const answers: Record<string, string> = {};
+        for (const profileId of ["default", "incognito", "nonexistent"]) {
+          const answer = yield* open({ mode: "headless", profileId, url }).pipe(
+            Effect.match({ onSuccess: () => "opened", onFailure: ({ message }) => message }),
+          );
+          answers[profileId] = answer;
+        }
+        expect(answers).toEqual({
+          default: expect.stringContaining("reuseExistingTab=false"),
+          incognito: expect.stringContaining("reuseExistingTab=false"),
+          nonexistent: expect.stringContaining('No browser profile is named "nonexistent"'),
+        });
+        expect(page.goto).not.toHaveBeenCalled();
+        // Old calls, the tab's own profile, and moving a named tab all keep the page.
+        for (const [input, tabId] of [
+          [{}, null],
+          [{ profileId: "default" }, null],
+          [{ profileId: "nonexistent" }, null],
+          [{ mode: "headless", profileId: "profile-work" }, null],
+          [{ mode: "headless", profileId: "Work" }, null],
+          [{ mode: "headless", profileId: "Work" }, shared.tabId],
+          [{ profileId: "incognito" }, shared.tabId],
+          [{ mode: "headless", display: "background" }, shared.tabId],
+        ] as const)
+          expect((yield* open(input, tabId)).tabId).toBe(shared.tabId);
+
+        // Naming the tab does not make up for a profile it does not have.
+        const named: Record<string, string> = {};
+        for (const profileId of ["default", "incognito", "nonexistent"])
+          named[profileId] = yield* open({ mode: "headless", profileId, url }, shared.tabId).pipe(
+            Effect.match({ onSuccess: () => "opened", onFailure: ({ message }) => message }),
+          );
+        expect(named).toEqual({
+          default: expect.stringContaining("another browser profile"),
+          incognito: expect.stringContaining("another browser profile"),
+          nonexistent: expect.stringContaining('No browser profile is named "nonexistent"'),
+        });
+        expect(page.goto).not.toHaveBeenCalled();
+
+        const isolated = yield* open({ mode: "headless", reuseExistingTab: false });
+        expect(isolated).toMatchObject({ mode: "headless", isolated: true });
+        expect(isolated.profileWarning).toBeUndefined();
+        expect(shared.profileWarning).toBeDefined();
+
+        // An isolated tab has no profile, so naming one does not reach it either.
+        const other = asSession("agent-isolated");
+        const openOther = (input: object) =>
+          broker.invoke<PreviewAutomationStatus>({
+            scope: other,
+            operation: "open",
+            input: { show: false, mode: "headless", ...input },
+          });
+        const own = yield* openOther({});
+        const work = yield* openOther({ profileId: "profile-work" }).pipe(Effect.flip);
+        expect(work.message).toContain("reuseExistingTab=false");
+        expect((yield* openOther({})).tabId).toBe(own.tabId);
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+/** A tab on a real Chromium page, rendered at the density the server uses. */
+const realPage = (html: string) =>
+  Effect.gen(function* () {
+    const chromiumBrowser = yield* Effect.acquireRelease(
+      Effect.promise(() => chromium.launch({ headless: true })),
+      (launched) => Effect.promise(() => launched.close()),
+    );
+    const context = yield* Effect.promise(() =>
+      chromiumBrowser.newContext({ deviceScaleFactor: 2 }),
+    );
+    realContextOverride = context;
+    /** Answers screenshots in place of the browser: a picture, or `null` for a page without frames. */
+    const camera: { answer?: string | null | undefined } = {};
+    const newSession = context.newCDPSession.bind(context);
+    context.newCDPSession = async (target) => {
+      const session = await newSession(target);
+      const send = session.send.bind(session) as (
+        method: string,
+        input?: object,
+      ) => Promise<unknown>;
+      return Object.assign(session, {
+        send: (method: string, input?: object) => {
+          if (method !== "Page.captureScreenshot" || camera.answer === undefined)
+            return send(method, input);
+          return camera.answer === null
+            ? new Promise(() => {})
+            : Promise.resolve({ data: camera.answer });
+        },
+      });
+    };
+    const { broker, tabId } = yield* ready;
+    const page = context.pages()[0]!;
+    yield* Effect.promise(() => page.setContent(html));
+    const call = <A>(operation: PreviewAutomationOperation, input: object, agent = scope) =>
+      broker.invoke<A>({ scope: agent, tabId, operation, input });
+    return { broker, call, camera, page };
+  });
+
+it.live("a point read off the last screenshot lands there at any size, and is never guessed", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { call, page } = yield* realPage(`<style>
+        button { position: fixed; width: 20px; height: 20px; }
+        #far { right: 40px; bottom: 40px; } #near { left: 40px; top: 40px; }
+      </style><button id="far"></button><button id="near"></button>`);
+      const hits = () =>
+        page.evaluate<Array<string>>(
+          `(window.hits ??= (addEventListener("click", (e) => hits.push(e.target.id)), []))`,
+        );
+      yield* Effect.promise(hits);
+      const point = (id: string, image: { width: number; height: number }) =>
+        page.evaluate<{ x: number; y: number }>(`(() => {
+          const box = document.getElementById("${id}").getBoundingClientRect();
+          return {
+            x: ((box.x + 10) * ${image.width}) / innerWidth,
+            y: ((box.y + 10) * ${image.height}) / innerHeight,
+          };
+        })()`);
+      const fromScreenshot = { coordinateSpace: "screenshot" };
+      const answer = (input: object) =>
+        call<void>("click", { ...input, ...fromScreenshot }).pipe(
+          Effect.match({ onSuccess: () => "clicked", onFailure: ({ message }) => message }),
+        );
+      expect(yield* answer({ x: 5, y: 5 })).toContain("includeImage=true");
+      yield* call("snapshot", { fullScreenshot: true });
+      expect(yield* answer({ x: 5, y: 5 })).toContain("includeImage=true");
+      for (const size of [
+        { width: 1920, height: 1080 },
+        { width: 390, height: 700 },
+        { width: 1280, height: 800 },
+      ]) {
+        yield* call("resize", { mode: "freeform", ...size });
+        const { screenshot } = yield* call<PreviewAutomationSnapshot>("snapshot", {});
+        for (const id of ["far", "near"]) {
+          const at = yield* Effect.promise(() => point(id, screenshot));
+          yield* call("hover", { ...at, ...fromScreenshot });
+          yield* call("click", { ...at, ...fromScreenshot });
+        }
+        expect(yield* Effect.promise(hits), `${size.width}`).toEqual(["far", "near"]);
+        // The last pixel is one short of the size.
+        expect(yield* answer({ x: screenshot.width, y: 5 })).toContain("outside");
+        expect(yield* answer({ x: 5, y: screenshot.height })).toContain("outside");
+        yield* Effect.promise(() => page.evaluate("hits.length = 0"));
+      }
+      yield* call("resize", { mode: "freeform", width: 1000, height: 700 });
+      expect(yield* answer({ x: 5, y: 5 })).toContain("resized");
+      // Text-only and saved snapshots are no picture to point at, saved or failed.
+      yield* call("snapshot", { pixelsRequired: false });
+      yield* call("snapshot", { fullScreenshot: true });
+      expect(yield* answer({ x: 5, y: 5 })).toContain("resized");
+      expect(yield* Effect.promise(hits)).toEqual([]);
+      // Plain coordinates stay CSS pixels.
+      yield* call("click", { x: 50, y: 50 });
+      expect(yield* Effect.promise(hits)).toEqual(["near"]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("a point is refused once the page moved on from the last screenshot", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const body = `<body style="margin:0;height:5000px"><button style="width:300px;height:300px"
+        onclick="window.clicks = (window.clicks ?? 0) + 1"></button>`;
+      const { call, page } = yield* realPage(body);
+      yield* Effect.promise(() =>
+        page.route("http://app.test/**", (route) =>
+          route.fulfill({ contentType: "text/html", body }),
+        ),
+      );
+      const load = Effect.promise(() => page.goto("http://app.test/list"));
+      const run = (script: string) => Effect.promise(() => page.evaluate(script));
+      const cdp = yield* Effect.promise(() => page.context().newCDPSession(page));
+      const sharpen = Effect.promise(async () => {
+        const size = await page.evaluate<{ width: number; height: number }>(
+          "({ width: innerWidth, height: innerHeight })",
+        );
+        await cdp.send("Emulation.setDeviceMetricsOverride", {
+          ...size,
+          deviceScaleFactor: 1.25,
+          mobile: false,
+        });
+      });
+      const zoom = (pageScaleFactor: number) =>
+        Effect.promise(() => cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor }));
+      const scroll = (y: number) => Effect.promise(() => page.evaluate(`scrollTo(0, ${y})`));
+      const click = call<void>("click", { x: 50, y: 50, coordinateSpace: "screenshot" }).pipe(
+        Effect.match({ onSuccess: () => "clicked", onFailure: ({ message }) => message }),
+      );
+      const seen: Record<string, string> = {};
+      const attempt = (
+        name: string,
+        moves: Effect.Effect<unknown>,
+        after: Effect.Effect<unknown>,
+      ) =>
+        Effect.gen(function* () {
+          yield* load;
+          yield* moves;
+          yield* call("snapshot", {});
+          yield* after;
+          const message = yield* click;
+          seen[name] =
+            /zoomed|navigated|scrolled|resized|pixel ratio/.exec(message)?.[0] ??
+            (message === "clicked"
+              ? `clicked ${yield* Effect.promise(() => page.evaluate("window.clicks ?? 0"))}`
+              : message);
+          yield* zoom(1);
+        });
+      yield* attempt("still", scroll(0), Effect.void);
+      yield* attempt("scrolled before the picture", scroll(100), Effect.void);
+      yield* attempt("scrolled after it", scroll(0), scroll(800));
+      yield* attempt("navigated", scroll(0), load);
+      yield* attempt("changed route", scroll(0), run("history.pushState({}, '', '/order/2')"));
+      yield* attempt("changed hash route", scroll(0), run("location.hash = '#/order/2'"));
+      yield* attempt("pinched before the picture", zoom(2), Effect.void);
+      yield* attempt("pinched after it", scroll(0), zoom(2));
+      yield* attempt("moved to a sharper screen", scroll(0), sharpen);
+      expect(seen).toEqual({
+        still: "clicked 1",
+        "scrolled before the picture": "clicked 1",
+        "scrolled after it": "scrolled",
+        navigated: "navigated",
+        "changed route": "navigated",
+        "changed hash route": "navigated",
+        "pinched before the picture": "zoomed",
+        "pinched after it": "zoomed",
+        "moved to a sharper screen": "pixel ratio",
+      });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a desktop picture that missed the new size takes the earlier one with it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker } = yield* ready;
+      desktopRendersNext = true;
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { mode: "headed", show: false, reuseExistingTab: false },
+      });
+      const tabId = PreviewTabId.make(opened.tabId!);
+      const { page, sessions } = desktopConnections.at(-1)!.context;
+      Object.assign(page, { mouse: { move: async () => {}, click: async () => {} } });
+      const painting = Promise.withResolvers<void>();
+      for (const session of sessions) {
+        const send = session.send.getMockImplementation()!;
+        session.send.mockImplementation(async (method, input) => {
+          if (method === "Page.getFrameTree")
+            return { frameTree: { frame: { id: "main", loaderId: "one" } } };
+          // A hidden guest never paints the capture that waits for the new size.
+          if (method === "Page.captureScreenshot" && "clip" in (input as object)) {
+            painting.resolve();
+            return new Promise(() => {});
+          }
+          const script = (input as { functionDeclaration?: string } | undefined)
+            ?.functionDeclaration;
+          return script?.includes("litShare")
+            ? { result: { value: { stray: 1_000, litShare: 1 } } }
+            : send(method, input);
+        });
+      }
+      const call = (operation: PreviewAutomationOperation, input: object) =>
+        broker.invoke<void>({ scope, tabId, operation, input });
+      const click = call("click", { x: 5, y: 5, coordinateSpace: "screenshot" }).pipe(
+        Effect.match({ onSuccess: () => "clicked", onFailure: ({ message }) => message }),
+      );
+      yield* call("snapshot", {});
+      expect(yield* click).toBe("clicked");
+      const resize = yield* call("resize", { mode: "freeform", width: 900, height: 600 }).pipe(
+        Effect.flip,
+        Effect.forkScoped,
+      );
+      yield* Effect.promise(() => painting.promise);
+      yield* TestClock.adjust("2 seconds");
+      const resized = yield* Fiber.join(resize);
+      expect(resized.message).toContain("did not draw the page at the new size");
+      yield* call("snapshot", {});
+      expect(yield* click).toContain("includeImage=true");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("a snapshot says when its picture is blank, black or missing, and keeps the text", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { call, camera, page } = yield* realPage("");
+      const speckled = (left: number, width: number, shade: number) =>
+        `<style>body{background:black;margin:0}</style><div style="margin-left:${left}px;width:${width}px;height:1px;background:rgb(${shade},${shade},${shade})"></div>`;
+      const content = "<button>Critical action</button>";
+      const seen: Record<string, ReadonlyArray<string | boolean>> = {};
+      const look = (name: string, html: string, picture?: string | null) =>
+        Effect.gen(function* () {
+          camera.answer = undefined;
+          if (picture) {
+            yield* Effect.promise(() => page.setContent(picture));
+            const png = yield* Effect.promise(() => page.screenshot({ scale: "css" }));
+            camera.answer = png.toString("base64");
+          }
+          yield* Effect.promise(() => page.setContent(html));
+          if (picture === null) camera.answer = null;
+          const { screenshot, screenshotNote, visibleText } = yield* call<
+            PreviewAutomationSnapshot | PreviewAutomationSnapshotMetadata
+          >("snapshot", {});
+          expect(visibleText, name).toContain(name.startsWith("empty") ? "" : "Critical action");
+          seen[name] = ["data" in screenshot, screenshotNote?.split(/[:,]/)[0] ?? "no note"];
+        });
+      yield* look("pure black", content, speckled(0, 0, 0));
+      yield* look("one level off", content, speckled(9, 420, 1));
+      yield* look("16 specks", content, speckled(9, 16, 2));
+      yield* look("17 specks", content, speckled(9, 17, 2));
+      yield* look("speck in the corner", content, speckled(0, 1, 2));
+      yield* look("no frame", content, null);
+      yield* look("faint text", `<p style="color:#fafafa">Critical action</p>`);
+      yield* look("dark page", `<body style="background:#0a0a0a;color:#eee">Critical action`);
+      yield* look(
+        "night page",
+        `<body style="background:#000;color:#ccc"><h1>Critical action</h1>`,
+      );
+      yield* look("empty page", "");
+      yield* look("empty canvas", "<canvas width=300 height=300></canvas>");
+      expect(seen).toEqual({
+        "pure black": [false, "The screenshot was dropped"],
+        "one level off": [false, "The screenshot was dropped"],
+        "16 specks": [false, "The screenshot was dropped"],
+        "17 specks": [true, "WARNING"],
+        "speck in the corner": [false, "The screenshot was dropped"],
+        "no frame": [false, "There is no screenshot"],
+        "faint text": [true, "no note"],
+        "dark page": [true, "no note"],
+        "night page": [true, "no note"],
+        "empty page": [true, "The page itself is blank"],
+        "empty canvas": [true, "WARNING"],
+      });
+    }),
+  ).pipe(Effect.provide(layer)),
 );
