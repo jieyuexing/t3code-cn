@@ -41,6 +41,10 @@ export function useThreadTitleMenu(
         ? m(msg({ context: "verb, thread action" })`Pin`)
         : m(msg({ context: "verb, thread action" })`Unpin`),
   };
+  const settle = {
+    id: "settleThread",
+    title: m(msg({ context: "verb, thread action" })`Settle`),
+  };
   const primary = {
     id: menu.primary,
     title:
@@ -48,7 +52,7 @@ export function useThreadTitleMenu(
         ? m(msg("Wake thread"))
         : menu.primary === "unsettleThread"
           ? m(msg({ context: "verb, thread action" })`Un-settle`)
-          : m(msg({ context: "verb, thread action" })`Settle`),
+          : settle.title,
   };
   const snooze = { id: "snooze", title: m(msg("Snooze until")) };
   const research = { id: "research", title: researchCopy(locale).menu };
@@ -57,7 +61,10 @@ export function useThreadTitleMenu(
       ? threadGroupLeadMenuItem(thread, m)
       : undefined;
   const items = [
-    ...(menu.snooze ? [pin, snooze, primary] : [pin, primary]),
+    pin,
+    ...(menu.snooze ? [snooze] : []),
+    primary,
+    ...(menu.settleSnoozed ? [settle] : []),
     ...(lead ? [lead] : []),
     ...(readResearchMenu(thread).length > 0 ? [research] : []),
   ];
@@ -66,6 +73,7 @@ export function useThreadTitleMenu(
     onSelect: async (id: string) => {
       if (id === pin.id) return void Actions[pin.id](thread);
       if (id === primary.id) return void Actions[primary.id](thread);
+      if (id === settle.id) return void Actions.settleThread(thread);
       if (lead && id === lead.id) return void setThreadGroupLead(thread, lead.id === "group:lead");
       if (id === research.id) {
         const choices = readResearchMenu(thread).filter((item) => !item.disabled);
