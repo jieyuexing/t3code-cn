@@ -117,11 +117,12 @@ const makeServerConfig = (
   supportsIssues = false,
   settings: Record<string, unknown> = {},
   scratchWorkspaceRoot?: string,
+  serverBrowser = false,
 ): ServerConfig => ({
   ...decodeServerConfig({
     environment: {
       ...descriptor,
-      capabilities: { ...descriptor.capabilities, issues: supportsIssues },
+      capabilities: { ...descriptor.capabilities, issues: supportsIssues, serverBrowser },
     },
     auth,
     cwd: "/workspace/render",
@@ -641,6 +642,8 @@ export function installFakeEnvironment(
     /** The next-prompt suggestion the server offers every thread. */
     readonly promptSuggestion?: { readonly runId: RunId; readonly text: string };
     readonly scratchWorkspaceRoot?: string;
+    /** The environment can run browser tabs itself, so a plain web page offers the browser. */
+    readonly serverBrowser?: boolean;
     /** Groups the project with its copy on another machine. */
     readonly repositoryIdentity?: OrchestrationProjectShell["repositoryIdentity"];
   },
@@ -652,6 +655,7 @@ export function installFakeEnvironment(
       fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
       options?.settings,
       options?.scratchWorkspaceRoot,
+      options?.serverBrowser,
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
   };

@@ -2,7 +2,6 @@ import { useGT } from "gt-react";
 import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
 import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { Star } from "lucide-react";
-import { useEffect } from "react";
 
 import { useBrowserDefaults } from "~/browser/browserDefaults";
 import { useCompanionPage } from "~/browser/companion/useCompanionPage.cn";
@@ -14,6 +13,7 @@ import { useThreadPreviewState } from "~/previewStateStore";
 
 import { findBookmarkForUrl, normalizeBookmarkUrl } from "./bookmarkLogic.cn";
 import { useBrowserBookmarksStore } from "./bookmarksStore.cn";
+import { useBrowserBookmarks } from "./useBrowserBookmarks.cn";
 
 export function BookmarkStarButton(props: {
   readonly threadRef: ScopedThreadRef;
@@ -21,14 +21,8 @@ export function BookmarkStarButton(props: {
 }) {
   const gt = useGT();
   const page = useCompanionPage(props.threadRef, props.tabId);
-  const items = useBrowserBookmarksStore((state) => state.items);
-  const ensureLoaded = useBrowserBookmarksStore((state) => state.ensureLoaded);
+  const { items, owner } = useBrowserBookmarks(props.threadRef.environmentId);
   const toggleUrlBookmark = useBrowserBookmarksStore((state) => state.toggleUrlBookmark);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches shared browser bookmarks once for the toolbar star state
-  useEffect(() => {
-    void ensureLoaded(props.threadRef.environmentId);
-  }, [ensureLoaded, props.threadRef.environmentId]);
 
   const defaultProfileId = useBrowserDefaults().profileId;
   const tabProfileId = useThreadPreviewState(props.threadRef).sessions[page.tabId ?? ""]?.profileId;
@@ -46,10 +40,9 @@ export function BookmarkStarButton(props: {
 
   const handleToggle = () => {
     if (normalizedUrl === null) return;
-    void toggleUrlBookmark({
+    void toggleUrlBookmark(owner, {
       url: normalizedUrl,
       title: page.title,
-      preferredEnvironmentId: props.threadRef.environmentId,
       profile,
     }).then((result) => {
       if (!result.ok) return;

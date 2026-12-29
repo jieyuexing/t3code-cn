@@ -9,7 +9,6 @@ const mocks = vi.hoisted(() => ({
   fetchBrowserBookmarks: vi.fn(),
   saveBrowserBookmarks: vi.fn(),
   toastAdd: vi.fn(),
-  resolveBookmarksEnv: "env-main" as EnvironmentId | null,
 }));
 
 vi.mock(import("./bookmarksClient.cn"), async (original) => ({
@@ -20,25 +19,6 @@ vi.mock(import("./bookmarksClient.cn"), async (original) => ({
 
 vi.mock(import("~/components/ui/toast"), () => ({
   toastManager: { add: mocks.toastAdd } as never,
-}));
-
-vi.mock(import("~/state/primaryEnvironment"), async (original) => ({
-  ...(await original()),
-  localEnvironmentIdAtom: {
-    get: () => mocks.resolveBookmarksEnv,
-  } as never,
-}));
-
-vi.mock(import("~/rpc/atomRegistry"), () => ({
-  appAtomRegistry: {
-    get: (atom: { get?: () => unknown }) => (typeof atom?.get === "function" ? atom.get() : null),
-    subscribe: () => () => undefined,
-  } as never,
-}));
-
-vi.mock(import("~/state/session"), () => ({
-  readPreparedConnection: (() =>
-    mocks.resolveBookmarksEnv ? { httpBaseUrl: "http://local" } : null) as never,
 }));
 
 import {
@@ -53,7 +33,7 @@ import {
   parseBookmarkHostsInput,
   type BrowserBookmark,
 } from "./bookmarkLogic.cn";
-import { useBrowserBookmarksStore } from "./bookmarksStore.cn";
+import { EMPTY_BOOKMARK_LIST, useBrowserBookmarksStore } from "./bookmarksStore.cn";
 
 const X_BOOKMARK: BrowserBookmark = DEFAULT_BROWSER_BOOKMARKS[0]!;
 const GITHUB_BOOKMARK: BrowserBookmark = {
@@ -186,10 +166,15 @@ describe("bookmarkLogic.cn", () => {
 });
 
 describe("useBrowserBookmarksStore", () => {
+  const env = EnvironmentId.make("env-main");
+  const envE = EnvironmentId.make("env-e");
+  const envF = EnvironmentId.make("env-f");
+  const store = () => useBrowserBookmarksStore.getState();
+  const listIn = (environmentId: EnvironmentId = env) =>
+    store().byEnvironmentId[environmentId] ?? EMPTY_BOOKMARK_LIST;
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.resolveBookmarksEnv = EnvironmentId.make("env-main");
-    useBrowserBookmarksStore.getState().resetForTest();
+    store().resetForTest();
   });
 
   it("loads once from the target environment and caches result", async () => {
@@ -198,11 +183,11 @@ describe("useBrowserBookmarksStore", () => {
       payload: { version: 1, items: [X_BOOKMARK], degraded: true },
     });
 
-    await useBrowserBookmarksStore.getState().ensureLoaded();
-    await useBrowserBookmarksStore.getState().ensureLoaded();
+    await store().ensureLoaded(env);
+    await store().ensureLoaded(env);
 
     expect(mocks.fetchBrowserBookmarks).toHaveBeenCalledTimes(1);
-    const state = useBrowserBookmarksStore.getState();
+    const state = listIn();
     expect(state.loaded).toBe(true);
     expect(state.degraded).toBe(true);
     expect(state.items).toEqual([X_BOOKMARK]);
@@ -213,23 +198,23 @@ describe("useBrowserBookmarksStore", () => {
       ok: true,
       payload: { version: 1, items: [X_BOOKMARK], degraded: false },
     });
-    await useBrowserBookmarksStore.getState().ensureLoaded();
+    await store().ensureLoaded(env);
 
     mocks.saveBrowserBookmarks.mockResolvedValueOnce({
       ok: true,
       payload: { version: 1, items: [X_BOOKMARK, GITHUB_BOOKMARK], degraded: false },
     });
-    const added = await useBrowserBookmarksStore.getState().addBookmark(GITHUB_BOOKMARK);
+    const added = await store().addBookmark(env, GITHUB_BOOKMARK);
     expect(added).toBe(true);
-    expect(useBrowserBookmarksStore.getState().items).toEqual([X_BOOKMARK, GITHUB_BOOKMARK]);
+    expect(listIn().items).toEqual([X_BOOKMARK, GITHUB_BOOKMARK]);
 
     mocks.saveBrowserBookmarks.mockResolvedValueOnce({
       ok: false,
       message: "保存失败（400）",
     });
-    const removed = await useBrowserBookmarksStore.getState().removeBookmark("gh");
+    const removed = await store().removeBookmark(env, "gh");
     expect(removed).toBe(false);
-    expect(useBrowserBookmarksStore.getState().items).toEqual([X_BOOKMARK, GITHUB_BOOKMARK]);
+    expect(listIn().items).toEqual([X_BOOKMARK, GITHUB_BOOKMARK]);
     expect(mocks.toastAdd).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "error",
@@ -244,25 +229,350 @@ describe("useBrowserBookmarksStore", () => {
       ok: true,
       payload: { version: 1, items: [X_BOOKMARK], degraded: false },
     });
-    await useBrowserBookmarksStore.getState().ensureLoaded();
+    await store().ensureLoaded(env);
 
     mocks.saveBrowserBookmarks.mockImplementation(async (_env, items) => ({
       ok: true,
       payload: { version: 1, items, degraded: false },
     }));
 
-    const starOn = await useBrowserBookmarksStore.getState().toggleUrlBookmark({
+    const starOn = await store().toggleUrlBookmark(env, {
       url: "https://github.com/t3tools",
       title: "GitHub T3",
     });
     expect(starOn).toEqual({ ok: true, bookmarked: true, title: "GitHub T3" });
-    expect(useBrowserBookmarksStore.getState().items).toHaveLength(2);
+    expect(listIn().items).toHaveLength(2);
 
-    const starOff = await useBrowserBookmarksStore.getState().toggleUrlBookmark({
+    const starOff = await store().toggleUrlBookmark(env, {
       url: "https://github.com/t3tools/",
       title: "GitHub T3",
     });
     expect(starOff).toEqual({ ok: true, bookmarked: false, title: "GitHub T3" });
-    expect(useBrowserBookmarksStore.getState().items).toEqual([X_BOOKMARK]);
+    expect(listIn().items).toEqual([X_BOOKMARK]);
+  });
+
+  const bookmark = (id: string): BrowserBookmark => ({
+    id,
+    title: id.toUpperCase(),
+    url: `https://${id}.example.test/`,
+    hosts: [`${id}.example.test`],
+    pinToSidebar: true,
+  });
+  const answer = (items: ReadonlyArray<BrowserBookmark>) => ({
+    ok: true as const,
+    payload: { version: 1 as const, items, degraded: false },
+  });
+  const failure = { ok: false as const, message: "保存失败（500）" };
+  const pinned = (environmentId?: EnvironmentId) =>
+    listIn(environmentId).items.map((item) => `${item.id}${item.pinToSidebar ? "*" : ""}`);
+
+  /** Requests stay open until the test answers them, oldest first. */
+  function holdRequests() {
+    const saves: Array<{
+      readonly env: string;
+      readonly items: ReadonlyArray<BrowserBookmark>;
+      readonly reply: (outcome: unknown) => void;
+    }> = [];
+    const loads: Array<{ readonly env: string; readonly reply: (outcome: unknown) => void }> = [];
+    mocks.saveBrowserBookmarks.mockImplementation(
+      (env: string, items: ReadonlyArray<BrowserBookmark>) =>
+        new Promise((reply) => saves.push({ env, items, reply })),
+    );
+    mocks.fetchBrowserBookmarks.mockImplementation(
+      (env: string) => new Promise((reply) => loads.push({ env, reply })),
+    );
+    const nextSave = async (index: number) => {
+      await vi.waitFor(() => expect(saves.length).toBeGreaterThan(index));
+      return saves[index]!;
+    };
+    return { saves, loads, nextSave };
+  }
+
+  it("keeps a later change when the save before it answers", async () => {
+    const requests = holdRequests();
+    const loading = store().ensureLoaded(env);
+    requests.loads[0]!.reply(answer([bookmark("a"), bookmark("b")]));
+    await loading;
+
+    const moved = store().reorderPinned(env, ["b", "a"]);
+    const first = await requests.nextSave(0);
+    const unpinned = store().togglePinBookmark(env, "a");
+    first.reply(answer(first.items));
+    await moved;
+    expect(pinned()).toEqual(["b*", "a"]);
+    const second = await requests.nextSave(1);
+    second.reply(answer(second.items));
+    await unpinned;
+
+    expect(second.items.map((item) => [item.id, item.pinToSidebar])).toEqual([
+      ["b", true],
+      ["a", false],
+    ]);
+    expect(pinned()).toEqual(["b*", "a"]);
+  });
+
+  it("rolls back only the change whose save failed", async () => {
+    const requests = holdRequests();
+    const loading = store().ensureLoaded(env);
+    requests.loads[0]!.reply(answer([bookmark("a"), bookmark("b")]));
+    await loading;
+
+    const moved = store().reorderPinned(env, ["b", "a"]);
+    const unpinned = store().togglePinBookmark(env, "a");
+    (await requests.nextSave(0)).reply(failure);
+    expect(await moved).toBe(false);
+    expect(pinned()).toEqual(["a", "b*"]);
+    const second = await requests.nextSave(1);
+    second.reply(answer(second.items));
+    expect(await unpinned).toBe(true);
+    expect(pinned()).toEqual(["a", "b*"]);
+  });
+
+  it("keeps each environment's list apart while the next one loads", async () => {
+    const requests = holdRequests();
+    const loadingE = store().ensureLoaded(envE);
+    requests.loads[0]!.reply(answer([bookmark("a")]));
+    await loadingE;
+
+    const loadingF = store().ensureLoaded(envF);
+    expect(pinned(envF)).toEqual([]);
+    expect(listIn(envF).loaded).toBe(false);
+    expect(await store().togglePinBookmark(envF, "a")).toBe(false);
+    expect(requests.saves).toEqual([]);
+
+    // Back on E its list is there at once, refreshed, and F's late answer stays F's.
+    const again = store().ensureLoaded(envE);
+    expect(pinned(envE)).toEqual(["a*"]);
+    expect(requests.loads.map((load) => load.env)).toEqual([envE, envF, envE]);
+    requests.loads[1]!.reply(answer([bookmark("f")]));
+    await loadingF;
+    requests.loads[2]!.reply(answer([bookmark("a"), bookmark("b")]));
+    await again;
+    expect(pinned(envE)).toEqual(["a*", "b*"]);
+    expect(pinned(envF)).toEqual(["f*"]);
+  });
+
+  it("saves one environment's change to it alone, whatever another is waiting for", async () => {
+    const requests = holdRequests();
+    for (const [index, environmentId] of [envE, envF].entries()) {
+      const loading = store().ensureLoaded(environmentId);
+      requests.loads[index]!.reply(answer([bookmark("a")]));
+      await loading;
+    }
+    const unpinnedE = store().togglePinBookmark(envE, "a");
+    await requests.nextSave(0);
+    const removedF = store().removeBookmark(envF, "a");
+    const saveF = await requests.nextSave(1);
+    expect(requests.saves.map((save) => save.env)).toEqual([envE, envF]);
+    saveF.reply(answer(saveF.items));
+    expect(await removedF).toBe(true);
+    requests.saves[0]!.reply(failure);
+    expect(await unpinnedE).toBe(false);
+    expect(pinned(envE)).toEqual(["a*"]);
+    expect(pinned(envF)).toEqual([]);
+  });
+
+  it("saves over a list being refreshed only once the refresh is in", async () => {
+    const requests = holdRequests();
+    const loading = store().ensureLoaded(env);
+    requests.loads[0]!.reply(answer([bookmark("a")]));
+    await loading;
+
+    const reloading = store().reload(env);
+    const unpinned = store().togglePinBookmark(env, "a");
+    expect(pinned()).toEqual(["a"]);
+    // Another device added b meanwhile; the save must not drop it.
+    requests.loads[1]!.reply(answer([bookmark("a"), bookmark("b")]));
+    await reloading;
+    const save = await requests.nextSave(0);
+    expect(save.items.map((item) => item.id)).toEqual(["a", "b"]);
+    // A read overlapping the save may predate it.
+    const overlapping = store().reload(env);
+    save.reply(answer(save.items));
+    await unpinned;
+    requests.loads[2]!.reply(answer([bookmark("a"), bookmark("b")]));
+    await overlapping;
+    expect(pinned()).toEqual(["a", "b*"]);
+  });
+
+  it("never saves over a list whose refresh failed, until one succeeds", async () => {
+    const [a, b, c] = [bookmark("a"), bookmark("b"), bookmark("c")];
+    const requests = holdRequests();
+    for (const [index, environmentId] of [envE, envF].entries()) {
+      const loading = store().ensureLoaded(environmentId);
+      requests.loads[index]!.reply(answer([a, b]));
+      await loading;
+    }
+    // Another device adds c to E's list while F is on screen.
+    let server = [a, b, c];
+    mocks.saveBrowserBookmarks.mockImplementation(async (_env, items) => {
+      server = items;
+      return answer(items);
+    });
+    const saved = () => server.map((item) => item.id);
+
+    const returning = store().ensureLoaded(envE);
+    const waiting = store().reorderPinned(envE, ["b", "a"]);
+    expect(pinned(envE)).toEqual(["b*", "a*"]);
+    requests.loads[2]!.reply(failure);
+    await returning;
+    expect(await waiting).toBe(false);
+    expect(saved()).toEqual(["a", "b", "c"]);
+    expect(pinned(envE)).toEqual(["a*", "b*"]);
+    expect(mocks.toastAdd).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        title: "Could not save bookmarks",
+        description: "Bookmarks are still loading. Try again.",
+      }),
+    );
+
+    // The refusal asked for the list again. That fails too, and only then the user drags.
+    const retried = store().reload(envE);
+    requests.loads[3]!.reply(failure);
+    await retried;
+    expect(listIn(envE)).toMatchObject({ loaded: true, error: failure.message });
+    expect(await store().reorderPinned(envE, ["b", "a"])).toBe(false);
+    expect(saved()).toEqual(["a", "b", "c"]);
+    expect(pinned(envE)).toEqual(["a*", "b*"]);
+    expect(mocks.toastAdd).toHaveBeenCalledTimes(2);
+
+    const refreshed = store().reload(envE);
+    requests.loads[4]!.reply(answer(server));
+    await refreshed;
+    // Nothing refused is sent by itself; asked for again, it keeps c.
+    expect(mocks.saveBrowserBookmarks).not.toHaveBeenCalled();
+    expect(pinned(envE)).toEqual(["a*", "b*", "c*"]);
+    expect(await store().reorderPinned(envE, ["b", "a", "c"])).toBe(true);
+    expect(saved()).toEqual(["b", "a", "c"]);
+  });
+
+  it("does not take an older save's answer for the refresh that failed meanwhile", async () => {
+    const requests = holdRequests();
+    const loading = store().ensureLoaded(env);
+    requests.loads[0]!.reply(answer([bookmark("a"), bookmark("b")]));
+    await loading;
+
+    const moved = store().reorderPinned(env, ["b", "a"]);
+    const first = await requests.nextSave(0);
+    const failing = store().reload(env);
+    const queued = store().togglePinBookmark(env, "a");
+    requests.loads[1]!.reply(failure);
+    await failing;
+    // Whatever else is sent succeeds, so a wrongly sent change shows instead of hanging.
+    mocks.saveBrowserBookmarks.mockImplementation(async (_env, items) => answer(items));
+    first.reply(answer(first.items));
+    expect(await moved).toBe(true);
+    expect(await queued).toBe(false);
+    expect(mocks.saveBrowserBookmarks).toHaveBeenCalledTimes(1);
+    expect(pinned()).toEqual(["b*", "a*"]);
+  });
+
+  it("still knows the refresh failed when the older save answers with nothing queued", async () => {
+    const requests = holdRequests();
+    const loading = store().ensureLoaded(env);
+    requests.loads[0]!.reply(answer([bookmark("a"), bookmark("b")]));
+    await loading;
+
+    const moved = store().reorderPinned(env, ["b", "a"]);
+    const first = await requests.nextSave(0);
+    const failing = store().reload(env);
+    requests.loads[1]!.reply(failure);
+    await failing;
+    mocks.saveBrowserBookmarks.mockImplementation(async (_env, items) => answer(items));
+    first.reply(answer(first.items));
+    expect(await moved).toBe(true);
+    expect(await store().togglePinBookmark(env, "a")).toBe(false);
+    expect(mocks.saveBrowserBookmarks).toHaveBeenCalledTimes(1);
+    expect(pinned()).toEqual(["b*", "a*"]);
+  });
+
+  it("refuses a change queued before a failed refresh even once a later one succeeds", async () => {
+    const requests = holdRequests();
+    const loading = store().ensureLoaded(env);
+    requests.loads[0]!.reply(answer([bookmark("a"), bookmark("b")]));
+    await loading;
+
+    const moved = store().reorderPinned(env, ["b", "a"]);
+    const first = await requests.nextSave(0);
+    const failing = store().reload(env);
+    const queued = store().togglePinBookmark(env, "a");
+    requests.loads[1]!.reply(failure);
+    await failing;
+    const retried = store().reload(env);
+    requests.loads[2]!.reply(answer([bookmark("a"), bookmark("b")]));
+    await retried;
+    // Made after the list was read again, so this one stands.
+    const later = store().togglePinBookmark(env, "b");
+    mocks.saveBrowserBookmarks.mockImplementation(async (_env, items) => answer(items));
+    first.reply(answer(first.items));
+    expect(await moved).toBe(true);
+    expect(await queued).toBe(false);
+    requests.loads[3]?.reply(answer(first.items));
+    expect(await later).toBe(true);
+    expect(pinned()).toEqual(["b", "a*"]);
+  });
+
+  it.each(["before", "after"])(
+    "keeps a recovered bookmark when retrying %s an older save answers",
+    async (timing) => {
+      const [a, b, c] = [bookmark("a"), bookmark("b"), bookmark("c")];
+      const requests = holdRequests();
+      const loading = store().ensureLoaded(envE);
+      requests.loads[0]!.reply(answer([b, a]));
+      await loading;
+      const moved = store().reorderPinned(envE, ["a", "b"]);
+      const first = await requests.nextSave(0);
+      const away = store().ensureLoaded(envF);
+      requests.loads[1]!.reply(answer([]));
+      await away;
+
+      // The first save has reached the server and another device has added c.
+      const returning = store().ensureLoaded(envE);
+      requests.loads[2]!.reply(failure);
+      await returning;
+      expect(await store().reorderPinned(envE, ["b", "a"])).toBe(false);
+      const recovery = store().reload(envE);
+      requests.loads[3]!.reply(answer([a, b, c]));
+      await recovery;
+      expect(pinned(envE)).toEqual(["a*", "b*", "c*"]);
+
+      const retry = () => store().reorderPinned(envE, ["b", "a", "c"]);
+      const queued = timing === "before" ? retry() : undefined;
+      first.reply(answer(first.items));
+      expect(await moved).toBe(true);
+      const retried = queued ?? retry();
+      expect(pinned(envE)).toEqual(["b*", "a*", "c*"]);
+      expect(requests.saves).toHaveLength(1);
+      requests.loads[4]!.reply(answer([a, b, c]));
+      const second = await requests.nextSave(1);
+      expect(second.items).toEqual([b, a, c]);
+      second.reply(answer(second.items));
+      expect(await retried).toBe(true);
+    },
+  );
+
+  it("reads again when a save finished during the read, so nothing it saw is lost", async () => {
+    const [a, b, c] = [bookmark("a"), bookmark("b"), bookmark("c")];
+    const requests = holdRequests();
+    const loading = store().ensureLoaded(env);
+    requests.loads[0]!.reply(answer([a, b]));
+    await loading;
+
+    const moved = store().reorderPinned(env, ["b", "a"]);
+    const first = await requests.nextSave(0);
+    const reading = store().reload(env);
+    first.reply(answer(first.items));
+    await moved;
+    // Another device added c between the save and this read.
+    requests.loads[1]!.reply(answer([b, a, c]));
+    await reading;
+    expect(pinned()).toEqual(["b*", "a*"]);
+    const unpinned = store().togglePinBookmark(env, "a");
+    requests.loads[2]?.reply(answer([b, a, c]));
+    const second = await requests.nextSave(1);
+    expect(second.items.map((item) => item.id)).toEqual(["b", "a", "c"]);
+    second.reply(answer(second.items));
+    await unpinned;
+    expect(pinned()).toEqual(["b*", "a", "c*"]);
   });
 });

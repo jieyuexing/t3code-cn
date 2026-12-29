@@ -14,6 +14,7 @@ export interface RailOverflowRow {
   /** Why the app cannot open now; the row is then greyed out. */
   readonly unavailable?: string | undefined;
   readonly onSelect: () => void;
+  readonly onContextMenu?: (event: React.MouseEvent) => void;
 }
 
 /** The rail's "…": the apps that did not fit, one row each. */
@@ -59,6 +60,7 @@ export function RailOverflowPopover(props: { readonly rows: ReadonlyArray<RailOv
                 setOpen(false);
                 row.onSelect();
               }}
+              onContextMenu={row.onContextMenu}
             >
               <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
                 {row.icon}

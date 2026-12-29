@@ -1,0 +1,954 @@
+// A desktop app, so the primary environment's server tabs are drawn natively, as installed.
+const desktop = await vi.hoisted(async () => {
+  await import("../../../test/connectedEnvironment.cn");
+  const calls = {
+    navigate: [] as Array<[string, string]>,
+    external: [] as string[],
+    /** The setting that turns this computer's own environment off, leaving only remote ones. */
+    localEnabled: true,
+  };
+  /** Answers every bridge call the test does not care about. */
+  const quiet = (known: Record<string, unknown>) =>
+    new Proxy(known, {
+      get: (target, name) => {
+        if (name in target || name === "then") return target[name as string];
+        return String(name).startsWith("on") ? () => () => {} : () => Promise.resolve(null);
+      },
+    });
+  // The app spreads the preview bridge into its own, so its members have to be real properties.
+  const previewMembers = (
+    "setForwardedShortcuts createTab closeTab registerWebview goBack goForward refresh " +
+    "stopLoading zoomIn zoomOut resetZoom setZoomFactor hardReload setColorScheme " +
+    "setAudioMuted findInPage stopFindInPage setShown setCaptureDrawn getPreviewConfig " +
+    "onTunnelAccessRequest onPortForwards listPortForwards setAnnotationTheme " +
+    "setAnnotationSendEnabled cancelPickElement onStateChange onPointerEvent onOpenLink " +
+    "onFindResult"
+  ).split(" ");
+  window.desktopBridge = quiet({
+    preview: {
+      ...Object.fromEntries(
+        previewMembers.map((name) => [
+          name,
+          name.startsWith("on") ? () => () => {} : () => Promise.resolve(null),
+        ]),
+      ),
+      annotationVoice: quiet({}),
+      pictureInPicture: quiet({}),
+      recording: quiet({}),
+      navigate: async (tabId: string, url: string) => void calls.navigate.push([tabId, url]),
+    },
+    cliCommand: quiet({}),
+    webLinks: quiet({}),
+    appActivation: quiet({}),
+    // Optional macOS features the app skips when the bridge has none.
+    appleSpeech: undefined,
+    haken: undefined,
+    probeRemoteEditors: () => Promise.resolve([]),
+    getWindowZoomFactor: () => 1,
+    getSystemLocale: () => "en-US",
+    setConnectionCatalog: () => Promise.resolve(true),
+    getLocalEnvironmentEnabled: () => calls.localEnabled,
+    getLocalEnvironmentBootstraps: () => [
+      {
+        id: "primary",
+        label: "Local",
+        httpBaseUrl: window.location.origin,
+        wsBaseUrl: window.location.origin.replace("http", "ws"),
+      },
+    ],
+    openExternal: async (url: string) => {
+      calls.external.push(url);
+      return true;
+    },
+  }) as unknown as NonNullable<typeof window.desktopBridge>;
+  return calls;
+});
+
+import {
+  BearerConnectionCredential,
+  BearerConnectionProfile,
+  BearerConnectionRegistration,
+  BearerConnectionTarget,
+} from "@t3tools/client-runtime/connection";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as Effect from "effect/Effect";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import { useBrowserBookmarksStore } from "~/browser/bookmarks/bookmarksStore.cn";
+import type { BrowserBookmark } from "~/browser/bookmarks/bookmarkLogic.cn";
+import { useCompanionStore } from "~/browser/companion/companionStore.cn";
+import { usePinnedBrowserStore } from "~/browser/pin/pinnedBrowserStore.cn";
+import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
+// The route loads ChatView lazily; importing it here keeps its first transform out of the timeout.
+import "~/components/ChatView";
+import "~/index.css";
+import { environmentCatalog } from "~/connection/catalog";
+import {
+  applyPreviewServerSnapshot,
+  clearThreadPreviewState,
+  readThreadPreviewState,
+} from "~/previewStateStore";
+import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import {
+  answerRpc,
+  ENVIRONMENT_ID,
+  installFakeEnvironment,
+  PROJECT_ID,
+  threadWithHistory,
+} from "../../../test/fakeEnvironment";
+import { openApp } from "../../../test/openApp";
+import { stubGlobal } from "../../../test/render";
+import { useWebAppStore } from "./webAppStore.cn";
+
+const JIRA_HOST = "jira.example.test";
+
+const issue = (key: string, title: string) => ({
+  tracker: "jira",
+  host: JIRA_HOST,
+  scope: "DEMO",
+  key,
+  displayKey: key,
+  title,
+  url: `https://${JIRA_HOST}/browse/${key}`,
+  state: { category: "open", name: "In progress" },
+  author: null,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-02T00:00:00.000Z",
+  commentCount: 0,
+  assignees: [],
+  labels: [],
+  projectId: PROJECT_ID,
+  projectTitle: "render",
+});
+
+const site = (id: string, title: string, url: string, profileId?: string): BrowserBookmark => ({
+  id,
+  title,
+  url,
+  hosts: [new URL(url).hostname],
+  pinToSidebar: true,
+  ...(profileId === undefined ? {} : { profileId }),
+});
+
+/** The app on fictional data: a bookmarks endpoint, an issue list and a tab opener. */
+async function openWorkspace(
+  threadIds: ReadonlyArray<string>,
+  saved: Array<BrowserBookmark>,
+  /** Headless tabs stream from the server instead of being drawn by this desktop. */
+  { headless = false } = {},
+) {
+  await page.viewport(1500, 900);
+  await using stack = new AsyncDisposableStack();
+  // One linked issue is what makes the fake server say it can read issues.
+  const linked = {
+    tracker: IssueTrackerKind.make("jira"),
+    host: JIRA_HOST,
+    scope: "DEMO",
+    key: "DEMO-1",
+    projectId: PROJECT_ID,
+    url: `https://${JIRA_HOST}/browse/DEMO-1`,
+    source: "manual" as const,
+    linkedAt: "2026-01-01T00:00:00.000Z",
+    displayKey: "DEMO-1",
+    title: "Fictional ticket one",
+  };
+  stack.use(
+    installFakeEnvironment(
+      threadIds.map((id, index) => ({
+        ...threadWithHistory(id, 1),
+        ...(index === 0 ? { issues: [linked] } : {}),
+      })),
+      { acceptCommands: true, serverBrowser: true },
+    ),
+  );
+  let bookmarks = saved;
+  /** While `holding`, bookmark requests wait here for the test to answer them, oldest first. */
+  const server = {
+    holding: false,
+    held: [] as Array<{ readonly method: string; readonly reply: (status?: number) => void }>,
+    replaceItems: (items: Array<BrowserBookmark>) => void (bookmarks = items),
+  };
+  const environmentFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
+    if (!url.pathname.endsWith("/browser/bookmarks")) return environmentFetch(input, init);
+    const status = server.holding
+      ? await new Promise<number>((resolve) =>
+          server.held.push({
+            method: init?.method ?? "GET",
+            reply: (answer = 200) => resolve(answer),
+          }),
+        )
+      : 200;
+    if (status !== 200) return new Response("{}", { status });
+    if (init?.method === "PUT") {
+      bookmarks = (JSON.parse(String(init.body)) as { items: BrowserBookmark[] }).items;
+    }
+    return new Response(JSON.stringify({ version: 1, items: bookmarks }), {
+      headers: { "content-type": "application/json" },
+    });
+  };
+  stack.defer(() => {
+    globalThis.fetch = environmentFetch;
+  });
+  stack.use(
+    answerRpc(WS_METHODS.issuesList, () =>
+      Effect.succeed({
+        viewers: {},
+        trackers: [
+          {
+            tracker: "jira",
+            host: JIRA_HOST,
+            projectCount: 1,
+            capabilities: null,
+            configured: true,
+            detail: null,
+          },
+        ],
+        entries: [issue("DEMO-1", "Fictional ticket one"), issue("DEMO-2", "Fictional ticket two")],
+        errors: [],
+        nextCursors: {},
+      }),
+    ),
+  );
+  const opened: Array<{
+    environmentId: string;
+    threadId: string;
+    url: string | undefined;
+    profileId: string | undefined;
+  }> = [];
+  stack.use(
+    answerRpc(WS_METHODS.previewOpen, (input: never, environmentId) => {
+      const request = input as { threadId: string; url?: string; profileId?: string };
+      opened.push({
+        environmentId,
+        threadId: request.threadId,
+        url: request.url,
+        profileId: request.profileId,
+      });
+      return Effect.succeed({
+        threadId: request.threadId,
+        tabId: `tab-${opened.length}`,
+        runtime: "server",
+        ...(headless ? { headless: true } : {}),
+        ...(request.profileId === undefined ? {} : { profileId: request.profileId }),
+        navStatus:
+          request.url === undefined
+            ? { _tag: "Idle" }
+            : { _tag: "Success", url: request.url, title: new URL(request.url).hostname },
+        canGoBack: false,
+        canGoForward: false,
+        updatedAt: "2026-07-13T00:00:00.000Z",
+      });
+    }),
+  );
+  stack.defer(() => {
+    for (const id of threadIds) {
+      const ref = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(id));
+      clearThreadPreviewState(ref);
+      useRightPanelStore.getState().removeThread(ref);
+    }
+    useBrowserBookmarksStore.getState().resetForTest();
+    useWebAppStore.getState().resetForTest();
+    useCompanionStore.getState().resetForTest();
+  });
+  const { router } = stack.use(await openApp(`/${ENVIRONMENT_ID}/${threadIds[0]}`));
+  await expect.element(page.getByText(`Answer 0 for ${threadIds[0]}.`)).toBeVisible();
+  return { app: stack.move(), router, opened, server, bookmarks: () => bookmarks };
+}
+
+const refOf = (threadId: string) => scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(threadId));
+
+const panelOf = (threadId: string) =>
+  selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refOf(threadId));
+
+const railApps = () =>
+  [...document.querySelectorAll("[data-rail-web-apps] button")].map((button) =>
+    button.getAttribute("aria-label"),
+  );
+
+const appButton = async (label: string) => {
+  const selector = `[data-rail-web-apps] button[aria-label="${label}"]`;
+  await vi.waitFor(() => expect(document.querySelector(selector)).not.toBeNull());
+  return page.elementLocator(document.querySelector(selector)!);
+};
+
+it("shows each web app in its own browser tab and returns to it as it was left", async () => {
+  const workspace = await openWorkspace(
+    ["apps-a", "apps-b"],
+    [
+      site("mail", "Mail", "https://mail.example.test/"),
+      site("docs", "Docs", "https://docs.example.test/"),
+    ],
+  );
+  await using _app = workspace.app;
+  await vi.waitFor(() => expect(railApps()).toEqual(["Mail", "Docs", "Jira"]));
+
+  // A page the user is reading, which no app may take over.
+  applyPreviewServerSnapshot(refOf("apps-a"), {
+    threadId: "apps-a",
+    tabId: "reading",
+    runtime: "server",
+    navStatus: { _tag: "Success", url: "https://news.example.test/a", title: "News" },
+    canGoBack: false,
+    canGoForward: false,
+    updatedAt: "2026-07-13T00:00:00.000Z",
+  });
+  useRightPanelStore.getState().openBrowser(refOf("apps-a"), "reading");
+
+  // Twice before the server answers: one tab.
+  const mail = (await appButton("Mail")).element() as HTMLButtonElement;
+  mail.click();
+  mail.click();
+  await vi.waitFor(() => expect(panelOf("apps-a").activeSurfaceId).toBe("browser:tab-1"));
+  expect(workspace.opened.map((tab) => tab.url)).toEqual(["https://mail.example.test/"]);
+
+  await userEvent.click(await appButton("Jira"));
+  await expect.element(page.getByText("Fictional ticket one")).toBeVisible();
+  // The list is the tab's own page: no start page, and nothing beside it.
+  expect(page.getByText("Bookmarks", { exact: true }).elements()).toHaveLength(0);
+  expect(document.querySelector("[data-browser-companion]")).toBeNull();
+  expect(workspace.opened.at(-1)?.url).toBeUndefined();
+  expect(panelOf("apps-a").activeSurfaceId).toBe("browser:tab-2");
+
+  await userEvent.click(await appButton("Mail"));
+  expect(panelOf("apps-a").activeSurfaceId).toBe("browser:tab-1");
+  await userEvent.click(await appButton("Mail"));
+  expect(panelOf("apps-a").isOpen).toBe(false);
+  await userEvent.click(await appButton("Mail"));
+  expect(panelOf("apps-a").isOpen).toBe(true);
+  expect(workspace.opened).toHaveLength(2);
+  expect(Object.keys(readThreadPreviewState(refOf("apps-a")).sessions).sort()).toEqual([
+    "reading",
+    "tab-1",
+    "tab-2",
+  ]);
+  expect(readThreadPreviewState(refOf("apps-a")).sessions.reading?.navStatus).toMatchObject({
+    url: "https://news.example.test/a",
+  });
+
+  // Another thread has its own tabs; coming back finds this one's where they were.
+  await userEvent.click(page.getByText("Thread apps-b", { exact: true }));
+  await expect.element(page.getByText("Answer 0 for apps-b.")).toBeVisible();
+  await userEvent.click(page.getByText("Thread apps-a", { exact: true }));
+  await expect.element(page.getByText("Answer 0 for apps-a.")).toBeVisible();
+  await userEvent.click(await appButton("Jira"));
+  await expect.element(page.getByText("Fictional ticket one")).toBeVisible();
+  expect(panelOf("apps-a").activeSurfaceId).toBe("browser:tab-2");
+  expect(workspace.opened).toHaveLength(2);
+
+  // On a ticket the list moves beside the page; once closed there, the icon brings it back.
+  const showJiraTabAt = (url: string) =>
+    applyPreviewServerSnapshot(refOf("apps-a"), {
+      threadId: "apps-a",
+      tabId: "tab-2",
+      runtime: "server",
+      navStatus: { _tag: "Success", url, title: "Page" },
+      canGoBack: true,
+      canGoForward: false,
+      updatedAt: "2026-07-14T00:00:00.000Z",
+    });
+  showJiraTabAt(`https://${JIRA_HOST}/browse/DEMO-1`);
+  await userEvent.click(page.getByRole("button", { name: "Close companion sidebar" }));
+  await expect.element(page.getByText("Fictional ticket one")).not.toBeInTheDocument();
+  await userEvent.click(await appButton("Jira"));
+  await expect.element(page.getByText("Fictional ticket one")).toBeVisible();
+  expect(panelOf("apps-a").isOpen).toBe(true);
+  expect(workspace.opened).toHaveLength(2);
+
+  // Once the tab leaves Jira it is an ordinary page, and the app starts a tab of its own.
+  showJiraTabAt("https://elsewhere.example.test/");
+  await userEvent.click(await appButton("Jira"));
+  await vi.waitFor(() => expect(panelOf("apps-a").activeSurfaceId).toBe("browser:tab-3"));
+  expect(readThreadPreviewState(refOf("apps-a")).sessions["tab-2"]?.navStatus).toMatchObject({
+    url: "https://elsewhere.example.test/",
+  });
+});
+
+it("adds, unpins and reorders web apps from the rail", async () => {
+  const workspace = await openWorkspace(
+    ["apps-c"],
+    [
+      site("work", "Work mail", "https://mail.example.test/", "work"),
+      site("home", "Home mail", "https://mail.example.test/", "default"),
+    ],
+  );
+  await using _app = workspace.app;
+  await vi.waitFor(() => expect(railApps()).toHaveLength(3));
+
+  // One address, two accounts: two tabs.
+  const [work, home] = [
+    ...document.querySelectorAll<HTMLButtonElement>("[data-rail-web-apps] button"),
+  ];
+  work!.click();
+  await vi.waitFor(() => expect(workspace.opened).toHaveLength(1));
+  home!.click();
+  await vi.waitFor(() => expect(workspace.opened).toHaveLength(2));
+  expect(workspace.opened.map((tab) => tab.profileId)).toEqual(["work", "default"]);
+
+  await userEvent.click(page.getByRole("button", { name: "Add apps" }));
+  await userEvent.click(page.getByRole("button", { name: "Add website…" }));
+  await userEvent.fill(page.getByRole("textbox", { name: "URL" }), "https://wiki.example.test/");
+  await userEvent.fill(page.getByRole("textbox", { name: "Title" }), "Wiki");
+  await userEvent.click(page.getByRole("button", { name: "Add", exact: true }));
+  await vi.waitFor(() => expect(railApps()).toContain("Wiki"));
+  expect(workspace.bookmarks().at(-1)).toMatchObject({ title: "Wiki", pinToSidebar: true });
+
+  await userEvent.click(page.getByRole("button", { name: "Add apps" }));
+  await expect.element(page.getByRole("checkbox", { name: "Jira" })).toBeVisible();
+  await userEvent.click(page.getByRole("checkbox", { name: "Jira" }));
+  await vi.waitFor(() => expect(railApps()).not.toContain("Jira"));
+  await userEvent.click(page.getByRole("checkbox", { name: "Jira" }));
+  await userEvent.click(page.getByRole("checkbox", { name: "Wiki" }));
+  await vi.waitFor(() => expect(railApps()).not.toContain("Wiki"));
+  await userEvent.keyboard("{Escape}");
+  expect(workspace.bookmarks().at(-1)).toMatchObject({ title: "Wiki", pinToSidebar: false });
+
+  const before = railApps();
+  const items = () => [...document.querySelectorAll("[data-rail-web-apps] button")];
+  await userEvent.dragAndDrop(page.elementLocator(items()[1]!), page.elementLocator(items()[0]!), {
+    steps: 8,
+  });
+  await vi.waitFor(() => expect(railApps()).toEqual([before[1], before[0], before[2]]));
+  expect(
+    workspace
+      .bookmarks()
+      .map((bookmark) => bookmark.id)
+      .slice(0, 2),
+  ).toEqual(["home", "work"]);
+
+  const workButton = page.elementLocator(
+    document.querySelectorAll("[data-rail-web-apps] button")[1]!,
+  );
+  await userEvent.click(workButton, { button: "right" });
+  await userEvent.click(page.getByRole("menuitem", { name: "Unpin" }));
+  await vi.waitFor(() => expect(railApps()).toHaveLength(2));
+  expect(workspace.bookmarks().find((bookmark) => bookmark.id === "work")).toMatchObject({
+    pinToSidebar: false,
+  });
+
+  const browser = page.getByRole("button", { name: "Browser", exact: true });
+  await userEvent.click(browser, { button: "right" });
+  await userEvent.click(page.getByRole("menuitem", { name: "Full browser view" }));
+  await vi.waitFor(() => expect(panelOf("apps-c").maximized).toBe(true));
+  await userEvent.click(browser, { button: "right" });
+  await userEvent.click(page.getByRole("menuitem", { name: "Exit full browser view" }));
+  await vi.waitFor(() => expect(panelOf("apps-c").maximized).not.toBe(true));
+
+  // A short window keeps the built-in panels and moves web apps into the overflow menu.
+  await userEvent.click(page.getByRole("button", { name: "Add apps" }));
+  await userEvent.click(page.getByText("Work mail", { exact: true }));
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(railApps()).toHaveLength(3));
+  await page.viewport(1500, 460);
+  const workRow = page.getByRole("button", { name: /^Work mail \(/ });
+  await userEvent.click(page.getByRole("button", { name: "More apps" }));
+  // The account stays readable, and a right click brings the app back or takes it off the rail.
+  await expect.element(workRow).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Jira" })).toBeVisible();
+  const shown = railApps();
+  expect(shown).toEqual(["Home mail"]);
+  await userEvent.click(workRow, { button: "right" });
+  await userEvent.click(page.getByRole("menuitem", { name: "Move to rail" }));
+  await vi.waitFor(() => expect(railApps().at(-1)).toMatch(/^Work mail \(/));
+  expect(railApps()).toHaveLength(shown.length);
+
+  // Built-in panels that overflow keep their menu too.
+  await page.viewport(1500, 290);
+  await userEvent.keyboard("{Escape}");
+  await userEvent.click(page.getByRole("button", { name: "More apps" }));
+  await userEvent.click(page.getByRole("button", { name: "Browser", exact: true }), {
+    button: "right",
+  });
+  await userEvent.click(page.getByRole("menuitem", { name: "Full browser view" }));
+  await vi.waitFor(() => expect(panelOf("apps-c").maximized).toBe(true));
+});
+
+it("opens apps in the pinned browser's own thread while another thread is on screen", async () => {
+  const workspace = await openWorkspace(
+    ["pin-a", "pin-b"],
+    [site("mail", "Mail", "https://mail.example.test/")],
+  );
+  await using _app = workspace.app;
+  await vi.waitFor(() => expect(railApps()).toHaveLength(2));
+  await userEvent.click(await appButton("Mail"));
+  await vi.waitFor(() => expect(panelOf("pin-a").activeSurfaceId).toBe("browser:tab-1"));
+  usePinnedBrowserStore.getState().pin(refOf("pin-a"));
+  using _pin = { [Symbol.dispose]: () => usePinnedBrowserStore.getState().unpin() };
+
+  await userEvent.click(page.getByText("Thread pin-b", { exact: true }));
+  await expect.element(page.getByText("Answer 0 for pin-b.")).toBeVisible();
+  await userEvent.click(await appButton("Jira"));
+  await expect.element(page.getByText("Fictional ticket one")).toBeVisible();
+  expect(workspace.opened.map((tab) => tab.threadId)).toEqual(["pin-a", "pin-a"]);
+  expect(panelOf("pin-a").activeSurfaceId).toBe("browser:tab-2");
+  expect(panelOf("pin-b").surfaces).toEqual([]);
+
+  await userEvent.click(await appButton("Mail"));
+  expect(panelOf("pin-a").activeSurfaceId).toBe("browser:tab-1");
+  expect(workspace.opened).toHaveLength(2);
+});
+
+const ticketUrl = `https://${JIRA_HOST}/browse/DEMO-1`;
+
+it("loads a ticket in the app's own tab, whether the panel is narrow or wide", async () => {
+  const workspace = await openWorkspace(["ticket-a"], []);
+  await using _app = workspace.app;
+  desktop.navigate.length = 0;
+  desktop.external.length = 0;
+  await vi.waitFor(() => expect(railApps()).toEqual(["Jira"]));
+  await userEvent.click(await appButton("Jira"));
+  await userEvent.click(page.getByText("Fictional ticket one"));
+
+  const appTab = previewRuntimeTabId(
+    refOf("ticket-a"),
+    readThreadPreviewState(refOf("ticket-a")).serverEpoch,
+    "tab-1",
+  );
+  await vi.waitFor(() =>
+    expect({ inTab: desktop.navigate, external: desktop.external }).toEqual({
+      inTab: [[appTab, ticketUrl]],
+      external: [],
+    }),
+  );
+  expect(workspace.opened).toHaveLength(1);
+  expect(Object.keys(readThreadPreviewState(refOf("ticket-a")).sessions)).toEqual(["tab-1"]);
+  // The desktop reports the ticket loaded; narrow, the page then has the panel to itself.
+  applyPreviewServerSnapshot(refOf("ticket-a"), {
+    threadId: "ticket-a",
+    tabId: "tab-1",
+    runtime: "server",
+    navStatus: { _tag: "Success", url: ticketUrl, title: "Ticket" },
+    canGoBack: true,
+    canGoForward: false,
+    updatedAt: "2026-07-14T00:00:00.000Z",
+  });
+  await expect.element(page.getByText("Fictional ticket two")).not.toBeInTheDocument();
+  expect(document.querySelector("[data-companion-sidebar]")).toBeNull();
+  const nativePageShown = () =>
+    document
+      .querySelector(`[data-browser-surface-slot]`)
+      ?.hasAttribute("data-browser-surface-visible");
+  expect(nativePageShown()).toBe(true);
+
+  // Drawn above all HTML, the native page has to go while the list has the narrow panel.
+  await userEvent.click(await appButton("Jira"));
+  await expect.element(page.getByText("Fictional ticket two")).toBeVisible();
+  expect(nativePageShown()).toBe(false);
+  await userEvent.click(page.getByRole("button", { name: "Back to page" }));
+  expect(nativePageShown()).toBe(true);
+
+  useRightPanelStore.getState().setMaximized(refOf("ticket-a"), true);
+  await userEvent.click(await appButton("Jira"));
+  await userEvent.click(page.getByText("Fictional ticket one"));
+  await vi.waitFor(() => expect(desktop.navigate).toHaveLength(2));
+  // Wide: the list stays beside the page.
+  await expect.element(page.getByText("Fictional ticket two")).toBeVisible();
+});
+
+/**
+ * The server's end of the stream: a tab starts unclaimed, only `takeControl` claims it, and closing
+ * the connection that holds it lets go, as `SessionControl` does.
+ */
+function fakeStreamServer() {
+  const sent: Array<{ readonly type: string; readonly url?: string }> = [];
+  const live = new Set<StreamSocket>();
+  let controller: StreamSocket | "another-viewer" | null = null;
+  const announce = () => {
+    for (const socket of live) {
+      socket.dispatchEvent(
+        new MessageEvent("message", {
+          data: JSON.stringify({
+            type: "control",
+            canOperate: true,
+            controller:
+              controller === null ? "unclaimed" : controller === socket ? "you" : "another-viewer",
+            generation: 1,
+            dialog: null,
+          }),
+        }),
+      );
+    }
+  };
+  let connections = 0;
+  class StreamSocket extends EventTarget {
+    static readonly OPEN = 1;
+    readyState = 0;
+    binaryType = "blob";
+    constructor() {
+      super();
+      connections += 1;
+      queueMicrotask(() => {
+        this.readyState = 1;
+        live.add(this);
+        this.dispatchEvent(new Event("open"));
+        announce();
+      });
+    }
+    send(data: string) {
+      const message = JSON.parse(data) as { type: string; url?: string };
+      sent.push(message);
+      if (message.type === "takeControl" && controller === null) {
+        controller = this;
+        announce();
+      }
+    }
+    close() {
+      this.readyState = 3;
+      live.delete(this);
+      if (controller === this) controller = null;
+    }
+  }
+  const socket = stubGlobal("WebSocket", StreamSocket);
+  return {
+    navigations: () => sent.flatMap((input) => (input.type === "navigate" ? [input.url] : [])),
+    types: () => sent.map((input) => input.type),
+    connections: () => connections,
+    live: () => live.size,
+    handTo: (next: "another-viewer" | null) => {
+      controller = next;
+      announce();
+    },
+    [Symbol.dispose]: () => socket[Symbol.dispose](),
+  };
+}
+
+it("steers a streamed tab ticket after ticket while this viewer controls it", async () => {
+  using stream = fakeStreamServer();
+  const workspace = await openWorkspace(["ticket-b", "ticket-c"], [], { headless: true });
+  await using _app = workspace.app;
+  desktop.external.length = 0;
+  await vi.waitFor(() => expect(railApps()).toEqual(["Jira"]));
+  await userEvent.click(await appButton("Jira"));
+
+  // Nobody has claimed the tab yet, so nothing may steer it.
+  await expect.element(page.getByRole("button", { name: "Take control" })).toBeVisible();
+  await userEvent.click(page.getByText("Fictional ticket one"));
+  await expect.element(page.getByRole("alert")).toBeVisible();
+  expect(stream.navigations()).toEqual([]);
+
+  await userEvent.click(page.getByRole("button", { name: "Take control" }));
+  await expect.element(page.getByRole("button", { name: "Release control" })).toBeVisible();
+  const loaded = (key: string) =>
+    applyPreviewServerSnapshot(refOf("ticket-b"), {
+      threadId: "ticket-b",
+      tabId: "tab-1",
+      runtime: "server",
+      headless: true,
+      navStatus: { _tag: "Success", url: `https://${JIRA_HOST}/browse/${key}`, title: key },
+      canGoBack: true,
+      canGoForward: false,
+      updatedAt: "2026-07-14T00:00:00.000Z",
+    });
+  await userEvent.click(page.getByText("Fictional ticket one"));
+  await vi.waitFor(() => expect(stream.navigations()).toEqual([ticketUrl]));
+  loaded("DEMO-1");
+  await expect.element(page.getByText("Fictional ticket two")).not.toBeInTheDocument();
+  expect(document.querySelector("[data-companion-sidebar]")).toBeNull();
+
+  // The list takes the narrow panel back; the page under it keeps its connection, not the keyboard.
+  const input = page.getByRole("textbox", { name: "Browser page" });
+  (input.element() as HTMLElement).focus();
+  await userEvent.click(await appButton("Jira"));
+  await expect.element(page.getByText("Fictional ticket two")).toBeVisible();
+  const covered = document.querySelector<HTMLElement>('textarea[aria-label="Browser page"]')!;
+  covered.focus();
+  expect(document.activeElement).not.toBe(covered);
+  expect(stream.types().at(-1)).toBe("pause");
+  await userEvent.click(page.getByText("Fictional ticket two"));
+  await vi.waitFor(() =>
+    expect(stream.navigations()).toEqual([ticketUrl, `https://${JIRA_HOST}/browse/DEMO-2`]),
+  );
+  loaded("DEMO-2");
+  await expect.element(page.getByText("Fictional ticket one")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Release control" })).toBeVisible();
+  expect(stream.types().at(-1)).toBe("resume");
+  expect(stream.connections()).toBe(1);
+
+  // Losing control while the list covers the page is refused, never retaken.
+  await userEvent.click(await appButton("Jira"));
+  await expect.element(page.getByText("Fictional ticket one")).toBeVisible();
+  stream.handTo("another-viewer");
+  await userEvent.click(page.getByText("Fictional ticket one"));
+  await expect.element(page.getByRole("alert")).toBeVisible();
+  expect(stream.navigations()).toHaveLength(2);
+  expect(stream.types().filter((type) => type === "takeControl")).toHaveLength(1);
+
+  // Really leaving the tab still lets go of its connection.
+  await userEvent.click(page.getByText("Thread ticket-c", { exact: true }));
+  await expect.element(page.getByText("Answer 0 for ticket-c.")).toBeVisible();
+  await vi.waitFor(() => expect(stream.live()).toBe(0));
+
+  // Coming back to the list, the page connects under it but control is the user's to take.
+  stream.handTo(null);
+  await userEvent.click(page.getByText("Thread ticket-b", { exact: true }));
+  await vi.waitFor(() => expect(stream.live()).toBe(1));
+  await userEvent.click(page.getByText("Fictional ticket one"));
+  await expect.element(page.getByRole("alert")).toBeVisible();
+  expect(stream.types().filter((type) => type === "takeControl")).toHaveLength(1);
+  await userEvent.click(page.getByRole("button", { name: "Back to page" }));
+  await userEvent.click(page.getByRole("button", { name: "Take control" }));
+  await userEvent.click(await appButton("Jira"));
+  await userEvent.click(page.getByText("Fictional ticket one"));
+  await vi.waitFor(() => expect(stream.navigations()).toHaveLength(3));
+  expect(desktop.external).toEqual([]);
+  expect(workspace.opened).toHaveLength(1);
+});
+
+/** Turns this computer's environment off and connects two others, showing the first of them. */
+async function leaveOnlyRemotes(
+  router: Awaited<ReturnType<typeof openApp>>["router"],
+  threadId: string,
+) {
+  const remote = EnvironmentId.make("environment-remote");
+  await using cleanup = new AsyncDisposableStack();
+  const connections = () =>
+    [...appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries].map(
+      ([id, entry]) => `${id} ${entry.target._tag}`,
+    );
+  // The app looks for this computer's environment every few seconds.
+  const settled = { timeout: 10_000 };
+  desktop.localEnabled = false;
+  cleanup.defer(async () => {
+    desktop.localEnabled = true;
+    await vi.waitFor(
+      () => expect(connections()).toEqual([`${ENVIRONMENT_ID} PrimaryConnectionTarget`]),
+      settled,
+    );
+  });
+  await vi.waitFor(() => expect(connections()).toEqual([]), settled);
+  for (const environmentId of [ENVIRONMENT_ID, remote]) {
+    const connectionId = `bearer:${environmentId}`;
+    const shared = { environmentId, label: environmentId, connectionId };
+    cleanup.defer(async () => {
+      await runAtomCommand(appAtomRegistry, environmentCatalog.remove, environmentId);
+    });
+    await runAtomCommand(
+      appAtomRegistry,
+      environmentCatalog.register,
+      new BearerConnectionRegistration({
+        target: new BearerConnectionTarget(shared),
+        profile: new BearerConnectionProfile({
+          ...shared,
+          httpBaseUrl: `http://${environmentId}.test`,
+          wsBaseUrl: `ws://${environmentId}.test`,
+        }),
+        credential: new BearerConnectionCredential({ token: "token" }),
+      }),
+    );
+  }
+  const go = (environmentId: string) =>
+    router.navigate({ to: "/$environmentId/$threadId", params: { environmentId, threadId } });
+  await go(ENVIRONMENT_ID);
+  const stack = cleanup.move();
+  return { go, remote, [Symbol.asyncDispose]: () => stack.disposeAsync() };
+}
+
+it("never offers one environment's bookmarks to another's browser while the next list loads", async () => {
+  const workspace = await openWorkspace(
+    ["own-a"],
+    [site("mail", "Mail E", "https://mail-e.example.test/")],
+  );
+  await using _app = workspace.app;
+  await using remotes = await leaveOnlyRemotes(workspace.router, "own-a");
+  const { go, remote } = remotes;
+  await vi.waitFor(() => expect(railApps()).toContain("Mail E"));
+
+  // A website being added here goes here, wherever the user is by the time they save it.
+  await userEvent.click(page.getByRole("button", { name: "Add apps" }));
+  await userEvent.click(page.getByRole("button", { name: "Add website…" }));
+  await userEvent.fill(page.getByRole("textbox", { name: "URL" }), "https://wiki.example.test/");
+  await userEvent.fill(page.getByRole("textbox", { name: "Title" }), "Wiki");
+
+  workspace.server.holding = true;
+  await go(remote);
+  await vi.waitFor(() => expect(workspace.server.held).toHaveLength(1));
+
+  await userEvent.click(page.getByRole("button", { name: "Add", exact: true }));
+  await vi.waitFor(() => expect(workspace.server.held).toHaveLength(2));
+  expect(workspace.server.held[1]!.method).toBe("PUT");
+  workspace.server.held.pop()!.reply();
+  await vi.waitFor(() =>
+    expect(workspace.bookmarks().map((bookmark) => bookmark.title)).toEqual(["Mail E", "Wiki"]),
+  );
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+
+  document.querySelector<HTMLElement>('[data-rail-web-apps] button[aria-label="Mail E"]')?.click();
+  // A blank tab offers bookmarks twice more: on its start page and in the toolbar menu.
+  await userEvent.click(page.getByRole("button", { name: "Browser", exact: true }));
+  await vi.waitFor(() =>
+    expect(workspace.opened.map(({ environmentId, url }) => [environmentId, url])).toEqual([
+      [remote, undefined],
+    ]),
+  );
+  await expect.element(page.getByRole("heading", { name: "Bookmarks" })).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Bookmarks", exact: true }));
+  await expect.element(page.getByRole("menu")).toBeVisible();
+  expect(page.getByText("Mail E").elements()).toHaveLength(0);
+  await userEvent.keyboard("{Escape}");
+
+  workspace.server.replaceItems([site("mail", "Mail F", "https://mail-f.example.test/")]);
+  workspace.server.holding = false;
+  workspace.server.held.shift()!.reply();
+  await userEvent.click(await appButton("Mail F"));
+  await vi.waitFor(() =>
+    expect(workspace.opened.at(-1)).toMatchObject({
+      environmentId: remote,
+      url: "https://mail-f.example.test/",
+    }),
+  );
+});
+
+it("saves no order over a list that could not be refreshed on coming back to it", async () => {
+  const sites = [
+    site("a", "A", "https://a.example.test/"),
+    site("b", "B", "https://b.example.test/"),
+  ];
+  const workspace = await openWorkspace(["back-a"], sites);
+  await using _app = workspace.app;
+  await using remotes = await leaveOnlyRemotes(workspace.router, "back-a");
+  const drag = async (from: string, to: string) =>
+    userEvent.dragAndDrop(await appButton(from), await appButton(to), { steps: 8 });
+  const nextRequest = async (method: string) => {
+    await vi.waitFor(() => expect(workspace.server.held).toHaveLength(1));
+    const request = workspace.server.held.shift()!;
+    expect(request.method).toBe(method);
+    return request;
+  };
+  const refused = page.getByText("Bookmarks are still loading. Try again.");
+  await vi.waitFor(() => expect(railApps()).toEqual(["A", "B", "Jira"]));
+  await drag("Jira", "B");
+  await vi.waitFor(() => expect(railApps()).toEqual(["A", "Jira", "B"]));
+
+  // While the other environment is on screen, another device adds C to this one's list.
+  await remotes.go(remotes.remote);
+  await vi.waitFor(() => expect(railApps()).toContain("B"));
+  workspace.server.replaceItems([...sites, site("c", "C", "https://c.example.test/")]);
+  workspace.server.holding = true;
+  await remotes.go(ENVIRONMENT_ID);
+  const refresh = await nextRequest("GET");
+  expect(railApps()).toEqual(["A", "Jira", "B"]);
+
+  await drag("B", "A");
+  await vi.waitFor(() => expect(railApps()).toEqual(["B", "A", "Jira"]));
+  refresh.reply(500);
+  // Not the order: the list is asked for again.
+  const retry = await nextRequest("GET");
+  await vi.waitFor(() => expect(railApps()).toEqual(["A", "Jira", "B"]));
+  await expect.element(refused.first()).toBeVisible();
+
+  retry.reply(500);
+  await vi.waitFor(() =>
+    expect(
+      useBrowserBookmarksStore.getState().byEnvironmentId[ENVIRONMENT_ID]?.error,
+    ).not.toBeNull(),
+  );
+  await drag("B", "A");
+  const recovery = await nextRequest("GET");
+  await vi.waitFor(() => expect(railApps()).toEqual(["A", "Jira", "B"]));
+  expect(workspace.bookmarks().map((bookmark) => bookmark.id)).toEqual(["a", "b", "c"]);
+
+  recovery.reply();
+  await vi.waitFor(() => expect(railApps()).toEqual(["A", "Jira", "B", "C"]));
+  await drag("B", "A");
+  (await nextRequest("PUT")).reply();
+  await vi.waitFor(() =>
+    expect(workspace.bookmarks().map((bookmark) => bookmark.id)).toEqual(["b", "a", "c"]),
+  );
+  expect(railApps()).toEqual(["B", "A", "Jira", "C"]);
+});
+
+it("puts Jira and the sites back together when saving their order fails", async () => {
+  const workspace = await openWorkspace(
+    ["order-a"],
+    [site("a", "A", "https://a.example.test/"), site("b", "B", "https://b.example.test/")],
+  );
+  await using _app = workspace.app;
+  const drag = async (from: string, to: string, expected: ReadonlyArray<string>) => {
+    await userEvent.dragAndDrop(await appButton(from), await appButton(to), { steps: 8 });
+    await vi.waitFor(() => expect(railApps()).toEqual(expected));
+  };
+  const nextSave = async () => {
+    await vi.waitFor(() => expect(workspace.server.held).toHaveLength(1));
+    return workspace.server.held.shift()!;
+  };
+  await vi.waitFor(() => expect(railApps()).toEqual(["A", "B", "Jira"]));
+  await drag("Jira", "B", ["A", "Jira", "B"]);
+
+  workspace.server.holding = true;
+  await drag("B", "A", ["B", "A", "Jira"]);
+  (await nextSave()).reply(500);
+  await vi.waitFor(() => expect(railApps()).toEqual(["A", "Jira", "B"]));
+
+  // Two drags in a row, both refused: back to the start, not to the order in between.
+  await drag("B", "A", ["B", "A", "Jira"]);
+  await drag("A", "B", ["A", "B", "Jira"]);
+  (await nextSave()).reply(500);
+  (await nextSave()).reply(500);
+  await vi.waitFor(() => expect(railApps()).toEqual(["A", "Jira", "B"]));
+
+  // Placing Jira needs no save, so an older drag failing afterwards must not undo it.
+  await drag("B", "A", ["B", "A", "Jira"]);
+  await drag("Jira", "A", ["B", "Jira", "A"]);
+  (await nextSave()).reply(500);
+  await vi.waitFor(() => expect(railApps()).toEqual(["Jira", "A", "B"]));
+
+  await drag("B", "A", ["Jira", "B", "A"]);
+  (await nextSave()).reply();
+  await vi.waitFor(() =>
+    expect(workspace.bookmarks().map((bookmark) => bookmark.id)).toEqual(["b", "a"]),
+  );
+  expect(railApps()).toEqual(["Jira", "B", "A"]);
+});
+
+it("opens the new address after a bookmark is edited, leaving the old page alone", async () => {
+  const workspace = await openWorkspace(
+    ["edit-a"],
+    [site("mail", "Mail", "https://mail.example.test/a")],
+  );
+  await using _app = workspace.app;
+  await vi.waitFor(() => expect(railApps()).toContain("Mail"));
+  await userEvent.click(await appButton("Mail"));
+  await vi.waitFor(() => expect(workspace.opened).toHaveLength(1));
+
+  await useBrowserBookmarksStore
+    .getState()
+    .updateBookmark(ENVIRONMENT_ID, "mail", site("mail", "Mail", "https://mail.example.test/b"));
+  await userEvent.click(await appButton("Mail"));
+  await vi.waitFor(() =>
+    expect(workspace.opened.map((tab) => tab.url)).toEqual([
+      "https://mail.example.test/a",
+      "https://mail.example.test/b",
+    ]),
+  );
+});
+
+it("does not hand one bookmark's page to another of the same site", async () => {
+  const workspace = await openWorkspace(
+    ["site-a"],
+    [
+      site("first", "First", "https://mail.example.test/a"),
+      site("second", "Second", "https://mail.example.test/b"),
+    ],
+  );
+  await using _app = workspace.app;
+  await vi.waitFor(() => expect(railApps()).toContain("Second"));
+  await userEvent.click(await appButton("First"));
+  await vi.waitFor(() => expect(workspace.opened).toHaveLength(1));
+
+  await useBrowserBookmarksStore.getState().togglePinBookmark(ENVIRONMENT_ID, "first");
+  await vi.waitFor(() => expect(railApps()).not.toContain("First"));
+  await userEvent.click(await appButton("Second"));
+  await vi.waitFor(() =>
+    expect(workspace.opened.map((tab) => tab.url)).toEqual([
+      "https://mail.example.test/a",
+      "https://mail.example.test/b",
+    ]),
+  );
+});

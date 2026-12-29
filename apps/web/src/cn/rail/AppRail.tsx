@@ -11,13 +11,16 @@ import {
 import { restrictToParentElement, restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { useRouter } from "@tanstack/react-router";
 import { PanelBottomIcon, PanelRightIcon, PlusIcon, SquareMenuIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { JiraIcon } from "~/components/Icons";
+import { toggleBrowserMode } from "~/browser/mode/browserMode.cn";
+import { usePreviewAvailable } from "~/browser/previewRuntime";
+import { isBrowserModeActive } from "~/browser/mode/browserMode.logic.cn";
 import { usePinnedBrowserStore } from "~/browser/pin/pinnedBrowserStore.cn";
-import { useJiraRail } from "~/cn/jira/useJiraRail";
 import type { PanelLayoutControlsProps } from "~/components/chat/PanelLayoutControls";
 import { PopoverTrigger } from "~/components/ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
@@ -25,6 +28,7 @@ import { shortcutLabelForCommand } from "~/keybindings";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
+import { isPreviewSupportedInRuntime } from "~/previewStateStore";
 import {
   selectThreadRightPanelState,
   useRightPanelStore,
@@ -32,6 +36,7 @@ import {
   type ThreadRightPanelState,
 } from "~/rightPanelStore";
 import { primaryServerKeybindingsAtom } from "~/state/server";
+import { useEnvironmentScope } from "~/state/session";
 
 import { useThreadPlanProgress } from "../threadPlan/useThreadPlan";
 import { RAIL_BUILTIN_LABELS } from "./railBuiltins";
@@ -39,6 +44,7 @@ import { RailOverflowPopover, type RailOverflowRow } from "./RailOverflowPopover
 import { RailPinPopover } from "./RailPinPopover";
 import {
   RAIL_OVERFLOW_ROW,
+  countFittingWebApps,
   fitRailItems,
   isRailItemShowing,
   moveItem,
@@ -49,6 +55,9 @@ import {
   type RailItem,
 } from "./rail.logic";
 import { useRailConfig } from "./useRailConfig";
+import { useWebApps, webAppLabel, type WebApps } from "./useWebApps.cn";
+import { useWebAppAccounts, WebAppIcon } from "./WebAppIcon.cn";
+import type { WebApp } from "./webApps.logic.cn";
 
 export interface RailBuiltinAction {
   readonly available: boolean;
@@ -167,11 +176,55 @@ function RailGroup(props: {
   );
 }
 
+const webAppName = (app: WebApp, account: string | null) =>
+  account === null ? webAppLabel(app) : `${webAppLabel(app)} (${account})`;
+
+/** Right click on a web app. `slot` is the app on the rail that a hidden one can take over from. */
+async function showWebAppMenu(event: React.MouseEvent, web: WebApps, app: WebApp, slot?: WebApp) {
+  event.preventDefault();
+  const api = readLocalApi();
+  if (api === undefined || !web.canEdit) return;
+  const action = await api.contextMenu.show(
+    [
+      ...(slot ? [{ id: "show" as const, label: "Move to rail" }] : []),
+      { id: "unpin" as const, label: "Unpin" },
+    ],
+    { x: event.clientX, y: event.clientY },
+  );
+  if (action === "show" && slot) web.move(app.key, slot.key);
+  if (action === "unpin") web.unpin(app);
+}
+
+function WebAppButton(props: {
+  readonly owner: ScopedThreadRef;
+  readonly web: WebApps;
+  readonly app: WebApp;
+  readonly account: string | null;
+  readonly available: boolean;
+}) {
+  const { owner, web, app, account, available } = props;
+  const showing = web.showing(app);
+  return (
+    <RailButton
+      label={webAppName(app, account)}
+      note={available ? undefined : "Unavailable in this thread"}
+      pressed={showing}
+      showing={showing}
+      dimmed={!available}
+      onClick={() => web.click(app)}
+      onContextMenu={(event) => void showWebAppMenu(event, web, app)}
+    >
+      <WebAppIcon owner={owner} app={app} account={account} />
+    </RailButton>
+  );
+}
+
 const Separator = () => <div role="separator" className="my-1 h-px w-5 shrink-0 bg-border" />;
 
 /**
- * The narrow bar beside the right panel: thread details, pinned built-in panels,
- * and a plus that pins more. Its pins live on the server at `/api/cn/rail`, per environment.
+ * The narrow bar beside the right panel: thread details and pinned built-in panels on top, pinned
+ * web apps at the bottom, and a plus that pins more of either. Panel pins live on the server at
+ * `/api/cn/rail`, per environment; web apps are the pinned browser bookmarks.
  */
 export function AppRail(props: AppRailProps) {
   const { threadRef, builtins, controls } = props;
@@ -184,12 +237,21 @@ export function AppRail(props: AppRailProps) {
   );
   const panel = props.panelOverride ?? storePanel;
   const pinnedSource = usePinnedBrowserStore((state) => state.sourceThreadRef);
-  const jira = useJiraRail({
-    owner: props.panelOverride !== undefined && pinnedSource !== null ? pinnedSource : threadRef,
+  const owner =
+    props.panelOverride !== undefined && pinnedSource !== null ? pinnedSource : threadRef;
+  const web = useWebApps({
+    owner,
     panel,
     onActivate: props.onActivate,
-    browser: builtins.browser,
+    onCollapse: props.onCollapse,
   });
+  const ownerCanOperate = useEnvironmentScope(owner.environmentId, AuthPreviewOperateScope);
+  const ownerHasBrowser = usePreviewAvailable(owner.environmentId);
+  // Web apps act on the owner, so a pinned browser's are judged by its environment, not the screen's.
+  const webAvailable =
+    owner === threadRef ? builtins.browser?.available === true : ownerCanOperate && ownerHasBrowser;
+  const accountOf = useWebAppAccounts();
+  const router = useRouter();
 
   const [nav, setNav] = useState<HTMLElement | null>(null);
   const topRef = useRef<HTMLDivElement>(null);
@@ -203,12 +265,16 @@ export function AppRail(props: AppRailProps) {
     return observeResize(nav, () => {
       const overflow =
         bottom.querySelector("[data-rail-overflow]") === null ? 0 : RAIL_OVERFLOW_ROW;
+      const apps = bottom.querySelector<HTMLElement>("[data-rail-web-apps]")?.offsetHeight ?? 0;
       // The scroll area's own 8px of vertical padding.
-      setAvailable(nav.clientHeight - top.offsetHeight - (bottom.offsetHeight - overflow) - 8);
+      setAvailable(
+        nav.clientHeight - top.offsetHeight - (bottom.offsetHeight - overflow - apps) - 8,
+      );
     });
   }, [nav]);
 
   const fit = fitRailItems(config.items, available);
+  const webShown = countFittingWebApps(web.apps.length, fit, available);
 
   const click = (item: RailItem, open: () => void) => {
     const action = resolveRailClick(panel, item);
@@ -220,11 +286,26 @@ export function AppRail(props: AppRailProps) {
   const showMenu = async (event: React.MouseEvent, item: RailItem) => {
     event.preventDefault();
     const api = readLocalApi();
-    if (api === undefined || !canEdit) return;
-    const action = await api.contextMenu.show([{ id: "unpin", label: "Unpin" }], {
-      x: event.clientX,
-      y: event.clientY,
-    });
+    if (api === undefined) return;
+    const fullView = item.id === "browser" && isPreviewSupportedInRuntime();
+    const entries = [
+      ...(fullView
+        ? [
+            {
+              id: "full" as const,
+              label: isBrowserModeActive(
+                selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, owner),
+              )
+                ? "Exit full browser view"
+                : "Full browser view",
+            },
+          ]
+        : []),
+      ...(canEdit ? [{ id: "unpin" as const, label: "Unpin" }] : []),
+    ];
+    if (entries.length === 0) return;
+    const action = await api.contextMenu.show(entries, { x: event.clientX, y: event.clientY });
+    if (action === "full") void toggleBrowserMode(router);
     if (action === "unpin") void save(togglePin(config, item));
   };
 
@@ -254,6 +335,9 @@ export function AppRail(props: AppRailProps) {
     );
   });
 
+  const visibleApps = web.apps.slice(0, webShown);
+  const hiddenApps = web.apps.slice(webShown);
+
   const overflowRows = fit.hidden.map((item): RailOverflowRow => {
     const showing = isRailItemShowing(panel, item);
     const key = railItemKey(item);
@@ -266,8 +350,24 @@ export function AppRail(props: AppRailProps) {
       showing,
       unavailable: action?.available ? undefined : "Unavailable in this thread",
       onSelect: () => click(item, () => action?.open()),
+      onContextMenu: (event) => void showMenu(event, item),
     };
   });
+  overflowRows.push(
+    ...hiddenApps.map((app): RailOverflowRow => {
+      const account = accountOf(app);
+      return {
+        key: app.key,
+        label: webAppName(app, account),
+        // The label already names the account; a badge would cover the small icon.
+        icon: <WebAppIcon owner={owner} app={app} account={null} />,
+        showing: web.showing(app),
+        unavailable: webAvailable ? undefined : "Unavailable in this thread",
+        onSelect: () => web.click(app),
+        onContextMenu: (event) => void showWebAppMenu(event, web, app, visibleApps.at(-1)),
+      };
+    }),
+  );
 
   if (!config.enabled) return null;
 
@@ -310,18 +410,30 @@ export function AppRail(props: AppRailProps) {
         ) : null}
       </div>
       <div ref={bottomRef} className="flex shrink-0 flex-col items-center pb-2">
+        {visibleApps.length > 0 ? (
+          <div data-rail-web-apps className="flex flex-col items-center">
+            <Separator />
+            <RailGroup
+              keys={visibleApps.map((app) => app.key)}
+              editable={web.canEdit}
+              onMove={web.move}
+            >
+              {visibleApps.map((app) => (
+                <SortableRailItem key={app.key} id={app.key}>
+                  <WebAppButton
+                    owner={owner}
+                    web={web}
+                    app={app}
+                    account={accountOf(app)}
+                    available={webAvailable}
+                  />
+                </SortableRailItem>
+              ))}
+            </RailGroup>
+          </div>
+        ) : null}
         <Separator />
         <div className="flex flex-col items-center gap-1">
-          <RailButton
-            label="Jira"
-            note={jira.available ? undefined : "Unavailable in this thread"}
-            pressed={jira.showing}
-            showing={jira.showing}
-            dimmed={!jira.available}
-            onClick={jira.click}
-          >
-            <JiraIcon className="size-4" />
-          </RailButton>
           <RailButton
             label="Right panel"
             shortcut={controls.rightPanelShortcutLabel}
@@ -352,7 +464,13 @@ export function AppRail(props: AppRailProps) {
               <RailOverflowPopover rows={overflowRows} />
             </div>
           )}
-          <RailPinPopover config={config} canEdit={canEdit} onChange={(next) => void save(next)}>
+          <RailPinPopover
+            config={config}
+            canEdit={canEdit}
+            onChange={(next) => void save(next)}
+            owner={owner}
+            web={web}
+          >
             <PlusIcon className="size-4" />
           </RailPinPopover>
         </div>

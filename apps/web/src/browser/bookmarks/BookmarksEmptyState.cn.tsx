@@ -1,9 +1,11 @@
 import { useGT, T } from "gt-react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { parseUrl } from "@t3tools/shared/url";
 import { Bookmark, Pencil, Pin, PinOff, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { useEffect, useState, type ComponentProps } from "react";
+import { use, useState, type ComponentProps } from "react";
 
 import { useBrowserDefaults } from "~/browser/browserDefaults";
+import { CompanionPageContext } from "~/browser/companion/companionPageContext.cn";
 import { BookmarkProfileTag } from "~/browser/profiles/BookmarkProfileTag.cn";
 import { PreviewEmptyState as UpstreamPreviewEmptyState } from "~/components/preview/PreviewEmptyState";
 import { useDiscoveredLocalServers } from "~/components/preview/useDiscoveredLocalServers";
@@ -19,6 +21,7 @@ import { BookmarkDialog } from "./BookmarkDialog.cn";
 import { bookmarkDisplayHost, bookmarkProfileId, type BrowserBookmark } from "./bookmarkLogic.cn";
 import { BookmarkSiteIcon } from "./BookmarkSiteIcon.cn";
 import { useBrowserBookmarksStore } from "./bookmarksStore.cn";
+import { useBrowserBookmarks } from "./useBrowserBookmarks.cn";
 
 type UpstreamEmptyStateProps = ComponentProps<typeof UpstreamPreviewEmptyState> & {
   /** The blank tab's account; a bookmark for another account opens in a tab of its own. */
@@ -28,29 +31,22 @@ type UpstreamEmptyStateProps = ComponentProps<typeof UpstreamPreviewEmptyState> 
 export function PreviewEmptyState(props: UpstreamEmptyStateProps) {
   const gt = useGT();
   const { threadRef, environmentId, configuredUrls, recentEntries, onOpenUrl } = props;
-  const items = useBrowserBookmarksStore((state) => state.items);
-  const loaded = useBrowserBookmarksStore((state) => state.loaded);
-  const loading = useBrowserBookmarksStore((state) => state.loading);
-  const saving = useBrowserBookmarksStore((state) => state.saving);
-  const degraded = useBrowserBookmarksStore((state) => state.degraded);
-  const error = useBrowserBookmarksStore((state) => state.error);
-  const ensureLoaded = useBrowserBookmarksStore((state) => state.ensureLoaded);
+  const { owner, items, loaded, loading, saving, degraded, error } =
+    useBrowserBookmarks(environmentId);
   const reload = useBrowserBookmarksStore((state) => state.reload);
   const addBookmark = useBrowserBookmarksStore((state) => state.addBookmark);
   const updateBookmark = useBrowserBookmarksStore((state) => state.updateBookmark);
   const removeBookmark = useBrowserBookmarksStore((state) => state.removeBookmark);
   const togglePinBookmark = useBrowserBookmarksStore((state) => state.togglePinBookmark);
 
+  const appPage = use(CompanionPageContext)?.appPage;
   const defaults = useBrowserDefaults();
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
-  const [dialog, setDialog] = useState<
-    { readonly mode: "add" } | { readonly mode: "edit"; readonly bookmark: BrowserBookmark } | null
-  >(null);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads shared browser bookmarks from the server when the jump page mounts or environment changes
-  useEffect(() => {
-    void ensureLoaded(environmentId);
-  }, [ensureLoaded, environmentId]);
+  // Saves to the list it was opened from, even if the page has moved to another environment since.
+  const [dialog, setDialog] = useState<{
+    readonly owner: EnvironmentId;
+    readonly bookmark: BrowserBookmark | null;
+  } | null>(null);
 
   const servers = useDiscoveredLocalServers({
     environmentId,
@@ -58,6 +54,8 @@ export function PreviewEmptyState(props: UpstreamEmptyStateProps) {
   });
   const recents = recentEntries.filter((entry) => parseUrl(entry.url) !== null);
   const hasUpstreamContent = servers.length > 0 || recents.length > 0;
+
+  if (appPage) return <div className="flex h-full min-h-0 flex-col">{appPage}</div>;
 
   const openBookmark = (bookmark: BrowserBookmark) => {
     const profileId = bookmarkProfileId(bookmark, defaults.profileId);
@@ -95,7 +93,7 @@ export function PreviewEmptyState(props: UpstreamEmptyStateProps) {
               type="button"
               size="xs"
               variant="outline"
-              onClick={() => setDialog({ mode: "add" })}
+              onClick={() => setDialog({ owner, bookmark: null })}
             >
               <Plus />
               <T>Add bookmark</T>
@@ -119,7 +117,7 @@ export function PreviewEmptyState(props: UpstreamEmptyStateProps) {
                 size="xs"
                 variant="ghost"
                 disabled={loading}
-                onClick={() => void reload(environmentId)}
+                onClick={() => void reload(owner)}
               >
                 <RefreshCw className={cn(loading && "animate-spin")} />
                 <T>Retry</T>
@@ -172,10 +170,10 @@ export function PreviewEmptyState(props: UpstreamEmptyStateProps) {
                                 ? gt`Unpin ${{ title: bookmark.title }}`
                                 : gt`Pin ${{ title: bookmark.title }} to sidebar`
                             }
-                            onClick={() => void togglePinBookmark(bookmark.id, environmentId)}
+                            onClick={() => void togglePinBookmark(owner, bookmark.id)}
                           />
                         }
-                        label={pinned ? gt`Unpin from sidebar` : gt`Pin to sidebar`}
+                        label={pinned ? gt`Unpin from app rail` : gt`Pin to app rail`}
                       >
                         {pinned ? <PinOff /> : <Pin />}
                       </SharedTooltipTrigger>
@@ -186,7 +184,7 @@ export function PreviewEmptyState(props: UpstreamEmptyStateProps) {
                             size="icon-xs"
                             variant="ghost-muted"
                             aria-label={gt`Edit ${{ title: bookmark.title }}`}
-                            onClick={() => setDialog({ mode: "edit", bookmark })}
+                            onClick={() => setDialog({ owner, bookmark })}
                           />
                         }
                         label={gt({ context: "verb, edit a bookmark" })`Edit`}
@@ -200,7 +198,7 @@ export function PreviewEmptyState(props: UpstreamEmptyStateProps) {
                             size="icon-xs"
                             variant="ghost-destructive"
                             aria-label={gt`Delete ${{ title: bookmark.title }}`}
-                            onClick={() => void removeBookmark(bookmark.id, environmentId)}
+                            onClick={() => void removeBookmark(owner, bookmark.id)}
                           />
                         }
                         label={gt({ context: "verb, delete a bookmark" })`Delete`}
@@ -228,13 +226,13 @@ export function PreviewEmptyState(props: UpstreamEmptyStateProps) {
 
       {dialog ? (
         <BookmarkDialog
-          bookmark={dialog.mode === "edit" ? dialog.bookmark : null}
+          bookmark={dialog.bookmark}
           busy={saving}
           onClose={() => setDialog(null)}
           onSubmit={(value) =>
-            dialog.mode === "edit"
-              ? updateBookmark(dialog.bookmark.id, value, environmentId)
-              : addBookmark(value, environmentId)
+            dialog.bookmark === null
+              ? addBookmark(dialog.owner, value)
+              : updateBookmark(dialog.owner, dialog.bookmark.id, value)
           }
         />
       ) : null}

@@ -8,8 +8,6 @@ import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { AnyRouter } from "@tanstack/react-router";
 
 import { activePinnedBrowserSourceForWindow } from "~/browser/pin/pinnedBrowserWindow.cn";
-import { findBookmarkTab, type BrowserBookmark } from "~/browser/bookmarks/bookmarkLogic.cn";
-import { getBrowserDefaults } from "~/browser/browserDefaults";
 import { previewRuntimeFor } from "~/browser/previewRuntime";
 import { addBrowserSurface } from "~/components/preview/addBrowserSurface";
 import { dockFloatingPreviewInPanel } from "~/components/preview/agentOpenedPreviews";
@@ -25,7 +23,6 @@ import {
   resolveDefaultProjectRef,
 } from "~/hooks/useHandleNewThread";
 import { getClientSettings } from "~/hooks/useSettings";
-import { openBrowserTab } from "~/browser/browserTab";
 import {
   isPreviewSupportedInRuntime,
   previewThreadRefsAtom,
@@ -162,7 +159,7 @@ function navigateToTarget(router: AnyRouter, target: ThreadRouteTarget) {
     : router.navigate({ to: "/draft/$draftId", params: { draftId: target.draftId } });
 }
 
-/** Mirrors the sidebar's rule: only tabs this desktop draws itself can hold browser mode. */
+/** Only tabs this desktop draws itself can hold browser mode. */
 function browserModeBlockedReason(environmentId: EnvironmentId): string | null {
   const isPrimary = environmentId === appAtomRegistry.get(primaryEnvironmentIdAtom);
   if (!isPrimary && previewRuntimeFor(environmentId) !== undefined) {
@@ -185,18 +182,12 @@ async function notify(title: string, description?: string) {
   });
 }
 
-/** Opens the thread's browser (a bookmark's tab when given) and maximizes the panel onto it. */
-async function showBrowser(
-  ref: ScopedThreadRef,
-  bookmark: BrowserBookmark | undefined,
-): Promise<void> {
+/** Opens the thread's browser and maximizes the panel onto it. */
+async function showBrowser(ref: ScopedThreadRef): Promise<void> {
   const hostRef = rightPanelHostRef(ref);
   const panels = useRightPanelStore.getState();
   const previewState = readThreadPreviewState(hostRef);
-  const existingTab =
-    bookmark === undefined
-      ? previewState.activeTabId
-      : findBookmarkTab(previewState, bookmark, getBrowserDefaults().profileId);
+  const existingTab = previewState.activeTabId;
   if (existingTab) {
     setActivePreviewTab(hostRef, existingTab);
     panels.openBrowser(hostRef, existingTab);
@@ -207,50 +198,28 @@ async function showBrowser(
   // A closed panel opens straight into maximized; an open one switches after the tab exists.
   const wasOpen = selectThreadRightPanelState(panels.byThreadKey, hostRef).isOpen;
   if (!wasOpen) maximizeForBrowserMode(hostRef);
-  const failed = async (description?: string) => {
+  const failed = async () => {
     const resolve = await getMessages();
     const store = useRightPanelStore.getState();
     if (!selectThreadRightPanelState(store.byThreadKey, hostRef).isOpen) {
       store.setMaximized(hostRef, false);
     }
-    toastManager.add({
-      type: "error",
-      title: resolve(msg("Could not open browser")),
-      ...(description ? { description } : {}),
-    });
+    toastManager.add({ type: "error", title: resolve(msg("Could not open browser")) });
   };
-  if (bookmark !== undefined) {
-    try {
-      await openBrowserTab({
-        threadRef: ref,
-        url: bookmark.url,
-        ...(bookmark.profileId === undefined ? {} : { profileId: bookmark.profileId }),
-        background: false,
-        openPreview,
-      });
-    } catch (error) {
-      await failed(error instanceof Error ? error.message : undefined);
-      return;
-    }
-  } else {
-    const result = await addBrowserSurface({ threadRef: ref, openPreview });
-    if (result._tag === "Failure") {
-      if (!isAtomCommandInterrupted(result)) await failed();
-      else if (!wasOpen) useRightPanelStore.getState().setMaximized(hostRef, false);
-      return;
-    }
+  const result = await addBrowserSurface({ threadRef: ref, openPreview });
+  if (result._tag === "Failure") {
+    if (!isAtomCommandInterrupted(result)) await failed();
+    else if (!wasOpen) useRightPanelStore.getState().setMaximized(hostRef, false);
+    return;
   }
   maximizeForBrowserMode(hostRef);
 }
 
 /**
- * The sidebar entry, command palette and shortcut all land here. On a thread already in browser
+ * The app rail menu, command palette and shortcut all land here. On a thread already in browser
  * mode it restores the side-by-side layout; elsewhere it picks a thread and maximizes its browser.
  */
-export async function toggleBrowserMode(
-  router: AnyRouter,
-  options: { readonly bookmark?: BrowserBookmark } = {},
-): Promise<void> {
+export async function toggleBrowserMode(router: AnyRouter): Promise<void> {
   if (!isPreviewSupportedInRuntime()) {
     await notify(
       msg("Full browser view is available on desktop only"),
@@ -268,17 +237,14 @@ export async function toggleBrowserMode(
       return;
     }
     const panels = useRightPanelStore.getState();
-    if (
-      options.bookmark === undefined &&
-      isBrowserModeActive(selectThreadRightPanelState(panels.byThreadKey, pinnedRef))
-    ) {
+    if (isBrowserModeActive(selectThreadRightPanelState(panels.byThreadKey, pinnedRef))) {
       panels.setMaximized(pinnedRef, false);
       return;
     }
-    await showBrowser(pinnedRef, options.bookmark);
+    await showBrowser(pinnedRef);
     return;
   }
-  if (routeRef !== null && options.bookmark === undefined) {
+  if (routeRef !== null) {
     const hostRef = rightPanelHostRef(routeRef);
     const panels = useRightPanelStore.getState();
     if (isBrowserModeActive(selectThreadRightPanelState(panels.byThreadKey, hostRef))) {
@@ -325,7 +291,7 @@ export async function toggleBrowserMode(
   }
   if (blockedNotice(ref.environmentId)) return;
   lastBrowserModeTarget = target;
-  await showBrowser(ref, options.bookmark);
+  await showBrowser(ref);
 }
 
 /** Leaves browser mode for chat on the left and the page on the right. */

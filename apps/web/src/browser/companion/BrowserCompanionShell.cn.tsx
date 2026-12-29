@@ -1,16 +1,22 @@
 import { T, useGT } from "gt-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { useEffect, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
+import { JIRA_TARGET } from "~/cn/jira/jiraTarget";
 import { useEnvironmentHasIssues } from "~/cn/jira/useEnvironmentHasIssues";
+import { isJiraAppTab, useWebAppStore } from "~/cn/rail/webAppStore.cn";
 import { Button } from "~/components/ui/button";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { cn, randomUUID } from "~/lib/utils";
 
 import { CompanionHeader } from "./CompanionHeader.cn";
-import { CompanionPageContext } from "./companionPageContext.cn";
+import {
+  CompanionPageContext,
+  StreamedPageContext,
+  type SteerStreamedPage,
+} from "./companionPageContext.cn";
 import { clampCompanionWidth, resolveCompanionView, useCompanionStore } from "./companionStore.cn";
 import { CompanionTargetView, getAvailableCompanionTargets } from "./companionAdapters.cn";
 import { companionTargetKey, type CompanionTarget } from "./types.cn";
@@ -36,8 +42,11 @@ export function BrowserCompanionShell(props: {
   readonly threadRef: ScopedThreadRef;
   readonly tabId: string | null | undefined;
   readonly visible: boolean;
-  /** The page, told whether it may show itself: a sidebar that takes the whole panel hides it. */
-  readonly children: (pageVisible: boolean) => ReactNode;
+  /**
+   * The page, told whether it may show itself. `covered` means its tab is still in front and only
+   * the sidebar is drawn over it, so whatever the sidebar steers the page through must stay up.
+   */
+  readonly children: (pageVisible: boolean, covered: boolean) => ReactNode;
 }) {
   const gt = useGT();
   const { threadRef, visible, children } = props;
@@ -53,31 +62,33 @@ export function BrowserCompanionShell(props: {
   const removeRule = useCompanionStore((state) => state.removeRule);
   const setWidth = useCompanionStore((state) => state.setWidth);
   const setNarrowMode = useCompanionStore((state) => state.setNarrowMode);
-  const requested = useCompanionStore((state) => state.pendingByThread[scopedThreadKey(threadRef)]);
-  const clearRequest = useCompanionStore((state) => state.clearRequest);
+  const appTab = useWebAppStore(
+    (state) =>
+      page.tabId !== null && isJiraAppTab(state.claims, scopedThreadKey(threadRef), page.tabId),
+  );
   const hasIssues = useEnvironmentHasIssues(threadRef.environmentId);
   const available = getAvailableCompanionTargets(threadRef.environmentId, hasIssues);
   const [containerWidth, setContainerWidth] = useState<number | null>(null);
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const [choosingTabKey, setChoosingTabKey] = useState<string | null>(null);
+  const steerStreamedPage = useRef<SteerStreamedPage | null>(null);
 
   const view = resolveCompanionView(tab, rules, page.url);
   const tabKey = page.tabKey;
   const narrow = containerWidth !== null && containerWidth < WIDE_LAYOUT_MIN_WIDTH;
   const autoSwapSuppressed =
     (containerWidth === null || narrow) && narrowMode === "swap" && !tab?.open;
-  const open = tabKey !== null && view.open && !autoSwapSuppressed;
+  // Until a ticket loads, the Jira app's tab shows the list as its page, so none goes beside it.
+  const appPageTabKey = appTab && page.url === "" ? tabKey : null;
+  const listInPage =
+    appPageTabKey !== null &&
+    view.target !== null &&
+    companionTargetKey(view.target) === companionTargetKey(JIRA_TARGET);
+  const open = tabKey !== null && view.open && !autoSwapSuppressed && !listInPage;
   const choosing = open && choosingTabKey === tabKey;
   const swapped = open && narrow && narrowMode === "swap";
   const layout = !open ? "closed" : !narrow ? "wide" : narrowMode;
   const displayWidth = dragWidth ?? width;
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a sidebar asked for from outside the panel opens once, when the tab it was asked for exists
-  useEffect(() => {
-    if (!visible || requested === undefined || tabKey === null) return;
-    openTabWithTarget(tabKey, requested, undefined);
-    clearRequest(scopedThreadKey(threadRef));
-  }, [requested, tabKey, visible, openTabWithTarget, clearRequest, threadRef]);
 
   const observeContainer = useStableCallback((element: HTMLDivElement | null) => {
     if (element === null) return;
@@ -173,59 +184,87 @@ export function BrowserCompanionShell(props: {
     );
   })();
 
+  // Opening a ticket turns the list into a sidebar; a narrow panel gives the whole width to the ticket.
+  const moveListBeside = (appTabKey: string) => {
+    openTabWithTarget(appTabKey, JIRA_TARGET, view.ruleKey);
+    if (narrow && narrowMode === "swap") closeTab(appTabKey, view.ruleKey);
+  };
+  const appPage =
+    appPageTabKey === null ? null : (
+      <CompanionTargetView
+        target={JIRA_TARGET}
+        threadRef={threadRef}
+        workspaceRoot={workspaceRoot}
+        page={{ url: page.url, title: page.title, tabId: page.tabId }}
+        visible={visible}
+        onChangeTarget={() => setChoosingTabKey(appPageTabKey)}
+        onShowPage={() => moveListBeside(appPageTabKey)}
+      />
+    );
+
   return (
-    <div
-      ref={observeContainer}
-      data-companion-layout={layout}
-      className={cn("flex min-h-0 min-w-0 flex-1", layout === "split" ? "flex-col" : "flex-row")}
-    >
+    <StreamedPageContext value={steerStreamedPage}>
       <div
-        data-companion-page
-        className={cn("flex min-h-0 min-w-0 flex-1 flex-col", swapped && "hidden")}
+        ref={observeContainer}
+        data-companion-layout={layout}
+        className={cn(
+          "relative flex min-h-0 min-w-0 flex-1",
+          layout === "split" ? "flex-col" : "flex-row",
+        )}
       >
-        <CompanionPageContext value={{ threadRef, tabId: props.tabId, open }}>
-          {children(visible && !swapped)}
-        </CompanionPageContext>
+        <div
+          data-companion-page
+          // A covered page keeps its size, which a streamed one needs to connect, but not the focus.
+          inert={swapped}
+          className={cn(
+            "flex min-h-0 min-w-0 flex-col",
+            swapped ? "invisible absolute inset-0 z-0" : "flex-1",
+          )}
+        >
+          <CompanionPageContext value={{ threadRef, tabId: props.tabId, open, appPage }}>
+            {children(visible && !swapped, visible && swapped)}
+          </CompanionPageContext>
+        </div>
+        {open ? (
+          <>
+            {layout === "wide" ? (
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label={gt`Resize companion sidebar`}
+                className="w-1 shrink-0 cursor-col-resize touch-none select-none bg-border/40 hover:bg-border"
+                onPointerDown={startResize}
+              />
+            ) : null}
+            <aside
+              data-companion-sidebar
+              className={cn(
+                "relative z-10 flex min-h-0 min-w-0 flex-col bg-background",
+                layout === "wide" ? "shrink-0" : "flex-1",
+                layout === "split" && "border-t",
+              )}
+              style={layout === "wide" ? { width: displayWidth } : undefined}
+            >
+              <CompanionHeader
+                url={page.url}
+                target={view.target}
+                available={available}
+                rules={rules}
+                matchedRule={view.rule}
+                narrow={narrow}
+                narrowMode={narrowMode}
+                onPick={pick}
+                onRemember={remember}
+                onForget={forget}
+                onNarrowMode={setNarrowMode}
+                onBackToPage={close}
+                onClose={close}
+              />
+              <div className="min-h-0 flex-1">{body}</div>
+            </aside>
+          </>
+        ) : null}
       </div>
-      {open ? (
-        <>
-          {layout === "wide" ? (
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-label={gt`Resize companion sidebar`}
-              className="w-1 shrink-0 cursor-col-resize touch-none select-none bg-border/40 hover:bg-border"
-              onPointerDown={startResize}
-            />
-          ) : null}
-          <aside
-            data-companion-sidebar
-            className={cn(
-              "flex min-h-0 min-w-0 flex-col bg-background",
-              layout === "wide" ? "shrink-0" : "flex-1",
-              layout === "split" && "border-t",
-            )}
-            style={layout === "wide" ? { width: displayWidth } : undefined}
-          >
-            <CompanionHeader
-              url={page.url}
-              target={view.target}
-              available={available}
-              rules={rules}
-              matchedRule={view.rule}
-              narrow={narrow}
-              narrowMode={narrowMode}
-              onPick={pick}
-              onRemember={remember}
-              onForget={forget}
-              onNarrowMode={setNarrowMode}
-              onBackToPage={close}
-              onClose={close}
-            />
-            <div className="min-h-0 flex-1">{body}</div>
-          </aside>
-        </>
-      ) : null}
-    </div>
+    </StreamedPageContext>
   );
 }

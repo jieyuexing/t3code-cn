@@ -1,8 +1,11 @@
+import { OPTIONAL_NAVIGATION_ENTRIES } from "@t3tools/client-runtime/navigation-entries";
 import * as Schema from "effect/Schema";
-import { WEB_NAVIGATION_ENTRIES } from "./navigationEntries.cn";
 import { useLocalStorage } from "./useLocalStorage";
 
-const HiddenNavigationEntries = Schema.Array(Schema.Literals(WEB_NAVIGATION_ENTRIES));
+// "browser" named the fork's former sidebar entry; dropping it would discard a saved list that has it.
+const HiddenNavigationEntries = Schema.Array(
+  Schema.Literals([...OPTIONAL_NAVIGATION_ENTRIES, "browser"]),
+);
 const DEFAULT_HIDDEN_ENTRIES: typeof HiddenNavigationEntries.Type = [];
 
 export function useHiddenNavigationEntries() {

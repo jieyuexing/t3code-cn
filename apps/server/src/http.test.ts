@@ -283,13 +283,25 @@ describe("browser API CORS", () => {
     }
   });
 
-  describe("prompt advisor saves", () => {
-    const SAVE_PATHS = ["/api/cn/prompt-advisor/config", "/api/cn/prompt-advisor/enabled"] as const;
+  describe("cn saves", () => {
+    const SAVE_PATHS = [
+      "/api/cn/prompt-advisor/config",
+      "/api/cn/prompt-advisor/enabled",
+      "/api/cn/browser/bookmarks",
+      "/api/cn/rail",
+    ] as const;
     const OTHER_PATHS = [
       "/api/cn/prompt-advisor/test-run",
       "/api/cn/prompt-advisor/config/extra",
       "/api/cn/prompt-advisor/configs",
       "/api/cn/prompt-advisor",
+      "/api/cn/browser/bookmarks/extra",
+      "/api/cn/browser/bookmarks-old",
+      "/api/cn/browser/bookmark",
+      "/api/cn/browser",
+      "/api/cn/rail/extra",
+      "/api/cn/rails",
+      "/api/cn",
       "/api/environment",
     ] as const;
     const layerRoutes = Layer.effectDiscard(
@@ -320,7 +332,7 @@ describe("browser API CORS", () => {
         .split(",")
         .map((method) => method.trim());
 
-    it("lets a browser preflight PUT on the two saves only, query string included", async () => {
+    it("lets a browser preflight PUT on the cn saves only, query string included", async () => {
       const layerApp = Layer.merge(layerRoutes, ServerHttp.layerBrowserApiCors).pipe(
         Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "http-cors-test-" })),
         Layer.provide(NodeServices.layer),
@@ -329,10 +341,13 @@ describe("browser API CORS", () => {
       try {
         for (const path of SAVE_PATHS) {
           for (const target of [path, `${path}?wsTicket=abc`]) {
-            const response = await preflight(handler, target, "t3code://app");
-            expect(response.status).toBe(204);
-            expect(response.headers.get("access-control-allow-origin")).toBe("*");
-            expect(allowedMethods(response)).toEqual(["GET", "POST", "OPTIONS", "PUT"]);
+            for (const origin of ["t3code://app", "t3code-dev://app"]) {
+              const response = await preflight(handler, target, origin);
+              expect(response.status).toBe(204);
+              expect(response.headers.get("access-control-allow-origin")).toBe("*");
+              expect(response.headers.get("access-control-allow-credentials")).toBeNull();
+              expect(allowedMethods(response), target).toEqual(["GET", "POST", "OPTIONS", "PUT"]);
+            }
           }
         }
         for (const path of OTHER_PATHS) {
@@ -360,27 +375,34 @@ describe("browser API CORS", () => {
         Layer.provide(NodeServices.layer),
       );
       const { handler, dispose } = HttpRouter.toWebHandler(layerApp, { disableLogger: true });
-      const save = "/api/cn/prompt-advisor/enabled";
       try {
-        const allowed = await preflight(handler, save, "http://127.0.0.1:5733");
-        expect(allowed.headers.get("access-control-allow-origin")).toBe("http://127.0.0.1:5733");
-        expect(allowed.headers.get("access-control-allow-credentials")).toBe("true");
-        expect(allowedMethods(allowed)).toContain("PUT");
+        for (const path of SAVE_PATHS) {
+          const save = `${path}?wsTicket=abc`;
+          const allowed = await preflight(handler, save, "http://127.0.0.1:5733");
+          expect(allowed.headers.get("access-control-allow-origin")).toBe("http://127.0.0.1:5733");
+          expect(allowed.headers.get("access-control-allow-credentials")).toBe("true");
+          expect(allowedMethods(allowed), path).toContain("PUT");
 
-        const desktop = await preflight(handler, save, "t3code://app");
-        expect(desktop.headers.get("access-control-allow-origin")).toBe("t3code://app");
-        expect(allowedMethods(desktop)).toContain("PUT");
+          for (const origin of ["t3code://app", "t3code-dev://app"]) {
+            const desktop = await preflight(handler, save, origin);
+            expect(desktop.headers.get("access-control-allow-origin")).toBe(origin);
+            expect(desktop.headers.get("access-control-allow-credentials")).toBe("true");
+            expect(allowedMethods(desktop)).toEqual(["GET", "POST", "OPTIONS", "PUT"]);
+          }
 
-        const originless = await preflight(handler, save);
-        expect(originless.headers.get("access-control-allow-origin")).toBe("*");
-        expect(allowedMethods(originless)).toContain("PUT");
+          const originless = await preflight(handler, save);
+          expect(originless.headers.get("access-control-allow-origin")).toBe("*");
+          expect(allowedMethods(originless)).toContain("PUT");
 
-        const disallowed = await preflight(handler, save, "https://evil.example");
-        expect(disallowed.headers.get("access-control-allow-origin")).toBeNull();
-        expect(allowedMethods(disallowed)).not.toContain("PUT");
+          const disallowed = await preflight(handler, save, "https://evil.example");
+          expect(disallowed.headers.get("access-control-allow-origin")).toBeNull();
+          expect(allowedMethods(disallowed)).not.toContain("PUT");
+        }
 
-        const other = await preflight(handler, "/api/cn/prompt-advisor/test-run", "t3code://app");
-        expect(allowedMethods(other)).not.toContain("PUT");
+        for (const path of OTHER_PATHS) {
+          const other = await preflight(handler, path, "t3code-dev://app");
+          expect(allowedMethods(other), path).toEqual(["GET", "POST", "OPTIONS"]);
+        }
       } finally {
         await dispose();
       }

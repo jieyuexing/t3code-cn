@@ -20,7 +20,8 @@ export function BrowserCompanionToggle(props: {
   const tab = useCompanionStore((state) => (page.tabKey ? state.tabs[page.tabKey] : undefined));
   const rules = useCompanionStore((state) => state.rules);
   const toggleTab = useCompanionStore((state) => state.toggleTab);
-  if (page.tabKey === null) return null;
+  // An app drawn as the page is already what the sidebar would show.
+  if (page.tabKey === null || shellContext?.appPage) return null;
   const tabKey = page.tabKey;
   const view = resolveCompanionView(tab, rules, page.url);
   const actualOpen = shellContext?.open ?? view.open;

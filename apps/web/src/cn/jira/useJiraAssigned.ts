@@ -2,6 +2,9 @@ import { issueEntryKey } from "@t3tools/client-runtime/state/issues";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useEffect } from "react";
 
+import { useWebAppStore } from "~/cn/rail/webAppStore.cn";
+import { jiraHostsOf } from "~/cn/rail/webApps.logic.cn";
+
 import { useIssueList, type IssueListTarget } from "~/state/issues";
 
 import { jiraEntries, jiraListReport, jiraReadKey } from "./jiraFeed.logic";
@@ -34,6 +37,13 @@ export function useJiraAssigned(environmentId: EnvironmentId) {
   useEffect(() => {
     setJiraFeedRows(environmentId, rows);
   }, [environmentId, rows]);
+
+  // The rail needs these to know whether the Jira app's tab still shows Jira.
+  const hosts = jiraHostsOf(rows.map((row) => row.entry)).join("\n");
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the hosts across reloads for the rail, which does not read the list itself
+  useEffect(() => {
+    if (hosts !== "") useWebAppStore.getState().rememberJiraHosts(environmentId, hosts.split("\n"));
+  }, [environmentId, hosts]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closing the panel aborts the reader's in-flight requests
   useEffect(() => closeJiraFeed, []);

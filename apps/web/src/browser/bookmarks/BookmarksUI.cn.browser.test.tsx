@@ -1,4 +1,5 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- fork(cn): written before upstream banned mocks (#53201); not in its legacy allowlist.
+import { useRouter } from "@tanstack/react-router";
 import { GTProvider } from "gt-react";
 import {
   BUILT_IN_BROWSER_PROFILES,
@@ -15,8 +16,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { SidebarWebEntries } from "~/components/sidebar/SidebarWebEntries.cn";
-import { SidebarProvider } from "~/components/ui/sidebar";
+import { toggleBrowserMode } from "~/browser/mode/browserMode.cn";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { ToastProvider } from "~/components/ui/toast";
 import "~/index.css";
@@ -54,14 +54,6 @@ const X_BOOKMARK: BrowserBookmark = {
   title: "X",
   url: "https://x.com/home",
   hosts: ["x.com", "twitter.com"],
-  pinToSidebar: true,
-};
-
-const GITHUB_BOOKMARK: BrowserBookmark = {
-  id: "gh",
-  title: "GitHub",
-  url: "https://github.com/",
-  hosts: ["github.com"],
   pinToSidebar: true,
 };
 
@@ -143,11 +135,6 @@ vi.mock(import("~/threadRoutes"), async (original) => ({
   resolveThreadRouteTarget: (() => mocks.routeTarget) as never,
 }));
 
-vi.mock(import("~/hooks/useThreadRouteTarget"), async (original) => ({
-  ...(await original()),
-  useThreadRouteTarget: () => mocks.routeTarget,
-}));
-
 vi.mock(import("~/state/primaryEnvironment"), async (original) => ({
   ...(await original()),
   primaryEnvironmentIdAtom: Atom.make("env-1" as EnvironmentId),
@@ -162,7 +149,6 @@ vi.mock(import("~/state/session"), async (original) => ({
 
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
-  useEnvironmentSupportsServerBrowser: () => false,
   readProjects: () => [],
   readThreadShell: ((ref: ScopedThreadRef) =>
     ref.threadId === "thread-recent" && mocks.recentShellLive
@@ -170,11 +156,6 @@ vi.mock(import("~/state/entities"), async (original) => ({
       : null) as never,
   useThreadShell: () => null,
   useProject: () => null,
-}));
-
-vi.mock(import("~/browser/previewRuntime"), async (original) => ({
-  ...(await original()),
-  useDesktopLoadsLoopback: () => false,
 }));
 
 vi.mock(import("~/state/preview"), async (original) => ({
@@ -229,7 +210,16 @@ function resetState() {
   useBrowserBookmarksStore.getState().resetForTest();
 }
 
-describe("Bookmarks jump page, star button, and sidebar browser entry", () => {
+function FullViewToggle() {
+  const router = useRouter();
+  return (
+    <button type="button" onClick={() => void toggleBrowserMode(router)}>
+      Toggle full view
+    </button>
+  );
+}
+
+describe("Bookmarks jump page, star button, and full browser view", () => {
   it("renders bookmarks section even when recents and servers are empty, without upstream No preview yet", async () => {
     resetState();
     setupStore([X_BOOKMARK, WORK_BOOKMARK], true);
@@ -355,25 +345,17 @@ describe("Bookmarks jump page, star button, and sidebar browser entry", () => {
     await expect.element(page.getByText("Bookmark removed")).toBeVisible();
   });
 
-  it("sidebar browser entry maximizes the thread's browser and a second click restores it", async () => {
+  it("the full view toggle maximizes the thread's browser and a second run restores it", async () => {
     resetState();
-    setupStore([X_BOOKMARK, GITHUB_BOOKMARK, WORK_BOOKMARK]);
     useRightPanelStore.setState({ byThreadKey: {} });
-
-    await using screen = await render(
+    await using _screen = await render(
       <ToastProvider timeout={0}>
-        <SidebarProvider>
-          <SidebarWebEntries onOpen={() => {}} />
-        </SidebarProvider>
+        <FullViewToggle />
       </ToastProvider>,
     );
+    const toggle = page.getByRole("button", { name: "Toggle full view" });
 
-    // One fixed entry; pinned bookmarks no longer get their own buttons.
-    const entry = page.getByRole("button", { name: "Browser (right-click for pinned bookmarks)" });
-    await expect.element(entry).toBeVisible();
-    expect(screen.container.querySelectorAll("button")).toHaveLength(1);
-
-    await userEvent.click(entry);
+    await userEvent.click(toggle);
     await vi.waitFor(() => expect(mocks.addBrowserSurface).toHaveBeenCalledTimes(1));
     const opened = selectThreadRightPanelState(
       useRightPanelStore.getState().byThreadKey,
@@ -385,9 +367,7 @@ describe("Bookmarks jump page, star button, and sidebar browser entry", () => {
       "preview",
     );
 
-    const exit = page.getByRole("button", { name: "Exit full browser view (restore split view)" });
-    await expect.element(exit).toHaveAttribute("aria-pressed", "true");
-    await userEvent.click(exit);
+    await userEvent.click(toggle);
     const restored = selectThreadRightPanelState(
       useRightPanelStore.getState().byThreadKey,
       THREAD_REF,
@@ -395,17 +375,6 @@ describe("Bookmarks jump page, star button, and sidebar browser entry", () => {
     expect(restored.isOpen).toBe(true);
     expect(restored.maximized).toBeUndefined();
     expect(mocks.addBrowserSurface).toHaveBeenCalledTimes(1);
-
-    // Non-desktop runtime hides the entry.
-    mocks.previewSupported = false;
-    await screen.rerender(
-      <ToastProvider timeout={0}>
-        <SidebarProvider>
-          <SidebarWebEntries key="non-desktop" onOpen={() => {}} />
-        </SidebarProvider>
-      </ToastProvider>,
-    );
-    expect(screen.container.querySelectorAll("button")).toHaveLength(0);
   });
   it("with no thread on the route, goes back to the latest thread with browser tabs, else asks for a project", async () => {
     resetState();
@@ -420,16 +389,12 @@ describe("Bookmarks jump page, star button, and sidebar browser entry", () => {
 
     await using screen = await render(
       <ToastProvider timeout={0}>
-        <SidebarProvider>
-          <SidebarWebEntries onOpen={() => {}} />
-        </SidebarProvider>
+        <FullViewToggle />
       </ToastProvider>,
       { router: "/pull-requests" },
     );
 
-    await userEvent.click(
-      page.getByRole("button", { name: "Browser (right-click for pinned bookmarks)" }),
-    );
+    await userEvent.click(page.getByRole("button", { name: "Toggle full view" }));
     await vi.waitFor(() =>
       expect(mocks.addBrowserSurface).toHaveBeenCalledWith(
         expect.objectContaining({ threadRef: recent }),
@@ -443,9 +408,7 @@ describe("Bookmarks jump page, star button, and sidebar browser entry", () => {
     // That thread is gone and nothing else has tabs: with no project there is nowhere to open.
     mocks.recentShellLive = false;
     mocks.activeSessions = {};
-    await userEvent.click(
-      page.getByRole("button", { name: "Browser (right-click for pinned bookmarks)" }),
-    );
+    await userEvent.click(page.getByRole("button", { name: "Toggle full view" }));
     await expect.element(page.getByText("No projects available")).toBeVisible();
     expect(mocks.addBrowserSurface).toHaveBeenCalledTimes(1);
   });

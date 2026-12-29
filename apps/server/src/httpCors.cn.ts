@@ -1,15 +1,18 @@
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-// Must match PROMPT_ADVISOR_CONFIG_PATH and PROMPT_ADVISOR_ENABLED_PATH in http/promptRefinerHttp.cn.ts.
+// Must match PROMPT_ADVISOR_CONFIG_PATH and PROMPT_ADVISOR_ENABLED_PATH in http/promptRefinerHttp.cn.ts,
+// BROWSER_BOOKMARKS_PATH in http/browserBookmarksHttp.cn.ts and CN_RAIL_PATH in http/cnRailHttp.cn.ts.
 const PUT_PREFLIGHT_PATHS: ReadonlySet<string> = new Set([
   "/api/cn/prompt-advisor/config",
   "/api/cn/prompt-advisor/enabled",
+  "/api/cn/browser/bookmarks",
+  "/api/cn/rail",
 ]);
 
 /**
  * The browser API CORS allows no PUT, so a renderer on another origin (the desktop app) could not
- * save the advisor settings. Only those two saves get PUT, and only on a preflight the CORS layer
- * already granted an origin and its methods, so a refused origin stays refused.
+ * save the advisor settings, bookmarks or rail. Only those saves get PUT, and only on a preflight
+ * the CORS layer already granted an origin and its methods, so a refused origin stays refused.
  */
 export const withPutPreflight = (
   request: { readonly method: string; readonly url: string },

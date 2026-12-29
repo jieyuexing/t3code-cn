@@ -9,7 +9,7 @@ import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ShieldCheckIcon, UserRoundIcon } from "lucide-react";
 
 import { findBookmarkForSite } from "~/browser/bookmarks/bookmarkLogic.cn";
-import { useBrowserBookmarksStore } from "~/browser/bookmarks/bookmarksStore.cn";
+import { readBrowserBookmarks } from "~/browser/bookmarks/useBrowserBookmarks.cn";
 import { useBrowserDefaults } from "~/browser/browserDefaults";
 import { isPseudoPanelRef } from "~/browser/mode/browserMode.logic.cn";
 import { Badge } from "~/components/ui/badge";
@@ -60,7 +60,6 @@ export function BrowserProfileMenu(props: {
   const { threadRef, snapshot, pageUrl } = props;
   const { profiles, profileId: defaultProfileId } = useBrowserDefaults();
   const privacySettings = useClientSettings((settings) => settings.browserPrivacyCn);
-  const bookmarks = useBrowserBookmarksStore((state) => state.items);
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
   const closePreview = useAtomCommand(previewEnvironment.close, { reportFailure: false });
 
@@ -89,7 +88,8 @@ export function BrowserProfileMenu(props: {
   };
 
   const openInNewAccount = async (replace: boolean) => {
-    const bookmark = findBookmarkForSite(bookmarks, pageUrl);
+    const { items } = readBrowserBookmarks(threadRef.environmentId);
+    const bookmark = findBookmarkForSite(items, pageUrl);
     const profile = await createBrowserAccount(accountBaseName(pageUrl, bookmark?.title ?? null));
     if (!profile) {
       toastManager.add({
