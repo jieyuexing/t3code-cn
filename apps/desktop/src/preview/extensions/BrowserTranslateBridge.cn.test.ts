@@ -501,6 +501,80 @@ describe("BrowserTranslateBridge", () => {
     });
   });
 
+  it("preserves action-specific guidance and error codes for browser translation and saved words", async () => {
+    const cases = [
+      {
+        route: "translate",
+        command: "browser",
+        exit: 4,
+        code: "store_migration_required",
+        message: "Stored data must be migrated before it can be used",
+      },
+      {
+        route: "translate",
+        command: "browser",
+        exit: 3,
+        code: "config_requires_newer_haken",
+        message: "The local components need an update to read these settings or data",
+      },
+      {
+        route: "translate",
+        command: "translate",
+        exit: 3,
+        code: "store_requires_newer_haken",
+        message: "The local components need an update to read these settings or data",
+      },
+      {
+        route: "vocab",
+        command: "vocab",
+        exit: 9,
+        code: "read_denied",
+        message: "Reading saved words requires global sharing and sharing for lookups",
+      },
+    ];
+    for (const testCase of cases) {
+      const bridge = await startTrackedBridge({
+        stateDir: makeTempDir(),
+        runHaken: async ({ args }) => ({
+          timedOut: false,
+          code: args[0] === testCase.command ? testCase.exit : 0,
+          stdout: JSON.stringify({
+            schema_version: 1,
+            ...(args[0] === testCase.command
+              ? { error_code: testCase.code, error: "Private CLI detail: /example/internal" }
+              : { enabled: true, provider: "volcengine", target_language: "zh-Hans" }),
+          }),
+          stderr: "",
+        }),
+      });
+      const headers = {
+        "content-type": "application/json",
+        [BRIDGE_TOKEN_HEADER]: bridge.token,
+      };
+      const response = await fetch(
+        `${bridge.baseUrl}/v1/${testCase.route}`,
+        testCase.route === "vocab"
+          ? { headers }
+          : {
+              method: "POST",
+              headers,
+              body: JSON.stringify({
+                from: "en",
+                to: "zh-Hans",
+                pageUrl: "https://example.invalid/story",
+                segments: [{ key: "0", text: "Sample" }],
+              }),
+            },
+      );
+      assert.deepStrictEqual(await response.json(), {
+        schema_version: 1,
+        status: "error",
+        code: testCase.code,
+        message: testCase.message,
+      });
+    }
+  });
+
   it("keeps recoverable segment errors usable by the userscript and hides raw failures", async () => {
     const recoverable = [
       "model response is not a JSON array of translations",
@@ -519,9 +593,15 @@ describe("BrowserTranslateBridge", () => {
       {
         status: "denied",
         error: "Private policy detail",
-        visible: "Translation is disabled by privacy settings",
+        visible: "Check global sharing and sharing for lookups.",
       },
       { status: "quota", error: "Private quota detail", visible: "Translation quota reached" },
+      { status: "timeout", error: "Private timeout detail", visible: "Translation timed out" },
+      {
+        status: "failed",
+        error: "translation timed out while reading /example/internal/metadata",
+        visible: "Could not translate this segment",
+      },
     ];
     const runner: HakenCommandRunner = async (input) => ({
       timedOut: false,
@@ -863,7 +943,7 @@ describe("BrowserTranslateBridge", () => {
         },
         status: 503,
         code: "read_denied",
-        message: "Transcription is disabled by privacy settings",
+        message: "Check global sharing and sharing for voice.",
       },
       {
         reply: {
@@ -874,6 +954,31 @@ describe("BrowserTranslateBridge", () => {
         },
         status: 503,
         code: "transcribe_failed",
+        message: "The local transcription component is missing",
+      },
+      {
+        reply: {
+          timedOut: false,
+          code: 2,
+          stdout: "",
+          stderr: "error: unrecognized subcommand 'transcribe'",
+        },
+        status: 503,
+        code: "transcribe_failed",
+        message: "The local version does not support transcription",
+      },
+      {
+        reply: {
+          timedOut: false,
+          code: 1,
+          stdout: JSON.stringify({
+            error_code: "operation_failed",
+            error: "Cannot read /example/data",
+          }),
+          stderr: "unrelated helper warning",
+        },
+        status: 503,
+        code: "operation_failed",
         message: "Could not transcribe the audio",
       },
       {

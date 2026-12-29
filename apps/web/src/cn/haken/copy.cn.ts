@@ -13,6 +13,7 @@ export type HakenDesktopCopy = ReturnType<typeof useHakenDesktopCopy>;
 
 export function useHakenDesktopCopy() {
   const gt = useGT();
+  const lookupSharingHint = gt`Check global sharing and sharing for lookups.`;
   const translateBusyNote = gt`Previous translation is still running; wait for it to finish before submitting again.`;
   return {
     pageTitle: gt`Meetings & Translation`,
@@ -71,7 +72,7 @@ export function useHakenDesktopCopy() {
     emptyListTitle: gt`No matching meetings`,
     emptyListDescription: gt`Try another filter or search query.`,
     readDeniedTitle: gt`Meeting access is off`,
-    readDeniedDescription: gt`Previous results were cleared. Check global reading permission and permission to read meeting records, then retry.`,
+    readDeniedDescription: gt`Previous results were cleared. Check global sharing and sharing for voice, then retry.`,
     statusTitle: gt`Recording status`,
     copyFailed: gt`Could not copy. Select the translation and copy it manually.`,
     untitledMeeting: gt`Untitled meeting`,
@@ -193,7 +194,7 @@ export function useHakenDesktopCopy() {
     >,
     errors: {
       unsupported_platform: gt`Available only in the macOS desktop app.`,
-      read_denied: gt`Reading meeting records requires global and meeting-record reading permission.`,
+      read_denied: gt`Reading meeting records requires global sharing and sharing for voice.`,
       store_migration_required: gt`Stored data must be migrated before it can be read.`,
       haken_missing: gt`Meeting records are unavailable on this Mac.`,
       haken_outdated: gt`The local version does not support reading meeting records.`,
@@ -212,12 +213,12 @@ export function useHakenDesktopCopy() {
       haken_outdated: gt`The local version does not support translation.`,
       haken_timeout: gt`Translation timed out.`,
       haken_bad_output: gt`Could not read the translation result.`,
-      lookup_denied: gt`Lookups are disabled by privacy settings.`,
+      lookup_denied: lookupSharingHint,
       study_no_result: gt`No translation or dictionary entry was found.`,
       study_unavailable: gt`Translation is currently unavailable.`,
       study_invalid_input: gt`The text was rejected for translation.`,
       compose_task_off: gt`No model is configured for writing in English.`,
-      compose_denied: gt`Privacy settings blocked this request to write in English.`,
+      compose_denied: lookupSharingHint,
       compose_quota: gt`The quota for writing in English has been reached.`,
       compose_timeout: gt`English composition timed out.`,
       compose_failed: gt`Could not produce a usable English translation.`,

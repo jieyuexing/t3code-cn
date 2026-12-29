@@ -70,7 +70,7 @@ describe("lookupView (contract §5)", () => {
 
   it("explains a missing translation when haken's lookup switch is off", () => {
     expect(card("lookup-serendipity-lookup-off").translation).toEqual({
-      text: "Translation is disabled by privacy settings",
+      text: "Check global sharing and sharing for lookups.",
       retry: false,
     });
   });
@@ -124,7 +124,7 @@ describe("lookupView (contract §5)", () => {
     });
     expect(lookupView(golden("lookup-sentence-lookup-off"))).toMatchObject({
       type: "notice",
-      notice: { text: "Lookup is disabled by privacy settings", retry: false },
+      notice: { text: "Check global sharing and sharing for lookups.", retry: false },
     });
     expect(lookupView({ status: "error", code: "haken_missing", message: "" })).toEqual({
       type: "hidden",
@@ -149,7 +149,7 @@ describe("explainView", () => {
   it("states why an explanation failed", () => {
     expect(explainView(golden("explain-lookup-off"))).toEqual({
       type: "notice",
-      notice: { text: "Explanations are disabled by privacy settings", retry: false },
+      notice: { text: "Check global sharing and sharing for lookups.", retry: false },
     });
     expect(explainView({ status: "error", code: "explain_quota", message: "" })).toEqual({
       type: "notice",

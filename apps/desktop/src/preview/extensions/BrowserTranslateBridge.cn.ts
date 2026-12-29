@@ -386,6 +386,18 @@ type HakenParseResult =
   | { readonly ok: true; readonly data: Record<string, unknown> }
   | { readonly ok: false; readonly code: string; readonly message: string };
 
+function storageFailureMessage(code: string): string | undefined {
+  switch (code) {
+    case "store_migration_required":
+      return m(msg("Stored data must be migrated before it can be used"));
+    case "config_requires_newer_haken":
+    case "store_requires_newer_haken":
+      return m(msg("The local components need an update to read these settings or data"));
+    default:
+      return undefined;
+  }
+}
+
 function interpretHakenRun(
   result: HakenRunResult,
   timeoutMessage: string,
@@ -440,7 +452,11 @@ function interpretHakenRun(
     return { ok: true, data: record };
   }
   const errorCode = typeof record.error_code === "string" ? record.error_code : "translate_failed";
-  return { ok: false, code: errorCode, message: failedMessage };
+  return {
+    ok: false,
+    code: errorCode,
+    message: storageFailureMessage(errorCode) ?? failedMessage,
+  };
 }
 
 function parseBrowserConfig(record: Record<string, unknown>): HakenBrowserConfig | null {
@@ -518,10 +534,12 @@ function parseHakenTranslateResults(
     }
     const error =
       status === "denied"
-        ? m(msg("Translation is disabled by privacy settings"))
+        ? m(msg("Check global sharing and sharing for lookups."))
         : status === "quota"
           ? m(msg("Translation quota reached"))
-          : m(msg("Could not translate this segment"));
+          : status === "timeout"
+            ? m(msg("Translation timed out"))
+            : m(msg("Could not translate this segment"));
     return { key: segment.key, ok: false, text: "", error };
   });
 }
@@ -783,6 +801,31 @@ function validateTranscribeBody(
   };
 }
 
+function transcribeFailureMessage(result: HakenRunResult, code: string, reported: unknown): string {
+  if (code === "read_denied") {
+    return m(msg("Check global sharing and sharing for voice."));
+  }
+  const storageMessage = storageFailureMessage(code);
+  if (storageMessage !== undefined) return storageMessage;
+  if (code === "operation_failed" || code === "transcribe_failed") {
+    const missingHelper = "haken-transcribe helper missing: looked beside haken";
+    if (
+      (typeof reported === "string" && reported.startsWith(missingHelper)) ||
+      result.stderr.split(/\r?\n/u).some((line) => line.startsWith(missingHelper))
+    ) {
+      return m(msg("The local transcription component is missing"));
+    }
+    if (
+      result.code === 2 &&
+      result.stdout.trim() === "" &&
+      /^error: unrecognized subcommand ['"]transcribe['"]\r?$/mu.test(result.stderr)
+    ) {
+      return m(msg("The local version does not support transcription"));
+    }
+  }
+  return m(msg("Could not transcribe the audio"));
+}
+
 function interpretTranscribeRun(result: HakenRunResult):
   | { readonly ok: true; readonly segments: ReadonlyArray<TranscriptSegment> }
   | {
@@ -820,10 +863,7 @@ function interpretTranscribeRun(result: HakenRunResult):
       ok: false,
       status: 503,
       code,
-      message:
-        code === "read_denied"
-          ? m(msg("Transcription is disabled by privacy settings"))
-          : m(msg("Could not transcribe the audio")),
+      message: transcribeFailureMessage(result, code, record?.error),
     };
   }
   if (record === null || !Array.isArray(record.segments)) {
@@ -1164,7 +1204,14 @@ export async function startBrowserTranslateBridge(
       m(msg("Reading saved words timed out")),
       m(msg("Could not read saved words")),
     );
-    if (!parsed.ok) return parsed;
+    if (!parsed.ok) {
+      return parsed.code === "read_denied"
+        ? {
+            ...parsed,
+            message: m(msg("Reading saved words requires global sharing and sharing for lookups")),
+          }
+        : parsed;
+    }
     const entries = parseVocabEntries(parsed.data);
     if (entries === null) {
       return {
@@ -1200,7 +1247,11 @@ export async function startBrowserTranslateBridge(
       m(msg("Translation timed out")),
       m(msg("Could not translate the text")),
     );
-    if (!parsed.ok) return parsed;
+    if (!parsed.ok) {
+      return parsed.code === "translate_invalid_input"
+        ? { ...parsed, message: m(msg("Invalid translation input")) }
+        : parsed;
+    }
     const results = parseHakenTranslateResults(parsed.data, input.segments);
     if (results === null) {
       return {

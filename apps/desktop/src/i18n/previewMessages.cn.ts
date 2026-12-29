@@ -4,6 +4,9 @@ import { MAX_COMPOSE_CHARS } from "../preview/study/studyLogic.cn.ts";
 import { m } from "./messages.ts";
 
 export function getStudyMessages() {
+  const lookupSharingHint = m(
+    msg({ context: "browser study card" })`Check global sharing and sharing for lookups.`,
+  );
   return {
     ukTitle: m(msg({ context: "browser study card" })`UK pronunciation`),
     usTitle: m(msg({ context: "browser study card" })`US pronunciation`),
@@ -53,15 +56,13 @@ export function getStudyMessages() {
         context: "browser study card",
       })`Text exceeds ${{ max: String(MAX_COMPOSE_CHARS) }} characters. Select less text.`,
     ),
-    translationDisabled: m(
-      msg({ context: "browser study card" })`Translation is disabled by privacy settings`,
-    ),
+    translationDisabled: lookupSharingHint,
     translationTimeout: m(msg({ context: "browser study card" })`Translation timed out`),
     translationUnavailable: m(
       msg({ context: "browser study card" })`Translation is temporarily unavailable`,
     ),
     wordNotFound: m(msg({ context: "browser study card" })`Word not found`),
-    lookupDenied: m(msg({ context: "browser study card" })`Lookup is disabled by privacy settings`),
+    lookupDenied: lookupSharingHint,
     lookupUnavailable: m(
       msg({
         context: "browser study card",
@@ -77,9 +78,7 @@ export function getStudyMessages() {
     explainTaskOff: m(
       msg({ context: "browser study card" })`No model is configured for explanations`,
     ),
-    explainDenied: m(
-      msg({ context: "browser study card" })`Explanations are disabled by privacy settings`,
-    ),
+    explainDenied: lookupSharingHint,
     explainTimeout: m(msg({ context: "browser study card" })`Explanation timed out`),
     explainFailed: m(msg({ context: "browser study card" })`Explanation failed`),
     explainHakenMissing: m(
@@ -109,9 +108,7 @@ export function getStudyMessages() {
     composeTaskOff: m(
       msg({ context: "browser study card" })`No model is configured for writing in English`,
     ),
-    composeDenied: m(
-      msg({ context: "browser study card" })`Writing in English is disabled by privacy settings`,
-    ),
+    composeDenied: lookupSharingHint,
     composeOutdated: m(
       msg({ context: "browser study card" })`The local version does not support writing in English`,
     ),
