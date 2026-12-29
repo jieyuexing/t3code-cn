@@ -120,6 +120,7 @@ test(
 
     try {
       // 弹窗开着时，另一台设备隐藏了一条、又关联了一条：前者不能进汇总，后者不能自动进。
+      await expect(browser.locator(`[data-sidebar-row$=":${main}"]`).first()).toBeVisible();
       await expect(nested).toHaveCount(0);
       await pick("Summarize child threads…");
       const dialog = screen.getByRole("dialog", "Summarize child threads");
