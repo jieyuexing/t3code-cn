@@ -977,22 +977,6 @@ const discussion40786: Story = {
           options?: unknown,
         ) => Promise<unknown>;
       };
-      const { useAutoTagRulesStore } = (await load(
-        "/src/cn/sidebarTabs/autoTagRulesStore.cn.ts",
-      )) as {
-        useAutoTagRulesStore: {
-          getState: () => {
-            setRulesForTest: (
-              rules: ReadonlyArray<{
-                readonly tag: string;
-                readonly titlePatterns?: ReadonlyArray<string>;
-              }>,
-            ) => void;
-          };
-        };
-      };
-      useAutoTagRulesStore.getState().setRulesForTest([{ tag: "Work", titlePatterns: ["^(?!)"] }]);
-
       const { environmentThreadShells, threadEnvironment } = (await load(
         "/src/state/threads.ts",
       )) as {
@@ -1160,89 +1144,6 @@ const discussion40786: Story = {
   ],
 };
 
-const sidebarTagsProjects: Story["projects"] = [
-  {
-    name: "my-workspace",
-    files: {
-      "package.json": JSON.stringify(
-        { name: "my-workspace", private: true, scripts: { test: "vitest" } },
-        null,
-        2,
-      ),
-      "src/auth.ts": "export const refreshOAuthToken = async () => ({ ok: true });\n",
-      "src/rateLimit.ts": "export const allowRequest = (remaining: number) => remaining > 0;\n",
-      "README.md": "# My Workspace\n\nPrimary development workspace.\n",
-    },
-    threads: [
-      {
-        key: "rate",
-        title: "Audit API rate-limit middleware",
-        model: "multi-turn",
-        messages: ["Audit the API rate-limit middleware"],
-      },
-      {
-        key: "billing",
-        title: "Update billing webhook retries",
-        model: "todo-list",
-        messages: ["Plan webhook retry backoff updates"],
-      },
-      {
-        key: "cron",
-        title: "Nightly sync cron",
-        model: "multi-turn",
-        messages: ["Review the nightly sync cron schedule"],
-      },
-      {
-        key: "pr412",
-        title: "Rebase upstream PR #412",
-        model: "multi-turn",
-        messages: ["Rebase upstream PR #412 onto main"],
-      },
-      {
-        key: "oauth",
-        title: "Fix OAuth token refresh",
-        model: "showcase",
-        messages: ["Fix OAuth token refresh and add a clamp helper"],
-      },
-    ],
-  },
-  {
-    name: "indie-lab",
-    files: {
-      "package.json": JSON.stringify({ name: "indie-lab", private: true }, null, 2),
-      "src/water.glsl": "void mainImage(out vec4 fragColor, in vec2 uv) {}\n",
-      "CHANGELOG.md": "# Changelog\n\n## v0.4.0\n- Tag-based sidebar focus.\n",
-      "README.md": "# Indie Lab\n\nSide projects and experiments.\n",
-    },
-    threads: [
-      {
-        key: "release",
-        title: "Draft release notes",
-        model: "todo-list",
-        messages: ["Draft release notes for v0.4.0"],
-      },
-      {
-        key: "spinner",
-        title: "Polish CLI spinner docs",
-        model: "multi-turn",
-        messages: ["Polish the CLI spinner usage examples"],
-      },
-      {
-        key: "tilemap",
-        title: "Tilemap collision sweep",
-        model: "multi-turn",
-        messages: ["Check diagonal tilemap collision bounds"],
-      },
-      {
-        key: "water",
-        title: "Pixel shader water test",
-        model: "showcase",
-        messages: ["Tune the pixel shader water ripple pass"],
-      },
-    ],
-  },
-];
-
 interface SidebarShowcaseGroup {
   readonly id: string;
   readonly name: string;
@@ -1252,7 +1153,6 @@ interface SidebarShowcaseGroup {
 async function prepareSidebarShowcase(
   page: Page,
   options: {
-    readonly threadTags: Record<string, ReadonlyArray<string>>;
     readonly threadGroups?: ReadonlyArray<SidebarShowcaseGroup>;
     readonly enableThreadGroups?: boolean;
     readonly enableWorkingShelf?: boolean;
@@ -1265,7 +1165,6 @@ async function prepareSidebarShowcase(
 ) {
   await page.evaluate(
     async ({
-      threadTags,
       threadGroups,
       enableThreadGroups,
       enableWorkingShelf,
@@ -1283,6 +1182,10 @@ async function prepareSidebarShowcase(
       const { whenLocaleReady } = (await load("/src/i18n/runtime.ts")) as {
         whenLocaleReady: () => Promise<void>;
       };
+      // 固定目录（默认开）下没有 Working 分区，演示它要先关掉。
+      if (enableWorkingShelf) {
+        window.localStorage.setItem("t3code.cn.sidebarListOptionsOff", '["fixedTree"]');
+      }
       if (expandWorkingShelf) {
         window.localStorage.setItem("t3code:sidebar:working-expanded", "true");
       }
@@ -1338,22 +1241,6 @@ async function prepareSidebarShowcase(
       const { serverEnvironment } = (await load("/src/state/server.ts")) as {
         serverEnvironment: { updateSettings: unknown };
       };
-      const { useAutoTagRulesStore } = (await load(
-        "/src/cn/sidebarTabs/autoTagRulesStore.cn.ts",
-      )) as {
-        useAutoTagRulesStore: {
-          getState: () => {
-            setRulesForTest: (
-              rules: ReadonlyArray<{
-                readonly tag: string;
-                readonly titlePatterns?: ReadonlyArray<string>;
-              }>,
-            ) => void;
-          };
-        };
-      };
-      useAutoTagRulesStore.getState().setRulesForTest([{ tag: "Work", titlePatterns: ["^(?!)"] }]);
-
       const { environmentThreadShells, threadEnvironment } = (await load(
         "/src/state/threads.ts",
       )) as {
@@ -1361,7 +1248,6 @@ async function prepareSidebarShowcase(
           environmentThreadsAtom: (envId: string) => unknown;
         };
         threadEnvironment: {
-          setTag: unknown;
           setGroup: unknown;
         };
       };
@@ -1387,19 +1273,6 @@ async function prepareSidebarShowcase(
         environmentThreadShells.environmentThreadsAtom(environmentId),
       ) as ReadonlyArray<{ id: string; title: string }>;
 
-      for (const thread of threads) {
-        const tags = threadTags[thread.title];
-        if (!tags) continue;
-        for (const tag of tags) {
-          await runAtomCommand(
-            appAtomRegistry,
-            threadEnvironment.setTag,
-            { environmentId, input: { threadId: thread.id, tag, tagged: true } },
-            { reportFailure: false },
-          );
-        }
-      }
-
       for (const group of threadGroups ?? []) {
         for (const title of group.titles) {
           const thread = threads.find((candidate) => candidate.title === title);
@@ -1420,121 +1293,27 @@ async function prepareSidebarShowcase(
         }
       }
 
-      const EXACT_TEXT_MAP: Record<string, string> = {
-        全部: "All",
-        清除: "Clear",
-        给当前会话打标签: "Manage thread tags",
-        请先选中一个未归档会话: "Select an unarchived thread first",
-        管理会话标签: "Manage thread tags",
-        当前标签: "Current tags",
-        暂无标签: "No tags yet",
-        自动: "Auto",
-        恢复自动标签: "Restore auto tags",
-        添加: "Add",
-        常用与已有标签: "Suggested & existing tags",
-        完成: "Done",
-        该标签已存在: "Tag already exists",
-        "Alt+点击或右键排除": "Alt+click or right-click to exclude",
-        "已排除，Alt+点击或右键取消": "Excluded, Alt+click or right-click to clear",
-        "系统会按标题自动打标签；你可以随时增删覆盖，修改会随会话持久保存。":
-          "Tags are auto-inferred from titles; add, override, or hide them anytime.",
-      };
-      const HIDDEN_SUGGESTIONS = new Set(["总仓", "定时", "开源", "游戏", "写作"]);
-
-      const scrubTagsUi = (root: Node) => {
-        if (root instanceof Element || root === document.body) {
-          const scope = root instanceof Element ? root : document.body;
-          const attrTargets = [scope, ...scope.querySelectorAll("[aria-label], [placeholder]")];
-          for (const el of attrTargets) {
-            const aria = el.getAttribute("aria-label");
-            if (aria === "给当前会话打标签") el.setAttribute("aria-label", "Manage thread tags");
-            else if (aria === "侧栏分桶") el.setAttribute("aria-label", "Sidebar buckets");
-            else if (aria === "输入新标签") el.setAttribute("aria-label", "New tag");
-            else if (aria?.startsWith("移除标签 ")) {
-              el.setAttribute("aria-label", aria.replace("移除标签 ", "Remove tag "));
-            }
-            const ph = el.getAttribute("placeholder");
-            if (ph === "输入新标签，回车添加…") {
-              el.setAttribute("placeholder", "Add a tag, press Enter…");
-            }
-          }
-          const summaries = [
-            ...(scope.matches("[data-sidebar-excluded-summary]") ? [scope] : []),
-            ...scope.querySelectorAll("[data-sidebar-excluded-summary]"),
-          ];
-          for (const summary of summaries) {
-            const labelSpan = summary.querySelector("span");
-            const match = labelSpan?.textContent?.trim().match(/^已排除\s*(\d+)\s*个标签$/);
-            if (labelSpan && match) {
-              const count = match[1];
-              labelSpan.textContent = `${count} ${count === "1" ? "tag" : "tags"} excluded`;
-            }
-          }
-          for (const btn of scope.querySelectorAll("[data-thread-suggested-tags] button")) {
-            const label = btn.textContent?.trim() ?? "";
-            if (HIDDEN_SUGGESTIONS.has(label)) {
-              (btn as HTMLElement).style.display = "none";
-            }
-          }
-        }
+      // 同 prepareUpstreamDiscussionPage：机器名换成通用名。
+      const scrub = (root: Node) => {
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-          const val = node.nodeValue;
-          if (!val) continue;
-          if (val.includes("Scenario")) {
-            node.nodeValue = val.replaceAll("Scenario", "MacBook Pro");
-            continue;
-          }
-          const trimmed = val.trim();
-          const inSuggested = Boolean(node.parentElement?.closest("[data-thread-suggested-tags]"));
-          if (inSuggested && trimmed === "紧急") {
-            node.nodeValue = val.replace("紧急", "urgent");
-            continue;
-          }
-          const mapped = EXACT_TEXT_MAP[trimmed];
-          if (mapped) {
-            node.nodeValue = val.replace(trimmed, mapped);
-            continue;
-          }
-          if (val.includes("已隐藏自动标签：")) {
-            node.nodeValue = val
-              .replaceAll("已隐藏自动标签：", "Hidden auto tags: ")
-              .replaceAll("、", ", ")
-              .replaceAll("#定时", "#schedule");
+          if (node.nodeValue?.includes("Scenario")) {
+            node.nodeValue = node.nodeValue.replaceAll("Scenario", "MacBook Pro");
           }
         }
       };
-
-      scrubTagsUi(document.body);
+      scrub(document.body);
       new MutationObserver((records) => {
         for (const record of records) {
-          if (record.type === "characterData") {
-            scrubTagsUi(record.target.parentNode ?? record.target);
-          } else if (record.type === "attributes") {
-            scrubTagsUi(record.target);
-          } else {
-            for (const added of record.addedNodes) scrubTagsUi(added);
-          }
+          if (record.type === "characterData") scrub(record.target.parentNode ?? record.target);
+          for (const added of record.addedNodes) scrub(added);
         }
-      }).observe(document.body, {
-        subtree: true,
-        childList: true,
-        characterData: true,
-        attributes: true,
-        attributeFilter: ["aria-label", "placeholder"],
-      });
+      }).observe(document.body, { subtree: true, childList: true, characterData: true });
     },
     options,
   );
 
   await page.locator('[aria-label="App rail"]').waitFor({ state: "detached", timeout: 10_000 });
-  await page
-    .locator('[data-sidebar-tag-filters] button:has-text("#work")')
-    .waitFor({ timeout: 10_000 });
-  await page
-    .locator('[data-sidebar-tag-filters] button:has-text("#cron")')
-    .waitFor({ timeout: 10_000 });
-  await page.locator('[role="tab"]:has-text("Work")').waitFor({ timeout: 10_000 });
   if (options.threadGroups?.length) {
     for (const group of options.threadGroups) {
       await page
@@ -1549,110 +1328,13 @@ async function prepareSidebarShowcase(
   await sleep(600);
 }
 
-const sidebarTags: Story = {
-  rail: BUILTIN_RAIL,
-  projects: sidebarTagsProjects,
-  open: "release",
-  prepare: async ({ page }) =>
-    prepareSidebarShowcase(page, {
-      threadTags: {
-        "Fix OAuth token refresh": ["work"],
-        "Update billing webhook retries": ["work"],
-        "Audit API rate-limit middleware": ["work"],
-        "Rebase upstream PR #412": ["oss"],
-        "Polish CLI spinner docs": ["oss"],
-        "Pixel shader water test": ["game"],
-        "Tilemap collision sweep": ["game"],
-        "Draft release notes": ["writing"],
-        "Nightly sync cron": ["cron", "cn:untag:定时"],
-      },
-    }),
-  steps: [
-    { label: "overview", hold: 1.9 },
-    {
-      label: "filter-work",
-      target: '[data-sidebar-tag-filters] button:has-text("#work")',
-      settle: 600,
-      hold: 1.0,
-      after: async ({ page }) => {
-        await page
-          .locator('[data-thread-item]:has-text("Fix OAuth token refresh")')
-          .waitFor({ timeout: 10_000 });
-        await page
-          .locator('[data-thread-item]:has-text("Pixel shader water test")')
-          .waitFor({ state: "detached", timeout: 10_000 });
-      },
-    },
-    {
-      label: "open-work-thread",
-      target: '[data-thread-item]:has-text("Fix OAuth token refresh")',
-      settle: 800,
-      hold: 1.0,
-      after: async ({ page }) => {
-        await page.locator("text=clamp").first().waitFor({ timeout: 10_000 });
-      },
-    },
-    {
-      label: "switch-game",
-      target: '[data-sidebar-tag-filters] button:has-text("#game")',
-      settle: 600,
-      hold: 1.0,
-      after: async ({ page }) => {
-        await page
-          .locator('[data-thread-item]:has-text("Pixel shader water test")')
-          .waitFor({ timeout: 10_000 });
-        await page
-          .locator('[data-thread-item]:has-text("Fix OAuth token refresh")')
-          .waitFor({ state: "detached", timeout: 10_000 });
-      },
-    },
-    {
-      label: "open-tags-dialog",
-      target: '[aria-label="Manage thread tags"], [aria-label="给当前会话打标签"]',
-      settle: 700,
-      hold: 0.9,
-      after: async ({ page }) => {
-        await page.locator("[data-thread-suggested-tags]").waitFor({ timeout: 10_000 });
-      },
-    },
-    {
-      label: "toggle-custom-tag",
-      target: '[data-thread-suggested-tags] button:has-text("oss")',
-      settle: 800,
-      hold: 0.9,
-      after: async ({ page }) => {
-        await page.locator('[data-thread-current-tags] :text("#oss")').waitFor({ timeout: 10_000 });
-        // 再点一项确保整帧像素变化稳定跨过 compose.py 0.1% 阈值
-        await page.locator('[data-thread-suggested-tags] button:has-text("writing")').click();
-        await page
-          .locator('[data-thread-current-tags] :text("#writing")')
-          .waitFor({ timeout: 10_000 });
-      },
-    },
-    {
-      label: "close-to-all",
-      target: '[role="dialog"] button:has-text("Done")',
-      settle: 800,
-      hold: 1.1,
-      after: async ({ page }) => {
-        await page.locator("[data-thread-suggested-tags]").waitFor({ state: "detached" });
-        await page.locator('[data-sidebar-tag-filters] button:has-text("#game")').click();
-        await page
-          .locator('[data-thread-item]:has-text("Fix OAuth token refresh")')
-          .waitFor({ timeout: 10_000 });
-        await page.mouse.move(648, 30);
-      },
-    },
-  ],
-};
-
 const sidebarGroupsProjects: Story["projects"] = [
   {
     name: "indie-lab",
     files: {
       "package.json": JSON.stringify({ name: "indie-lab", private: true }, null, 2),
       "src/water.glsl": "void mainImage(out vec4 fragColor, in vec2 uv) {}\n",
-      "CHANGELOG.md": "# Changelog\n\n## v0.4.0\n- Thread groups and tag filters.\n",
+      "CHANGELOG.md": "# Changelog\n\n## v0.4.0\n- Thread groups and group filters.\n",
       "README.md": "# Indie Lab\n\nSide projects and experiments.\n",
     },
     threads: [
@@ -1727,14 +1409,6 @@ const sidebarGroups: Story = {
       cssRootFontPx: 24,
       cssSidebarWidthPx: 344,
       mouseParkingX: 740,
-      threadTags: {
-        "Rate limits": ["work"],
-        "Fix OAuth": ["work"],
-        "Billing webhooks": ["work"],
-        "Polish docs": ["oss"],
-        "Release v0.4": ["writing"],
-        "Nightly sync cron": ["cron", "cn:untag:定时"],
-      },
       threadGroups: [
         {
           id: "demo-group-auth",
@@ -1751,12 +1425,23 @@ const sidebarGroups: Story = {
   steps: [
     { label: "overview", hold: 2.2 },
     {
-      label: "filter-work",
-      target: '[data-sidebar-tag-filters] button:has-text("#work")',
+      label: "group-menu",
+      target: '[aria-label="Group actions for API hardening"]',
+      settle: 600,
+      hold: 1.2,
+      after: async ({ page }) => {
+        await page.locator('[role="menuitem"]:has-text("Only show this group")').waitFor({
+          timeout: 10_000,
+        });
+      },
+    },
+    {
+      label: "only-group",
+      target: '[role="menuitem"]:has-text("Only show this group")',
       settle: 600,
       hold: 1.5,
       after: async ({ page }) => {
-        await page.locator('[data-thread-item]:has-text("Fix OAuth")').waitFor({ timeout: 10_000 });
+        await page.locator("[data-sidebar-group-filter]").waitFor({ timeout: 10_000 });
         await page
           .locator('[data-thread-item]:has-text("Nightly sync cron")')
           .waitFor({ state: "detached", timeout: 10_000 });
@@ -1764,8 +1449,8 @@ const sidebarGroups: Story = {
       },
     },
     {
-      label: "reset-filter",
-      target: '[data-sidebar-tag-filters] button:has-text("#work")',
+      label: "restore-groups",
+      target: '[data-sidebar-group-filter] button:has-text("Restore")',
       settle: 600,
       hold: 0.9,
       after: async ({ page }) => {
@@ -1776,21 +1461,27 @@ const sidebarGroups: Story = {
       },
     },
     {
-      label: "exclude-cron",
-      target: '[data-sidebar-tag-filters] button:has-text("#cron")',
-      button: "right",
-      badge: "Right-click",
+      label: "release-menu",
+      target: '[aria-label="Group actions for v0.4.0 Release"]',
+      settle: 600,
+      hold: 0.9,
+      after: async ({ page }) => {
+        await page.locator('[role="menuitem"]:has-text("Hide this group")').waitFor({
+          timeout: 10_000,
+        });
+      },
+    },
+    {
+      label: "hide-group",
+      target: '[role="menuitem"]:has-text("Hide this group")',
       settle: 700,
       hold: 2.2,
       after: async ({ page }) => {
         await page
-          .locator('[data-sidebar-tag-filters] button[data-excluded="true"]:has-text("#cron")')
+          .locator('[data-sidebar-group-filter]:has-text("1 hidden group")')
           .waitFor({ timeout: 10_000 });
         await page
-          .locator('[data-sidebar-excluded-summary]:has-text("1 tag excluded")')
-          .waitFor({ timeout: 10_000 });
-        await page
-          .locator('[data-thread-item]:has-text("Nightly sync cron")')
+          .locator('[data-thread-item]:has-text("Polish docs")')
           .waitFor({ state: "detached", timeout: 10_000 });
         await page.mouse.move(740, 480);
       },
@@ -1815,7 +1506,7 @@ const sidebarGroups: Story = {
         await page.locator('[data-testid="sidebar-working-header"]').waitFor({ timeout: 10_000 });
         await page
           .locator(
-            '[data-sidebar-parent="shelf:working"][data-sidebar-row="group:working:demo-group-auth"]',
+            '[data-sidebar-parent="shelf:working"][data-sidebar-group-caption="group:working:demo-group-auth"]',
           )
           .waitFor({ timeout: 10_000 });
         await page
@@ -1861,7 +1552,6 @@ export const STORIES: Record<string, Story> = {
       { label: "end", key: "Escape", hold: 2 },
     ],
   },
-  "sidebar-tags": sidebarTags,
   "sidebar-groups": sidebarGroups,
   "discussion-41387": discussion41387,
   "discussion-41360": discussion41360,
