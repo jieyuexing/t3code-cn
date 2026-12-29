@@ -843,6 +843,8 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
           movedId: threadKey(thread),
           direction,
           assignments,
+          allThreads: shells,
+          occurredAt: nowIso,
         }),
       );
   const moved = await (async () => {

@@ -113,7 +113,7 @@ export function useThreadActionMenu(input: {
     turnThreadIntoProject,
   } = useThreadActions();
   const setThreadGroups = useSetThreadGroups();
-  const setGroup = useOrchestrationCommand(threadEnvironment.setGroup);
+  const setGroup = useOrchestrationCommand(threadEnvironment.setGroup, { reportFailure: false });
   const research = useResearchActions();
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
@@ -246,18 +246,22 @@ export function useThreadActionMenu(input: {
       };
       switch (action) {
         case "set-group-lead":
-        case "clear-group-lead":
-          if (thread.group)
-            void setGroup({
-              environmentId: thread.environmentId,
-              input: {
-                threadId: thread.id,
-                group: thread.group,
-                expectedGroup: thread.group,
-                groupLead: action === "set-group-lead",
-              },
-            });
+        case "clear-group-lead": {
+          const group = thread.group;
+          if (group)
+            await reportFailure(m(msg("Failed to update the thread group")), () =>
+              setGroup({
+                environmentId: thread.environmentId,
+                input: {
+                  threadId: thread.id,
+                  group,
+                  expectedGroup: group,
+                  groupLead: action === "set-group-lead",
+                },
+              }),
+            );
           return;
+        }
         case "edit-tags":
           openThreadTagsDialog(threadRef);
           return;

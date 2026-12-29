@@ -4,7 +4,7 @@ import { mSource, msg, type M } from "gt-i18n";
 
 import type { EnvironmentThreadShell } from "./models.ts";
 import { adjacentGroupMembers, flatGroupLeadOrder, placePinnedGroups } from "./threadGroups.ts";
-import { threadGroupTree } from "./threadGroupTree.cn.ts";
+import { threadGroupChain, threadGroupTree } from "./threadGroupTree.cn.ts";
 import { sortInboxThreadsByReturn, sortWorkingThreadsBySend } from "./threadInbox.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 import {
@@ -12,6 +12,7 @@ import {
   activeSortKeys,
   generateSpreadPinOrderKeys,
   pinOrderKeyBetween,
+  pinnedSortKeys,
   planPinnedReorder,
   sortActiveThreadsByOrderKey,
   sortPinnedThreadsByOrderKey,
@@ -68,6 +69,65 @@ export type OrderRow = Pick<
   // A group member's move is dated, so it does not drag members created before it.
   Partial<Pick<EnvironmentThreadShell, "activeOrderAt">> &
   Partial<Pick<EnvironmentThreadShell, "group" | "groupLeadId">>;
+
+/**
+ * 展示首行可以是组主，实际位置取整棵子树最早的有效排序键。
+ * 组位同时保留下一位，拖走实际占位行时可把原键交给继任者。
+ */
+export function createThreadGroupOrder<T extends OrderRow>(input: {
+  readonly rows: readonly T[];
+  readonly section: "pinned" | "active";
+  readonly keys: ReadonlyMap<string, string | null>;
+  readonly tree: ReturnType<typeof threadGroupTree>;
+}) {
+  const fixed = new Set<string>();
+  const affected = new Set<string>();
+  const paths = new Map<string, readonly string[]>();
+  const places = new Map<string, string[]>();
+  const rowsById = new Map(input.rows.map((row) => [rowId(row), row]));
+  const compare = (a: string, b: string) => {
+    const left = input.keys.get(a) ?? null;
+    const right = input.keys.get(b) ?? null;
+    if (left === right) {
+      const l = rowsById.get(a)!;
+      const r = rowsById.get(b)!;
+      return l.id.localeCompare(r.id) || l.environmentId.localeCompare(r.environmentId);
+    }
+    if (left == null) return 1;
+    if (right == null) return -1;
+    return left < right ? -1 : 1;
+  };
+  for (const row of input.rows) {
+    const id = rowId(row);
+    if (!row.group) continue;
+    const path = threadGroupChain(input.tree, row.group).map(({ id }) => id);
+    paths.set(id, path);
+    if (isThreadGroupLead(row)) {
+      fixed.add(id);
+      for (const group of path) affected.add(group);
+    }
+    if (input.section === "pinned" && row.pinnedAt == null) continue;
+    for (const group of path) {
+      const place = places.get(group) ?? [];
+      place.push(id);
+      place.sort(compare);
+      if (place.length > 2) place.pop();
+      places.set(group, place);
+    }
+  }
+  return {
+    fixed,
+    affected,
+    paths,
+    compare,
+    anchor: (group: string, excluding?: string) =>
+      places.get(group)?.find((id) => id !== excluding) ?? null,
+    heir: (id: string) => {
+      const root = paths.get(id)?.find((group) => places.get(group)?.[0] === id);
+      return root === undefined ? null : (places.get(root)?.[1] ?? null);
+    },
+  };
+}
 
 /**
  * The list keeps a group's members together at its first member's place, so
@@ -166,12 +226,225 @@ function sortKeys(
     : new Map(rows.map((row) => [row, storedKey(row, section)]));
 }
 
+function createGroupLeadMovePlanner(input: {
+  readonly ordered: readonly OrderRow[];
+  readonly allThreads?: readonly OrderRow[];
+  readonly section: "pinned" | "active";
+  readonly reorderableEnvironmentIds: ReadonlySet<EnvironmentId>;
+}) {
+  const context = input.allThreads ?? input.ordered;
+  const pinned = input.section === "pinned";
+  if (!(pinned ? context : input.ordered).some(isThreadGroupLead)) return null;
+  const orderedById = new Map(input.ordered.map((row) => [rowId(row), row]));
+  const tree = threadGroupTree(context);
+  const visibleRoots = new Set(
+    input.ordered.flatMap((row) => (row.group ? [threadGroupChain(tree, row.group)[0]!.id] : [])),
+  );
+  const rows = pinned
+    ? [
+        ...input.ordered,
+        ...context.filter(
+          (row) =>
+            row.pinnedAt == null &&
+            row.group &&
+            isThreadGroupLead(row) &&
+            visibleRoots.has(threadGroupChain(tree, row.group)[0]!.id) &&
+            !orderedById.has(rowId(row)),
+        ),
+      ]
+    : input.ordered;
+  if (!rows.some(isThreadGroupLead)) return null;
+
+  const keys = new Map(context.map((row) => [rowId(row), storedKey(row, input.section)]));
+  const effective = pinned
+    ? pinnedSortKeys(input.ordered)
+    : sortKeys(input.ordered, input.section, context);
+  for (const [row, key] of effective) keys.set(rowId(row), key);
+  const groups = createThreadGroupOrder({ rows, section: input.section, keys, tree });
+  const writable = new Set(
+    context.filter((row) => input.reorderableEnvironmentIds.has(row.environmentId)).map(rowId),
+  );
+  const taken = new Set(keys.values());
+  type Unit = {
+    group: string | undefined;
+    members: string[];
+    position: number;
+    movable?: string;
+  };
+  const byUnit = new Map<string, Unit>();
+  const direct = new Map<string, string[]>();
+  const units: Unit[] = [];
+  const indexInGroup = new Map<string, number>();
+  for (const row of input.ordered) {
+    const id = rowId(row);
+    const group = groups.paths.get(id)?.[0];
+    const unitKey = group === undefined ? `thread:${id}` : `group:${group}`;
+    let unit = byUnit.get(unitKey);
+    if (!unit) {
+      unit = { group, members: [], position: units.length };
+      units.push(unit);
+      byUnit.set(unitKey, unit);
+    }
+    unit.members.push(id);
+    if (unit.movable === undefined && !groups.fixed.has(id) && writable.has(id)) unit.movable = id;
+    if (row.group && !groups.fixed.has(id)) {
+      const siblings = direct.get(row.group.id) ?? [];
+      indexInGroup.set(id, siblings.length);
+      siblings.push(id);
+      direct.set(row.group.id, siblings);
+    }
+  }
+  const unitOf = (id: string) => {
+    const group = groups.paths.get(id)?.[0];
+    return byUnit.get(group === undefined ? `thread:${id}` : `group:${group}`);
+  };
+  const unitAnchor = (unit: (typeof units)[number] | undefined) =>
+    unit?.group === undefined ? (unit?.members[0] ?? null) : groups.anchor(unit.group);
+  // oxlint-disable-next-line effecttsgo/global-date -- Use the wall clock at drop time, as the web sidebar does.
+  const topKey = pinned ? null : activeOrderKeyAt(Date.now());
+  const tryBetween = (before: string | null, upper: string | null) => {
+    const lower =
+      before === null && topKey !== null && (upper === null || topKey < upper) ? topKey : before;
+    let key = pinOrderKeyBetween(lower, upper);
+    while (key !== null && taken.has(key)) key = pinOrderKeyBetween(key, upper);
+    return key;
+  };
+  const bounded = (ids: readonly string[], from: string | null, to: string | null) => {
+    if (ids.length === 0 || ids.some((id) => !writable.has(id))) return null;
+    let lower = from === null ? null : keys.get(from);
+    const upper = to === null ? null : keys.get(to);
+    if (
+      lower === undefined ||
+      upper === undefined ||
+      (from !== null && lower === null) ||
+      (to !== null && upper === null)
+    )
+      return null;
+    const assignments = [];
+    for (const id of ids) {
+      const orderKey = tryBetween(lower, upper);
+      if (!orderKey) return null;
+      assignments.push({ id, orderKey });
+      lower = orderKey;
+    }
+    return assignments;
+  };
+  const moveInGroup = (id: string, targetId: string, after: boolean) => {
+    const group = orderedById.get(id)?.group?.id;
+    const unit = unitOf(id);
+    if (group === undefined || unit === undefined) return null;
+    const members = direct.get(group)!;
+    const from = indexInGroup.get(id)!;
+    const to = indexInGroup.get(targetId);
+    if (
+      to === undefined ||
+      members[to] !== targetId ||
+      from === to ||
+      from === to + (after ? 1 : -1)
+    )
+      return null;
+    const step = after ? 1 : -1;
+    const neighbor = members[to + step] ?? null;
+    const siblingBefore = after ? targetId : neighbor;
+    const siblingAfter = after ? neighbor : targetId;
+    const groupAnchor = groups.anchor(group, id);
+    const anchorBefore =
+      groupAnchor !== null &&
+      groupAnchor !== siblingAfter &&
+      (siblingAfter === null || groups.compare(groupAnchor, siblingAfter) < 0)
+        ? groupAnchor
+        : null;
+    const previousUnit = unitAnchor(units[unit.position - 1]);
+    const before = siblingBefore ?? anchorBefore ?? previousUnit;
+    const heir = after ? groups.heir(id) : null;
+    if (heir === null) return bounded([id], before, siblingAfter);
+    const inherited = keys.get(id);
+    const lower = before === heir ? inherited : before === null ? null : keys.get(before);
+    const upper =
+      siblingAfter === heir ? inherited : siblingAfter === null ? null : keys.get(siblingAfter);
+    if (
+      inherited == null ||
+      lower === undefined ||
+      upper === undefined ||
+      !writable.has(heir) ||
+      !writable.has(id)
+    )
+      return null;
+    const orderKey = tryBetween(lower, upper);
+    return orderKey === null
+      ? null
+      : [
+          { id, orderKey },
+          { id: heir, orderKey: inherited },
+        ];
+  };
+  const moveUnitBefore = (unit: (typeof units)[number], target: (typeof units)[number]) => {
+    const anchor = unitAnchor(unit);
+    const moved =
+      anchor !== null && !groups.fixed.has(anchor) && writable.has(anchor) ? anchor : unit.movable;
+    return moved === undefined
+      ? null
+      : bounded([moved], unitAnchor(units[target.position - 1]), unitAnchor(target));
+  };
+  return (id: string, destination: ThreadMoveDestination) => {
+    const unit = unitOf(id);
+    if (!writable.has(id) || (unit !== undefined && groups.fixed.has(id))) return null;
+    if (typeof destination !== "string") {
+      if (destination.section === "settled") return null;
+      const target = destination.targetId === null ? undefined : unitOf(destination.targetId);
+      if (!target && destination.targetId !== null) return null;
+      const after = destination.placement === "after";
+      const directGroup = orderedById.get(id)?.group?.id;
+      if (
+        target &&
+        destination.targetId &&
+        directGroup !== undefined &&
+        orderedById.get(destination.targetId)?.group?.id === directGroup
+      ) {
+        const beforeFirst = groups.fixed.has(destination.targetId);
+        const targetId = beforeFirst ? direct.get(directGroup)?.[0] : destination.targetId;
+        return targetId === undefined ? null : moveInGroup(id, targetId, !beforeFirst && after);
+      }
+      if (unit === target && unit !== undefined) return null;
+      const slot = target ? target.position + (after ? 1 : 0) : after ? units.length : 0;
+      if (unit && (slot === unit.position || slot === unit.position + 1)) return null;
+      if (unit && target && !after && unit.position > target.position)
+        return moveUnitBefore(unit, target);
+      const ids = unit ? [...unit.members].sort(groups.compare) : [id];
+      return bounded(ids, unitAnchor(units[slot - 1]), unitAnchor(units[slot]));
+    }
+    if (!unit) return null;
+    const group = orderedById.get(id)?.group?.id;
+    const siblings = group === undefined ? undefined : direct.get(group);
+    const at = indexInGroup.get(id);
+    if (at !== undefined && siblings) {
+      const adjacent = siblings[at + (destination === "up" ? -1 : 1)];
+      if (adjacent !== undefined) {
+        return destination === "down" && at === 0
+          ? moveInGroup(adjacent, id, false)
+          : moveInGroup(id, adjacent, destination === "down");
+      }
+    }
+    const adjacentUnit = units[unit.position + (destination === "up" ? -1 : 1)];
+    if (
+      !adjacentUnit ||
+      (!pinned && (unit.group === undefined) !== (adjacentUnit.group === undefined))
+    )
+      return null;
+    return destination === "up"
+      ? moveUnitBefore(unit, adjacentUnit)
+      : moveUnitBefore(adjacentUnit, unit);
+  };
+}
+
 export function createThreadMovePlanner(input: {
   readonly ordered: readonly OrderRow[];
   readonly allThreads?: readonly OrderRow[];
   readonly section: PendingThreadOrder["section"];
   readonly reorderableEnvironmentIds: ReadonlySet<EnvironmentId>;
 }) {
+  const groupLeadPlanner = createGroupLeadMovePlanner(input);
+  if (groupLeadPlanner) return groupLeadPlanner;
   const orderedIds = input.ordered.map(rowId);
   // Hidden rows keep their stored key: only stored keys can collide with a write.
   const keysById = new Map([
@@ -224,6 +497,17 @@ export function computeThreadMoveAvailability(input: {
   const result = new Map<string, ThreadMoveAvailability>();
   if (input.pendingOrder != null) return result;
   const rows = input.ordered;
+  const groupLeadPlanner = createGroupLeadMovePlanner(input);
+  if (groupLeadPlanner) {
+    for (const row of rows) {
+      const id = rowId(row);
+      result.set(id, {
+        canMoveUp: groupLeadPlanner(id, "up") !== null,
+        canMoveDown: groupLeadPlanner(id, "down") !== null,
+      });
+    }
+    return result;
+  }
   if (rows.length < 2) {
     for (const row of rows) result.set(rowId(row), { canMoveUp: false, canMoveDown: false });
     return result;
@@ -425,18 +709,34 @@ export function createPendingThreadOrder(input: {
   readonly movedId: string;
   readonly direction: ThreadMoveDestination;
   readonly assignments: readonly { readonly id: string; readonly orderKey: string }[];
+  readonly allThreads?: readonly OrderRow[];
+  readonly occurredAt?: string;
 }): PendingThreadOrder {
+  const assignments = new Map(input.assignments.map(({ id, orderKey }) => [id, orderKey]));
   const step = resolveStep(input.ordered, input.movedId, input.direction);
   const orderedIds =
-    step && threadOrderAfterMove(input.ordered.map(rowId), step.movedId, step.destination);
+    input.section === "pinned"
+      ? orderPinsAfterMove(input.ordered, assignments).map(rowId)
+      : input.ordered.some(isThreadGroupLead)
+        ? sortActiveThreadsByOrderKey(
+            input.ordered.map((row) => {
+              const activeOrderKey = assignments.get(rowId(row));
+              return activeOrderKey === undefined
+                ? row
+                : {
+                    ...row,
+                    activeOrderKey,
+                    activeOrderAt: input.occurredAt ?? row.activeOrderAt ?? null,
+                  };
+            }),
+            undefined,
+            input.allThreads,
+          ).map(rowId)
+        : step && threadOrderAfterMove(input.ordered.map(rowId), step.movedId, step.destination);
   if (!orderedIds) throw new Error("Cannot begin an invalid thread move");
-  const assignments = new Map(input.assignments.map(({ id, orderKey }) => [id, orderKey]));
   return {
     section: input.section,
-    orderedIds:
-      input.section === "pinned"
-        ? orderPinsAfterMove(input.ordered, assignments).map(rowId)
-        : orderedIds,
+    orderedIds,
     // Grouped rows' sort keys move when another member saves, so the hold tracks saved keys.
     before: new Map(input.ordered.map((row) => [rowId(row), savedOrder(row, input.section)])),
     assignments,

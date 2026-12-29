@@ -288,6 +288,18 @@ export function planPinnedReorder(input: {
   });
 }
 
+export function pinnedSortKeys<
+  T extends GroupedOrderRow & { readonly pinOrderKey?: string | null | undefined },
+>(threads: readonly T[]): Map<T, string | null> {
+  const memberKeys = groupMemberKeys(threads, threads, (thread) => thread.pinOrderKey ?? null);
+  return new Map(
+    threads.map((thread) => [
+      thread,
+      memberKeys.has(thread) ? memberKeys.get(thread)! : (thread.pinOrderKey ?? null),
+    ]),
+  );
+}
+
 export function sortPinnedThreadsByOrderKey<
   T extends {
     readonly id: string;
@@ -300,14 +312,12 @@ export function sortPinnedThreadsByOrderKey<
   } & GroupedOrderRow,
 >(threads: readonly T[]): T[] {
   if (threads.length < 2) return [...threads];
-  const memberKeys = groupMemberKeys(threads, threads, (thread) => thread.pinOrderKey ?? null);
-  const keyOf = (thread: T) =>
-    memberKeys.has(thread) ? memberKeys.get(thread)! : (thread.pinOrderKey ?? null);
+  const effectiveKeys = pinnedSortKeys(threads);
   const keyed: T[] = [];
   const keyless: T[] = [];
   const keys = new Map<T, string>();
   for (const thread of threads) {
-    const key = keyOf(thread);
+    const key = effectiveKeys.get(thread)!;
     if (key === null) keyless.push(thread);
     else {
       keys.set(thread, key);

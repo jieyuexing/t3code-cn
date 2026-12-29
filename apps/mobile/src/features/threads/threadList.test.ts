@@ -1,3 +1,4 @@
+import { computeThreadMoveAvailability } from "@t3tools/client-runtime/state/thread-order";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import {
   areAllVisibleThreadsSelected,
@@ -1656,4 +1657,106 @@ describe("thread multi-select state and bulk action planning", () => {
       "legacy",
     ]);
   });
+});
+
+it.each([
+  {
+    label: "undated member, offline unrelated groups",
+    move: "a2",
+    direction: "up",
+    keyed: false,
+    offline: true,
+    pinned: false,
+  },
+  {
+    label: "B moves above A",
+    move: "b1",
+    direction: "up",
+    keyed: true,
+    offline: false,
+    pinned: false,
+  },
+  {
+    label: "Z moves down past A",
+    move: "z1",
+    direction: "down",
+    keyed: true,
+    offline: false,
+    pinned: false,
+  },
+  {
+    label: "pinned B moves above A",
+    move: "b1",
+    direction: "up",
+    keyed: true,
+    offline: false,
+    pinned: true,
+  },
+  {
+    label: "pinned Z moves down past A",
+    move: "z1",
+    direction: "down",
+    keyed: true,
+    offline: false,
+    pinned: true,
+  },
+] as const)("group lead ordering: $label", ({ move, direction, keyed, offline, pinned }) => {
+  const remote = EnvironmentId.make("offline");
+  const group = (id: string) => ({ id, name: id.toUpperCase() });
+  const fixture = (id: string, day: number, groupId: string, key: string) => ({
+    ...makeThread({
+      id: ThreadId.make(id),
+      title: id,
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-test" },
+      createdAt: `2026-03-${String(day).padStart(2, "0")}T00:00:00.000Z`,
+      group: group(groupId),
+      ...(pinned && id !== "aL" ? { pinOrderKey: key, pinnedAt: NOW } : {}),
+      ...(keyed || id === "aL" ? { activeOrderKey: key, activeOrderAt: NOW } : {}),
+    }),
+    environmentId: offline && groupId !== "a" ? remote : environmentId,
+    ...(id === "aL" ? { groupLeadId: "a" } : {}),
+  });
+  const threads = [
+    fixture("z1", 12, "z", "c"),
+    fixture("a1", 3, "a", "g"),
+    fixture("a2", 8, "a", "j"),
+    fixture("aL", 6, "a", "y"),
+    fixture("b1", 1, "b", "p"),
+  ];
+  const section: "pinned" | "active" = pinned ? "pinned" : "active";
+  const display = (shells: typeof threads) =>
+    buildThreadListItems({
+      threads: shells,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+    }).items.map(({ thread }) => thread.id);
+  expect(display(threads)).toEqual(["z1", "aL", "a1", "a2", "b1"]);
+  const input = {
+    ordered: getThreadListOrderedSection({ threads, section, now: NOW }),
+    allThreads: threads,
+    section,
+    reorderableEnvironmentIds: new Set([environmentId]),
+  };
+  const id = `${environmentId}:${move}`;
+  const writes = createThreadMovePlanner(input)(id, direction);
+  const changed = move === "z1" ? "a1" : move;
+  expect(writes?.map(({ id }) => id)).toEqual([`${environmentId}:${changed}`]);
+  const availability = computeThreadMoveAvailability(input).get(id);
+  expect(direction === "up" ? availability?.canMoveUp : availability?.canMoveDown).toBe(true);
+  const byId = new Map(writes!.map(({ id, orderKey }) => [id, orderKey]));
+  const after = threads.map((thread) => {
+    const orderKey = byId.get(`${thread.environmentId}:${thread.id}`);
+    if (orderKey === undefined) return thread;
+    return pinned
+      ? { ...thread, pinOrderKey: orderKey }
+      : { ...thread, activeOrderKey: orderKey, activeOrderAt: NOW };
+  });
+  expect(display(after)).toEqual(
+    move === "z1"
+      ? ["aL", "a1", "a2", "z1", "b1"]
+      : move === "b1"
+        ? ["z1", "b1", "aL", "a1", "a2"]
+        : ["z1", "aL", "a2", "a1", "b1"],
+  );
 });

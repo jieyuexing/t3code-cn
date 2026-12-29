@@ -1,3 +1,5 @@
+import { createThreadGroupOrder } from "@t3tools/client-runtime/state/thread-order";
+import { pinnedSortKeys } from "@t3tools/client-runtime/state/thread-sort";
 import { isThreadGroupLead } from "@t3tools/contracts/orchestrationV2";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
@@ -526,7 +528,7 @@ interface SidebarThreadPartitionInput {
   readonly clockKey: string;
 }
 
-const EMPTY_ORDER_KEYS: ReadonlyMap<string, string | null> = new Map();
+const EMPTY_ORDER_KEYS = new Map<string, string | null>();
 const EMPTY_REORDERABLE_KEYS: ReadonlySet<string> = new Set();
 
 function deriveSidebarReorderKeys(input: {
@@ -2877,6 +2879,35 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     threadByKey: reorderThreadsByKey,
     operableEnvironments,
   });
+  const pinnedWithGroupLead = dragState !== null && orderablePinnedThreads.some(isThreadGroupLead);
+  if (pinnedWithGroupLead) {
+    for (const [thread, key] of pinnedSortKeys(
+      orderablePinnedThreads.filter((row) => row.pinnedAt != null),
+    )) {
+      pinnedKeysById.set(threadShellKey(thread), key);
+    }
+  }
+  const groupOrder =
+    dragState === null
+      ? undefined
+      : {
+          active: orderableActiveThreads.some(isThreadGroupLead)
+            ? createThreadGroupOrder({
+                rows: orderableActiveThreads,
+                section: "active",
+                keys: activeKeysById,
+                tree: groupTree,
+              })
+            : undefined,
+          pinned: pinnedWithGroupLead
+            ? createThreadGroupOrder({
+                rows: orderablePinnedThreads,
+                section: "pinned",
+                keys: pinnedKeysById,
+                tree: groupTree,
+              })
+            : undefined,
+        };
   const draggedKey = dragState?.activeKey;
   const dragActivationY = dragState?.activationY;
   // What dropping the dragged row on `overId` does. Null when the drop changes nothing.
@@ -2886,9 +2917,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       activeKey,
       overId,
       ungroupedFirst,
+      groupOrder,
     );
     if (dropTarget === null) return null;
-    let target = dropTarget;
+    const target = dropTarget;
     const outline = groupOutlines.get(activeKey);
     if (outline) {
       const pinned = target.section === "pinned";
@@ -2905,10 +2937,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const first = root ? reorderGroupMembers?.get(root.id)?.[0] : undefined;
         return first ? threadShellKey(first) : key;
       };
+      const index = pinned ? groupOrder?.pinned : groupOrder?.active;
+      const memberIds = members.map(threadShellKey);
+      if (index?.affected.has(outline.group.id)) memberIds.sort(index.compare);
       const assignments = planSidebarGroupMove({
-        members: members.map(threadShellKey),
+        members: memberIds,
         target:
-          target.bounds && reorderGroupMembers
+          target.bounds && reorderGroupMembers && !index
             ? {
                 ...target,
                 bounds: { before: lead(target.bounds.before), after: lead(target.bounds.after) },
@@ -2942,28 +2977,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // An unpinned member of a pinned group lists under Pinned. A drop there pins it.
     const source = listed === "pinned" && thread.pinnedAt == null ? "active" : listed;
     const from = thread.group?.id ?? null;
-    const groupLead = isThreadGroupLead(thread);
-    if (from !== null && target.group === from && target.section === listed) {
-      const order = target.section === "pinned" ? target.pinnedOrder : target.activeOrder;
-      if (
-        groupLead ||
-        order.slice(order.indexOf(activeKey) + 1).some((key) => {
-          const row = threadByKey.get(key);
-          return row?.group?.id === from && isThreadGroupLead(row);
-        })
-      )
-        return null;
-    }
-    if (groupLead && target.heir !== undefined) {
-      // 组主显示在组首，只有实际占用组首排序键时才交给下一行。
-      const keys = source === "pinned" ? pinnedKeysById : activeKeysById;
-      const own = keys.get(activeKey);
-      const heir = keys.get(target.heir);
-      if (own != null && heir != null && own > heir) {
-        const { heir: _heir, ...drop } = target;
-        target = drop;
-      }
-    }
+    if (
+      from !== null &&
+      target.group === from &&
+      target.section === listed &&
+      isThreadGroupLead(thread)
+    )
+      return null;
     const plan = planSidebarThreadDrop({
       activeKey,
       activeSection: source,
@@ -3071,7 +3091,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       keysAtDrop:
         target.section === "active"
           ? new Map([...threadByKey].map(([key, thread]) => [key, thread.activeOrderKey ?? null]))
-          : pinnedKeysById,
+          : new Map(
+              listedThreads.map((thread) => [threadShellKey(thread), thread.pinOrderKey ?? null]),
+            ),
       assignedKeys: new Map(assignments.map(({ id, orderKey }) => [id, orderKey])),
       ...(group ? { group } : {}),
     };
@@ -3764,9 +3786,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }
         switch (clicked.value) {
           case "set-group-lead":
-          case "clear-group-lead":
-            if (thread.group)
-              void setThreadGroup({
+          case "clear-group-lead": {
+            if (thread.group) {
+              const result = await setThreadGroup({
                 environmentId: thread.environmentId,
                 input: {
                   threadId: thread.id,
@@ -3775,7 +3797,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   groupLead: clicked.value === "set-group-lead",
                 },
               });
+              if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+                toastManager.add(
+                  stackedThreadToast({
+                    type: "error",
+                    title: gt`Failed to update the thread group`,
+                    description: thrownErrorMessage(squashAtomCommandFailure(result), messages),
+                  }),
+                );
+              }
+            }
             return;
+          }
           case "group":
             openThreadGroupDialog({ kind: "add", threads: [thread] });
             return;

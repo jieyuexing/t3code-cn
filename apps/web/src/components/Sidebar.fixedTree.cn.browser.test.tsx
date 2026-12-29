@@ -1094,3 +1094,91 @@ it("lists old manual links only in their actual group or as ungrouped rows", asy
   expect(heading.bottom).toBeLessThanOrEqual(lead.top);
   expect(lead.bottom).toBeLessThanOrEqual(member.top);
 });
+
+it.each([
+  { label: "未手排 a1 下移", action: "down", pinned: false, hasLead: true },
+  { label: "未手排 a2 上移", action: "up", pinned: false, hasLead: true },
+  { label: "无组主对照", action: "down", pinned: false, hasLead: false },
+  { label: "有手排 B 移到 A 前", action: "group", pinned: false, hasLead: true },
+  { label: "置顶组不计未置顶组主", action: "up", pinned: true, hasLead: true },
+  { label: "置顶 B 移到 A 前", action: "group", pinned: true, hasLead: true },
+])("组主与真实排序键：$label", async ({ action, pinned, hasLead }) => {
+  using stack = new DisposableStack();
+  const groups = ["z", "a", "b"].map((id) => ({ id, name: id.toUpperCase() }));
+  const [z, a, b] = groups as [ThreadGroup, ThreadGroup, ThreadGroup];
+  const order = (key: string) =>
+    pinned ? { pinnedAt: at(1), pinOrderKey: key } : { activeOrderKey: key, activeOrderAt: at(15) };
+  const keyed = action === "group" || pinned;
+  const threads = [
+    shell({ id: "z1", day: 12, group: z, extra: keyed ? order("c") : {} }),
+    shell({ id: "a1", day: 3, group: a, extra: keyed ? order("g") : {} }),
+    shell({ id: "a2", day: 8, group: a, extra: keyed ? order("j") : {} }),
+    ...(hasLead
+      ? [
+          shell({
+            id: "aL",
+            day: 6,
+            group: a,
+            extra: { activeOrderKey: "y", activeOrderAt: at(15), groupLeadId: a.id },
+          }),
+        ]
+      : []),
+    shell({ id: "b1", day: 1, group: b, extra: keyed ? order("p") : {} }),
+  ];
+  const write = allowDrag(stack, threads);
+  const shown = await renderSidebar(stack, { threads });
+  await using screen = shown.screen;
+  const section = pinned ? "pinned" : "active";
+  const row = (id: string) => `${section}:${id}`;
+  const heading = (id: string) =>
+    screen.container.querySelector<HTMLElement>(`[data-sidebar-row="group:${section}:${id}"]`)!;
+  const surface = (id: string) => shown.row(id).querySelector<HTMLElement>("[data-sidebar-row]")!;
+  const lead = hasLead ? [row("aL")] : [];
+  expect(shown.listed()).toEqual([
+    "z",
+    row("z1"),
+    "a",
+    ...lead,
+    row("a1"),
+    row("a2"),
+    "b",
+    row("b1"),
+  ]);
+  const [from, to] =
+    action === "group"
+      ? [heading("b"), heading("a")]
+      : [surface(action === "up" ? "a2" : "a1"), surface(action === "up" ? "a1" : "a2")];
+  await userEvent.dragAndDrop(from, to, { steps: 8 });
+  const writes = () => write.mock.calls.flatMap(([{ input }]) => (input?.orderKey ? [input] : []));
+  const expectedWrites = action === "group" ? ["b1"] : action === "up" ? ["a2"] : ["a1", "a2"];
+  await expect
+    .poll(() =>
+      writes()
+        .map(({ threadId }) => threadId)
+        .sort(),
+    )
+    .toEqual(expectedWrites);
+  const keys = new Map(writes().map(({ threadId, orderKey }) => [threadId, orderKey!]));
+  await shown.update(
+    threads.map((thread) => {
+      const key = keys.get(thread.id);
+      return key === undefined ? thread : { ...thread, ...order(key) };
+    }),
+  );
+  expect(shown.listed()).toEqual(
+    action === "group"
+      ? ["z", row("z1"), "b", row("b1"), "a", ...lead, row("a1"), row("a2")]
+      : ["z", row("z1"), "a", ...lead, row("a2"), row("a1"), "b", row("b1")],
+  );
+  await shown.update(threads);
+  expect(shown.listed()).toEqual([
+    "z",
+    row("z1"),
+    "a",
+    ...lead,
+    row("a1"),
+    row("a2"),
+    "b",
+    row("b1"),
+  ]);
+});

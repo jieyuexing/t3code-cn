@@ -921,6 +921,8 @@ export function useThreadListActions(): {
             movedId: scopedThreadKey(thread.environmentId, thread.id),
             direction,
             assignments,
+            allThreads: shells,
+            occurredAt: now,
           }),
         );
     const reorder = section === "pinned" ? reorderPinnedMutation : reorderActiveMutation;

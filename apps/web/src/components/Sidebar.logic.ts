@@ -1,3 +1,4 @@
+import type { createThreadGroupOrder } from "@t3tools/client-runtime/state/thread-order";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   resolveThreadConnectionStatus,
@@ -310,6 +311,9 @@ export function resolveSidebarDropTarget(
   activeKey: string,
   overId: string,
   ungroupedFirst = true,
+  groupOrder?: Partial<
+    Record<"active" | "pinned", ReturnType<typeof createThreadGroupOrder> | undefined>
+  >,
 ): SidebarDropTarget | null {
   const activeIndex = items.findIndex((item) => sidebarListItemId(item) === activeKey);
   const overIndex = items.findIndex((item) => sidebarListItemId(item) === overId);
@@ -343,6 +347,7 @@ export function resolveSidebarDropTarget(
   const section = sectionAtSidebarSlot(moved, at);
   if (section === "working" || section === "snoozed") return null;
   if (active.kind === "group" && (section !== active.section || section === "settled")) return null;
+  const orderIndex = section === "settled" ? undefined : groupOrder?.[section];
   const pinnedOrder: string[] = [];
   const activeOrder: string[] = [];
   const pinnedRows: string[] = [];
@@ -425,6 +430,7 @@ export function resolveSidebarDropTarget(
   // The first thread of the block of `root` that holds the row at `index`. The dragged rows
   // still carry their old group, so the search skips them.
   const firstOf = (index: number, root: string): string | null => {
+    if (orderIndex) return orderIndex.anchor(root, activeKey);
     let first = index < at ? index : index - block.length;
     while (groupPath(rest[first - 1]).includes(root)) first -= 1;
     while (rest[first]?.kind === "group" && groupPath(rest[first]).includes(root)) first += 1;
@@ -446,20 +452,40 @@ export function resolveSidebarDropTarget(
     held === undefined
       ? undefined
       : items.slice(activeIndex + 1).find((item) => item.kind === "thread");
-  const heir =
+  const legacyHeir =
     held !== undefined &&
     next !== undefined &&
     sidebarRowInGroup(next, held) &&
     !(before?.kind === "group" && groupPath(before).includes(held))
       ? sidebarListItemId(next)
       : undefined;
+  const sourceOrder =
+    active.section === "active" || active.section === "pinned"
+      ? groupOrder?.[active.section]
+      : undefined;
+  const usesGroupOrder =
+    active.kind === "thread" &&
+    sourceOrder?.paths.get(active.key)?.some((id) => sourceOrder.affected.has(id)) === true;
+  const realHeir = usesGroupOrder ? sourceOrder?.heir(active.key) : undefined;
+  const heir = usesGroupOrder
+    ? realHeir &&
+      group === own &&
+      moved.findIndex((item) => item.kind !== "marker" && item.key === realHeir) > at
+      ? undefined
+      : (realHeir ?? undefined)
+    : legacyHeir;
   let top = at;
   if (joins) while (sidebarRowInGroup(moved[top - 1], group)) top -= 1;
   const joinBounds = () => {
     // The row next to the thread in `parent`: a member, or a subgroup at its first thread.
-    const sibling = (index: number, parent: string) => {
+    const sibling = (index: number, parent: string, step: 1 | -1): string | null => {
       const item = moved[index];
-      if (inGroup(item, parent)) return sidebarListItemId(item!);
+      if (inGroup(item, parent)) {
+        const id = sidebarListItemId(item!);
+        if (orderIndex?.fixed.has(id) && orderIndex.anchor(parent, activeKey) !== id)
+          return sibling(index + step, parent, step);
+        return id;
+      }
       const path = groupPath(item);
       const child = path.includes(parent) ? path[path.indexOf(parent) + 1] : undefined;
       return child === undefined ? null : firstOf(index, child);
@@ -468,24 +494,37 @@ export function resolveSidebarDropTarget(
     const chain = groupPath(before);
     let index = at - 1;
     let level: string | undefined = group!;
-    for (
-      let item = moved[index];
-      item?.kind === "group" && chain.includes(item.group);
-      item = moved[index]
-    ) {
-      level = item.within?.at(-1);
-      index -= 1;
+    while (true) {
+      const item = moved[index];
+      if (
+        item?.kind === "thread" &&
+        level != null &&
+        item.group === level &&
+        orderIndex?.fixed.has(item.key) &&
+        orderIndex.anchor(level, activeKey) !== item.key
+      ) {
+        index -= 1;
+      } else if (item?.kind === "group" && chain.includes(item.group)) {
+        level = item.within?.at(-1);
+        index -= 1;
+      } else {
+        break;
+      }
     }
     return {
-      before: level === undefined ? lead(index, -1) : sibling(index, level),
-      after: sibling(at + block.length, group!),
+      before: level === undefined ? lead(index, -1) : sibling(index, level, -1),
+      after: sibling(at + block.length, group!, 1),
     };
   };
   return {
     ...(heir === undefined ? {} : { heir }),
     ...(joins
       ? {
-          above: moved.slice(top, at).flatMap((item) => (item.kind === "thread" ? [item.key] : [])),
+          above: moved
+            .slice(top, at)
+            .flatMap((item) =>
+              item.kind === "thread" && !orderIndex?.fixed.has(item.key) ? [item.key] : [],
+            ),
         }
       : {}),
     ...(at === activeIndex && group === own ? { stays: true as const } : {}),
