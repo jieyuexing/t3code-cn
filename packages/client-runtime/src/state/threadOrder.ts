@@ -295,6 +295,10 @@ function createGroupLeadMovePlanner(input: ThreadMovePlanInput) {
     anchors: string[];
     allWritable: boolean;
   };
+  const positionedGroups = new Set(
+    input.ordered.flatMap((row) => (row.group ? [row.group.id] : [])),
+  );
+  const displayOnlyGroups = new Map<string, OrderRow[]>();
   const byUnit = new Map<string, Unit>();
   const unitByMember = new Map<string, Unit>();
   const direct = new Map<string, string[]>();
@@ -303,6 +307,12 @@ function createGroupLeadMovePlanner(input: ThreadMovePlanInput) {
   for (const row of displayed) {
     const id = rowId(row);
     const group = row.group?.id;
+    if (group !== undefined && following.has(id) && !positionedGroups.has(group)) {
+      const members = displayOnlyGroups.get(group) ?? [];
+      members.push(row);
+      displayOnlyGroups.set(group, members);
+      continue;
+    }
     const unitKey = group === undefined ? `thread:${id}` : `group:${group}`;
     let unit = byUnit.get(unitKey);
     if (!unit) {
@@ -347,6 +357,8 @@ function createGroupLeadMovePlanner(input: ThreadMovePlanInput) {
     pinned || (left.group === undefined) === (right.group === undefined);
   // 组主父组可以被其子组提前显示。排序单位仍是直属分组，回填校验覆盖这段显示依赖。
   const visibleLeadGroups = new Set(leads.map((row) => row.group!.id));
+  // 没有自有置顶成员的组随首个可排序子组显示。拖到其标题时也使用这个位置。
+  const displayOnlyTargets = new Map<string, Unit>();
   const placement = units.map((unit) => {
     const anchor = unitAnchor(unit);
     if (!sortedPins) return anchor;
@@ -361,8 +373,13 @@ function createGroupLeadMovePlanner(input: ThreadMovePlanInput) {
   for (const unit of units) {
     if (unit.group === undefined) continue;
     for (const parent of tree.get(unit.group)?.parents ?? []) {
+      if (!visibleLeadGroups.has(parent.id)) continue;
       const owner = byUnit.get(`group:${parent.id}`);
-      if (!owner || !visibleLeadGroups.has(parent.id)) continue;
+      if (!owner) {
+        if (displayOnlyGroups.has(parent.id) && !displayOnlyTargets.has(parent.id))
+          displayOnlyTargets.set(parent.id, unit);
+        continue;
+      }
       const child = placement[unit.position]!;
       const parentRow = placement[owner.position]!;
       if (child !== null && (parentRow === null || compareMembers(child, parentRow) < 0))
@@ -568,7 +585,8 @@ function createGroupLeadMovePlanner(input: ThreadMovePlanInput) {
     if (!writable.has(id) || (unit !== undefined && fixed.has(id))) return null;
     if (typeof destination !== "string") {
       if (destination.section === "settled") return null;
-      const target = destination.targetId === null ? undefined : unitOf(destination.targetId);
+      const target =
+        destination.targetId === null ? undefined : dropTargetUnit(destination.targetId);
       if (!target && destination.targetId !== null) return null;
       const after = destination.placement === "after";
       const directGroup = orderedById.get(id)?.group?.id;
@@ -610,6 +628,31 @@ function createGroupLeadMovePlanner(input: ThreadMovePlanInput) {
       : (moveUnitBefore(adjacentUnit, unit, probe) ??
           placeWholeUnit(unit, adjacentUnit.position + 1, probe));
   };
+
+  const dropTargetUnit = (id: string) => {
+    const group = orderedById.get(id)?.group?.id;
+    return unitOf(id) ?? (group === undefined ? undefined : displayOnlyTargets.get(group));
+  };
+
+  const relatedDisplayRows = new Map<string, OrderRow[]>();
+  const addRelatedRows = (group: string, rows: readonly OrderRow[]) => {
+    const related = relatedDisplayRows.get(group) ?? [];
+    related.push(...rows);
+    relatedDisplayRows.set(group, related);
+  };
+  for (const [group, rows] of displayOnlyGroups) {
+    for (const { id } of tree.get(group)?.parents ?? []) {
+      if (visibleLeadGroups.has(id) && positionedGroups.has(id)) addRelatedRows(id, rows);
+    }
+  }
+  if (displayOnlyGroups.size > 0) {
+    for (const group of positionedGroups) {
+      for (const { id } of tree.get(group)?.parents ?? []) {
+        const rows = displayOnlyGroups.get(id);
+        if (rows && visibleLeadGroups.has(id)) addRelatedRows(group, rows);
+      }
+    }
+  }
 
   const canWriteKey = (id: string) =>
     writable.has(id) && (!pinned || orderedById.get(id)?.pinnedAt != null);
@@ -682,6 +725,14 @@ function createGroupLeadMovePlanner(input: ThreadMovePlanInput) {
             : { ...row, activeOrderKey: key, activeOrderAt: occurredAt };
       }),
     );
+    if (relatedDisplayRows.size > 0) {
+      const derivedRows = new Set<OrderRow>();
+      for (const unit of slice) {
+        if (unit.group === undefined) continue;
+        for (const row of relatedDisplayRows.get(unit.group) ?? []) derivedRows.add(row);
+      }
+      inputRows.push(...derivedRows);
+    }
     const ordered = pinned
       ? sortPinnedThreadsByOrderKey(inputRows)
       : sortActiveThreadsByOrderKey(
@@ -691,7 +742,9 @@ function createGroupLeadMovePlanner(input: ThreadMovePlanInput) {
             unit.group === undefined ? [] : (contextualRows.get(unit.group) ?? []),
           ),
         );
-    return flatGroupLeadOrder(adjacentGroupMembers(ordered, !pinned), tree).map(rowId);
+    return flatGroupLeadOrder(adjacentGroupMembers(ordered, !pinned), tree)
+      .map(rowId)
+      .filter((id) => unitByMember.has(id));
   };
   const repairRange = (
     start: number,
@@ -762,8 +815,8 @@ function createGroupLeadMovePlanner(input: ThreadMovePlanInput) {
     let end = position;
     let reorder: () => Unit[];
     let siblingTarget: string | null = null;
-    const targetScope = targetId === null ? undefined : unitOf(targetId);
-    if (targetId && targetScope === unit && members) {
+    const targetScope = targetId === null ? undefined : dropTargetUnit(targetId);
+    if (targetId && unitOf(targetId) === unit && members) {
       const first = fixed.has(targetId);
       const target = first ? members[0]! : targetId;
       const insertAfter = !first && after;

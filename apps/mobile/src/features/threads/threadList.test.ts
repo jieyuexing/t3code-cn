@@ -2379,6 +2379,139 @@ describe("reordering pins alongside a visible group lead that follows its group"
   });
 
   it.each([
+    ["p1", "down", "a0 b0 p1 p0"],
+    ["b0", "up", "a0 b0 p1 p0"],
+    ["b0", { targetId: key("p1"), placement: "before" }, "a0 b0 p1 p0"],
+    ["b0", "down", "p1 p0 a0 b0"],
+    ["b0", { targetId: key("p0"), placement: "after" }, "p1 p0 a0 b0"],
+    ["p0", "up", "p1 p0 a0 b0"],
+    ["p0", { targetId: key("b0"), placement: "before" }, "p1 p0 a0 b0"],
+    ["p0", { targetId: key("a0"), placement: "before" }, "p1 p0 a0 b0"],
+  ] as const)(
+    "moves %s via %j around a parent with no pins of its own",
+    (id, direction, expected) => {
+      const child = { id: "b", name: "B", parents: [parent] };
+      const threads = [
+        row("left", "b", { environmentId: offline }),
+        row("p1", "d"),
+        lead,
+        row("b0", "h", { group: child }),
+        row("p0", "v"),
+        row("right", "x", { environmentId: offline }),
+      ];
+      expect(ids(home(threads))).toEqual("left p1 a0 b0 p0 right".split(" "));
+      const result = arrange(threads, id, direction);
+      if (typeof direction === "string") {
+        expect(
+          direction === "up" ? result.availability?.canMoveUp : result.availability?.canMoveDown,
+        ).toBe(true);
+      }
+      expect(result.plan?.length).toBeGreaterThan(0);
+      expect(result.plan?.every(({ id }) => ["p1", "b0", "p0"].map(key).includes(id))).toBe(true);
+      expect(result.after).toEqual(`left ${expected} right`.split(" "));
+    },
+  );
+
+  it.each([
+    ["b1", "down"],
+    ["p0", "up"],
+    ["b0", { targetId: key("p0"), placement: "after" }],
+    ["p0", { targetId: key("b0"), placement: "before" }],
+  ] as const)(
+    "moves %s via %j without changing the order inside the child group",
+    (id, direction) => {
+      const child = { id: "b", name: "B", parents: [parent] };
+      const threads = [
+        lead,
+        row("b0", "h", { group: child }),
+        row("b1", "m", { group: child }),
+        row("p0", "v"),
+      ];
+      expect(ids(home(threads))).toEqual(["a0", "b0", "b1", "p0"]);
+      const result = arrange(threads, id, direction);
+      if (typeof direction === "string") {
+        expect(
+          direction === "up" ? result.availability?.canMoveUp : result.availability?.canMoveDown,
+        ).toBe(true);
+      }
+      expect(result.plan?.length).toBeGreaterThan(0);
+      expect(result.plan?.every(({ id }) => ["b0", "b1", "p0"].map(key).includes(id))).toBe(true);
+      expect(result.after).toEqual(["p0", "a0", "b0", "b1"]);
+    },
+  );
+
+  it.each([
+    ["p1", "down", "a0 b0 p1 z0 p0"],
+    ["b0", "up", "a0 b0 p1 z0 p0"],
+    ["b0", "down", "p1 a0 z0 b0 p0"],
+  ] as const)(
+    "moves %s %s among two independently placed child groups",
+    (id, direction, expected) => {
+      const threads = [
+        row("p1", "d"),
+        lead,
+        row("b0", "h", { group: { id: "b", name: "B", parents: [parent] } }),
+        row("z0", "m", { group: { id: "z", name: "Z", parents: [parent] } }),
+        row("p0", "v", { environmentId: offline }),
+      ];
+      expect(ids(home(threads))).toEqual(["p1", "a0", "b0", "z0", "p0"]);
+      const result = arrange(threads, id, direction);
+      expect(
+        direction === "up" ? result.availability?.canMoveUp : result.availability?.canMoveDown,
+      ).toBe(true);
+      expect(result.plan?.length).toBeGreaterThan(0);
+      expect(result.plan?.every(({ id }) => ["p1", "b0", "z0"].map(key).includes(id))).toBe(true);
+      expect(result.after).toEqual(expected.split(" "));
+    },
+  );
+
+  it("rederives multiple parents when the first positioned descendant changes", () => {
+    const middle = { id: "m", name: "M", parents: [parent] };
+    const threads = [
+      row("p0", "c", { environmentId: offline }),
+      lead,
+      row("m0", null, { environmentId: offline, group: middle, groupLeadId: middle.id }),
+      row("b0", "e", { group: { id: "b", name: "B", parents: [parent, middle] } }),
+      row("p1", "j"),
+      row("z0", "m", { group: { id: "z", name: "Z", parents: [parent, middle] } }),
+    ];
+    expect(ids(home(threads))).toEqual(["p0", "a0", "m0", "b0", "p1", "z0"]);
+    const result = arrange(threads, "z0", { targetId: key("b0"), placement: "before" });
+    expect(result.plan?.map(({ id }) => id)).toEqual([key("z0")]);
+    expect(result.after).toEqual(["p0", "a0", "m0", "z0", "b0", "p1"]);
+  });
+
+  it("preserves a keyless pinned parent's position with an offline child and a display-only descendant", () => {
+    const child = { id: "b", name: "B", parents: [parent] };
+    const threads = [
+      { ...lead, pinnedAt: NOW, createdAt: "2026-05-07T20:50:20.000Z" },
+      row("a1", null, {
+        group: parent,
+        environmentId: offline,
+        createdAt: "2026-05-11T12:52:20.000Z",
+      }),
+      row("b0", null, {
+        group: child,
+        groupLeadId: child.id,
+        pinnedAt: NOW,
+        environmentId: offline,
+        createdAt: "2026-05-04T23:39:47.000Z",
+      }),
+      row("z0", null, {
+        group: { id: "z", name: "Z", parents: [parent, child] },
+        createdAt: "2026-05-12T23:47:25.000Z",
+      }),
+      row("p0", "l"),
+      row("p1", null, { pinnedAt: NOW, createdAt: "2026-05-12T03:50:15.000Z" }),
+      row("p2", null, { pinnedAt: NOW, createdAt: "2026-05-12T05:09:18.000Z" }),
+    ];
+    expect(ids(home(threads))).toEqual(["p0", "a0", "a1", "b0", "z0", "p2", "p1"]);
+    const result = arrange(threads, "p2", { targetId: key("p0"), placement: "before" });
+    expect(result.plan?.map(({ id }) => id)).toEqual([key("p2")]);
+    expect(result.after).toEqual(["p2", "p0", "a0", "a1", "b0", "z0", "p1"]);
+  });
+
+  it.each([
     { groupLeadId: null },
     { archivedAt: NOW },
     { settledOverride: "settled" },
