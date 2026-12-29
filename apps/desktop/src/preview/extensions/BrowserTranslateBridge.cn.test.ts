@@ -501,6 +501,79 @@ describe("BrowserTranslateBridge", () => {
     });
   });
 
+  it("keeps recoverable segment errors usable by the userscript and hides raw failures", async () => {
+    const recoverable = [
+      "model response is not a JSON array of translations",
+      "model returned empty content",
+      "model output truncated",
+      "model response missed this segment",
+      "model output too long",
+    ];
+    const cases = [
+      ...recoverable.map((error) => ({ status: "failed", error, visible: error })),
+      {
+        status: "failed",
+        error: "Private CLI detail: /example/internal/translate",
+        visible: "Could not translate this segment",
+      },
+      {
+        status: "denied",
+        error: "Private policy detail",
+        visible: "Translation is disabled by privacy settings",
+      },
+      { status: "quota", error: "Private quota detail", visible: "Translation quota reached" },
+    ];
+    const runner: HakenCommandRunner = async (input) => ({
+      timedOut: false,
+      code: 0,
+      stdout: JSON.stringify({
+        schema_version: 1,
+        ...(input.args[0] === "browser"
+          ? {
+              enabled: true,
+              provider: "volcengine",
+              target_language: "zh-Hans",
+              display: "bilingual",
+            }
+          : {
+              results: cases.map(({ status, error }, index) => ({
+                key: String(index),
+                translation: null,
+                status,
+                error,
+              })),
+            }),
+      }),
+      stderr: "",
+    });
+    const bridge = await startTrackedBridge({ stateDir: makeTempDir(), runHaken: runner });
+    const response = await fetch(`${bridge.baseUrl}/v1/translate`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [BRIDGE_TOKEN_HEADER]: bridge.token,
+      },
+      body: JSON.stringify({
+        from: "en",
+        to: "zh-Hans",
+        pageUrl: "https://example.invalid/story",
+        segments: cases.map((_, index) => ({ key: String(index), text: `Segment ${index}` })),
+      }),
+    });
+
+    assert.strictEqual(response.status, 200);
+    assert.deepStrictEqual(await response.json(), {
+      schema_version: 1,
+      status: "ok",
+      provider: "volcengine",
+      results: cases.map(({ visible }, index) => ({
+        key: String(index),
+        text: "",
+        error: visible,
+      })),
+    });
+  });
+
   it("caches /v1/vocab for 30s and serves managed KISS userscript with injected bridge URL", async () => {
     let clockMs = 5_000;
     const stateDir = makeTempDir();
@@ -784,13 +857,13 @@ describe("BrowserTranslateBridge", () => {
           stdout: JSON.stringify({
             schema_version: 1,
             error_code: "read_denied",
-            error: "语音读取已关闭",
+            error: "Private CLI detail: /example/internal/voice",
           }),
           stderr: "",
         },
         status: 503,
         code: "read_denied",
-        message: "语音读取已关闭",
+        message: "Transcription is disabled by privacy settings",
       },
       {
         reply: {
@@ -801,7 +874,7 @@ describe("BrowserTranslateBridge", () => {
         },
         status: 503,
         code: "transcribe_failed",
-        message: "haken-transcribe helper missing: looked beside haken",
+        message: "Could not transcribe the audio",
       },
       {
         reply: { timedOut: true, code: null, stdout: "", stderr: "" },

@@ -54,16 +54,14 @@ export function getStudyMessages() {
       })`Text exceeds ${{ max: String(MAX_COMPOSE_CHARS) }} characters. Select less text.`,
     ),
     translationDisabled: m(
-      msg({ context: "browser study card" })`Translation is disabled in haken`,
+      msg({ context: "browser study card" })`Translation is disabled by privacy settings`,
     ),
     translationTimeout: m(msg({ context: "browser study card" })`Translation timed out`),
     translationUnavailable: m(
       msg({ context: "browser study card" })`Translation is temporarily unavailable`,
     ),
     wordNotFound: m(msg({ context: "browser study card" })`Word not found`),
-    lookupDenied: m(
-      msg({ context: "browser study card" })`Lookup unavailable: translation is disabled in haken`,
-    ),
+    lookupDenied: m(msg({ context: "browser study card" })`Lookup is disabled by privacy settings`),
     lookupUnavailable: m(
       msg({
         context: "browser study card",
@@ -77,15 +75,19 @@ export function getStudyMessages() {
       msg({ context: "browser study card" })`Explanation quota reached. Try again later.`,
     ),
     explainTaskOff: m(
-      msg({ context: "browser study card" })`No explanation model is configured in haken`,
+      msg({ context: "browser study card" })`No model is configured for explanations`,
     ),
-    explainDenied: m(msg({ context: "browser study card" })`Explanations are disabled in haken`),
+    explainDenied: m(
+      msg({ context: "browser study card" })`Explanations are disabled by privacy settings`,
+    ),
     explainTimeout: m(msg({ context: "browser study card" })`Explanation timed out`),
     explainFailed: m(msg({ context: "browser study card" })`Explanation failed`),
     explainHakenMissing: m(
-      msg({ context: "browser study card" })`Install haken to use explanations`,
+      msg({ context: "browser study card" })`Explanations are unavailable on this machine`,
     ),
-    hakenOutdated: m(msg({ context: "browser study card" })`Update haken to continue`),
+    explainOutdated: m(
+      msg({ context: "browser study card" })`The local version does not support explanations`,
+    ),
     explainTimeoutRetry: m(
       msg({ context: "browser study card" })`Explanation timed out. Click to retry.`,
     ),
@@ -104,8 +106,17 @@ export function getStudyMessages() {
         context: "browser study card",
       })`Text is empty or exceeds ${{ max: String(MAX_COMPOSE_CHARS) }} characters`,
     ),
+    composeTaskOff: m(
+      msg({ context: "browser study card" })`No model is configured for writing in English`,
+    ),
+    composeDenied: m(
+      msg({ context: "browser study card" })`Writing in English is disabled by privacy settings`,
+    ),
+    composeOutdated: m(
+      msg({ context: "browser study card" })`The local version does not support writing in English`,
+    ),
     composeHakenMissing: m(
-      msg({ context: "browser study card" })`Install haken to use this feature`,
+      msg({ context: "browser study card" })`Writing in English is unavailable on this machine`,
     ),
     restrictedPage: m(
       msg({ context: "browser study card" })`Unavailable on intranet and company pages`,

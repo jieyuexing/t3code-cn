@@ -6,8 +6,8 @@ export type HakenStatus = "ok" | "haken_missing" | "haken_outdated";
 
 /** The AI menu note for a haken that cannot serve lookups, or null when it can (or is unknown). */
 export function hakenStatusNote(status: HakenStatus | null): string | null {
-  if (status === "haken_missing") return msg("haken is not installed");
-  if (status === "haken_outdated") return msg("Update haken to a newer version");
+  if (status === "haken_missing") return msg("Lookup unavailable on this machine");
+  if (status === "haken_outdated") return msg("Lookup unsupported by the local version");
   return null;
 }
 

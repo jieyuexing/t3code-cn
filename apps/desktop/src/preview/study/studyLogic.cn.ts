@@ -165,7 +165,7 @@ const explainNotices = (copy: StudyMessages): Readonly<Record<string, StudyNotic
   explain_timeout: { text: copy.explainTimeout, retry: true },
   explain_failed: { text: copy.explainFailed, retry: true },
   haken_missing: { text: copy.explainHakenMissing, retry: false },
-  haken_outdated: { text: copy.hakenOutdated, retry: false },
+  haken_outdated: { text: copy.explainOutdated, retry: false },
   haken_timeout: { text: copy.explainTimeoutRetry, retry: true },
 });
 
@@ -247,13 +247,13 @@ const composeFailed = (copy: StudyMessages): StudyNotice => ({
 });
 const composeNotices = (copy: StudyMessages): Readonly<Record<string, StudyNotice>> => ({
   compose_quota: { text: copy.composeQuota, retry: false },
-  compose_task_off: { text: copy.explainTaskOff, retry: false },
-  compose_denied: { text: copy.explainDenied, retry: false },
+  compose_task_off: { text: copy.composeTaskOff, retry: false },
+  compose_denied: { text: copy.composeDenied, retry: false },
   compose_timeout: { text: copy.composeTimeout, retry: true },
   compose_failed: composeFailed(copy),
   study_invalid_input: { text: copy.invalidCompose, retry: false },
   haken_missing: { text: copy.composeHakenMissing, retry: false },
-  haken_outdated: { text: copy.hakenOutdated, retry: false },
+  haken_outdated: { text: copy.composeOutdated, retry: false },
   haken_timeout: { text: copy.composeTimeout, retry: true },
 });
 

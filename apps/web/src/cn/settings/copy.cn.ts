@@ -93,23 +93,23 @@ export function useCnSettingsCopy(): CnSettingsCopy {
     dispatchEventsNote: gt`Why a dispatch was refused or moved shows only in that tool call's result; it is not kept here.`,
 
     studyTitle: gt`Look up words while browsing`,
-    studyDescription: gt`Select an English word or phrase in the browser to look it up with haken and save it. Press ⌥E with text selected or a text field focused to write it in English.`,
+    studyDescription: gt`Select an English word or phrase in the browser to look it up and save it. Press ⌥E with text selected or a text field focused to write it in English.`,
     studyBlockedTitle: gt`Sites without lookup`,
     studyBlockedEmpty: gt`None. Turn lookup off for a site from the browser's AI menu.`,
     studyBlockedRemove: (host) => gt`Look up words on ${{ host }} again`,
-    extensionsTitle: gt`Userscripts and translation bridge`,
+    extensionsTitle: gt`Userscripts and browser translation`,
     violentmonkey: (loaded) =>
       loaded
         ? gt`Violentmonkey is loaded in browser tabs.`
         : gt`Violentmonkey is not loaded in browser tabs yet.`,
     haken: (status) =>
       status === "ok"
-        ? gt`haken is ready for lookups and translation.`
+        ? gt`Browser lookup is available.`
         : status === "haken_missing"
-          ? gt`haken is not installed on this machine.`
+          ? gt`Browser lookup is unavailable on this machine.`
           : status === "haken_outdated"
-            ? gt`haken is too old; update it.`
-            : gt`haken has not been checked yet.`,
+            ? gt`The local version does not support browser lookup.`
+            : gt`Browser lookup has not been checked yet.`,
     translateScripts: (kiss, x) =>
       gt`Translation userscripts: kiss-translator ${select({ kissState: kiss ? "served" : "missing" }, { served: "served", missing: "missing", other: "" })}, X translator ${select({ xState: x ? "served" : "missing" }, { served: "served", missing: "missing", other: "" })}.`,
     checkpointsTitle: gt`Checkpoints`,

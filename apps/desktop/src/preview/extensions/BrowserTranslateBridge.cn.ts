@@ -55,7 +55,6 @@ const DUB_TIMEOUT_MS = 30_000;
 const TRANSCRIBE_TIMEOUT_MS = 120_000;
 const TRANSCRIBE_KILL_GRACE_MS = 5_000;
 const TRANSCRIBE_LANGUAGES: ReadonlySet<string> = new Set(["auto", "zh", "en", "ja", "ko", "yue"]);
-const MAX_ERROR_MESSAGE_CHARS = 300;
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 const MAX_SEGMENTS = 200;
 const MAX_KEY_CHARS = 256;
@@ -387,12 +386,16 @@ type HakenParseResult =
   | { readonly ok: true; readonly data: Record<string, unknown> }
   | { readonly ok: false; readonly code: string; readonly message: string };
 
-function interpretHakenRun(result: HakenRunResult, timeoutMessage: string): HakenParseResult {
+function interpretHakenRun(
+  result: HakenRunResult,
+  timeoutMessage: string,
+  failedMessage: string,
+): HakenParseResult {
   if (result.spawnError) {
     return {
       ok: false,
       code: "haken_missing",
-      message: m(msg("haken is not installed")),
+      message: m(msg("Browser translation is unavailable on this Mac")),
     };
   }
   if (result.timedOut) {
@@ -405,7 +408,7 @@ function interpretHakenRun(result: HakenRunResult, timeoutMessage: string): Hake
     return {
       ok: false,
       code: "haken_outdated",
-      message: m(msg("Update haken to continue")),
+      message: m(msg("The local version does not support browser translation")),
     };
   }
   let parsed: unknown;
@@ -415,14 +418,14 @@ function interpretHakenRun(result: HakenRunResult, timeoutMessage: string): Hake
     return {
       ok: false,
       code: "haken_bad_output",
-      message: m(msg("haken returned invalid JSON")),
+      message: m(msg("The response was not valid JSON")),
     };
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     return {
       ok: false,
       code: "haken_bad_output",
-      message: m(msg("haken did not return a JSON object")),
+      message: m(msg("The response was not a JSON object")),
     };
   }
   const record = parsed as Record<string, unknown>;
@@ -430,18 +433,14 @@ function interpretHakenRun(result: HakenRunResult, timeoutMessage: string): Hake
     return {
       ok: false,
       code: "haken_bad_output",
-      message: m(msg("haken returned a schema_version other than 1")),
+      message: m(msg("The response format version is unsupported")),
     };
   }
   if (result.code === 0) {
     return { ok: true, data: record };
   }
   const errorCode = typeof record.error_code === "string" ? record.error_code : "translate_failed";
-  const message =
-    typeof record.error === "string" && record.error.length > 0
-      ? record.error
-      : m(msg("haken failed"));
-  return { ok: false, code: errorCode, message };
+  return { ok: false, code: errorCode, message: failedMessage };
 }
 
 function parseBrowserConfig(record: Record<string, unknown>): HakenBrowserConfig | null {
@@ -476,6 +475,15 @@ interface TranslateSegmentOutcome {
   readonly error?: string;
 }
 
+// KISS 用这五个逐句错误原值决定是否继续翻译。仅透传这些固定值。
+const RECOVERABLE_SEGMENT_ERRORS: ReadonlySet<string> = new Set([
+  "model response is not a JSON array of translations",
+  "model returned empty content",
+  "model output truncated",
+  "model response missed this segment",
+  "model output too long",
+]);
+
 function parseHakenTranslateResults(
   record: Record<string, unknown>,
   expectedSegments: ReadonlyArray<TranslateSegmentInput>,
@@ -505,8 +513,15 @@ function parseHakenTranslateResults(
         ...(detected !== undefined ? { detected } : {}),
       };
     }
+    if (typeof entry.error === "string" && RECOVERABLE_SEGMENT_ERRORS.has(entry.error)) {
+      return { key: segment.key, ok: false, text: "", error: entry.error };
+    }
     const error =
-      typeof entry.error === "string" && entry.error.length > 0 ? entry.error : status || "failed";
+      status === "denied"
+        ? m(msg("Translation is disabled by privacy settings"))
+        : status === "quota"
+          ? m(msg("Translation quota reached"))
+          : m(msg("Could not translate this segment"));
     return { key: segment.key, ok: false, text: "", error };
   });
 }
@@ -768,11 +783,6 @@ function validateTranscribeBody(
   };
 }
 
-function lastLine(text: string): string {
-  const lines = text.split("\n").map((line) => line.trim());
-  return (lines.findLast((line) => line.length > 0) ?? "").slice(0, MAX_ERROR_MESSAGE_CHARS);
-}
-
 function interpretTranscribeRun(result: HakenRunResult):
   | { readonly ok: true; readonly segments: ReadonlyArray<TranscriptSegment> }
   | {
@@ -786,7 +796,7 @@ function interpretTranscribeRun(result: HakenRunResult):
       ok: false,
       status: 503,
       code: "haken_missing",
-      message: m(msg("haken is not installed")),
+      message: m(msg("Transcription is unavailable on this Mac")),
     };
   }
   if (result.timedOut) {
@@ -794,7 +804,7 @@ function interpretTranscribeRun(result: HakenRunResult):
       ok: false,
       status: 504,
       code: "transcribe_timeout",
-      message: m(msg("haken transcription timed out")),
+      message: m(msg("Transcription timed out")),
     };
   }
   let record: Record<string, unknown> | null = null;
@@ -805,15 +815,15 @@ function interpretTranscribeRun(result: HakenRunResult):
     }
   } catch {}
   if (result.code !== 0) {
-    const reported = typeof record?.error === "string" ? record.error.trim() : "";
+    const code = typeof record?.error_code === "string" ? record.error_code : "transcribe_failed";
     return {
       ok: false,
       status: 503,
-      code: typeof record?.error_code === "string" ? record.error_code : "transcribe_failed",
+      code,
       message:
-        reported.slice(0, MAX_ERROR_MESSAGE_CHARS) ||
-        lastLine(result.stderr) ||
-        m(msg`haken transcription failed (exit code ${{ code: String(result.code) }})`),
+        code === "read_denied"
+          ? m(msg("Transcription is disabled by privacy settings"))
+          : m(msg("Could not transcribe the audio")),
     };
   }
   if (record === null || !Array.isArray(record.segments)) {
@@ -821,7 +831,7 @@ function interpretTranscribeRun(result: HakenRunResult):
       ok: false,
       status: 502,
       code: "haken_bad_output",
-      message: m(msg("haken transcribe returned no segments array")),
+      message: m(msg("The transcription response did not include any segments")),
     };
   }
   const segments: Array<TranscriptSegment> = [];
@@ -1113,7 +1123,11 @@ export async function startBrowserTranslateBridge(
       timeoutMs: CONFIG_TIMEOUT_MS,
       env,
     });
-    const parsed = interpretHakenRun(raw, m(msg("Reading haken configuration timed out")));
+    const parsed = interpretHakenRun(
+      raw,
+      m(msg("Reading browser translation settings timed out")),
+      m(msg("Could not read browser translation settings")),
+    );
     if (!parsed.ok) {
       const hakenState =
         parsed.code === "haken_missing" || parsed.code === "haken_outdated" ? parsed.code : "error";
@@ -1125,7 +1139,7 @@ export async function startBrowserTranslateBridge(
         ok: false,
         haken: "error",
         code: "haken_bad_output",
-        message: m(msg("haken browser config returned incomplete settings")),
+        message: m(msg("Browser translation settings are incomplete")),
       };
     }
     cachedConfig = { value: config, expiresAt: current + CONFIG_CACHE_TTL_MS };
@@ -1145,14 +1159,18 @@ export async function startBrowserTranslateBridge(
       timeoutMs: VOCAB_TIMEOUT_MS,
       env,
     });
-    const parsed = interpretHakenRun(raw, m(msg("Reading the haken vocabulary list timed out")));
+    const parsed = interpretHakenRun(
+      raw,
+      m(msg("Reading saved words timed out")),
+      m(msg("Could not read saved words")),
+    );
     if (!parsed.ok) return parsed;
     const entries = parseVocabEntries(parsed.data);
     if (entries === null) {
       return {
         ok: false,
         code: "haken_bad_output",
-        message: m(msg("haken vocab list returned no entries")),
+        message: m(msg("The vocabulary response did not include a word list")),
       };
     }
     cachedVocab = { value: entries, expiresAt: current + VOCAB_CACHE_TTL_MS };
@@ -1177,14 +1195,18 @@ export async function startBrowserTranslateBridge(
       timeoutMs: input.timeoutMs,
       env,
     });
-    const parsed = interpretHakenRun(raw, m(msg("haken translation timed out")));
+    const parsed = interpretHakenRun(
+      raw,
+      m(msg("Translation timed out")),
+      m(msg("Could not translate the text")),
+    );
     if (!parsed.ok) return parsed;
     const results = parseHakenTranslateResults(parsed.data, input.segments);
     if (results === null) {
       return {
         ok: false as const,
         code: "haken_bad_output",
-        message: m(msg("haken translate returned no results array")),
+        message: m(msg("The translation response did not include a list of results")),
       };
     }
     return { ok: true as const, results };
@@ -1517,7 +1539,7 @@ export async function startBrowserTranslateBridge(
           schema_version: 1,
           status: "error",
           code: "translate_failed",
-          message: m(msg("Browser translation isn’t configured in haken")),
+          message: m(msg("Browser translation is not configured")),
         });
         return;
       }

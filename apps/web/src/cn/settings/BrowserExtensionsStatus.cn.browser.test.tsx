@@ -36,7 +36,9 @@ describe("userscript and haken status in the desktop app", () => {
     await expect
       .element(screen.getByText("Violentmonkey is loaded in browser tabs."))
       .toBeVisible();
-    await expect.element(screen.getByText("haken is too old; update it.")).toBeVisible();
+    await expect
+      .element(screen.getByText("The local version does not support browser lookup."))
+      .toBeVisible();
     await expect
       .element(
         screen.getByText("Translation userscripts: kiss-translator served, X translator missing."),

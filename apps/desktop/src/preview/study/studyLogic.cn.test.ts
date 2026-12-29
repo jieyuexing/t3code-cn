@@ -70,7 +70,7 @@ describe("lookupView (contract §5)", () => {
 
   it("explains a missing translation when haken's lookup switch is off", () => {
     expect(card("lookup-serendipity-lookup-off").translation).toEqual({
-      text: "Translation is disabled in haken",
+      text: "Translation is disabled by privacy settings",
       retry: false,
     });
   });
@@ -124,7 +124,7 @@ describe("lookupView (contract §5)", () => {
     });
     expect(lookupView(golden("lookup-sentence-lookup-off"))).toMatchObject({
       type: "notice",
-      notice: { text: expect.stringMatching(/^Lookup unavailable:/u), retry: false },
+      notice: { text: "Lookup is disabled by privacy settings", retry: false },
     });
     expect(lookupView({ status: "error", code: "haken_missing", message: "" })).toEqual({
       type: "hidden",
@@ -149,7 +149,7 @@ describe("explainView", () => {
   it("states why an explanation failed", () => {
     expect(explainView(golden("explain-lookup-off"))).toEqual({
       type: "notice",
-      notice: { text: "Explanations are disabled in haken", retry: false },
+      notice: { text: "Explanations are disabled by privacy settings", retry: false },
     });
     expect(explainView({ status: "error", code: "explain_quota", message: "" })).toEqual({
       type: "notice",
@@ -259,7 +259,7 @@ describe("composeView", () => {
   it("explains each failure, retrying only the ones that may pass next time", () => {
     expect(composeView(golden("compose-task-off"))).toEqual({
       type: "notice",
-      notice: { text: "No explanation model is configured in haken", retry: false },
+      notice: { text: "No model is configured for writing in English", retry: false },
     });
     expect(composeView(golden("compose-invalid-input"))).toMatchObject({
       notice: { retry: false },

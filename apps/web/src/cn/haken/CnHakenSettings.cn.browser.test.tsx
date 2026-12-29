@@ -191,9 +191,9 @@ describe("CnHakenSettings", () => {
     await userEvent.click(screen.getByRole("button", { name: "Translate" }));
     await expect.element(screen.getByText("US /ɪˈfɛmərəl/")).toBeVisible();
 
-    await userEvent.click(screen.getByRole("tab", { name: "Native" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Recording & tools" }));
     await userEvent.click(screen.getByRole("button", { name: "Open" }).first());
-    await expect.element(screen.getByText("Could not open the native haken page.")).toBeVisible();
+    await expect.element(screen.getByText("Could not open the requested page.")).toBeVisible();
     await expect
       .element(screen.getByText("Open the page from T3 in the Mac menu bar instead."))
       .toBeVisible();
@@ -666,7 +666,7 @@ it("quotes only selected speech into the local draft and requires a new controll
   expect(draftStore.getComposerDraft(newDraft!.draftId)?.reviewComments).toHaveLength(1);
 });
 
-it("offers a retry for an older haken kernel and distinguishes an empty archive", async () => {
+it("offers a retry for an unsupported local version and distinguishes an empty archive", async () => {
   let old = true;
   const bridge: DesktopHakenBridge = {
     getMeetingStatus: async () => ({ ok: false, code: "haken_outdated", message: "old" }),
@@ -690,7 +690,7 @@ it("offers a retry for an older haken kernel and distinguishes an empty archive"
   await screen.rerender(<MeetingsFixture bridge={bridge} />);
   await userEvent.click(screen.getByRole("button", { name: "Load meetings" }));
   await expect
-    .element(screen.getByText("Local haken version is too old; update it and retry."))
+    .element(screen.getByText("The local version does not support reading meeting records."))
     .toBeVisible();
   old = false;
   await userEvent.click(screen.getByRole("button", { name: "Retry", exact: true }));

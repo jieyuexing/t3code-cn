@@ -85,6 +85,13 @@ describe("saved excerpts in the browser", () => {
       await expect.element(page.getByRole("radio", { name: /Local only/ })).toBeChecked();
       await expect.element(page.getByText(original.text)).toBeVisible();
       await expect.element(page.getByText(original.url)).toBeVisible();
+      await expect
+        .element(
+          page.getByText(
+            "When global and Web reading are enabled, the excerpt history and other authorized callers can read and quote this text. Reads are recorded in the audit log.",
+          ),
+        )
+        .toBeVisible();
       expect(save).not.toHaveBeenCalled();
       expect(list).not.toHaveBeenCalled();
       await capture("01-save-privacy");
@@ -156,7 +163,7 @@ describe("saved excerpts in the browser", () => {
     await expect
       .element(page.getByRole("alert"))
       .toHaveTextContent(
-        "Excerpt history is unavailable. Haken requires global and Web reading permission and an audit entry.",
+        "Excerpt history is unavailable. Reading requires global and Web reading permission and an audit entry.",
       );
     await capture("03-history-denied");
   });
@@ -282,7 +289,7 @@ describe("saved excerpts in the browser", () => {
     await expect
       .element(page.getByRole("alert"))
       .toHaveTextContent(
-        "Excerpt history is unavailable. Haken requires global and Web reading permission and an audit entry.",
+        "Excerpt history is unavailable. Reading requires global and Web reading permission and an audit entry.",
       );
     await expect.element(page.getByText(original.text)).not.toBeInTheDocument();
     expect(readForQuote).toHaveBeenCalledExactlyOnceWith({

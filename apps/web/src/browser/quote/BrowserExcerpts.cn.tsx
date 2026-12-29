@@ -59,16 +59,16 @@ const messages = {
   no_selection: msg("Select text on the page before saving an excerpt."),
   protected_selection: msg("Text from forms or protected pages cannot be saved."),
   too_large: msg("The selection or page title is too long. Try a shorter selection."),
-  missing: msg("Haken is unavailable on this Mac."),
-  outdated: msg("Update Haken to use browser excerpts."),
-  migration_required: msg("The Haken data store requires migration before use."),
+  missing: msg("Saving and reading excerpts are unavailable on this Mac."),
+  outdated: msg("The local version does not support browser excerpts."),
+  migration_required: msg("Stored data must be migrated before it can be used."),
   read_denied: msg(
-    "Excerpt history is unavailable. Haken requires global and Web reading permission and an audit entry.",
+    "Excerpt history is unavailable. Reading requires global and Web reading permission and an audit entry.",
   ),
-  rejected: msg("Haken rejected this excerpt."),
+  rejected: msg("Could not save this excerpt because it was rejected."),
   timeout: msg("The operation timed out. Try again."),
-  output_limit: msg("Haken returned too much data to display."),
-  bad_output: msg("Haken returned a response this version cannot read."),
+  output_limit: msg("The excerpt response is too large to display."),
+  bad_output: msg("Could not read the excerpt response."),
   failed: msg("Could not complete the excerpt operation."),
 } satisfies Record<BrowserExcerptErrorCode, string>;
 
@@ -361,8 +361,9 @@ export function BrowserExcerptsMenu(props: {
                     </span>
                     <span className="text-muted-foreground">
                       <T>
-                        When global and Web reading are enabled in Haken, browser history and other
-                        authorized callers can read and quote this text. Reads are audited.
+                        When global and Web reading are enabled, the excerpt history and other
+                        authorized callers can read and quote this text. Reads are recorded in the
+                        audit log.
                       </T>
                     </span>
                   </span>

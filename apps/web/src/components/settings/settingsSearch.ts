@@ -1842,7 +1842,9 @@ const SETTINGS_ROWS = [
     title: msg("Meetings & Translation"),
     to: "/settings/haken",
     searchTerms: [
-      msg("haken meeting transcript note voice translation explain native tray microphone"),
+      msg(
+        "meeting recording transcript notes translation lookup menu bar microphone privacy permissions",
+      ),
     ],
     desktopOnly: true,
     macOnly: true,
