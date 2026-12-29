@@ -1,3 +1,4 @@
+import { msg } from "gt-react-native";
 import { isWebUrl } from "./xPanelLinks.cn";
 
 /** 补丁版 react-native-webview 的 onMediaCaptureRequest 事件（见 fork-notes/x-panel.md）。 */
@@ -21,14 +22,14 @@ export function mediaCaptureDecision(request: MediaCaptureRequest, allowed: Read
   const { origin, host } = new URL(request.origin);
   const missing = (
     [
-      [request.video, "video", "摄像头"],
-      [request.audio, "audio", "麦克风"],
+      [request.video, "video", msg("camera")],
+      [request.audio, "audio", msg("microphone")],
     ] as const
   ).filter(([wanted, device]) => wanted && !allowed.has(`${origin} ${device}`));
   if (missing.length === 0) return "allow" as const;
   return {
     host,
-    devices: missing.map(([, , label]) => label).join("和"),
+    devices: missing.length === 2 ? msg("camera and microphone") : missing[0]![2],
     keys: missing.map(([, device]) => `${origin} ${device}`),
   };
 }

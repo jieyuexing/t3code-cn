@@ -179,5 +179,272 @@
   "5a9b76584d1ef9ad": "Cancel this download?",
   "d437f03c6388ad47": "What has been downloaded will be deleted.",
   "810a339cc8bad476": "Keep downloading",
-  "f31aeae456c8e92b": "Waiting for Wi-Fi"
+  "f31aeae456c8e92b": "Waiting for Wi-Fi",
+  "77aa399ef182eb0f": "X video",
+  "5a830ef8c0fa3912": "Web video",
+  "b86134ee5600c075": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " loaded subtitle (up to this point)"],
+        "other": [["count"], " loaded subtitles (up to this point)"]
+      }
+    ]
+  ],
+  "4497362fd84f0762": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " KISS bilingual subtitle"],
+        "other": [["count"], " KISS bilingual subtitles"]
+      }
+    ]
+  ],
+  "a45a25717e452d4a": "No loaded subtitles. Only the video link and progress will be attached.",
+  "a1121c6021f41be5": "Open in system browser",
+  "fa7de5b27d4622aa": "Open in new tab",
+  "ec6abf267f50c639": "Open in background tab",
+  "98b04009f9cf9250": "Open image in new tab",
+  "050792a403aeb802": "Copy image address",
+  "7ebd1429de6f1543": "Download and share image",
+  "0c1a37dfe5d1efc3": ["Tabs (", ["count"], "/", ["max"], ")"],
+  "022b6f21a444ab8a": "All 8 tabs are in use. New pages open in the current tab.",
+  "abd652514586e718": "+ New tab (X home)",
+  "f75948ebb1afa828": "Bookmarks",
+  "58d0525463d26ed0": [" · ", ["index"], "/", ["count"]],
+  "0df75a763a2d7cfd": "Your discussion topic (optional, e.g. break down the technical approach)",
+  "1d04a256c6edccb0": ["+ New “", ["directionLabel"], "” discussion draft"],
+  "cec72ac4da37fa66": "Quote the current progress in an unsent draft. You can start multiple threads for the same video.",
+  "774130dc97140bc6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Existing drafts and threads for this video (", ["count"], " item)"],
+        "other": ["Existing drafts and threads for this video (", ["count"], " items)"]
+      }
+    ]
+  ],
+  "ae1bbf72eadc9aca": "Attach quote",
+  "23e983d7406d2037": "You can also add selected text or the page body to a thread.",
+  "2223ea2fcb556730": "Quote the selection, or the page body if nothing is selected. The quote goes into the composer without sending.",
+  "f8c9d52ca3162ad6": "Ask AI",
+  "6a0211180cb422b1": "+ New draft",
+  "1a40e09a17cbd65e": ["In the same project as “", ["title"], "”"],
+  "a1d80e779bbe26c1": "Web quote",
+  "5d94c70dc634606b": "+ Child thread",
+  "c486adb47ffd58a6": ["Create a child thread under “", ["title"], "”"],
+  "075fe01b737c757c": "Reading video progress and loaded subtitles…",
+  "146ff1825ac87fde": "Connect to your computer and create a thread first.",
+  "14d6905c37107df9": "Only loaded subtitles are quoted. The quote stays in the draft until you send it.",
+  "eeeec91cf82e6b82": "Choose a thread",
+  "534bca11a9695bf5": "Tap a thread to add the quote to its composer, or tap “+ Child thread” to create a child thread first.",
+  "03ac948c4c98fbf3": "No threads yet. Connect to your computer and create one.",
+  "b3039d3a66c01623": "Userscripts",
+  "61150c9923ff830c": "Syncing from computer…",
+  "07ff61429e48e725": "Sync script library from computer",
+  "17b70a983369fcab": "Scripts changed. Tap to reload this page and apply the changes.",
+  "74f647b5bbf567b9": "No scripts on this phone yet. Connect to your computer and tap Sync above.",
+  "85f278f1d4515e81": "Script library (shared with your computer)",
+  "2c71e06be75b3dbc": "Matches this page",
+  "1a0fc8b598ac71f2": "Large desktop script. Enable on mobile when needed.",
+  "1d487dc5b3bc2704": ["Enable ", ["name"]],
+  "ed50794df9be55af": "Script commands for this page",
+  "77caa41d8ec3723e": "Look up / Translate",
+  "a1c026ecc46d3084": "Translate to English / Polish",
+  "69347341ec140d4b": "Added to vocabulary",
+  "d659e2e158dea335": "Can’t reach the computer. Nothing was saved.",
+  "f1d1878e819697c5": ["Couldn’t save: ", ["reason"]],
+  "e4d7655a06fdc514": "Vocabulary can’t be saved from this page",
+  "4aad7757ad5816cb": "Save expression",
+  "da0d62d07412aaf4": "Add to vocabulary",
+  "47c9b0e8048ab70d": "Generating…",
+  "372def6239177529": "Explain",
+  "be2c7f62cf39e562": "Generating more suggestions…",
+  "3e9ddb26c2c59bcc": "Changes",
+  "6d45325f3a78dfd7": "Natural expressions",
+  "1044ab0918c29e2e": "Looking up…",
+  "f4d2b2746e6a8934": "Generating an explanation. This may take a few seconds…",
+  "9f4fbc3eb45732ca": ["Allow ", ["host"], " to use the ", ["devices"], "?"],
+  "2407b77bb0e4ed9a": "This applies to this site until you close the app.",
+  "d2e670cbdca18deb": ["Open with the system ", ["app"], " app?"],
+  "7045e722c8ab47f6": "This link wants to open another app",
+  "ad61d50ca724b48b": ["Open the web version in the browser?\n", ["url"]],
+  "37f5bad9b03bf40f": "Open web version",
+  "c0bdeb799bbd3aa0": "Can’t reach the computer. Showing last synced bookmarks.",
+  "1f6123d7e2838c77": "The bookmark file is damaged. Bookmarks are read-only until the file is fixed on the computer.",
+  "eb3dce8a0d0e0e68": "Can’t reach the computer",
+  "af4510640e19bca3": "Connect to the computer to save bookmarks.",
+  "103aadac72c50ee1": "Bookmarks are read-only",
+  "2cd465f5b10a61ee": "The bookmark file is damaged. Fix it on the computer before making changes.",
+  "0f8db4dd74584d78": "Couldn’t bookmark page",
+  "f00b088438cd9da1": "You can bookmark up to 100 web pages.",
+  "1ace49f3ab717e64": "Couldn’t save bookmark",
+  "5edc8135a55012f8": "The computer rejected the change. Try again later.",
+  "81696c1cac826ff1": "Couldn’t create video discussion draft",
+  "9119c0596650dc8e": "Try again later.",
+  "f8418bdd8a4532dd": "Couldn’t attach video quote",
+  "f158dcda07a24692": "Select text first",
+  "69f0050fc1bdb39b": "To explain selected text, press and hold on the page and select some text.",
+  "86f13173a6b755c9": "Couldn’t write to thread",
+  "16668ce6a49b9661": "Couldn’t download image",
+  "3b639fdf2b74e124": "The image may require a login, or this phone may not support file sharing.",
+  "e4cadc6a8a6245da": "Remove bookmark",
+  "ff345db579b42ef8": "Bookmark this page",
+  "b5c174da0876d7cb": "Request mobile site",
+  "8c2b0d2b7a8e2123": "Request desktop site",
+  "c4828c33d09ed09c": "Go forward",
+  "b65004c29af881cf": "Search or enter a URL",
+  "cc423ba542c74378": "Reload",
+  "e3999ea7e44a618e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tabs, ", ["count"], " tab"],
+        "other": ["Tabs, ", ["count"], " tabs"]
+      }
+    ]
+  ],
+  "17b6686c523fbd88": "Download started. Check notifications for progress.",
+  "b84f904b432c7c7a": "Storage permission is required to download.",
+  "02c7b65ca1faedcf": "A child thread is already being created under this thread.",
+  "f9d66e87257aa5fa": "The child thread was created, but the quote couldn’t be added. Open the AI panel and tap the child thread to try again.",
+  "07a10e66833e561d": "The child thread was created with the quote in its composer. Wait for settings to sync before you open it and send.",
+  "92ea214778ce2789": ["Child thread created under “", ["title"], "”"],
+  "ed8f9dc05b13edd2": "This thread’s composer has too many quotes. Remove some and try again.",
+  "272bc93f9b4b04a6": "Couldn’t find the video discussion draft or thread.",
+  "b26438baba5d8584": "Summarize page",
+  "318ad16095481aea": "Translate to Chinese",
+  "ce4d45ebb2e75227": "Explain selected text",
+  "3e603cb90ade59eb": "Extract key points and to-dos",
+  "a0900fa5b9e80f4f": "camera",
+  "6a820ec12272a18e": "microphone",
+  "e87077e7d8d47e9d": "camera and microphone",
+  "a47409aa19f215b3": "Can’t reach the computer. You can still browse, but language tools are unavailable.",
+  "7e77f9a8ce30d931": [
+    "Language tools are unavailable because ",
+    ["tool"],
+    " isn’t installed on the computer"
+  ],
+  "341fc429a1a0504f": ["Update ", ["tool"], " on the computer"],
+  "f1e06e4d937fd513": [["tool"], " timed out. Try again later."],
+  "be2c426e63e8b51a": "Lookups are unavailable on intranet pages",
+  "7d7848ca26da2706": "Lookups are unavailable on company pages",
+  "b85f8a7b9da6a050": "Lookups are unavailable on this page",
+  "66877c4badcd05aa": "UK",
+  "339e07481cc1bb82": "US",
+  "3acf57da9cbabccb": "No results for this word",
+  "806dbcacfc6c1e3f": [
+    "Lookup is unavailable because outbound translation is disabled in ",
+    ["tool"]
+  ],
+  "95369fd28e0186d6": "The dictionary returned no results and translation is unavailable",
+  "7fcf70ead7d9bcea": "The selected text can’t be looked up",
+  "14554425ca576a5c": "Lookup failed. Try again later.",
+  "26a06df0815fb2cf": "Translation timed out",
+  "d33d1b4d4b939ab4": ["Outbound translation is disabled in ", ["tool"]],
+  "2d1736070c4fc476": "Translation is temporarily unavailable",
+  "1cfb2df3200a2ca0": "Explanation quota reached. Try again later.",
+  "31c153edf0b8cc5e": ["No explanation model is configured in ", ["tool"]],
+  "be0ea92d023d19b3": ["Outbound explanations are disabled in ", ["tool"]],
+  "f5259938f533754b": "Explanation timed out",
+  "25544f4785d024b0": "Couldn’t generate an explanation. Try again later.",
+  "acf099363253a6a5": "Casual",
+  "d64b34892912ad5c": "Neutral",
+  "8fc962ba87dc0a31": "Formal",
+  "bcd7b741e4aa6eac": "Concise",
+  "70668c757c3cf818": "Model quota reached. Try again later.",
+  "7ba481dc2e24b960": "Generation timed out. Try again later.",
+  "bc9698ae51fe0990": ["The text is empty or exceeds ", ["max"], " characters"],
+  "3450ab9a38350b4a": "Generation failed. Try again later.",
+  "b0a9b94bc192b663": "Can’t reach the computer. Using scripts cached on this phone.",
+  "36ebf7f648ecf22b": "This version of T3 on your computer doesn’t support the script library. Update it and sync again.",
+  "eb8896dbca0c1c14": "The computer returned an invalid script list. Using scripts cached on this phone.",
+  "586bc365d7a7e96c": ["Added ", ["name"], " ", ["version"]],
+  "61eb4b3061c7057d": ["Removed ", ["name"]],
+  "8bc48199988143fb": [["previous"], "; ", ["next"]],
+  "53a99ccb018184f1": [
+    [
+      "total",
+      "plural",
+      {
+        "one": ["Up to date (", ["total"], " script)"],
+        "other": ["Up to date (", ["total"], " scripts)"]
+      }
+    ]
+  ],
+  "6bd2a8b0f276fb02": [
+    [
+      "failed",
+      "plural",
+      {
+        "one": [
+          ["summary"],
+          ". ",
+          ["failed"],
+          " script failed to download. Using the previous cached copy."
+        ],
+        "other": [
+          ["summary"],
+          ". ",
+          ["failed"],
+          " scripts failed to download. Using previous cached copies."
+        ]
+      }
+    ]
+  ],
+  "f638ab31be9bcb4c": "English practice",
+  "51753efda17ee053": "Analyze ideas",
+  "dc4d89cd58c54576": "Open discussion",
+  "5beba16f2b877049": "Video information isn’t read on private or restricted pages.",
+  "d960b0eb79e59623": "This page doesn’t have a recognizable web video.",
+  "c3fd6a1f63d456f6": "No visible video detected.",
+  "42eaef5d6e8375a3": "Several videos are visible. Couldn’t identify which one is playing.",
+  "33f0dda14e479858": "Couldn’t identify the current post or video. Open the post and try again.",
+  "3afdf20f437a55f5": "Couldn’t identify the video URL. Only a page quote is available.",
+  "f8eb0da5d316b560": ["Thread · ", ["direction"], ["time"]],
+  "9aadfe8b6d2b15ab": "Send failed · Restored to draft",
+  "485357d0ea2a0318": "Waiting for thread creation",
+  "2ed4b1c59d0d461b": ["Thread (computer disconnected) · ", ["direction"]],
+  "a6e995050bcf246c": "Draft · Tap to continue editing",
+  "4ff4a797ba41bcf3": "mail",
+  "ab1b8713bab6e04d": "phone",
+  "a332c7c797383e4e": "messaging",
+  "83272dc8934f2ce8": "Clear tag filter",
+  "b2321976abece619": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["Reset (", ["count"], " excluded)"]
+      }
+    ]
+  ],
+  "cc61c0e08d01bcfe": "All",
+  "069634c4403401e8": "Tap to filter by this tag, or press and hold to exclude it",
+  "a9c744b211a180ea": "Tags",
+  "5a1b0dfd88be1057": "Couldn’t update tags. Try again later.",
+  "a8e97754b619352e": "Couldn’t read the computer’s tag rules. The tag is still in place to preserve its protection. Check the connection and try again.",
+  "a308c931410d1437": "This tag already exists",
+  "f39803a59ab5d87e": "Manage thread tags",
+  "a6400c2ac246d3dd": "Enter a new tag name…",
+  "c1fdf153780cfba3": ["Remove tag ", ["tag"]],
+  "46cd31a7cd068bbd": ["+ Restore #", ["tag"]],
+  "2c5c798252f91fdc": "Add",
+  "33a91ddae6b3d121": "Current tags (tap to remove)",
+  "439560705826a50f": "No tags",
+  "a4f43ec3d6dbdef6": "Auto",
+  "9b4c1dc923fc495c": "Suggested tags (tap to toggle)",
+  "2c0950ff5d00e881": "Removed automatic tags (tap to restore)",
+  "b41635f4659da0e2": "Tag can’t be empty",
+  "133fb3dd191ab712": "Tags must be on one line and can’t contain control characters",
+  "9165437145fd579d": "Tags can’t be longer than 64 characters",
+  "9ed70a9f3030d37e": "The prefix cn: is reserved",
+  "2e26d75032930a20": "Saving…",
+  "bf60f16a47a457d7": "the lookup tool",
+  "6b183ef84ea52415": "Open",
+  "4e51d5cd02090ec4": "More"
 }

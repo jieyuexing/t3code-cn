@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { part, plural, useGT } from "gt-react-native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Haptics from "expo-haptics";
@@ -163,6 +163,7 @@ export function useMobileThreadTagFilter(
 }
 
 export function MobileTagFilterBar(props: { readonly filter: MobileThreadTagFilterState }) {
+  const gt = useGT();
   const { filter } = props;
   const showStrip = filter.tagCounts.length > 0 || filter.hasActiveFilter;
   const majorTags = resolveMajorTags(filter.serverRules);
@@ -179,14 +180,19 @@ export function MobileTagFilterBar(props: { readonly filter: MobileThreadTagFilt
             {filter.hasActiveFilter ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="清除标签筛选"
+                accessibilityLabel={gt`Clear tag filter`}
                 onPress={() => filter.clearFilters()}
                 className="h-7 flex-row items-center rounded-full border border-secondary-border bg-secondary px-2.5 active:opacity-75"
               >
                 <Text className="text-xs font-medium text-secondary-foreground">
                   {filter.excludedTags.length > 0
-                    ? `重置 (${filter.excludedTags.length} 排除)`
-                    : "全部"}
+                    ? gt`${plural(
+                        { count: filter.excludedTags.length },
+                        {
+                          other: part`Reset (${{ count: filter.excludedTags.length }} excluded)`,
+                        },
+                      )}`
+                    : gt`All`}
                 </Text>
               </Pressable>
             ) : null}
@@ -200,7 +206,7 @@ export function MobileTagFilterBar(props: { readonly filter: MobileThreadTagFilt
                   key={item.tag.toLowerCase()}
                   accessibilityRole="button"
                   accessibilityState={{ selected: isSelected }}
-                  accessibilityHint="点按筛选此标签，长按排除此标签"
+                  accessibilityHint={gt`Tap to filter by this tag, or press and hold to exclude it`}
                   onPress={() => filter.selectTag(isSelected ? null : item.tag)}
                   onLongPress={() => {
                     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});

@@ -1,3 +1,4 @@
+import { mSource } from "gt-react-native";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { afterAll, beforeEach, describe, expect, it } from "vite-plus/test";
 
@@ -19,7 +20,7 @@ import {
   promoteVideoDiscussionDraft,
   recordVideoDiscussionDraft,
   removeDiscussionFromStore,
-  resolveVideoDirectionLabel,
+  videoDirectionLabel,
   resolveVideoDiscussionItems,
   resolveVideoIdentity,
   selectActiveVideoContext,
@@ -466,16 +467,22 @@ describe("陪读记录持久化、多会话、跨视频隔离与坏样本防护"
       threads: [{ environmentId: envA, id: thread2, title: "同环境", archivedAt: null }],
     };
     expect(
-      resolveVideoDiscussionItems({
+      resolveVideoDiscussionItems(
+        {
+          ...snapshot,
+          drafts: {},
+          queuedCreations: new Set([`${envA}:${thread1}`]),
+        },
+        mSource,
+      )[0]?.subtitle,
+    ).toContain("Waiting for thread creation");
+    const retry = resolveVideoDiscussionItems(
+      {
         ...snapshot,
-        drafts: {},
-        queuedCreations: new Set([`${envA}:${thread1}`]),
-      })[0]?.subtitle,
-    ).toContain("等待创建");
-    const retry = resolveVideoDiscussionItems({
-      ...snapshot,
-      drafts: { recovered: { text: "retry" } },
-    })[0]?.record;
+        drafts: { recovered: { text: "retry" } },
+      },
+      mSource,
+    )[0]?.record;
     expect(retry?.draftKey).toBe("recovered");
     expect(retry?.threadId).toBeUndefined();
     expect(
@@ -504,26 +511,32 @@ describe("陪读记录持久化、多会话、跨视频隔离与坏样本防护"
     expect(after.items.find((item) => item.id === "rec-b")?.draftKey).toBe("draft-b");
 
     // 对齐实时草稿/会话：空草稿、已归档或已加载环境中不存在的会话被过滤，离线环境保留
-    const resolved = resolveVideoDiscussionItems({
-      store: after,
-      videoKey: videoA.video.identity.videoKey,
-      drafts: {
-        "draft-2": { text: "还在写", context: { records: [] } },
-        "draft-3": { text: "   ", context: { records: [] } },
+    const resolved = resolveVideoDiscussionItems(
+      {
+        store: after,
+        videoKey: videoA.video.identity.videoKey,
+        drafts: {
+          "draft-2": { text: "还在写", context: { records: [] } },
+          "draft-3": { text: "   ", context: { records: [] } },
+        },
+        threads: [{ environmentId: envA, id: thread1, title: "英语陪读主线", archivedAt: null }],
       },
-      threads: [{ environmentId: envA, id: thread1, title: "英语陪读主线", archivedAt: null }],
-    });
+      mSource,
+    );
     expect(resolved.map((item) => [item.record.id, item.kind, item.title])).toEqual([
       ["rec-1", "thread", "英语陪读主线"],
-      ["rec-2", "draft", "英语学习 · 01:35"],
+      ["rec-2", "draft", "English practice · 01:35"],
     ]);
 
-    const offlineResolved = resolveVideoDiscussionItems({
-      store: after,
-      videoKey: videoA.video.identity.videoKey,
-      drafts: {},
-      threads: [{ environmentId: envB, id: thread2, title: "别的环境", archivedAt: null }],
-    });
+    const offlineResolved = resolveVideoDiscussionItems(
+      {
+        store: after,
+        videoKey: videoA.video.identity.videoKey,
+        drafts: {},
+        threads: [{ environmentId: envB, id: thread2, title: "别的环境", archivedAt: null }],
+      },
+      mSource,
+    );
     expect(offlineResolved).toHaveLength(1);
     expect(offlineResolved[0]?.offlineThread).toBe(true);
   });
@@ -606,9 +619,9 @@ describe("陪读记录持久化、多会话、跨视频隔离与坏样本防护"
     expect(videoUrlWithTimestamp("https://x.com/alice/status/1234567890", 60)).toBe(
       "https://x.com/alice/status/1234567890",
     );
-    expect(resolveVideoDirectionLabel("english")).toBe("英语学习");
-    expect(resolveVideoDirectionLabel("custom", "   ")).toBe("自由讨论");
-    expect(resolveVideoDirectionLabel("custom", "  拆解叙事  ")).toBe("拆解叙事");
+    expect(videoDirectionLabel("english", mSource)).toBe("English practice");
+    expect(videoDirectionLabel("custom", mSource, "   ")).toBe("Open discussion");
+    expect(videoDirectionLabel("custom", mSource, "  拆解叙事  ")).toBe("拆解叙事");
     expect(buildVideoDirectionPrompt("custom", "拆解叙事")).toContain("讨论方向：拆解叙事");
   });
 });

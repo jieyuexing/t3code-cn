@@ -1,5 +1,7 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only copy, outside upstream catalogs */
+import { msg, type Msg } from "gt-react-native";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+
+import type { MessageResolver } from "../../i18n/messages";
 
 const DISCUSSIONS_FILE = "video-discussions.json";
 const STORAGE_VERSION = 1;
@@ -18,38 +20,64 @@ export type VideoPlatform = "youtube" | "x" | "web";
 
 export interface VideoDirectionPreset {
   readonly id: VideoDiscussionDirection;
-  readonly label: string;
+  readonly label: string | Msg;
   readonly prompt: string;
 }
 
 export const VIDEO_DIRECTION_PRESETS: ReadonlyArray<VideoDirectionPreset> = [
   {
     id: "english",
-    label: "英语学习",
+    label: msg("English practice"),
     prompt:
       "我是英语初学者，词汇量很小。请从引用里选一句短句，用中文讲一个常用词，给出美式音标、一个发音要点和一个简单例句。最后只问我一个小问题，等我回答。如果没有英文字幕，先请我补一句原文，别猜视频内容。",
   },
   {
     id: "value",
-    label: "价值分析",
+    label: msg("Analyze ideas"),
     prompt:
       "请围绕上面的视频引用做价值分析：提炼核心观点与隐含前提，区分事实/推论/情绪表达，指出值得采纳的洞察与需要警惕的偏差；如果当前没有字幕，请明确标注信息不足并告诉我需要补充哪些内容。",
   },
   {
     id: "custom",
-    label: "自由讨论",
+    label: msg("Open discussion"),
     prompt:
       "请先简短确认上面的视频来源与当前进度，再围绕我填写的方向或后续问题陪我展开讨论；不要假设未提供的字幕内容。",
   },
 ];
 
-export function resolveVideoDirectionLabel(
+// 旧记录的自填方向和默认方向共用一个字段。保存时沿用原值，显示时按方向选词条。
+const STORED_DIRECTION_LABELS = {
+  english: "英语学习",
+  value: "价值分析",
+  custom: "自由讨论",
+} satisfies Record<VideoDiscussionDirection, string>;
+
+function storedVideoDirectionLabel(
   direction: VideoDiscussionDirection,
   customDirection?: string,
 ): string {
   const custom = (customDirection ?? "").trim().slice(0, MAX_DIRECTION_CHARS);
-  if (direction === "custom") return custom || "自由讨论";
-  return VIDEO_DIRECTION_PRESETS.find((item) => item.id === direction)?.label ?? "自由讨论";
+  return (direction === "custom" && custom) || STORED_DIRECTION_LABELS[direction];
+}
+
+export function videoDirectionLabel(
+  direction: VideoDiscussionDirection,
+  resolve: MessageResolver,
+  customDirection?: string,
+): string {
+  const custom = (customDirection ?? "").trim().slice(0, MAX_DIRECTION_CHARS);
+  if (direction === "custom" && custom) return custom;
+  const preset = VIDEO_DIRECTION_PRESETS.find((item) => item.id === direction);
+  return resolve(preset?.label ?? msg("Open discussion"));
+}
+
+export function videoDiscussionDirectionLabel(
+  record: VideoDiscussionRecord,
+  resolve: MessageResolver,
+): string {
+  const custom =
+    record.directionLabel === STORED_DIRECTION_LABELS.custom ? undefined : record.directionLabel;
+  return videoDirectionLabel(record.direction, resolve, custom);
 }
 
 export function buildVideoDirectionPrompt(
@@ -108,7 +136,7 @@ export interface ActiveVideoContext {
 
 export type VideoContextResolution =
   | { readonly status: "ok"; readonly video: ActiveVideoContext }
-  | { readonly status: "none"; readonly reason: string };
+  | { readonly status: "none"; readonly reason: string | Msg };
 
 export interface VideoDiscussionRecord {
   readonly id: string;
@@ -543,12 +571,16 @@ export function selectActiveVideoContext(
   rawCandidates: unknown,
 ): VideoContextResolution {
   if (!isAllowedVideoPageUrl(pageUrl)) {
-    return { status: "none", reason: "当前页面属于私密或受限页面，不读取视频信息。" };
+    return {
+      status: "none",
+      reason: msg("Video information isn’t read on private or restricted pages."),
+    };
   }
   const parsedPage = safeUrl(pageUrl);
-  if (parsedPage === null) return { status: "none", reason: "当前不是可识别的网页视频。" };
+  if (parsedPage === null)
+    return { status: "none", reason: msg("This page doesn’t have a recognizable web video.") };
   if (!Array.isArray(rawCandidates) || rawCandidates.length === 0) {
-    return { status: "none", reason: "未检测到可见的视频。" };
+    return { status: "none", reason: msg("No visible video detected.") };
   }
   const visible = rawCandidates
     .map(parseCandidate)
@@ -557,7 +589,7 @@ export function selectActiveVideoContext(
         item !== null && item.visibleRatio > 0 && item.visibleArea >= 120 * 80,
     );
   if (visible.length === 0) {
-    return { status: "none", reason: "未检测到可见的视频。" };
+    return { status: "none", reason: msg("No visible video detected.") };
   }
 
   const playing = visible.filter((item) => !item.paused && !item.ended);
@@ -568,7 +600,10 @@ export function selectActiveVideoContext(
   if (second !== undefined && best.visibleArea > 0) {
     const ratio = second.visibleArea / best.visibleArea;
     if (playing.length >= 2 || ratio >= 0.85) {
-      return { status: "none", reason: "页面上有多个可见视频，无法可靠定位正在看的那一个。" };
+      return {
+        status: "none",
+        reason: msg("Several videos are visible. Couldn’t identify which one is playing."),
+      };
     }
   }
 
@@ -577,8 +612,8 @@ export function selectActiveVideoContext(
     return {
       status: "none",
       reason: isXHost(parsedPage.hostname)
-        ? "没能可靠定位到当前帖子或视频序号，点进帖子详情页再试。"
-        : "没能可靠识别当前视频地址，仅保留普通网页引用。",
+        ? msg("Couldn’t identify the current post or video. Open the post and try again.")
+        : msg("Couldn’t identify the video URL. Only a page quote is available."),
     };
   }
 
@@ -798,7 +833,7 @@ function parseRecord(raw: unknown): VideoDiscussionRecord | null {
     videoUrl: videoUrl.slice(0, MAX_URL_CHARS),
     ...(str("recoveryDraftKey") ? { recoveryDraftKey: str("recoveryDraftKey") } : {}),
     direction,
-    directionLabel: resolveVideoDirectionLabel(direction, str("directionLabel")),
+    directionLabel: storedVideoDirectionLabel(direction, str("directionLabel")),
     ...(timestampSec !== undefined ? { timestampSec } : {}),
     ...(draftKey ? { draftKey } : {}),
     ...(hasThread
@@ -892,32 +927,36 @@ export interface ResolvedVideoDiscussionItem {
  * - 已归档或已确认从已加载环境中删除的会话不展示
  * - 离线未加载环境的会话保留入口并标明状态，绝不误绑到同名/其他会话
  */
-export function resolveVideoDiscussionItems(input: {
-  readonly store: VideoDiscussionsStore;
-  readonly videoKey: string;
-  readonly queuedCreations?: ReadonlySet<string>;
-  readonly drafts: Readonly<
-    Record<
-      string,
-      {
-        readonly text: string;
-        readonly context?: { readonly records: ReadonlyArray<unknown> } | null | undefined;
-      }
-    >
-  >;
-  readonly threads: ReadonlyArray<{
-    readonly environmentId: EnvironmentId;
-    readonly id: ThreadId;
-    readonly title: string;
-    readonly archivedAt: string | null;
-  }>;
-}): ReadonlyArray<ResolvedVideoDiscussionItem> {
+export function resolveVideoDiscussionItems(
+  input: {
+    readonly store: VideoDiscussionsStore;
+    readonly videoKey: string;
+    readonly queuedCreations?: ReadonlySet<string>;
+    readonly drafts: Readonly<
+      Record<
+        string,
+        {
+          readonly text: string;
+          readonly context?: { readonly records: ReadonlyArray<unknown> } | null | undefined;
+        }
+      >
+    >;
+    readonly threads: ReadonlyArray<{
+      readonly environmentId: EnvironmentId;
+      readonly id: ThreadId;
+      readonly title: string;
+      readonly archivedAt: string | null;
+    }>;
+  },
+  resolve: MessageResolver,
+): ReadonlyArray<ResolvedVideoDiscussionItem> {
   const records = listDiscussionsForVideo(input.store, input.videoKey);
   if (records.length === 0) return [];
   const loadedEnvs = new Set(input.threads.map((t) => t.environmentId));
   const byKey = new Map(input.threads.map((t) => [`${t.environmentId}:${t.id}`, t] as const));
   const out: ResolvedVideoDiscussionItem[] = [];
   for (const record of records) {
+    const direction = videoDiscussionDirectionLabel(record, resolve);
     const timeLabel =
       record.timestampSec !== undefined && record.timestampSec > 0
         ? ` · ${formatTimestamp(record.timestampSec)}`
@@ -929,8 +968,8 @@ export function resolveVideoDiscussionItems(input: {
         out.push({
           record,
           kind: "thread",
-          title: live.title || `${record.directionLabel}${timeLabel}`,
-          subtitle: `会话 · ${record.directionLabel}${timeLabel}`,
+          title: live.title || `${direction}${timeLabel}`,
+          subtitle: resolve(msg`Thread · ${{ direction }}${{ time: timeLabel }}`),
           offlineThread: false,
         });
       } else if (record.recoveryDraftKey && input.drafts[record.recoveryDraftKey]?.text.trim()) {
@@ -938,24 +977,24 @@ export function resolveVideoDiscussionItems(input: {
         out.push({
           record: { ...rest, draftKey: record.recoveryDraftKey },
           kind: "draft",
-          title: `${record.directionLabel}${timeLabel}`,
-          subtitle: "发送失败 · 已恢复到草稿",
+          title: `${direction}${timeLabel}`,
+          subtitle: resolve(msg("Send failed · Restored to draft")),
           offlineThread: false,
         });
       } else if (input.queuedCreations?.has(`${record.environmentId}:${record.threadId}`)) {
         out.push({
           record,
           kind: "thread",
-          title: `${record.directionLabel}${timeLabel}`,
-          subtitle: "等待创建会话",
+          title: `${direction}${timeLabel}`,
+          subtitle: resolve(msg("Waiting for thread creation")),
           offlineThread: false,
         });
       } else if (!loadedEnvs.has(record.environmentId)) {
         out.push({
           record,
           kind: "thread",
-          title: `${record.directionLabel}${timeLabel}`,
-          subtitle: `会话（当前未连上电脑） · ${record.directionLabel}`,
+          title: `${direction}${timeLabel}`,
+          subtitle: resolve(msg`Thread (computer disconnected) · ${{ direction }}`),
           offlineThread: true,
         });
       }
@@ -969,8 +1008,8 @@ export function resolveVideoDiscussionItems(input: {
     out.push({
       record,
       kind: "draft",
-      title: `${record.directionLabel}${timeLabel}`,
-      subtitle: "草稿 · 点按继续编辑",
+      title: `${direction}${timeLabel}`,
+      subtitle: resolve(msg("Draft · Tap to continue editing")),
       offlineThread: false,
     });
   }
@@ -1026,7 +1065,7 @@ export function recordVideoDiscussionDraft(input: {
     videoKey: input.video.identity.videoKey,
     videoUrl: input.video.identity.canonicalUrl,
     direction: input.direction,
-    directionLabel: resolveVideoDirectionLabel(input.direction, input.customDirection),
+    directionLabel: storedVideoDirectionLabel(input.direction, input.customDirection),
     timestampSec: Math.floor(Math.max(0, input.video.currentTime)),
     draftKey: input.draftKey,
     createdAt: now,

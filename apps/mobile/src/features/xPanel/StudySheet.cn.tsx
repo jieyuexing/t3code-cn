@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { msg, T, useGT, useMessages, type Msg } from "gt-react-native";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Speech from "expo-speech";
 import { useEffect, useState } from "react";
@@ -16,6 +16,7 @@ import {
   markdownBlocks,
   parseStudyOutcome,
   quickCompose,
+  resolveStudyNotice,
   type ComposeResult,
   type StudyOutcome,
 } from "./studyLogic.cn";
@@ -67,16 +68,23 @@ type Keyed<T> = {
   readonly value: T;
 };
 
+export const STUDY_MODE_LABELS = {
+  lookup: msg("Look up / Translate"),
+  compose: msg("Translate to English / Polish"),
+};
+
 export function StudySheet(props: {
   readonly request: StudyRequest;
   readonly environmentId: EnvironmentId | null;
   readonly onDismiss: () => void;
 }) {
+  const gt = useGT();
+  const m = useMessages();
   const { request, environmentId } = props;
   const [loaded, setLoaded] = useState<Keyed<StudyOutcome | null> | null>(null);
   const [quick, setQuick] = useState<Keyed<ComposeResult | null> | null>(null);
   const [explained, setExplained] = useState<StudyOutcome | null | "loading" | undefined>();
-  const [saved, setSaved] = useState<ReadonlyMap<string, string>>(new Map());
+  const [saved, setSaved] = useState<ReadonlyMap<string, string | Msg>>(new Map());
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the paired computer's haken once per opened request
   useEffect(() => {
@@ -114,7 +122,7 @@ export function StudySheet(props: {
     translation: string | null,
     note?: string,
   ) => {
-    setSaved((prev) => new Map(prev).set(key, "保存中…"));
+    setSaved((prev) => new Map(prev).set(key, msg({ context: "saving vocabulary" })`Saving…`));
     const outcome = await study(environmentId, "vocab", {
       word,
       translation,
@@ -123,12 +131,12 @@ export function StudySheet(props: {
     });
     const text =
       outcome?.status === "ok"
-        ? "已加入生词本"
+        ? msg("Added to vocabulary")
         : outcome === null
-          ? "连不上电脑，没存上"
+          ? msg("Can’t reach the computer. Nothing was saved.")
           : outcome.status === "error"
-            ? `没存上：${outcome.message || outcome.code}`
-            : "这个页面不存生词";
+            ? msg`Couldn’t save: ${{ reason: outcome.message || outcome.code }}`
+            : msg("Vocabulary can’t be saved from this page");
     setSaved((prev) => new Map(prev).set(key, text));
   };
 
@@ -136,7 +144,7 @@ export function StudySheet(props: {
     entry?.request === request && entry.environmentId === environmentId;
   const outcome = loaded !== null && belongs(loaded) ? loaded.value : undefined;
   const quickResult = quick !== null && belongs(quick) ? quick.value : null;
-  const title = request.mode === "lookup" ? "查词翻译" : "中转英 / 改地道";
+  const title = m(STUDY_MODE_LABELS[request.mode]);
 
   return (
     <Sheet title={title} onClose={props.onDismiss}>
@@ -150,16 +158,19 @@ export function StudySheet(props: {
           (() => {
             const screen = composeScreen(outcome, quickResult);
             const { result } = screen;
+            const notice = screen.notice === null ? null : resolveStudyNotice(screen.notice, m);
             return (
               <View className="gap-3">
                 {result === null ? (
                   <Text className="text-sm text-foreground">
-                    {screen.loading ? "生成中…" : screen.notice}
+                    {screen.loading ? gt`Generating…` : notice}
                   </Text>
                 ) : null}
                 {result?.options.map((option) => (
                   <View key={option.text} className="gap-1.5 rounded-xl border border-border p-3">
-                    <Text className="text-xs text-foreground-muted">{option.toneLabel}</Text>
+                    <Text className="text-xs text-foreground-muted">
+                      {option.toneLabel ? m(option.toneLabel) : ""}
+                    </Text>
                     <Text selectable className="text-sm text-foreground">
                       {option.text}
                     </Text>
@@ -168,11 +179,11 @@ export function StudySheet(props: {
                     ) : null}
                     <View className="flex-row gap-2">
                       <SmallButton
-                        label="复制"
+                        label={gt`Copy`}
                         onPress={() => void tryCopyTextWithHaptic(option.text)}
                       />
                       <SmallButton
-                        label="朗读"
+                        label={gt`Read aloud`}
                         onPress={() => {
                           void Speech.stop();
                           Speech.speak(option.text, { language: "en-US" });
@@ -182,13 +193,17 @@ export function StudySheet(props: {
                   </View>
                 ))}
                 {result !== null && screen.loading ? (
-                  <Text className="text-sm text-foreground-muted">正在生成更多说法…</Text>
+                  <Text className="text-sm text-foreground-muted">
+                    <T>Generating more suggestions…</T>
+                  </Text>
                 ) : null}
-                {result !== null && screen.notice !== null ? (
-                  <Text className="text-sm text-foreground">{screen.notice}</Text>
+                {result !== null && notice !== null ? (
+                  <Text className="text-sm text-foreground">{notice}</Text>
                 ) : null}
                 {result?.changes.length ? (
-                  <Text className="text-xs font-semibold text-foreground-muted">改动点</Text>
+                  <Text className="text-xs font-semibold text-foreground-muted">
+                    <T>Changes</T>
+                  </Text>
                 ) : null}
                 {result?.changes.map((change) => (
                   <Text key={`${change.from}→${change.to}`} className="text-sm text-foreground">
@@ -197,7 +212,9 @@ export function StudySheet(props: {
                   </Text>
                 ))}
                 {result?.expressions.length ? (
-                  <Text className="text-xs font-semibold text-foreground-muted">地道表达</Text>
+                  <Text className="text-xs font-semibold text-foreground-muted">
+                    <T>Natural expressions</T>
+                  </Text>
                 ) : null}
                 {result?.expressions.map((expression) => (
                   <View key={expression.en} className="flex-row items-center gap-2">
@@ -206,7 +223,7 @@ export function StudySheet(props: {
                       {expression.zh ? `　${expression.zh}` : ""}
                     </Text>
                     <SmallButton
-                      label={saved.get(expression.en) ?? "存表达"}
+                      label={m(saved.get(expression.en) ?? msg("Save expression"))}
                       onPress={() =>
                         void saveVocab(expression.en, expression.en, expression.zh, expression.note)
                       }
@@ -217,12 +234,18 @@ export function StudySheet(props: {
             );
           })()
         ) : outcome === undefined ? (
-          <Text className="text-sm text-foreground-muted">查询中…</Text>
+          <Text className="text-sm text-foreground-muted">
+            <T>Looking up…</T>
+          </Text>
         ) : (
           (() => {
-            const view = lookupView(outcome);
+            const view = lookupView(outcome, m);
             if ("notice" in view)
-              return <Text className="text-sm text-foreground">{view.notice}</Text>;
+              return (
+                <Text className="text-sm text-foreground">
+                  {resolveStudyNotice(view.notice, m)}
+                </Text>
+              );
             const { card } = view;
             const vocabState = saved.get("word");
             return (
@@ -240,18 +263,21 @@ export function StudySheet(props: {
                   </Text>
                 ))}
                 <Text className="text-base text-foreground">
-                  {card.translation ?? card.translationNotice}
+                  {card.translation ??
+                    (card.translationNotice === null
+                      ? null
+                      : resolveStudyNotice(card.translationNotice, m))}
                 </Text>
                 <View className="flex-row flex-wrap gap-2">
                   <SmallButton
-                    label="朗读"
+                    label={gt`Read aloud`}
                     onPress={() => {
                       void Speech.stop();
                       Speech.speak(card.text, { language: "en-US" });
                     }}
                   />
                   <SmallButton
-                    label="讲解"
+                    label={gt`Explain`}
                     onPress={() => {
                       setExplained("loading");
                       void study(environmentId, "explain", {
@@ -261,17 +287,23 @@ export function StudySheet(props: {
                     }}
                   />
                   <SmallButton
-                    label={vocabState ?? "加入生词本"}
+                    label={m(vocabState ?? msg("Add to vocabulary"))}
                     onPress={() => void saveVocab("word", card.text, card.translation)}
                   />
                 </View>
                 {explained === undefined ? null : explained === "loading" ? (
-                  <Text className="text-sm text-foreground-muted">讲解生成中，可能要十几秒…</Text>
+                  <Text className="text-sm text-foreground-muted">
+                    <T>Generating an explanation. This may take a few seconds…</T>
+                  </Text>
                 ) : (
                   (() => {
                     const explanation = explainView(explained);
                     if ("notice" in explanation)
-                      return <Text className="text-sm text-foreground">{explanation.notice}</Text>;
+                      return (
+                        <Text className="text-sm text-foreground">
+                          {resolveStudyNotice(explanation.notice, m)}
+                        </Text>
+                      );
                     return markdownBlocks(explanation.markdown).map((block, index) => (
                       <Text
                         // oxlint-disable-next-line react/no-array-index-key -- lines of one fixed explanation

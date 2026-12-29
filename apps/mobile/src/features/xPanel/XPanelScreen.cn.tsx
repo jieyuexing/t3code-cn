@@ -1,4 +1,5 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { getMessages, msg, part, plural, useGT, useMessages } from "gt-react-native";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { StackActions, useIsFocused, useNavigation } from "@react-navigation/native";
 import * as Clipboard from "expo-clipboard";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
@@ -32,11 +33,13 @@ import {
   BrowserAiSheet,
   BrowserBookmarksSheet,
   BrowserContextSheet,
+  OPEN_IN_SYSTEM_BROWSER,
   BrowserTabsSheet,
   type ContextAction,
 } from "./BrowserSheets.cn";
+import { X_PANEL_TAB_LABELS } from "./xPanelTab.cn";
 import { ScriptsSheet, type PageMenuCommand } from "./ScriptsSheet.cn";
-import { StudySheet, type StudyRequest } from "./StudySheet.cn";
+import { STUDY_MODE_LABELS, StudySheet, type StudyRequest } from "./StudySheet.cn";
 import {
   appendVideoQuoteToDiscussion,
   createVideoDiscussionDraft,
@@ -47,6 +50,7 @@ import {
 import { isDubScript } from "./dubBridge.cn";
 import {
   isAllowedVideoPageUrl,
+  videoDiscussionDirectionLabel,
   selectActiveVideoContext,
   videoContextRequestScript,
   type ActiveVideoContext,
@@ -169,6 +173,8 @@ function loadCachedBookmarks(): BrowserBookmarksDocument {
  * 后台标签只记网址，切换时重新加载；登录态在系统 WebView 的 cookie 与本地存储里。
  */
 export function XPanelScreen() {
+  const gt = useGT();
+  const m = useMessages();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   // KeyboardProvider 让窗口不随键盘缩小，登录框要自己让出键盘高度。
@@ -233,15 +239,20 @@ export function XPanelScreen() {
   // 允许过的网站与设备记在闸门里，本次运行内有效。
   const [mediaGate] = useState(() =>
     createMediaCaptureGate(
-      (site, answer) =>
-        Dialog.confirm({
-          title: `允许 ${site.host} 使用${site.devices}？`,
-          message: "这次打开 App 期间对该网站有效。",
-          confirmText: "允许",
-          cancelText: "拒绝",
-          onConfirm: () => answer(true),
-          onCancel: () => answer(false),
-        }),
+      (site, answer) => {
+        void getMessages().then((resolve) =>
+          Dialog.confirm({
+            title: resolve(
+              msg`Allow ${{ host: site.host }} to use the ${{ devices: resolve(site.devices) }}?`,
+            ),
+            message: resolve(msg("This applies to this site until you close the app.")),
+            confirmText: resolve(msg("Allow")),
+            cancelText: resolve(msg("Deny")),
+            onConfirm: () => answer(true),
+            onCancel: () => answer(false),
+          }),
+        );
+      },
       (lockIdentifier, allowed) =>
         RNCWebViewModule.shouldStartLoadWithLockIdentifier(allowed, lockIdentifier),
     ),
@@ -338,16 +349,16 @@ export function XPanelScreen() {
     lastExternalPrompt.current = { url, at: now };
     if (action.kind === "system") {
       Dialog.confirm({
-        title: `用系统${action.label}打开？`,
+        title: gt`Open with the system ${{ app: m(action.label) }} app?`,
         message: action.url,
-        confirmText: "打开",
+        confirmText: gt({ context: "verb, opens a destination" })`Open`,
         onConfirm: () => void tryOpenExternalUrl(action.url),
       });
     } else {
       Dialog.confirm({
-        title: "这个链接想打开其他应用",
-        message: `改在浏览器里打开网页版？\n${action.url}`,
-        confirmText: "打开网页版",
+        title: gt`This link wants to open another app`,
+        message: gt`Open the web version in the browser?\n${{ url: action.url }}`,
+        confirmText: gt`Open web version`,
         onConfirm: () => navigate(action.url),
       });
     }
@@ -367,14 +378,16 @@ export function XPanelScreen() {
   const refreshBookmarks = async () => {
     const parsed = parseBookmarksResponse(await hubJson(hubEnvironment, "/browser/bookmarks"));
     if (parsed === null) {
-      setBookmarksNotice("连不上电脑，显示的是上次同步的书签。");
+      setBookmarksNotice(gt`Can’t reach the computer. Showing last synced bookmarks.`);
       setBookmarksReadOnly(true);
       return null;
     }
     setBookmarks(parsed.doc);
     setBookmarksReadOnly(parsed.degraded);
     setBookmarksNotice(
-      parsed.degraded ? "电脑上的书签文件损坏，暂时只读；在电脑上修好后再改。" : null,
+      parsed.degraded
+        ? gt`The bookmark file is damaged. Bookmarks are read-only until the file is fixed on the computer.`
+        : null,
     );
     void writeStoredJson(BOOKMARKS_FILE, parsed.doc);
     return parsed;
@@ -386,16 +399,19 @@ export function XPanelScreen() {
   ) => {
     const latest = await refreshBookmarks();
     if (latest === null) {
-      Dialog.alert("连不上电脑", "书签存在电脑上，连上后再收藏。");
+      Dialog.alert(gt`Can’t reach the computer`, gt`Connect to the computer to save bookmarks.`);
       return;
     }
     if (latest.degraded) {
-      Dialog.alert("书签暂时只读", "电脑上的书签文件损坏，在电脑上修好后再改。");
+      Dialog.alert(
+        gt`Bookmarks are read-only`,
+        gt`The bookmark file is damaged. Fix it on the computer before making changes.`,
+      );
       return;
     }
     const next = change(latest.doc);
     if (next === null) {
-      Dialog.alert("没能收藏", "只有网页能收藏，书签最多 100 个。");
+      Dialog.alert(gt`Couldn’t bookmark page`, gt`You can bookmark up to 100 web pages.`);
       return;
     }
     const response = await hubRequest(hubEnvironment, "/browser/bookmarks", {
@@ -405,7 +421,10 @@ export function XPanelScreen() {
     const saved =
       response?.status === 200 ? parseBookmarksResponse(JSON.parse(response.text)) : null;
     if (saved === null) {
-      Dialog.alert("没能保存书签", "电脑拒绝了这次修改，稍后再试。");
+      Dialog.alert(
+        gt`Couldn’t save bookmark`,
+        gt`The computer rejected the change. Try again later.`,
+      );
       return;
     }
     setBookmarks(saved.doc);
@@ -457,7 +476,10 @@ export function XPanelScreen() {
   const startVideoDiscussion = async (input: Parameters<typeof createVideoDiscussionDraft>[0]) => {
     setAiBusy(true);
     const record = await createVideoDiscussionDraft(input).catch((cause: unknown) => {
-      Dialog.alert("没能新建陪读草稿", cause instanceof Error ? cause.message : "稍后再试。");
+      Dialog.alert(
+        gt`Couldn’t create video discussion draft`,
+        thrownErrorMessage(cause, m) ?? gt`Try again later.`,
+      );
       return null;
     });
     setAiBusy(false);
@@ -471,7 +493,10 @@ export function XPanelScreen() {
     } else if (discussion.draftKey) {
       navigation.dispatch(
         StackActions.push("Thread", {
-          draft: { draftId: discussion.draftKey, title: discussion.directionLabel },
+          draft: {
+            draftId: discussion.draftKey,
+            title: videoDiscussionDirectionLabel(discussion, m),
+          },
         }),
       );
     }
@@ -482,7 +507,10 @@ export function XPanelScreen() {
     const ok = await appendVideoQuoteToDiscussion(discussion, video)
       .then(() => true)
       .catch((cause: unknown) => {
-        Dialog.alert("没能附加视频引用", cause instanceof Error ? cause.message : "稍后再试。");
+        Dialog.alert(
+          gt`Couldn’t attach video quote`,
+          thrownErrorMessage(cause, m) ?? gt`Try again later.`,
+        );
         return false;
       });
     setAiBusy(false);
@@ -500,18 +528,26 @@ export function XPanelScreen() {
         ? { kind: "selection", title: current.title, url: current.url, text: selection.text }
         : await requestQuote();
       if (!preset?.needsSelection || quote.kind === "selection") return quote;
-      Dialog.alert("先划选文字", "「解释选中文字」要先在网页里长按划选一段文字。");
+      Dialog.alert(
+        gt`Select text first`,
+        gt`To explain selected text, press and hold on the page and select some text.`,
+      );
       return null;
     };
     const failed = (cause: unknown) => {
-      Dialog.alert("没能写进会话", cause instanceof Error ? cause.message : "稍后再试。");
+      Dialog.alert(
+        gt`Couldn’t write to thread`,
+        thrownErrorMessage(cause, m) ?? gt`Try again later.`,
+      );
       return null;
     };
     if (target.kind === "child") {
-      await deliverQuoteToChildThread(preset, target.main, {
-        closePanel: () => setSheet(null),
-        takeQuote,
-      }).catch(failed);
+      await deliverQuoteToChildThread(
+        preset,
+        target.main,
+        { closePanel: () => setSheet(null), takeQuote },
+        m,
+      ).catch(failed);
       return;
     }
     setAiBusy(true);
@@ -539,7 +575,7 @@ export function XPanelScreen() {
     const result = await syncLibrary(hubEnvironment, scripts.library);
     setScriptsSyncing(false);
     if (!result.ok) {
-      setScriptsNotice(result.message);
+      setScriptsNotice(m(result.message));
       return;
     }
     commitLibrary(result.library);
@@ -549,7 +585,7 @@ export function XPanelScreen() {
     } else if (result.changes.length > 0) {
       setScriptsDirty(true);
     }
-    setScriptsNotice(describeSync(result.changes, result.library.scripts.length, result.failed));
+    setScriptsNotice(describeSync(result.changes, result.library.scripts.length, result.failed, m));
   };
 
   const autoSync = useEffectEvent((environmentId: typeof hubEnvironment) => {
@@ -612,7 +648,11 @@ export function XPanelScreen() {
         return void Clipboard.setStringAsync(image);
       case "share-image":
         return void shareRemoteFile(image, "").then((ok) => {
-          if (!ok) Dialog.alert("没能下载图片", "图片可能要登录才能看，或这台手机不支持分享文件。");
+          if (!ok)
+            Dialog.alert(
+              gt`Couldn’t download image`,
+              gt`The image may require a login, or this phone may not support file sharing.`,
+            );
         });
     }
   };
@@ -729,7 +769,7 @@ export function XPanelScreen() {
       style={{ paddingBottom: Math.max(insets.bottom, keyboardHeight) }}
     >
       <AppBar
-        title="浏览器"
+        title={m(X_PANEL_TAB_LABELS.x)}
         titleContent={
           // 标题用 grow（flex: 1），包裹层也要 flex: 1，否则在不定高的父级里塌成 0 高。
           <View style={{ flex: 1, paddingRight: BAR_EXTRA_ACTION_WIDTH }}>
@@ -744,7 +784,7 @@ export function XPanelScreen() {
         trailing={
           <>
             <AndroidHeaderIconButton
-              accessibilityLabel={bookmarked ? "取消收藏" : "收藏此页"}
+              accessibilityLabel={bookmarked ? gt`Remove bookmark` : gt`Bookmark this page`}
               icon={bookmarked ? "star.fill" : "star"}
               disabled={!isWebUrl(current.url)}
               onPress={() =>
@@ -761,10 +801,13 @@ export function XPanelScreen() {
             />
             <AndroidAnchoredMenu
               actions={[
-                { id: "bookmarks", title: "书签" },
-                { id: "scripts", title: "油猴脚本" },
-                { id: "desktop", title: desktop ? "改回手机版网站" : "桌面版网站" },
-                { id: "external", title: "在系统浏览器打开" },
+                { id: "bookmarks", title: gt`Bookmarks` },
+                { id: "scripts", title: gt`Userscripts` },
+                {
+                  id: "desktop",
+                  title: desktop ? gt`Request mobile site` : gt`Request desktop site`,
+                },
+                { id: "external", title: m(OPEN_IN_SYSTEM_BROWSER) },
               ]}
               onPressAction={({ nativeEvent }) => {
                 if (nativeEvent.event === "bookmarks") {
@@ -781,7 +824,11 @@ export function XPanelScreen() {
               }}
             >
               {(open) => (
-                <AndroidHeaderIconButton accessibilityLabel="更多" icon="ellipsis" onPress={open} />
+                <AndroidHeaderIconButton
+                  accessibilityLabel={gt({ context: "more browser actions" })`More`}
+                  icon="ellipsis"
+                  onPress={open}
+                />
               )}
             </AndroidAnchoredMenu>
           </>
@@ -789,13 +836,13 @@ export function XPanelScreen() {
       />
       <View className="flex-row items-center gap-1 border-b border-border px-2 py-1.5">
         <IconButton
-          accessibilityLabel="后退"
+          accessibilityLabel={gt`Go back`}
           icon="chevron.left"
           disabled={!nav.canGoBack}
           onPress={() => webView.current?.goBack()}
         />
         <IconButton
-          accessibilityLabel="前进"
+          accessibilityLabel={gt`Go forward`}
           icon="chevron.right"
           disabled={!nav.canGoForward}
           onPress={() => webView.current?.goForward()}
@@ -815,18 +862,24 @@ export function XPanelScreen() {
           autoCorrect={false}
           keyboardType="url"
           returnKeyType="go"
-          placeholder="搜索或输入网址"
+          placeholder={gt`Search or enter a URL`}
           numberOfLines={1}
           className="h-9 min-w-0 flex-1 rounded-full bg-secondary px-3 text-sm text-foreground"
         />
         <IconButton
-          accessibilityLabel="刷新"
+          accessibilityLabel={gt`Reload`}
           icon="arrow.clockwise"
           onPress={() => webView.current?.reload()}
         />
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`标签，共 ${tabs.tabs.length} 个`}
+          accessibilityLabel={gt`${plural(
+            { count: tabs.tabs.length },
+            {
+              one: part`Tabs, ${{ count: tabs.tabs.length }} tab`,
+              other: part`Tabs, ${{ count: tabs.tabs.length }} tabs`,
+            },
+          )}`}
           onPress={() => setSheet("tabs")}
           className="h-7 min-w-7 items-center justify-center rounded-md border-2 border-foreground px-1"
         >
@@ -889,8 +942,8 @@ export function XPanelScreen() {
           allowsFullscreenVideo
           // 与 Chrome、Fulguris 一致：https 页里的 http 图片、媒体可加载或自动升级，脚本仍拦。
           mixedContentMode="compatibility"
-          downloadingMessage="开始下载，进度见通知栏"
-          lackPermissionToDownloadMessage="没有存储权限，下载不了"
+          downloadingMessage={gt`Download started. Check notifications for progress.`}
+          lackPermissionToDownloadMessage={gt`Storage permission is required to download.`}
           decelerationRate={webViewDecelerationRate}
         />
         {revealedKey === webViewKey ? null : (
@@ -923,21 +976,27 @@ export function XPanelScreen() {
       ) : null}
       {selection !== null && sheet === null ? (
         <View className="flex-row items-center gap-2 border-t border-border bg-card px-3 py-2">
-          {(["查词翻译", "中转英 / 改地道", "问 AI"] as const).map((label) => (
+          {(["lookup", "compose", "ask"] as const).map((mode) => (
             <Pressable
-              key={label}
+              key={mode}
               accessibilityRole="button"
               onPress={() => {
-                if (label === "问 AI") openAiSheet();
-                else openStudy(label === "查词翻译" ? "lookup" : "compose");
+                if (mode === "ask") openAiSheet();
+                else openStudy(mode);
               }}
               className="h-9 items-center justify-center rounded-full bg-secondary px-3 active:opacity-75"
             >
-              <Text className="text-sm text-foreground">{label}</Text>
+              <Text className="text-sm text-foreground">
+                {mode === "ask" ? gt`Ask AI` : m(STUDY_MODE_LABELS[mode])}
+              </Text>
             </Pressable>
           ))}
           <View className="flex-1" />
-          <IconButton accessibilityLabel="关闭" icon="xmark" onPress={() => setSelection(null)} />
+          <IconButton
+            accessibilityLabel={gt`Close`}
+            icon="xmark"
+            onPress={() => setSelection(null)}
+          />
         </View>
       ) : null}
       {sheet === "context" ? (

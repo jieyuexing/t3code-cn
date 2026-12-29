@@ -3,6 +3,7 @@ import { RegistryContext } from "@effect/atom-react";
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import { researchTagFor } from "@t3tools/client-runtime/state/research-threads";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { getMessages, isMsg, type Msg } from "gt-react-native";
 import { ThreadTag } from "@t3tools/contracts/threadTags";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -73,17 +74,17 @@ vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ dispatch: (action: unknown) => app.dispatched.push(action) }),
 }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => {} }));
-vi.mock("gt-react-native", () => ({
-  useLocale: () => "zh-CN",
-  getLocale: () => "zh-CN",
-  getMessages: async () => (message: string) => message,
-}));
 
 vi.mock("../../components/ui/AppText", () => ({
   AppText: (props: Children) => <p>{props.children}</p>,
 }));
 vi.mock("../../components/ui/AppBar", () => ({
-  AppBar: (props: { readonly trailing?: ReactNode }) => <div>{props.trailing}</div>,
+  AppBar: (props: { readonly title?: string; readonly trailing?: ReactNode }) => (
+    <div>
+      <h1>{props.title}</h1>
+      {props.trailing}
+    </div>
+  ),
 }));
 vi.mock("../../components/ui/AndroidScreenHeader.android", () => ({
   AndroidHeaderIconButton: (props: Press) => (
@@ -91,7 +92,13 @@ vi.mock("../../components/ui/AndroidScreenHeader.android", () => ({
   ),
 }));
 vi.mock("../../components/ui/AndroidAnchoredMenu.android", () => ({
-  AndroidAnchoredMenu: () => null,
+  AndroidAnchoredMenu: (props: { readonly actions: ReadonlyArray<{ readonly title: string }> }) => (
+    <div>
+      {props.actions.map((item) => (
+        <span key={item.title}>{item.title}</span>
+      ))}
+    </div>
+  ),
 }));
 vi.mock("../../components/ui/IconButton", () => ({ IconButton: () => null }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
@@ -259,6 +266,11 @@ vi.mock("./videoDiscussionStore.cn", () => ({ loadVideoDiscussions: () => [] }))
 import { appAtomRegistry } from "../../state/atom-registry";
 import { ResearchHost } from "../research/ResearchHost.cn";
 import { dismissResearchNotice, researchNoticeAtom } from "../research/mobileResearch.cn";
+import zhFork from "../../i18n/translations-cn/zh.json";
+import zhUpstream from "../../i18n/translations/zh.json";
+import { OPEN_IN_SYSTEM_BROWSER } from "./BrowserSheets.cn";
+import { resolveStudyNotice, studyNotice } from "./studyLogic.cn";
+import { X_PANEL_TAB_LABELS } from "./xPanelTab.cn";
 import { BROWSER_AI_PRESETS } from "./browserQuote.cn";
 import { XPanelScreen } from "./XPanelScreen.cn";
 
@@ -328,7 +340,7 @@ const press = (name: string) =>
 const sheetOpen = () => container.querySelector('section[aria-label="AI"]') !== null;
 const clickChild = async (main: string) => {
   if (!sheetOpen()) await press("AI");
-  await press(`在「${main}」下新建子会话`);
+  await press(`Create a child thread under “${main}”`);
 };
 
 const web = () =>
@@ -391,9 +403,9 @@ afterEach(() => {
 it("closes the panel at once, writes the new child's draft unsent, and only opens it on request", async () => {
   await press("AI");
   // 子会话行不能再挂子会话。
-  expect(button("在「child」下新建子会话")).toBeUndefined();
-  await press(BROWSER_AI_PRESETS[0]!.label);
-  await press("在「a」下新建子会话");
+  expect(button("Create a child thread under “child”")).toBeUndefined();
+  await press("Summarize page");
+  await press("Create a child thread under “a”");
   expect(sheetOpen()).toBe(false);
   expect(app.requests).toEqual([]);
 
@@ -403,18 +415,18 @@ it("closes the panel at once, writes the new child's draft unsent, and only open
   expect([...app.drafts.keys()]).toEqual([`env:${child.id}`]);
   expect(draftOf(child)).toContain("t3-context://");
   expect(draftOf(child).endsWith(BROWSER_AI_PRESETS[0]!.prompt)).toBe(true);
-  expect(container.textContent).toContain("子会话已建好（在「a」下）");
+  expect(container.textContent).toContain("Child thread created under “a”");
   expect(app.dispatched).toEqual([]);
   expect(sheetOpen()).toBe(false);
 
-  await press("打开");
+  await press("Open");
   expect(app.dispatched).toEqual([opened(child)]);
 });
 
 it("counts a tap as in flight until the child is done, so reopening cannot double it", async () => {
   const gate = Promise.withResolvers<void>();
   app.replies.set("a", gate.promise);
-  const busy = "这条会话下的子会话还在新建中，这次没有再建。";
+  const busy = "A child thread is already being created under this thread.";
 
   // 引文还没回传。
   await clickChild("a");
@@ -461,7 +473,7 @@ it("builds two main threads' children side by side, each notice opening its own"
   );
   expect(app.dispatched).toEqual([]);
 
-  await press("打开");
+  await press("Open");
   openA();
   expect(app.dispatched).toEqual([opened(childB), opened(childA)]);
 });
@@ -488,16 +500,18 @@ it("never jumps or touches a panel opened while the computer was still answering
 
 it("creates nothing when the preset needs a selection the page has not got", async () => {
   await press("AI");
-  await press(BROWSER_AI_PRESETS.find((preset) => preset.needsSelection)!.label);
-  await press("在「a」下新建子会话");
+  await press("Explain selected text");
+  await press("Create a child thread under “a”");
   await reply(quoteRequests()[0]!, "page");
-  expect(app.alerts).toEqual(["「解释选中文字」要先在网页里长按划选一段文字。"]);
+  expect(app.alerts).toEqual([
+    "To explain selected text, press and hold on the page and select some text.",
+  ]);
   expect([app.requests, app.drafts.size]).toEqual([[], 0]);
 
   // 换到别的页后才读到的选区也不算。
   await press("AI");
-  await press(BROWSER_AI_PRESETS.find((preset) => preset.needsSelection)!.label);
-  await press("在「a」下新建子会话");
+  await press("Explain selected text");
+  await press("Create a child thread under “a”");
   await reply(quoteRequests()[1]!, "selection", "https://x.com/elsewhere");
   expect(app.alerts).toHaveLength(2);
   expect([app.requests, app.drafts.size]).toEqual([[], 0]);
@@ -513,12 +527,31 @@ it("offers no child button without permission, and ignores it while the sheet is
   await act(async () => {
     [...container.querySelectorAll("button")].find((item) => item.textContent === "b")!.click();
   });
-  await press("在「a」下新建子会话");
+  await press("Create a child thread under “a”");
   expect(sheetOpen()).toBe(true);
   expect(quoteRequests()).toHaveLength(1);
 
   app.operable = false;
   await reply(quoteRequests()[0]!);
   await press("AI");
-  expect(button("在「a」下新建子会话")).toBeUndefined();
+  expect(button("Create a child thread under “a”")).toBeUndefined();
+});
+
+it("浏览器标题、系统浏览器菜单和查词工具提示使用英文源文案并保留中文译文", async () => {
+  const zh: Record<string, unknown> = { ...zhFork, ...zhUpstream };
+  const translated = (message: string | Msg) => {
+    if (!isMsg(message)) throw new Error("词条缺少 GT 键");
+    return zh[message.$_hash];
+  };
+  expect(container.querySelector("h1")?.textContent).toBe("Browser");
+  expect(translated(X_PANEL_TAB_LABELS.x)).toBe("浏览器");
+  expect(container.textContent).toContain("Open in system browser");
+  expect(translated(OPEN_IN_SYSTEM_BROWSER)).toBe("在系统浏览器打开");
+
+  const notice = studyNotice({ status: "error", code: "haken_missing", message: "" });
+  if (typeof notice !== "object" || notice === null) throw new Error("查词提示缺少占位变量");
+  expect(resolveStudyNotice(notice, await getMessages())).toBe(
+    "Language tools are unavailable because haken isn’t installed on the computer",
+  );
+  expect(translated(notice)).toEqual(["电脑上没装 ", ["tool"], "，划词学英语不可用"]);
 });

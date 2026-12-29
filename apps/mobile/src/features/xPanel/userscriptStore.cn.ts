@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { msg } from "gt-react-native";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { CryptoDigestAlgorithm, digestStringAsync } from "expo-crypto";
 
@@ -116,14 +116,27 @@ export async function syncLibrary(
 ): Promise<SyncResult> {
   const listed = await hubRequest(environmentId, "/browser/userscripts");
   if (listed === null || listed.status === 401 || listed.status >= 500) {
-    return { ok: false, message: "连不上电脑，先用手机上缓存的脚本。" };
+    return {
+      ok: false,
+      message: msg("Can’t reach the computer. Using scripts cached on this phone."),
+    };
   }
   if (listed.status === 404) {
-    return { ok: false, message: "电脑上的 T3 还没有脚本库接口，更新电脑端后再同步。" };
+    return {
+      ok: false,
+      message: msg(
+        "This version of T3 on your computer doesn’t support the script library. Update it and sync again.",
+      ),
+    };
   }
   const scripts = parseUserscriptList(parseJson(listed.text));
   if (scripts === null) {
-    return { ok: false, message: "电脑返回的脚本列表看不懂，先用手机上缓存的脚本。" };
+    return {
+      ok: false,
+      message: msg(
+        "The computer returned an invalid script list. Using scripts cached on this phone.",
+      ),
+    };
   }
   const cached = new Map(current.scripts.map((meta) => [meta.id, meta]));
   let failed = 0;

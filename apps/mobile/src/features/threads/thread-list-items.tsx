@@ -2068,7 +2068,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const canMarkUnread = canMarkThreadUnread(thread);
   const secondaryMetaItems = useMemo<MenuAction[]>(
     () => [
-      mobileManageTagsMenuAction(),
+      mobileManageTagsMenuAction(m),
       ...(canMarkUnread
         ? [{ id: "mark-unread", title: gt`Mark unread`, image: "envelope.badge" }]
         : []),

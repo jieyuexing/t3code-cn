@@ -1,3 +1,4 @@
+import { msg } from "gt-react-native";
 import { resolveAddressBarInput } from "@t3tools/shared/preview";
 
 export const X_PANEL_HOME_URL = "https://x.com/home";
@@ -43,9 +44,9 @@ export function resolveBrowserAddress(input: string): string | null {
 }
 
 const SYSTEM_SCHEMES: Record<string, string> = {
-  "mailto:": "邮件",
-  "tel:": "电话",
-  "sms:": "短信",
+  "mailto:": msg("mail"),
+  "tel:": msg("phone"),
+  "sms:": msg("messaging"),
 };
 
 export type ExternalLinkAction =

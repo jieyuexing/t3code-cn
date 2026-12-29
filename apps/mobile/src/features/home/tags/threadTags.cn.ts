@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { msg } from "gt-react-native";
 import {
   effectiveSnoozed,
   type ThreadSnoozeShell,
@@ -385,15 +385,18 @@ export function normalizeUserTagInput(
   serverRules: ReadonlyArray<ServerAutoTagTitleRule> = [],
 ): NormalizeUserTagResult {
   const trimmed = raw.trim();
-  if (trimmed.length === 0) return { ok: false, error: "标签不能为空" };
+  if (trimmed.length === 0) return { ok: false, error: msg("Tag can\u2019t be empty") };
   if (CONTROL_CHAR_PATTERN.test(trimmed)) {
-    return { ok: false, error: "标签只能是单行文本，不能包含控制字符" };
+    return {
+      ok: false,
+      error: msg("Tags must be on one line and can\u2019t contain control characters"),
+    };
   }
   if (trimmed.length > MAX_THREAD_TAG_LENGTH) {
-    return { ok: false, error: "标签长度不能超过 64 个字符" };
+    return { ok: false, error: msg("Tags can\u2019t be longer than 64 characters") };
   }
   if (isInternalTag(trimmed)) {
-    return { ok: false, error: "不能使用系统保留前缀 cn:" };
+    return { ok: false, error: msg("The prefix cn: is reserved") };
   }
   return { ok: true, value: normalizeTagName(trimmed, protectedTagOf(serverRules)) };
 }

@@ -38,9 +38,9 @@ describe("浏览器面板链接", () => {
     expect(externalLinkAction("mailto:a@b.c?subject=hi")).toEqual({
       kind: "system",
       url: "mailto:a@b.c?subject=hi",
-      label: "邮件",
+      label: "mail",
     });
-    expect(externalLinkAction("tel:+8610086")).toMatchObject({ kind: "system", label: "电话" });
+    expect(externalLinkAction("tel:+8610086")).toMatchObject({ kind: "system", label: "phone" });
     expect(
       externalLinkAction(
         "intent://item/1#Intent;scheme=zhihu;package=com.zhihu.android;S.browser_fallback_url=https%3A%2F%2Fwww.zhihu.com%2Fquestion%2F1;end",

@@ -1,6 +1,8 @@
 // 移植自桌面 apps/desktop/src/preview/study/studyLogic.cn.ts（跨 app 不能互相 import）。
 // 与桌面的差别：手机上划词是用户主动点的，haken 不可用、连不上电脑、站点跳过都要说清楚，不静默隐藏。
 
+import { msg, type Msg } from "gt-react-native";
+import type { MessageResolver } from "../../i18n/messages";
 import { ownerPresets } from "../../lib/ownerPresets.cn";
 
 export type StudyOutcome =
@@ -66,27 +68,34 @@ const list = (value: unknown): ReadonlyArray<Record<string, unknown>> =>
       )
     : [];
 
-const OFFLINE = "连不上电脑，划词学英语暂不可用（不影响浏览）";
-const TOOL_FAULT_NOTICES: Readonly<Record<string, string>> = {
-  missing: "电脑上没装 {tool}，划词学英语不可用",
-  outdated: "电脑上的 {tool} 版本过旧，请更新",
-  timeout: "{tool} 超时未返回，稍后再试",
+const OFFLINE = msg(
+  "Can’t reach the computer. You can still browse, but language tools are unavailable.",
+);
+const TOOL_FAULT_NOTICES: Readonly<Record<string, string | Msg>> = {
+  missing: msg`Language tools are unavailable because ${{ tool: "{tool}" }} isn’t installed on the computer`,
+  outdated: msg`Update ${{ tool: "{tool}" }} on the computer`,
+  timeout: msg`${{ tool: "{tool}" }} timed out. Try again later.`,
 };
 const SKIPPED: Readonly<Record<string, string>> = {
-  intranet: "内网页面不查词",
-  company: "公司页面不查词",
-  unsupported: "这个页面不能查词",
+  intranet: msg("Lookups are unavailable on intranet pages"),
+  company: msg("Lookups are unavailable on company pages"),
+  unsupported: msg("Lookups are unavailable on this page"),
 };
 
-export function studyNotice(outcome: StudyOutcome | null): string | null {
+export function studyNotice(outcome: StudyOutcome | null): string | Msg | null {
   if (outcome === null) return OFFLINE;
-  if (outcome.status === "skipped") return SKIPPED[outcome.reason] ?? "这个页面不能查词";
+  if (outcome.status === "skipped")
+    return SKIPPED[outcome.reason] ?? msg("Lookups are unavailable on this page");
   if (outcome.status === "error") {
     const fault = ownerPresets.studyFaultPattern.exec(outcome.code)?.[1];
     const notice = fault === undefined ? undefined : TOOL_FAULT_NOTICES[fault];
-    return notice === undefined ? null : ownerPresets.studyText(notice);
+    return notice ?? null;
   }
   return null;
+}
+
+export function resolveStudyNotice(notice: string | Msg, resolve: MessageResolver): string {
+  return ownerPresets.studyText(resolve(notice), resolve);
 }
 
 export interface StudyCard {
@@ -99,26 +108,27 @@ export interface StudyCard {
     readonly en: string;
   }>;
   readonly translation: string | null;
-  readonly translationNotice: string | null;
+  readonly translationNotice: string | Msg | null;
 }
 
-const ACCENTS: Readonly<Record<string, string>> = { uk: "英", us: "美" };
+const ACCENTS: Readonly<Record<string, string>> = { uk: msg("UK"), us: msg("US") };
 
 export function lookupView(
   outcome: StudyOutcome | null,
-): { readonly card: StudyCard } | { readonly notice: string } {
+  resolve: MessageResolver,
+): { readonly card: StudyCard } | { readonly notice: string | Msg } {
   const shared = studyNotice(outcome);
   if (shared !== null || outcome === null || outcome.status === "skipped") {
     return { notice: shared ?? OFFLINE };
   }
   if (outcome.status === "error") {
-    const notices: Readonly<Record<string, string>> = {
-      study_no_result: "没查到这个词",
-      lookup_denied: "暂时无法查询：{tool} 未开启翻译外发",
-      study_unavailable: "暂时无法查询：词典没有结果，翻译也不可用",
-      study_invalid_input: "暂时无法查询：选中的文字不合要求",
+    const notices: Readonly<Record<string, string | Msg>> = {
+      study_no_result: msg("No results for this word"),
+      lookup_denied: msg`Lookup is unavailable because outbound translation is disabled in ${{ tool: "{tool}" }}`,
+      study_unavailable: msg("The dictionary returned no results and translation is unavailable"),
+      study_invalid_input: msg("The selected text can’t be looked up"),
     };
-    return { notice: ownerPresets.studyText(notices[outcome.code] ?? "查询失败，稍后再试") };
+    return { notice: notices[outcome.code] ?? msg("Lookup failed. Try again later.") };
   }
   const data = outcome.data;
   const kind = data.kind === "phrase" || data.kind === "sentence" ? data.kind : "word";
@@ -135,7 +145,7 @@ export function lookupView(
               .flatMap((item) => {
                 const ipa = str(item.ipa);
                 const accent = ACCENTS[str(item.accent) ?? ""] ?? "";
-                return ipa === null ? [] : [`${accent} /${ipa}/`.trim()];
+                return ipa === null ? [] : [`${accent ? resolve(accent) : ""} /${ipa}/`.trim()];
               })
               .join("  "),
       senses:
@@ -151,24 +161,24 @@ export function lookupView(
         str(data.translation) !== null
           ? null
           : translationCode === "translation_timeout"
-            ? "翻译超时"
+            ? msg("Translation timed out")
             : translationCode === "lookup_denied" || translationCode === "translation_off"
-              ? ownerPresets.studyText("{tool} 未开启翻译外发")
-              : "翻译服务暂不可用",
+              ? msg`Outbound translation is disabled in ${{ tool: "{tool}" }}`
+              : msg("Translation is temporarily unavailable"),
     },
   };
 }
 
-const EXPLAIN_NOTICES: Readonly<Record<string, string>> = {
-  explain_quota: "讲解额度用完，稍后再试",
-  explain_task_off: "{tool} 没有绑定讲解模型",
-  explain_denied: "{tool} 未开启讲解外发",
-  explain_timeout: "讲解超时",
+const EXPLAIN_NOTICES: Readonly<Record<string, string | Msg>> = {
+  explain_quota: msg("Explanation quota reached. Try again later."),
+  explain_task_off: msg`No explanation model is configured in ${{ tool: "{tool}" }}`,
+  explain_denied: msg`Outbound explanations are disabled in ${{ tool: "{tool}" }}`,
+  explain_timeout: msg("Explanation timed out"),
 };
 
 export function explainView(
   outcome: StudyOutcome | null,
-): { readonly markdown: string } | { readonly notice: string } {
+): { readonly markdown: string } | { readonly notice: string | Msg } {
   if (outcome?.status === "ok") {
     const markdown = str(outcome.data.explanation_md);
     if (markdown !== null) return { markdown };
@@ -176,7 +186,9 @@ export function explainView(
   const code = outcome?.status === "error" ? outcome.code : "";
   return {
     notice:
-      studyNotice(outcome) ?? ownerPresets.studyText(EXPLAIN_NOTICES[code] ?? "讲解失败，稍后再试"),
+      studyNotice(outcome) ??
+      EXPLAIN_NOTICES[code] ??
+      msg("Couldn’t generate an explanation. Try again later."),
   };
 }
 
@@ -200,10 +212,10 @@ export function markdownBlocks(markdown: string): ReadonlyArray<MarkdownBlock> {
 export const MAX_COMPOSE_CHARS = 2000;
 
 const TONE_LABELS: Readonly<Record<string, string>> = {
-  casual: "口语",
-  neutral: "中性",
-  formal: "正式",
-  concise: "简洁",
+  casual: msg("Casual"),
+  neutral: msg("Neutral"),
+  formal: msg("Formal"),
+  concise: msg("Concise"),
 };
 
 export interface ComposeResult {
@@ -226,12 +238,12 @@ export interface ComposeResult {
   }>;
 }
 
-const COMPOSE_NOTICES: Readonly<Record<string, string>> = {
-  compose_quota: "模型额度用完，稍后再试",
-  compose_task_off: "{tool} 没有绑定讲解模型",
-  compose_denied: "{tool} 未开启讲解外发",
-  compose_timeout: "生成超时，稍后再试",
-  study_invalid_input: `文字为空或超过 ${MAX_COMPOSE_CHARS} 字`,
+const COMPOSE_NOTICES: Readonly<Record<string, string | Msg>> = {
+  compose_quota: msg("Model quota reached. Try again later."),
+  compose_task_off: msg`No explanation model is configured in ${{ tool: "{tool}" }}`,
+  compose_denied: msg`Outbound explanations are disabled in ${{ tool: "{tool}" }}`,
+  compose_timeout: msg("Generation timed out. Try again later."),
+  study_invalid_input: msg`The text is empty or exceeds ${{ max: MAX_COMPOSE_CHARS }} characters`,
 };
 
 const contains = (haystack: string, needle: string) =>
@@ -239,7 +251,7 @@ const contains = (haystack: string, needle: string) =>
 
 export function composeView(
   outcome: StudyOutcome | null,
-): { readonly result: ComposeResult } | { readonly notice: string } {
+): { readonly result: ComposeResult } | { readonly notice: string | Msg } {
   if (outcome?.status === "ok") {
     const mode = outcome.data.mode === "polish" ? "polish" : "to_en";
     const options = list(outcome.data.options).flatMap((option) => {
@@ -277,7 +289,7 @@ export function composeView(
   const code = outcome?.status === "error" ? outcome.code : "";
   return {
     notice:
-      studyNotice(outcome) ?? ownerPresets.studyText(COMPOSE_NOTICES[code] ?? "生成失败，稍后再试"),
+      studyNotice(outcome) ?? COMPOSE_NOTICES[code] ?? msg("Generation failed. Try again later."),
   };
 }
 
@@ -309,7 +321,7 @@ export interface ComposeScreen {
   /** 完整版还没回来。 */
   readonly loading: boolean;
   /** 完整版失败的说明；直译在时与直译并列。 */
-  readonly notice: string | null;
+  readonly notice: string | Msg | null;
 }
 
 /** `full` 为 undefined 表示完整版还在生成。直译永远排第一并留在原位，完整版成功时补在后面去重，失败时保留直译。 */

@@ -1,4 +1,3 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -10,7 +9,7 @@ import {
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Atom from "effect/reactivity/Atom";
 import * as Haptics from "expo-haptics";
-import { useMessages } from "gt-react-native";
+import { msg, T, useGT, useMessages, type M } from "gt-react-native";
 import { useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
@@ -39,9 +38,9 @@ import {
 
 export const MOBILE_MANAGE_TAGS_MENU_ID = "manage-tags";
 
-export const mobileManageTagsMenuAction = (): MenuAction => ({
+export const mobileManageTagsMenuAction = (resolve: M): MenuAction => ({
   id: MOBILE_MANAGE_TAGS_MENU_ID,
-  title: "标签",
+  title: resolve(msg("Tags")),
   image: "tag",
 });
 
@@ -62,6 +61,7 @@ export function MobileThreadTagsSheet(props: {
   readonly projectTitleByKey: ReadonlyMap<string, string>;
   readonly serverRules: ReadonlyArray<ServerAutoTagTitleRule>;
 }) {
+  const gt = useGT();
   const m = useMessages();
   const targetRef = useAtomValue(mobileTagEditorThreadAtom);
   const executeSetTag = useAtomCommand(threadEnvironment.setTag, { reportFailure: false });
@@ -118,13 +118,14 @@ export function MobileThreadTagsSheet(props: {
       environmentId: thread.environmentId,
       input: { threadId: thread.id, tag, tagged },
     }).catch((error: unknown) => {
-      reportError(thrownErrorMessage(error, m) ?? "标签更新失败，请稍后重试");
+      reportError(thrownErrorMessage(error, m) ?? gt`Couldn’t update tags. Try again later.`);
       return null;
     });
     if (result === null) return false;
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       reportError(
-        thrownErrorMessage(squashAtomCommandFailure(result), m) ?? "标签更新失败，请稍后重试",
+        thrownErrorMessage(squashAtomCommandFailure(result), m) ??
+          gt`Couldn’t update tags. Try again later.`,
       );
     }
     return result._tag === "Success";
@@ -141,7 +142,9 @@ export function MobileThreadTagsSheet(props: {
       fetchTargetAutoTagRules(thread.environmentId),
     );
     if (rules === null) {
-      reportError("读不到这台电脑的标签规则，为避免丢掉后台保护，本次没有移除。请确认连接后重试。");
+      reportError(
+        gt`Couldn’t read the computer’s tag rules. The tag is still in place to preserve its protection. Check the connection and try again.`,
+      );
     }
     const changes =
       rules === null ? [] : planThreadTagEdit(thread, tag, tagged, findMatchingAutoTag(tag), rules);
@@ -164,7 +167,7 @@ export function MobileThreadTagsSheet(props: {
 
   const handleAddInput = async () => {
     if (!parsedDraft.ok) {
-      setDraft((prev) => ({ ...prev, error: parsedDraft.error }));
+      setDraft((prev) => ({ ...prev, error: m(parsedDraft.error) }));
       return;
     }
     if (isSubmitting) return;
@@ -175,7 +178,7 @@ export function MobileThreadTagsSheet(props: {
         isSameTag(parsedDraft.value, protectedTag) &&
         effectiveTags.some((item) => item.source === "auto" && isSameTag(item.tag, protectedTag)));
     if (!promoteProtected && isTagInList(currentNames, parsedDraft.value)) {
-      setDraft((prev) => ({ ...prev, error: "该标签已存在" }));
+      setDraft((prev) => ({ ...prev, error: gt`This tag already exists` }));
       return;
     }
     if (await editTag(parsedDraft.value, true)) {
@@ -194,7 +197,7 @@ export function MobileThreadTagsSheet(props: {
   };
 
   return (
-    <Sheet title="管理会话标签" onClose={closeMobileTagEditor}>
+    <Sheet title={gt`Manage thread tags`} onClose={closeMobileTagEditor}>
       <ScrollView
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
@@ -213,7 +216,7 @@ export function MobileThreadTagsSheet(props: {
             <AppTextInput
               value={draft.value}
               onChangeText={(value) => setDraft((prev) => ({ ...prev, value, error: null }))}
-              placeholder="输入新标签名…"
+              placeholder={gt`Enter a new tag name…`}
               returnKeyType="done"
               onSubmitEditing={() => void handleAddInput()}
               className="h-10 flex-1 rounded-lg border border-input-border bg-input px-3 text-sm text-foreground"
@@ -224,7 +227,9 @@ export function MobileThreadTagsSheet(props: {
               onPress={() => void handleAddInput()}
               className="h-10 items-center justify-center rounded-lg bg-primary px-4 active:opacity-80"
             >
-              <Text className="text-sm font-medium text-primary-foreground">添加</Text>
+              <Text className="text-sm font-medium text-primary-foreground">
+                <T>Add</T>
+              </Text>
             </Pressable>
           </View>
           {draft.error ? (
@@ -233,9 +238,13 @@ export function MobileThreadTagsSheet(props: {
         </View>
 
         <View className="gap-2">
-          <Text className="text-xs font-medium text-foreground-muted">当前标签（点按移除）</Text>
+          <Text className="text-xs font-medium text-foreground-muted">
+            <T>Current tags (tap to remove)</T>
+          </Text>
           {effectiveTags.length === 0 ? (
-            <Text className="text-xs text-foreground-tertiary">暂无标签</Text>
+            <Text className="text-xs text-foreground-tertiary">
+              <T>No tags</T>
+            </Text>
           ) : (
             <View className="flex-row flex-wrap gap-2">
               {effectiveTags.map((item) => {
@@ -245,7 +254,7 @@ export function MobileThreadTagsSheet(props: {
                     key={item.tag.toLowerCase()}
                     disabled={busy}
                     accessibilityRole="button"
-                    accessibilityLabel={`移除标签 ${item.tag}`}
+                    accessibilityLabel={gt`Remove tag ${{ tag: item.tag }}`}
                     onPress={() => void editTag(item.tag, false)}
                     className={cn(
                       "h-8 flex-row items-center gap-1.5 rounded-full border border-primary bg-primary px-3 active:opacity-75",
@@ -254,7 +263,9 @@ export function MobileThreadTagsSheet(props: {
                   >
                     <Text className="text-xs font-medium text-primary-foreground">#{item.tag}</Text>
                     {item.source === "auto" ? (
-                      <Text className="text-2xs text-primary-foreground/80">自动</Text>
+                      <Text className="text-2xs text-primary-foreground/80">
+                        <T>Auto</T>
+                      </Text>
                     ) : null}
                     <Text className="text-xs text-primary-foreground/80">×</Text>
                   </Pressable>
@@ -265,7 +276,9 @@ export function MobileThreadTagsSheet(props: {
         </View>
 
         <View className="gap-2">
-          <Text className="text-xs font-medium text-foreground-muted">常用标签（点按切换）</Text>
+          <Text className="text-xs font-medium text-foreground-muted">
+            <T>Suggested tags (tap to toggle)</T>
+          </Text>
           <View className="flex-row flex-wrap gap-2">
             {suggestions.map((tag) => {
               const active = isTagInList(currentNames, tag);
@@ -300,7 +313,7 @@ export function MobileThreadTagsSheet(props: {
         {suppressedTags.length > 0 ? (
           <View className="gap-2">
             <Text className="text-xs font-medium text-foreground-muted">
-              已移除的自动标签（点按恢复）
+              <T>Removed automatic tags (tap to restore)</T>
             </Text>
             <View className="flex-row flex-wrap gap-2">
               {suppressedTags.map((tag) => {
@@ -316,7 +329,7 @@ export function MobileThreadTagsSheet(props: {
                       busy && "opacity-50",
                     )}
                   >
-                    <Text className="text-xs text-foreground-muted">+ 恢复 #{tag}</Text>
+                    <Text className="text-xs text-foreground-muted">{gt`+ Restore #${{ tag }}`}</Text>
                   </Pressable>
                 );
               })}

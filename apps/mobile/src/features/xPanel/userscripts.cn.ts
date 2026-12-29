@@ -1,5 +1,9 @@
 // 电脑 /api/cn/browser/userscripts 下发的脚本元数据，以及注入网页的轻量 GM_* 垫片。
 
+import { msg, part, plural } from "gt-react-native";
+
+import type { MessageResolver } from "../../i18n/messages";
+
 export interface UserscriptMeta {
   readonly id: string;
   readonly fileName: string;
@@ -58,16 +62,40 @@ export function describeSync(
   changes: ReadonlyArray<ScriptChange>,
   total: number,
   failed: number,
+  resolve: MessageResolver,
 ): string {
   const parts = changes.map((change) =>
     change.kind === "added"
-      ? `新增 ${change.name} ${change.to}`
+      ? resolve(msg`Added ${{ name: change.name }} ${{ version: change.to }}`)
       : change.kind === "updated"
         ? `${change.name} ${change.from} → ${change.to}`
-        : `移除 ${change.name}`,
+        : resolve(msg`Removed ${{ name: change.name }}`),
   );
-  const head = parts.length > 0 ? parts.join("；") : `已是最新（共 ${total} 个脚本）`;
-  return failed > 0 ? `${head}。有 ${failed} 个脚本没下载成功，先用旧缓存。` : head;
+  const summary =
+    parts.reduce(
+      (previous, next) => (previous ? resolve(msg`${{ previous }}; ${{ next }}`) : next),
+      "",
+    ) ||
+    resolve(
+      msg`${plural(
+        { total },
+        {
+          one: part`Up to date (${{ total }} script)`,
+          other: part`Up to date (${{ total }} scripts)`,
+        },
+      )}`,
+    );
+  return failed > 0
+    ? resolve(
+        msg`${plural(
+          { failed },
+          {
+            one: part`${{ summary }}. ${{ failed }} script failed to download. Using the previous cached copy.`,
+            other: part`${{ summary }}. ${{ failed }} scripts failed to download. Using previous cached copies.`,
+          },
+        )}`,
+      )
+    : summary;
 }
 
 /** 超过这个体积的是桌面重型脚本（如 3 MB 的 kiss），手机默认关，每次进页面都要解析整份。 */

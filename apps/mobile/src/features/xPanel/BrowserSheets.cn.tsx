@@ -1,13 +1,13 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
 import { useAtomValue } from "@effect/atom-react";
 import { researchCopy } from "@t3tools/client-runtime/mobile-research/copy";
 import { canHostResearch, keyOf } from "@t3tools/client-runtime/mobile-research/threads";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { useLocale } from "gt-react-native";
+import { msg, part, plural, T, useGT, useMessages, type Msg, useLocale } from "gt-react-native";
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, TextInput, View } from "react-native";
 
+import type { MessageResolver } from "../../i18n/messages";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Sheet } from "../../components/ui/Sheet";
 import { cn } from "../../lib/cn";
@@ -24,7 +24,7 @@ import type { ChildQuoteTarget, QuoteTarget } from "./browserAi.cn";
 import {
   VIDEO_DIRECTION_PRESETS,
   formatTimestamp,
-  resolveVideoDirectionLabel,
+  videoDirectionLabel,
   resolveVideoDiscussionItems,
   type ActiveVideoContext,
   type VideoContextResolution,
@@ -84,10 +84,11 @@ export function BrowserTabsSheet(props: {
   readonly onNewTab: () => void;
   readonly onDismiss: () => void;
 }) {
+  const gt = useGT();
   const full = props.state.tabs.length >= MAX_BROWSER_TABS;
   return (
     <Sheet
-      title={`标签（${props.state.tabs.length}/${MAX_BROWSER_TABS}）`}
+      title={gt`Tabs (${{ count: props.state.tabs.length }}/${{ max: MAX_BROWSER_TABS }})`}
       onClose={props.onDismiss}
     >
       <ScrollView contentContainerStyle={listStyle}>
@@ -98,11 +99,15 @@ export function BrowserTabsSheet(props: {
             subtitle={tab.url}
             selected={tab.id === props.state.activeId}
             onPress={() => props.onSelect(tab.id)}
-            trailing={{ label: "关闭", onPress: () => props.onCloseTab(tab.id) }}
+            trailing={{ label: gt`Close`, onPress: () => props.onCloseTab(tab.id) }}
           />
         ))}
         <Row
-          title={full ? "标签已满 8 个，新页面会在当前标签打开" : "+ 新标签（X 首页）"}
+          title={
+            full
+              ? gt`All 8 tabs are in use. New pages open in the current tab.`
+              : gt`+ New tab (X home)`
+          }
           onPress={props.onNewTab}
         />
       </ScrollView>
@@ -118,8 +123,9 @@ export function BrowserBookmarksSheet(props: {
   readonly onRemove: (url: string) => void;
   readonly onDismiss: () => void;
 }) {
+  const gt = useGT();
   return (
-    <Sheet title="书签" onClose={props.onDismiss}>
+    <Sheet title={gt`Bookmarks`} onClose={props.onDismiss}>
       <ScrollView contentContainerStyle={listStyle}>
         {props.notice ? (
           <Text className="pb-1 text-xs text-foreground-muted">{props.notice}</Text>
@@ -132,7 +138,7 @@ export function BrowserBookmarksSheet(props: {
             onPress={() => props.onOpen(item.url)}
             {...(props.readOnly
               ? {}
-              : { trailing: { label: "删除", onPress: () => props.onRemove(item.url) } })}
+              : { trailing: { label: gt`Delete`, onPress: () => props.onRemove(item.url) } })}
           />
         ))}
       </ScrollView>
@@ -151,18 +157,36 @@ function recentThreads(threads: ReadonlyArray<EnvironmentThreadShell>) {
 
 const PLATFORM_LABELS = {
   youtube: "YouTube",
-  x: "X 视频",
-  web: "网页视频",
+  x: msg("X video"),
+  web: msg("Web video"),
 } as const;
 
-function videoSubtitleSummary(video: ActiveVideoContext): string {
+function videoSubtitleSummary(video: ActiveVideoContext, resolve: MessageResolver): string {
   if (video.subtitleSource === "textTracks") {
-    return `已加载字幕 ${video.cues.length} 条（截至当前进度）`;
+    const count = video.cues.length;
+    return resolve(
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ count }} loaded subtitle (up to this point)`,
+          other: part`${{ count }} loaded subtitles (up to this point)`,
+        },
+      )}`,
+    );
   }
   if (video.subtitleSource === "kiss") {
-    return `KISS 双语字幕 ${video.kissLines.length} 条`;
+    const count = video.kissLines.length;
+    return resolve(
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ count }} KISS bilingual subtitle`,
+          other: part`${{ count }} KISS bilingual subtitles`,
+        },
+      )}`,
+    );
   }
-  return "未读到已加载字幕，仅附视频链接与进度";
+  return resolve(msg`No loaded subtitles. Only the video link and progress will be attached.`);
 }
 
 export function BrowserAiSheet(props: {
@@ -189,6 +213,8 @@ export function BrowserAiSheet(props: {
   ) => void;
   readonly onDismiss: () => void;
 }) {
+  const gt = useGT();
+  const m = useMessages();
   const [presetId, setPresetId] = useState<BrowserAiPreset["id"] | null>(
     props.initialPreset ?? null,
   );
@@ -211,22 +237,25 @@ export function BrowserAiSheet(props: {
   const preset = BROWSER_AI_PRESETS.find((item) => item.id === presetId) ?? null;
   const latest = threads[0];
   const activeVideo = props.video?.status === "ok" ? props.video.video : null;
-  const directionLabel = resolveVideoDirectionLabel(direction, customDirection);
+  const directionLabel = videoDirectionLabel(direction, m, customDirection);
   const videoDiscussions = useMemo(() => {
     if (activeVideo === null) return [];
-    return resolveVideoDiscussionItems({
-      store: loadVideoDiscussions(),
-      queuedCreations: new Set(
-        Object.values(queued)
-          .flat()
-          .filter((item) => item.creation)
-          .map((item) => `${item.environmentId}:${item.threadId}`),
-      ),
-      videoKey: activeVideo.identity.videoKey,
-      drafts,
-      threads: allThreads,
-    });
-  }, [activeVideo, drafts, allThreads, queued]);
+    return resolveVideoDiscussionItems(
+      {
+        store: loadVideoDiscussions(),
+        queuedCreations: new Set(
+          Object.values(queued)
+            .flat()
+            .filter((item) => item.creation)
+            .map((item) => `${item.environmentId}:${item.threadId}`),
+        ),
+        videoKey: activeVideo.identity.videoKey,
+        drafts,
+        threads: allThreads,
+      },
+      m,
+    );
+  }, [activeVideo, drafts, allThreads, queued, m]);
   const videoTime =
     activeVideo === null
       ? ""
@@ -237,7 +266,7 @@ export function BrowserAiSheet(props: {
     activeVideo?.identity.videoCount &&
     activeVideo.identity.videoCount > 1 &&
     activeVideo.identity.videoIndex !== undefined
-      ? ` · 第 ${activeVideo.identity.videoIndex + 1}/${activeVideo.identity.videoCount} 个`
+      ? gt` · ${{ index: activeVideo.identity.videoIndex + 1 }}/${{ count: activeVideo.identity.videoCount }}`
       : "";
   const canStartVideo =
     activeVideo !== null && latest !== undefined && props.onStartVideoDiscussion !== undefined;
@@ -247,7 +276,7 @@ export function BrowserAiSheet(props: {
       <ScrollView contentContainerStyle={listStyle}>
         {props.videoLoading ? (
           <Text className="pb-1 text-xs text-foreground-muted">
-            正在读取当前视频进度与已加载字幕…
+            <T>Reading video progress and loaded subtitles…</T>
           </Text>
         ) : null}
         {activeVideo !== null ? (
@@ -257,10 +286,10 @@ export function BrowserAiSheet(props: {
                 {activeVideo.title}
               </Text>
               <Text className="text-xs text-foreground-muted">
-                {`${PLATFORM_LABELS[activeVideo.identity.platform]} · ${videoTime}${videoSlot}`}
+                {`${m(PLATFORM_LABELS[activeVideo.identity.platform])} · ${videoTime}${videoSlot}`}
               </Text>
               <Text className="text-xs text-foreground-muted">
-                {videoSubtitleSummary(activeVideo)}
+                {videoSubtitleSummary(activeVideo, m)}
               </Text>
             </View>
             <View className="flex-row flex-wrap gap-2">
@@ -274,7 +303,7 @@ export function BrowserAiSheet(props: {
                     item.id === direction && "border-primary bg-primary/10",
                   )}
                 >
-                  <Text className="text-xs text-foreground">{item.label}</Text>
+                  <Text className="text-xs text-foreground">{m(item.label)}</Text>
                 </Pressable>
               ))}
             </View>
@@ -282,15 +311,15 @@ export function BrowserAiSheet(props: {
               <TextInput
                 value={customDirection}
                 onChangeText={setCustomDirection}
-                placeholder="自填讨论方向（如：拆解技术方案，可留空）"
+                placeholder={gt`Your discussion topic (optional, e.g. break down the technical approach)`}
                 maxLength={40}
                 className="h-9 rounded-lg border border-border bg-screen px-3 text-xs text-foreground"
               />
             ) : null}
             {canStartVideo ? (
               <Row
-                title={`+ 新建「${directionLabel}」陪读草稿`}
-                subtitle="附当前进度引用写进新草稿，不会自动发送，可为同一视频开多个会话"
+                title={gt`+ New “${{ directionLabel }}” discussion draft`}
+                subtitle={gt`Quote the current progress in an unsent draft. You can start multiple threads for the same video.`}
                 onPress={() =>
                   !props.busy &&
                   props.onStartVideoDiscussion?.({
@@ -304,13 +333,19 @@ export function BrowserAiSheet(props: {
               />
             ) : latest === undefined ? (
               <Text className="text-xs text-foreground-muted">
-                还没有会话项目，先连上电脑并建一个会话。
+                <T>Connect to your computer and create a thread first.</T>
               </Text>
             ) : null}
             {videoDiscussions.length > 0 ? (
               <View className="gap-1.5 pt-1">
                 <Text className="text-xs text-foreground-muted">
-                  本视频已有的草稿与会话（{videoDiscussions.length}）
+                  {gt`${plural(
+                    { count: videoDiscussions.length },
+                    {
+                      one: part`Existing drafts and threads for this video (${{ count: videoDiscussions.length }} item)`,
+                      other: part`Existing drafts and threads for this video (${{ count: videoDiscussions.length }} items)`,
+                    },
+                  )}`}
                 </Text>
                 {videoDiscussions.map((item) => (
                   <Row
@@ -321,7 +356,7 @@ export function BrowserAiSheet(props: {
                     {...(props.onAppendVideoQuote
                       ? {
                           trailing: {
-                            label: "附引用",
+                            label: gt`Attach quote`,
                             onPress: () =>
                               !props.busy && props.onAppendVideoQuote?.(item.record, activeVideo),
                           },
@@ -332,17 +367,19 @@ export function BrowserAiSheet(props: {
               </View>
             ) : null}
             <Text className="text-xs text-foreground-muted">
-              只取已加载的字幕片段。引用会保存在草稿里，由你确认发送。
+              <T>
+                Only loaded subtitles are quoted. The quote stays in the draft until you send it.
+              </T>
             </Text>
           </View>
         ) : props.video?.status === "none" ? (
-          <Text className="pb-1 text-xs text-foreground-muted">{props.video.reason}</Text>
+          <Text className="pb-1 text-xs text-foreground-muted">{m(props.video.reason)}</Text>
         ) : null}
 
         <Text className="text-xs text-foreground-muted">
           {activeVideo !== null
-            ? "也可以把选中文字或网页正文放进会话。"
-            : "选区优先，没有选区引用页面正文；写进会话输入框，不会自动发送。"}
+            ? gt`You can also add selected text or the page body to a thread.`
+            : gt`Quote the selection, or the page body if nothing is selected. The quote goes into the composer without sending.`}
         </Text>
         <View className="flex-row flex-wrap gap-2 py-1">
           {[null, ...BROWSER_AI_PRESETS].map((item) => (
@@ -355,32 +392,37 @@ export function BrowserAiSheet(props: {
                 (item?.id ?? null) === presetId && "border-primary bg-primary/10",
               )}
             >
-              <Text className="text-xs text-foreground">{item?.label ?? "问 AI"}</Text>
+              <Text className="text-xs text-foreground">{item ? m(item.label) : gt`Ask AI`}</Text>
             </Pressable>
           ))}
         </View>
-        <Text className="pt-2 text-xs text-foreground-muted">发到哪个会话</Text>
+        <Text className="pt-2 text-xs text-foreground-muted">
+          <T>Choose a thread</T>
+        </Text>
         {childHosts.size > 0 ? (
           <Text className="text-xs text-foreground-muted">
-            点会话写进它的输入框；点「+ 子会话」在它下面新建一个子会话再写。
+            <T>
+              Tap a thread to add the quote to its composer, or tap “+ Child thread” to create a
+              child thread first.
+            </T>
           </Text>
         ) : null}
         {latest ? (
           <Row
-            title="+ 新建草稿"
-            subtitle={`与最近的「${latest.title}」同一项目`}
+            title={gt`+ New draft`}
+            subtitle={gt`In the same project as “${{ title: latest.title }}”`}
             onPress={() =>
               !props.busy &&
               props.onRun(
                 preset,
                 { kind: "new", environmentId: latest.environmentId, projectId: latest.projectId },
-                "网页引文",
+                gt`Web quote`,
               )
             }
           />
         ) : (
           <Text className="text-xs text-foreground-muted">
-            还没有会话，先连上电脑并建一个会话。
+            <T>No threads yet. Connect to your computer and create one.</T>
           </Text>
         )}
         {threads.map((thread) => (
@@ -398,8 +440,8 @@ export function BrowserAiSheet(props: {
             {...(childHosts.has(thread)
               ? {
                   trailing: {
-                    label: "+ 子会话",
-                    accessibilityLabel: `在「${thread.title}」下新建子会话`,
+                    label: gt`+ Child thread`,
+                    accessibilityLabel: gt`Create a child thread under “${{ title: thread.title }}”`,
                     onPress: () =>
                       !props.busy &&
                       props.onRun(preset, { kind: "child", main: thread }, thread.title),
@@ -423,17 +465,21 @@ export type ContextAction =
   | "copy-image"
   | "share-image";
 
-const LINK_ACTIONS: ReadonlyArray<readonly [ContextAction, string]> = [
-  ["open-link", "在新标签打开"],
-  ["background-link", "在后台标签打开"],
-  ["copy-link", "复制链接"],
-  ["share-link", "分享链接"],
-  ["external-link", "在系统浏览器打开"],
+export const OPEN_IN_SYSTEM_BROWSER = msg({
+  context: "browser menu action",
+})`Open in system browser`;
+
+const LINK_ACTIONS: ReadonlyArray<readonly [ContextAction, string | Msg]> = [
+  ["open-link", msg("Open in new tab")],
+  ["background-link", msg("Open in background tab")],
+  ["copy-link", msg("Copy link")],
+  ["share-link", msg("Share link")],
+  ["external-link", OPEN_IN_SYSTEM_BROWSER],
 ];
 const IMAGE_ACTIONS: ReadonlyArray<readonly [ContextAction, string]> = [
-  ["open-image", "在新标签打开图片"],
-  ["copy-image", "复制图片地址"],
-  ["share-image", "下载并分享图片"],
+  ["open-image", msg("Open image in new tab")],
+  ["copy-image", msg("Copy image address")],
+  ["share-image", msg("Download and share image")],
 ];
 
 /** 长按网页里的链接或图片弹出的菜单。 */
@@ -444,6 +490,7 @@ export function BrowserContextSheet(props: {
   readonly onAction: (action: ContextAction) => void;
   readonly onDismiss: () => void;
 }) {
+  const m = useMessages();
   const actions = [...(props.link ? LINK_ACTIONS : []), ...(props.image ? IMAGE_ACTIONS : [])];
   return (
     <Sheet title={props.text || props.link || props.image} onClose={props.onDismiss}>
@@ -452,7 +499,7 @@ export function BrowserContextSheet(props: {
           {props.link || props.image}
         </Text>
         {actions.map(([action, title]) => (
-          <Row key={action} title={title} onPress={() => props.onAction(action)} />
+          <Row key={action} title={m(title)} onPress={() => props.onAction(action)} />
         ))}
       </ScrollView>
     </Sheet>

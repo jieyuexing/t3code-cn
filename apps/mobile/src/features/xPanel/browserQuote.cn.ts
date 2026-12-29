@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only copy, outside upstream catalogs */
+import { msg } from "gt-react-native";
 import {
   COMPOSER_CONTEXT_LABEL_MAX_CHARS,
   COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
@@ -14,25 +14,25 @@ import { createXPostExtractor } from "@t3tools/shared/xPostQuote.cn";
 export const BROWSER_AI_PRESETS = [
   {
     id: "summarize",
-    label: "总结此页",
+    label: msg("Summarize page"),
     prompt: "请用中文总结上面引用的网页：先一句话结论，再列 3–5 条要点。",
     needsSelection: false,
   },
   {
     id: "translate",
-    label: "翻译成中文",
+    label: msg("Translate to Chinese"),
     prompt: "请把上面引用的网页内容翻译成通顺的简体中文，保留原有段落和列表结构。",
     needsSelection: false,
   },
   {
     id: "explain",
-    label: "解释选中文字",
+    label: msg("Explain selected text"),
     prompt: "请用中文解释上面引用的这段文字：它在说什么、涉及哪些概念、有什么需要注意的地方。",
     needsSelection: true,
   },
   {
     id: "todos",
-    label: "提炼要点与待办",
+    label: msg("Extract key points and to-dos"),
     prompt: "请从上面引用的网页里提炼关键要点，并列出可执行的待办（每条写清谁、做什么）。",
     needsSelection: false,
   },
@@ -110,6 +110,7 @@ export function parsePageQuote(
         title,
         url: postUrl,
         text,
+        // oxlint-disable-next-line t3code/no-untranslated-copy -- 写进模型读取的引文来源字段。
         ...(value.translated === true ? { sourceLabel: "X 页面机翻" } : {}),
       };
     }

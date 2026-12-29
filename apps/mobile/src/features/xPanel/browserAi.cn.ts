@@ -1,3 +1,5 @@
+import { msg, type M } from "gt-react-native";
+import { translatableError } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
@@ -59,6 +61,7 @@ export async function deliverQuoteToChildThread(
     readonly closePanel: () => void;
     readonly takeQuote: () => Promise<PageQuote | null>;
   },
+  m: M,
 ): Promise<void> {
   screen.closePanel();
   await researchActions.create(main, "blank", {
@@ -66,11 +69,19 @@ export async function deliverQuoteToChildThread(
       const quote = await screen.takeQuote();
       return quote && ((ref) => deliverQuoteToDraft(quote, preset, { kind: "thread", ...ref }));
     },
-    busy: "这条会话下的子会话还在新建中，这次没有再建。",
-    unwritten: "子会话已建好，但引文没写进去。回到 AI 面板，点那条子会话本身就能再写。",
-    unseen: "子会话已建好，引文在它的输入框里。等设置同步后再打开发送。",
-    ready: `子会话已建好（在「${main.title}」下）`,
-    open: "打开",
+    busy: m(msg("A child thread is already being created under this thread.")),
+    unwritten: m(
+      msg(
+        "The child thread was created, but the quote couldn’t be added. Open the AI panel and tap the child thread to try again.",
+      ),
+    ),
+    unseen: m(
+      msg(
+        "The child thread was created with the quote in its composer. Wait for settings to sync before you open it and send.",
+      ),
+    ),
+    ready: m(msg`Child thread created under “${{ title: main.title }}”`),
+    open: m(msg({ context: "verb, opens a destination" })`Open`),
   });
 }
 
@@ -90,7 +101,10 @@ export function appendQuoteToDraftKey(
     },
     { text: draft.text, start: draft.text.length, end: draft.text.length },
   );
-  if (!inserted) throw new Error("这个会话的输入框里引用太多了，先删掉一些再试。");
+  if (!inserted)
+    throw translatableError(
+      msg("This thread’s composer has too many quotes. Remove some and try again."),
+    );
   if (promptText !== null && promptText.length > 0) {
     setComposerDraftText(draftKey, `${getComposerDraftSnapshot(draftKey).text}${promptText}`);
   }
@@ -143,7 +157,8 @@ export async function appendVideoQuoteToDiscussion(
     discussion.environmentId !== undefined && discussion.threadId !== undefined
       ? scopedThreadKey(discussion.environmentId, discussion.threadId)
       : discussion.draftKey;
-  if (!draftKey) throw new Error("找不到对应的陪读草稿或会话。");
+  if (!draftKey)
+    throw translatableError(msg("Couldn’t find the video discussion draft or thread."));
   appendQuoteToDraftKey(draftKey, buildVideoPageQuote(video), null);
   touchVideoDiscussion(discussion.id, video.currentTime);
   return draftKey;

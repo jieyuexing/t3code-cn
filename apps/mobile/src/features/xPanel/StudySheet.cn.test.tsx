@@ -122,19 +122,19 @@ it("英文改写不请求直译", async () => {
 
 it("直译先到：先显示并提示更多说法；完整版补上后直译仍在第一位且不重复", async () => {
   const view = mount(request("谢谢分享"));
-  expect(view.text()).toContain("生成中");
+  expect(view.text()).toContain("Generating");
   await answer("compose-quick", quickOk);
   expect(view.text()).toContain("Thanks for sharing.");
-  expect(view.text()).toContain("正在生成更多说法…");
-  expect(view.text()).not.toContain("生成中…");
+  expect(view.text()).toContain("Generating more suggestions…");
+  expect(view.text()).not.toContain("Generating…");
 
   await answer("compose", fullOk);
   const text = view.text();
-  expect(text).not.toContain("正在生成更多说法…");
+  expect(text).not.toContain("Generating more suggestions…");
   expect(text).toContain("本机直译 · 口语");
   expect(text.indexOf("本机直译")).toBeLessThan(text.indexOf("Much appreciated, I will try it."));
   expect(text.split("Thanks for sharing.")).toHaveLength(2);
-  expect(text).toContain("地道表达");
+  expect(text).toContain("Natural expressions");
 });
 
 it("完整版先成功：晚到的直译被忽略", async () => {
@@ -142,7 +142,7 @@ it("完整版先成功：晚到的直译被忽略", async () => {
   await answer("compose", fullOk);
   await answer("compose-quick", quickOk);
   expect(view.text()).not.toContain("本机直译");
-  expect(view.text()).toContain("口语");
+  expect(view.text()).toContain("Casual");
 });
 
 it("完整版失败：保留已到的直译并说明失败", async () => {
@@ -150,17 +150,17 @@ it("完整版失败：保留已到的直译并说明失败", async () => {
   await answer("compose-quick", quickOk);
   await answer("compose", fullFailed);
   expect(view.text()).toContain("Thanks for sharing.");
-  expect(view.text()).toContain("生成超时，稍后再试");
-  expect(view.text()).not.toContain("正在生成更多说法…");
+  expect(view.text()).toContain("Generation timed out. Try again later.");
+  expect(view.text()).not.toContain("Generating more suggestions…");
 });
 
 it("直译没有、失败或旧版没有接口时静默，完整版照常", async () => {
   for (const quick of [null, { error: "Not Found" }, { status: "error", code: "haken_outdated" }]) {
     const view = mount(request("谢谢分享"));
     await answer("compose-quick", quick);
-    expect(view.text()).toContain("生成中…");
+    expect(view.text()).toContain("Generating…");
     await answer("compose", fullOk);
-    expect(view.text()).toContain("口语");
+    expect(view.text()).toContain("Casual");
     expect(view.text()).not.toContain("本机直译");
     calls.length = 0;
   }
@@ -173,7 +173,7 @@ it("换选区或换环境后，旧请求晚到的结果不会串进来", async (
   await settle(() => {
     for (const call of stale) call.resolve(call.path.endsWith("quick") ? quickOk : fullOk);
   });
-  expect(view.text()).toContain("生成中…");
+  expect(view.text()).toContain("Generating…");
   expect(view.text()).not.toContain("Thanks for sharing.");
 
   const second = calls.splice(0);
@@ -181,6 +181,6 @@ it("换选区或换环境后，旧请求晚到的结果不会串进来", async (
   await settle(() => {
     for (const call of second) call.resolve(fullOk);
   });
-  expect(view.text()).toContain("生成中…");
-  expect(view.text()).not.toContain("口语");
+  expect(view.text()).toContain("Generating…");
+  expect(view.text()).not.toContain("Casual");
 });

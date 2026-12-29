@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { T, useGT } from "gt-react-native";
 import { Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -42,22 +42,28 @@ export function ScriptsSheet(props: {
   readonly onReload: () => void;
   readonly onDismiss: () => void;
 }) {
+  const gt = useGT();
   return (
-    <Sheet title="油猴脚本" onClose={props.onDismiss}>
+    <Sheet title={gt`Userscripts`} onClose={props.onDismiss}>
       <ScrollView contentContainerStyle={listStyle}>
         <ActionRow
-          label={props.syncing ? "正在从电脑同步…" : "从电脑同步脚本库"}
+          label={props.syncing ? gt`Syncing from computer…` : gt`Sync script library from computer`}
           onPress={() => !props.syncing && props.onSync()}
         />
         {props.notice ? (
           <Text className="text-xs text-foreground-muted">{props.notice}</Text>
         ) : null}
         {props.dirty ? (
-          <ActionRow label="脚本或开关有更新，点此刷新本页生效" onPress={props.onReload} />
+          <ActionRow
+            label={gt`Scripts changed. Tap to reload this page and apply the changes.`}
+            onPress={props.onReload}
+          />
         ) : null}
         {props.commands.length > 0 ? (
           <>
-            <Text className="pt-1 text-xs text-foreground-muted">本页脚本命令</Text>
+            <Text className="pt-1 text-xs text-foreground-muted">
+              <T>Script commands for this page</T>
+            </Text>
             {props.commands.map((command) => (
               <ActionRow
                 key={`${command.scriptId}:${command.id}`}
@@ -69,8 +75,8 @@ export function ScriptsSheet(props: {
         ) : null}
         <Text className="pt-1 text-xs text-foreground-muted">
           {props.library.scripts.length === 0
-            ? "手机上还没有脚本，连上电脑后点上面的同步。"
-            : "脚本库（与电脑同一份）"}
+            ? gt`No scripts on this phone yet. Connect to your computer and tap Sync above.`
+            : gt`Script library (shared with your computer)`}
         </Text>
         {props.library.scripts.map((meta) => {
           const enabled = isEnabled(props.library, meta);
@@ -78,8 +84,10 @@ export function ScriptsSheet(props: {
           const notes = [
             versionLabel(meta),
             kib(meta.bytes),
-            hitsPage ? "命中本页" : null,
-            meta.bytes > HEAVY_SCRIPT_BYTES ? "桌面重型脚本，手机按需开启" : null,
+            hitsPage ? gt`Matches this page` : null,
+            meta.bytes > HEAVY_SCRIPT_BYTES
+              ? gt`Large desktop script. Enable on mobile when needed.`
+              : null,
           ].filter((note): note is string => note !== null);
           return (
             <View
@@ -103,7 +111,7 @@ export function ScriptsSheet(props: {
                 </Text>
               </View>
               <ThemedSwitch
-                accessibilityLabel={`启用 ${meta.name}`}
+                accessibilityLabel={gt`Enable ${{ name: meta.name }}`}
                 value={enabled}
                 onValueChange={(value) => props.onToggle(meta.id, value)}
               />

@@ -1,3 +1,4 @@
+import { mSource } from "gt-react-native";
 import * as NodeVM from "node:vm";
 
 import { describe, expect, it } from "vite-plus/test";
@@ -120,12 +121,12 @@ describe("脚本库同步差异", () => {
       [next, added],
     );
     expect(changes.map((change) => change.kind)).toEqual(["updated", "added", "removed"]);
-    expect(describeSync(changes, 2, 0)).toBe(
-      "KISS v2.1·1111111 → v2.2·2222222；新增 Dub v1·3333333；移除 Gone",
+    expect(describeSync(changes, 2, 0, mSource)).toBe(
+      "KISS v2.1·1111111 → v2.2·2222222; Added Dub v1·3333333; Removed Gone",
     );
     expect(diffLibrary([old], [old])).toEqual([]);
-    expect(describeSync([], 1, 0)).toBe("已是最新（共 1 个脚本）");
-    expect(describeSync([], 1, 2)).toContain("有 2 个脚本没下载成功");
+    expect(describeSync([], 1, 0, mSource)).toBe("Up to date (1 script)");
+    expect(describeSync([], 1, 2, mSource)).toContain("2 scripts failed to download");
   });
 });
 

@@ -1,3 +1,4 @@
+import { mSource, type Msg } from "gt-react-native";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
@@ -13,6 +14,7 @@ import {
   markdownBlocks,
   parseStudyOutcome,
   quickCompose,
+  resolveStudyNotice,
   sentenceAround,
 } from "./studyLogic.cn";
 
@@ -29,6 +31,10 @@ const golden = (name: string) =>
     ),
   ) as Record<string, unknown>;
 const ok = (name: string) => parseStudyOutcome({ status: "ok", data: golden(name) });
+const noticeText = <V extends object>(view: V) =>
+  "notice" in view && view.notice != null
+    ? { ...view, notice: resolveStudyNotice(view.notice as string | Msg, mSource) }
+    : view;
 
 describe("划词学英语", () => {
   it("英文选区才查词，并取所在句子当语境", () => {
@@ -40,11 +46,11 @@ describe("划词学英语", () => {
   });
 
   it("查词卡片带音标、释义与译文；整句不带音标", () => {
-    expect(lookupView(ok("lookup-serendipity"))).toEqual({
+    expect(lookupView(ok("lookup-serendipity"), mSource)).toEqual({
       card: {
         kind: "word",
         text: "serendipity",
-        phonetics: "英 /ˌsɛr(ə)nˈdɪpɪti/  美 /ˌsɛrənˈdɪpədi/",
+        phonetics: "UK /ˌsɛr(ə)nˈdɪpɪti/  US /ˌsɛrənˈdɪpədi/",
         senses: [
           { pos: "noun", zh: "机缘凑巧", en: "luck" },
           { pos: "noun", zh: "巧事", en: "unplanned event" },
@@ -53,20 +59,30 @@ describe("划词学英语", () => {
         translationNotice: null,
       },
     });
-    const sentence = lookupView(ok("lookup-sentence"));
+    const sentence = lookupView(ok("lookup-sentence"), mSource);
     expect("card" in sentence && sentence.card.phonetics).toBe("");
   });
 
   it("连不上电脑、haken 不可用与站点跳过都给出提示", () => {
-    expect(lookupView(null)).toEqual({ notice: "连不上电脑，划词学英语暂不可用（不影响浏览）" });
-    expect(lookupView(parseStudyOutcome({ status: "error", code: "haken_missing" }))).toEqual({
-      notice: "电脑上没装 haken，划词学英语不可用",
+    expect(noticeText(lookupView(null, mSource))).toEqual({
+      notice: "Can’t reach the computer. You can still browse, but language tools are unavailable.",
     });
-    expect(composeView(parseStudyOutcome({ status: "skipped", reason: "company" }))).toEqual({
-      notice: "公司页面不查词",
+    expect(
+      noticeText(
+        lookupView(parseStudyOutcome({ status: "error", code: "haken_missing" }), mSource),
+      ),
+    ).toEqual({
+      notice: "Language tools are unavailable because haken isn’t installed on the computer",
     });
-    expect(explainView(parseStudyOutcome({ status: "error", code: "explain_quota" }))).toEqual({
-      notice: "讲解额度用完，稍后再试",
+    expect(
+      noticeText(composeView(parseStudyOutcome({ status: "skipped", reason: "company" }))),
+    ).toEqual({
+      notice: "Lookups are unavailable on company pages",
+    });
+    expect(
+      noticeText(explainView(parseStudyOutcome({ status: "error", code: "explain_quota" }))),
+    ).toEqual({
+      notice: "Explanation quota reached. Try again later.",
     });
   });
 
@@ -77,7 +93,7 @@ describe("划词学英语", () => {
       text: "释义",
     });
     const composed = composeView(ok("compose-polish"));
-    expect("result" in composed && composed.result.options[0]?.toneLabel).toBe("正式");
+    expect("result" in composed && composed.result.options[0]?.toneLabel).toBe("Formal");
     expect("result" in composed && composed.result.expressions[0]).toEqual({
       en: "strongly agree",
       zh: "强烈同意",
@@ -140,7 +156,7 @@ describe("本机直译与完整版合并", () => {
     expect(screen.loading).toBe(false);
     expect(screen.result?.options[0]).toEqual({
       text: "Thanks for sharing.",
-      toneLabel: "口语",
+      toneLabel: "Casual",
       note: "本机直译 · 口语",
     });
     expect(screen.result?.options.map((option) => option.text)).toEqual([
@@ -165,15 +181,15 @@ describe("本机直译与完整版合并", () => {
 
   it("完整版失败：保留直译并给出失败说明；没有直译就只显示说明", () => {
     const failed = parseStudyOutcome({ status: "error", code: "compose_timeout", message: "" });
-    expect(composeScreen(failed, quick)).toEqual({
+    expect(noticeText(composeScreen(failed, quick))).toEqual({
       result: quick,
       loading: false,
-      notice: "生成超时，稍后再试",
+      notice: "Generation timed out. Try again later.",
     });
-    expect(composeScreen(failed, null)).toEqual({
+    expect(noticeText(composeScreen(failed, null))).toEqual({
       result: null,
       loading: false,
-      notice: "生成超时，稍后再试",
+      notice: "Generation timed out. Try again later.",
     });
   });
 });
@@ -184,15 +200,18 @@ describe("公开包预设", () => {
     Object.assign(ownerPresets, publicPresets);
     try {
       const error = (code: string) => parseStudyOutcome({ status: "error", code });
-      expect(lookupView(error("haken_missing"))).toEqual({
-        notice: "电脑上没装查词工具，划词学英语不可用",
+      expect(noticeText(lookupView(error("haken_missing"), mSource))).toEqual({
+        notice:
+          "Language tools are unavailable because the lookup tool isn’t installed on the computer",
       });
-      expect(lookupView(error("lookup_denied"))).toEqual({
-        notice: "暂时无法查询：查词工具未开启翻译外发",
+      expect(noticeText(lookupView(error("lookup_denied"), mSource))).toEqual({
+        notice: "Lookup is unavailable because outbound translation is disabled in the lookup tool",
       });
-      expect(explainView(error("explain_timeout"))).toEqual({ notice: "讲解超时" });
-      expect(composeView(error("compose_task_off"))).toEqual({
-        notice: "查词工具没有绑定讲解模型",
+      expect(noticeText(explainView(error("explain_timeout")))).toEqual({
+        notice: "Explanation timed out",
+      });
+      expect(noticeText(composeView(error("compose_task_off")))).toEqual({
+        notice: "No explanation model is configured in the lookup tool",
       });
     } finally {
       Object.assign(ownerPresets, own);

@@ -13,18 +13,18 @@ const req = (origin: string, audio: boolean, video: boolean): MediaCaptureReques
   lockIdentifier: ++nextLock,
 });
 
-describe("浏览器面板摄像头与麦克风", () => {
+describe("浏览器面板camera与microphone", () => {
   it("按网站加设备判定：缺哪样问哪样，非网页直接拒", () => {
     const none = new Set<string>();
     expect(mediaCaptureDecision(req("https://meet.example.com/", true, true), none)).toEqual({
       host: "meet.example.com",
-      devices: "摄像头和麦克风",
+      devices: "camera and microphone",
       keys: ["https://meet.example.com video", "https://meet.example.com audio"],
     });
     const mic = new Set(["https://meet.example.com audio"]);
     expect(mediaCaptureDecision(req("https://meet.example.com/", true, false), mic)).toBe("allow");
     expect(mediaCaptureDecision(req("https://meet.example.com/", true, true), mic)).toMatchObject({
-      devices: "摄像头",
+      devices: "camera",
     });
     for (const origin of ["https://meet.example.com:8443/", "http://meet.example.com/"]) {
       expect(mediaCaptureDecision(req(origin, true, false), mic)).not.toBe("allow");
@@ -50,12 +50,12 @@ describe("浏览器面板摄像头与麦克风", () => {
     gate(cam);
     gate(micAgain);
     gate(blank);
-    expect(asks.map((a) => a.devices)).toEqual(["麦克风"]);
+    expect(asks.map((a) => a.devices)).toEqual(["microphone"]);
     expect(replies).toEqual([]);
 
     asks[0]?.answer(true);
     asks[0]?.answer(false);
-    expect(asks.map((a) => a.devices)).toEqual(["麦克风", "摄像头"]);
+    expect(asks.map((a) => a.devices)).toEqual(["microphone", "camera"]);
     expect(replies).toEqual([[mic.lockIdentifier, true]]);
 
     asks[1]?.answer(false);

@@ -218,10 +218,10 @@ describe("mobile threadTags.cn", () => {
   });
 
   it("validates tag input, finds stored markers/suppressions, and builds suggestions", () => {
-    expect(normalizeUserTagInput("  ")).toEqual({ ok: false, error: "标签不能为空" });
+    expect(normalizeUserTagInput("  ")).toEqual({ ok: false, error: "Tag can’t be empty" });
     expect(normalizeUserTagInput("cn:auto:work")).toEqual({
       ok: false,
-      error: "不能使用系统保留前缀 cn:",
+      error: "The prefix cn: is reserved",
     });
     expect(normalizeUserTagInput(" 紧急 ")).toEqual({ ok: true, value: "紧急" });
 
