@@ -1254,6 +1254,9 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
   const { engine, projections, projects } = deps;
   const random = yield* SecureRandom.SecureRandom;
   const threadLocks = yield* KeyedLock.makeRunner<ThreadId>();
+  // 一次命中可能是唯一机会，会话记录的瞬时读错就地重试；写入和缺记录不重试。
+  const findThread = (threadId: ThreadId) =>
+    projections.findThread(threadId).pipe(Effect.retry({ times: 2 }));
   const realpathCache = createRealpathCache();
   const homeDir = deps.homeDir ?? NodeOS.homedir();
 
@@ -1300,7 +1303,7 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
 
   const joinCompanyGroup = Effect.fnUntraced(
     function* (threadId: ThreadId) {
-      const thread = yield* projections.findThread(threadId);
+      const thread = yield* findThread(threadId);
       if (
         thread === null ||
         thread.deletedAt !== null ||
@@ -1364,7 +1367,7 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
       threadId,
       Effect.gen(function* () {
         if (isSatisfiedOnThread(threadId, COMPANY_MARKER_TAG)) return;
-        const thread = yield* projections.findThread(threadId);
+        const thread = yield* findThread(threadId);
         if (thread === null || thread.deletedAt !== null) return;
         if (!thread.tags?.some((tag) => tagKey(tag) === COMPANY_MARKER_TAG)) {
           yield* setTag(threadId, sourceId, COMPANY_MARKER_TAG, true);
@@ -1382,7 +1385,7 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
       threadId,
       Effect.gen(function* () {
         if (!needsGrouping(threadId)) return;
-        const thread = yield* projections.findThread(threadId);
+        const thread = yield* findThread(threadId);
         if (thread === null || thread.deletedAt !== null) return;
         if (!thread.tags?.some((tag) => COMPANY_OWN_THREAD_TAGS.has(tagKey(tag)))) {
           yield* setTag(threadId, sourceId, COMPANY_GROUPED_TAG, true);
@@ -1399,15 +1402,19 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
     if (cached) return cached;
     let targets = autoTagTargetsForThread(thread);
     if (thread.lineage.relationshipToParent === "subagent") {
-      const ancestors = yield* subagentAncestors(thread, projections.findThread).pipe(
+      const ancestors = yield* subagentAncestors(thread, findThread).pipe(
         Effect.orElseSucceed(() => null),
       );
       // 读失败时先保护自身，不缓存，下次命中再找。
       if (ancestors === null) return [thread.id];
       const owner = ancestors.at(-1);
-      // 缺父记录或成环时找不到所属会话，沿用根会话规则。
-      if (owner && owner.lineage.relationshipToParent !== "subagent") {
-        targets = [thread.id, ...autoTagTargetsForThread(owner)];
+      // 只有独立的所属会话替换根目标；缺父记录、成环、侧聊等本来就向根转交的，保持原目标。
+      if (
+        owner &&
+        owner.lineage.relationshipToParent !== "subagent" &&
+        autoTagTargetsForThread(owner).length === 1
+      ) {
+        targets = [thread.id, owner.id];
       }
     }
     if (targetsByEventThread.size >= MAX_CACHE_ENTRIES) targetsByEventThread.clear();
@@ -1449,7 +1456,7 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
         );
         if (activeRules.length === 0) return;
 
-        const thread = yield* projections.findThread(event.threadId);
+        const thread = yield* findThread(event.threadId);
         if (thread === null || thread.deletedAt !== null) return;
 
         const project = yield* projects
@@ -1500,7 +1507,7 @@ export const makeAutoTagReactorWithDeps = Effect.fn("AutoTagReactor.make")(funct
       );
       if (activeRules.length === 0) return;
 
-      const thread = yield* projections.findThread(event.threadId);
+      const thread = yield* findThread(event.threadId);
       if (thread === null || thread.deletedAt !== null) return;
 
       const project = yield* projects

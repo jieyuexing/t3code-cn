@@ -1057,19 +1057,164 @@ describe("AutoTagReactor behavior", () => {
     }),
   );
 
-  it.effect("protects the child when a parent read fails, and finds the owner next time", () =>
+  it.effect("retries a transient parent read within the same hit", () =>
     Effect.gen(function* () {
-      let failures = 1;
-      const { threadMap } = yield* runWithHarness({
-        threads: [
-          makeThread(ROOT_THREAD_ID),
-          forkOf({}),
-          subagentOf(SUB_THREAD_ID, FORK_THREAD_ID),
-        ],
-        failRead: (id) => id === FORK_THREAD_ID && failures-- > 0,
-        events: [hit(SUB_THREAD_ID, "1"), hit(SUB_THREAD_ID, "2")],
+      for (const owner of [makeThread(ROOT_THREAD_ID), forkOf({})]) {
+        let failures = 1;
+        const { threadMap, reads } = yield* runWithHarness({
+          threads: [
+            makeThread(ROOT_THREAD_ID),
+            owner,
+            subagentOf(OUTER_ID, owner.id),
+            subagentOf(SUB_THREAD_ID, OUTER_ID),
+          ],
+          failRead: (id) => id === OUTER_ID && failures-- > 0,
+          events: [hit(SUB_THREAD_ID)],
+        });
+        expect(marked(threadMap)).toEqual([owner.id, SUB_THREAD_ID].sort());
+        expect(reads.filter((id) => id === OUTER_ID)).toHaveLength(2);
+      }
+    }),
+  );
+
+  it.effect("protects only the child while a parent read keeps failing", () =>
+    Effect.gen(function* () {
+      const threads = [
+        makeThread(ROOT_THREAD_ID),
+        forkOf({}),
+        subagentOf(OUTER_ID, FORK_THREAD_ID),
+        subagentOf(SUB_THREAD_ID, OUTER_ID),
+      ];
+      const run = (events: ReadonlyArray<OrchestrationV2DomainEvent>) => {
+        let failures = 3;
+        return runWithHarness({
+          threads,
+          failRead: (id) => id === OUTER_ID && failures-- > 0,
+          events,
+        });
+      };
+      const once = yield* run([hit(SUB_THREAD_ID, "1")]);
+      expect(marked(once.threadMap)).toEqual([SUB_THREAD_ID]);
+      expect(once.reads.filter((id) => id === OUTER_ID)).toHaveLength(3);
+      // The failure is not cached, so a later hit still finds the owner.
+      const again = yield* run([hit(SUB_THREAD_ID, "1"), hit(SUB_THREAD_ID, "2")]);
+      expect(marked(again.threadMap)).toEqual([FORK_THREAD_ID, SUB_THREAD_ID].sort());
+    }),
+  );
+
+  it.effect("survives one transient failure of any thread read within a single hit", () =>
+    Effect.gen(function* () {
+      const titled = makeThread(ROOT_THREAD_ID, { title: "1218_ACME-123 修复" });
+      const nested = [
+        makeThread(ROOT_THREAD_ID),
+        forkOf({}),
+        subagentOf(OUTER_ID, FORK_THREAD_ID),
+        subagentOf(SUB_THREAD_ID, OUTER_ID),
+      ];
+      const access = (threadId: ThreadId) => readItem(threadId, "hit", "work/gwh/AGENTS.md");
+      for (const scenario of [
+        {
+          threads: nested,
+          event: access(SUB_THREAD_ID),
+          // 初读、父链两层、两个目标写前读、归组前读、入组前读。
+          reads: [
+            SUB_THREAD_ID,
+            OUTER_ID,
+            FORK_THREAD_ID,
+            SUB_THREAD_ID,
+            FORK_THREAD_ID,
+            SUB_THREAD_ID,
+            SUB_THREAD_ID,
+          ],
+          protectedIds: [FORK_THREAD_ID, SUB_THREAD_ID],
+          groups: 0,
+        },
+        {
+          threads: [makeThread(ROOT_THREAD_ID)],
+          event: access(ROOT_THREAD_ID),
+          reads: Array<ThreadId>(4).fill(ROOT_THREAD_ID),
+          protectedIds: [ROOT_THREAD_ID],
+          groups: 1,
+        },
+        {
+          threads: [titled],
+          event: makeThreadEvent("thread.created", titled),
+          reads: Array<ThreadId>(4).fill(ROOT_THREAD_ID),
+          protectedIds: [ROOT_THREAD_ID],
+          groups: 1,
+        },
+      ]) {
+        const run = (failAt: number) => {
+          let read = 0;
+          return runWithHarness({
+            threads: scenario.threads,
+            events: [scenario.event],
+            failRead: () => ++read === failAt,
+          });
+        };
+        const clean = yield* run(0);
+        expect(clean.reads).toEqual(scenario.reads);
+        expect(marked(clean.threadMap)).toEqual([...scenario.protectedIds].sort());
+        expect(clean.groupCommands).toHaveLength(scenario.groups);
+        expect(clean.tagCommands).toHaveLength(scenario.protectedIds.length + 1);
+        for (const [index] of scenario.reads.entries()) {
+          const failed = yield* run(index + 1);
+          const at = `read ${index + 1}`;
+          expect(failed.reads, at).toHaveLength(scenario.reads.length + 1);
+          expect(failed.tagCommands, at).toEqual(clean.tagCommands);
+          expect(failed.groupCommands, at).toHaveLength(scenario.groups);
+          expect(marked(failed.threadMap), at).toEqual(marked(clean.threadMap));
+        }
+      }
+    }),
+  );
+
+  it.effect("stops after three failed reads and retries neither writes nor missing records", () =>
+    Effect.gen(function* () {
+      const threads = [
+        makeThread(ROOT_THREAD_ID),
+        forkOf({}),
+        subagentOf(SUB_THREAD_ID, FORK_THREAD_ID),
+      ];
+      // 父链读成功后，目标的写前读连续失败三次。
+      const targetDown = (events: ReadonlyArray<OrchestrationV2DomainEvent>) => {
+        let read = 0;
+        return runWithHarness({
+          threads,
+          events,
+          failRead: (id) => id === FORK_THREAD_ID && ++read >= 2 && read <= 4,
+        });
+      };
+      const once = yield* targetDown([hit(SUB_THREAD_ID, "1")]);
+      expect(marked(once.threadMap)).toEqual([SUB_THREAD_ID]);
+      expect(once.reads.filter((id) => id === FORK_THREAD_ID)).toHaveLength(4);
+      const again = yield* targetDown([hit(SUB_THREAD_ID, "1"), hit(SUB_THREAD_ID, "2")]);
+      expect(marked(again.threadMap)).toEqual([FORK_THREAD_ID, SUB_THREAD_ID].sort());
+      expect(again.tagCommands).toEqual([
+        [SUB_THREAD_ID, "cn:company", true],
+        [FORK_THREAD_ID, "cn:company", true],
+      ]);
+
+      const unreadable = yield* runWithHarness({
+        threads,
+        events: [hit(SUB_THREAD_ID)],
+        failRead: () => true,
       });
-      expect(marked(threadMap)).toEqual([FORK_THREAD_ID, SUB_THREAD_ID].sort());
+      expect(unreadable.reads).toEqual(Array<ThreadId>(3).fill(SUB_THREAD_ID));
+      expect(unreadable.dispatches).toEqual([]);
+
+      const orphan = yield* runWithHarness({
+        threads: [makeThread(ROOT_THREAD_ID), subagentOf(SUB_THREAD_ID, OUTER_ID)],
+        events: [hit(SUB_THREAD_ID)],
+      });
+      expect(orphan.reads.filter((id) => id === OUTER_ID)).toHaveLength(1);
+
+      const rejected = yield* runWithHarness({
+        threads: [makeThread(ROOT_THREAD_ID)],
+        events: [hit(ROOT_THREAD_ID)],
+        failTagWrite: () => true,
+      });
+      expect(rejected.tagCommands).toEqual([[ROOT_THREAD_ID, "cn:company", true]]);
     }),
   );
 
@@ -1092,9 +1237,20 @@ describe("AutoTagReactor behavior", () => {
         threads: [makeThread(ROOT_THREAD_ID), sideChat, subagentOf(SUB_THREAD_ID, FORK_THREAD_ID)],
         events: [hit(SUB_THREAD_ID)],
       });
-      expect(marked(below.threadMap)).toEqual(
-        [FORK_THREAD_ID, ROOT_THREAD_ID, SUB_THREAD_ID].sort(),
-      );
+      expect(marked(below.threadMap)).toEqual([ROOT_THREAD_ID, SUB_THREAD_ID].sort());
+      const forkSideChat = makeThread(OUTER_ID, {
+        lineage: { ...sideChat.lineage, parentThreadId: FORK_THREAD_ID },
+      });
+      const belowFork = yield* runWithHarness({
+        threads: [
+          makeThread(ROOT_THREAD_ID),
+          forkOf({}),
+          forkSideChat,
+          subagentOf(SUB_THREAD_ID, OUTER_ID),
+        ],
+        events: [hit(SUB_THREAD_ID)],
+      });
+      expect(marked(belowFork.threadMap)).toEqual([ROOT_THREAD_ID, SUB_THREAD_ID].sort());
 
       const remote = makeThread(SUB_THREAD_ID, {
         delegatedFrom: {
