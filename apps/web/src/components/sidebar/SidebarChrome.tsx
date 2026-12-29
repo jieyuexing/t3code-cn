@@ -4,6 +4,7 @@ import {
   ChartNoAxesColumnIcon,
   SettingsIcon,
   GiftIcon,
+  MicIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
@@ -25,6 +26,7 @@ import { primaryServerKeybindingsAtom } from "../../state/server";
 import { useWrappedUnopened } from "../../state/wrappedNotice";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
+import { isHakenDesktopSupported } from "~/cn/haken/hakenDesktop.logic";
 import { T3Wordmark } from "../T3Wordmark";
 import {
   resolveEnvironmentIdentificationPillLabel,
@@ -347,6 +349,16 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           ) : null}
           {!hiddenEntries.includes("browser") ? (
             <SidebarWebEntries onOpen={closeMobileSidebar} />
+          ) : null}
+          {isHakenDesktopSupported() ? (
+            <SidebarUtilityItem
+              icon={<MicIcon />}
+              label={gt({ context: "haken settings tab" })`Meetings`}
+              onClick={() => {
+                closeMobileSidebar();
+                void navigate({ to: "/meetings", search: {} });
+              }}
+            />
           ) : null}
           <SidebarUtilityItem
             icon={

@@ -3,6 +3,7 @@ import type {
   HakenNativeLinkTarget,
   HakenOpenNativeErrorCode,
 } from "@t3tools/contracts/hakenDesktop.cn";
+import { Link } from "@tanstack/react-router";
 import { type KeyboardEvent, useState } from "react";
 
 import {
@@ -15,7 +16,6 @@ import { Button } from "~/components/ui/button";
 import { CustomTag } from "~/cn/settings/CustomTag.cn";
 
 import { useHakenDesktopCopy } from "./copy.cn";
-import { HakenMeetingsTab } from "./HakenMeetingsTab.cn";
 import { HakenNativeTab } from "./HakenNativeTab.cn";
 import { HakenTranslateTab } from "./HakenTranslateTab.cn";
 import { isHakenDesktopSupported } from "./hakenDesktop.logic";
@@ -117,7 +117,14 @@ export function HakenSettingsPanel({ bridge }: { readonly bridge: DesktopHakenBr
         aria-labelledby="haken-tab-meetings"
         hidden={activeTab !== "meetings"}
       >
-        <HakenMeetingsTab bridge={bridge} copy={copy} />
+        <SettingsSection title={copy.tabMeetings}>
+          <div className="flex flex-wrap items-center justify-between gap-2 p-4">
+            <p className="text-sm text-muted-foreground">{copy.meetingWorkspaceDescription}</p>
+            <Button size="sm" variant="outline" render={<Link to="/meetings" search={{}} />}>
+              {copy.meetingWorkspaceLink}
+            </Button>
+          </div>
+        </SettingsSection>
       </div>
       <div
         id="haken-panel-translation"

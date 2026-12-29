@@ -42,6 +42,7 @@
     "./guestShare": "./src/guestShare.ts",
     "./guestStream": "./src/guestStream.ts",
     "./hakenDesktop.cn": "./src/hakenDesktop.cn.ts",
+    "./browserExcerpts.cn": "./src/browserExcerpts.cn.ts",
     "./homeWidget": "./src/homeWidget.ts",
     "./ipc": "./src/ipc.ts",
     "./issue": "./src/issue.ts",

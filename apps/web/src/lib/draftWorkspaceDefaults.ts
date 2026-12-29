@@ -9,6 +9,7 @@ interface PendingWorkspaceDefault {
   readonly projectRef: ScopedProjectRef;
   readonly workspace: DraftWorkspaceDefault;
   readonly openedManual: boolean;
+  pinnedThreadId?: DraftSessionState["threadId"];
   readonly settled: Promise<void>;
 }
 
@@ -35,8 +36,27 @@ function acceptsWorkspaceDefault(
     draft.envMode === pending.workspace.envMode &&
     !draft.workspaceExplicit &&
     draft.worktreePath === null &&
-    (pending.openedManual || draft.environmentSelection !== "manual")
+    (pending.openedManual ||
+      pending.pinnedThreadId === draft.threadId ||
+      draft.environmentSelection !== "manual")
   );
+}
+
+/** 固定发送机器，保留这一草稿在该项目上已经开始的工作区读取。 */
+export function pinDraftEnvironment(draftId: DraftId) {
+  const { getDraftSession, setDraftThreadContext } = useComposerDraftStore.getState();
+  const pending = pendingDefaults.get(draftId);
+  const draft = getDraftSession(draftId);
+  if (pending && acceptsWorkspaceDefault(draft, pending)) pending.pinnedThreadId = draft.threadId;
+  setDraftThreadContext(draftId, {
+    environmentSelection: "manual",
+    loadBalancedEnvironmentId: null,
+  });
+}
+
+/** 手动切换分支后保留当前工作区，仍需等待正在执行的检出。 */
+export function discardPendingWorkspaceDefault(draftId: DraftId) {
+  pendingDefaults.delete(draftId);
 }
 
 type CheckoutOutcome = boolean | "moved";

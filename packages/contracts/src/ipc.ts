@@ -25,6 +25,7 @@ import type {
   DesktopAppActivationRequest,
   DesktopAppActivationResponse,
 } from "./desktopAppActivation.ts";
+import type { DesktopBrowserExcerptsBridge } from "./browserExcerpts.cn.ts";
 import type { DesktopHakenBridge } from "./hakenDesktop.cn.ts";
 
 export interface ContextMenuItem<T extends string = string> {
@@ -1301,6 +1302,7 @@ export interface DesktopBridge {
   };
   /** macOS-only restricted local haken meeting reads and native UI deep-link launcher. */
   haken?: DesktopHakenBridge;
+  browserExcerpts?: DesktopBrowserExcerptsBridge;
 }
 
 /** Renderer callback invoked by Electron with a fresh user gesture before display-media capture. */

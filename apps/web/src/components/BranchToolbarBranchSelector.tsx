@@ -41,6 +41,7 @@ import {
 } from "../composerDraftStore";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { readLocalApi } from "../localApi";
+import { discardPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
 import { useOpenPrLink } from "../lib/openPullRequestLink";
 import { usePaginatedBranches } from "../state/queries";
 import { useProjectClone } from "../state/projectClones";
@@ -284,6 +285,10 @@ export function BranchToolbarBranchSelector({
       currentWorktreePath: activeWorktreePath,
       effectiveEnvMode,
     });
+    if (!automatic && !remoteBase) {
+      const targetId = draftId ?? useComposerDraftStore.getState().getDraftIdByRef(threadRef);
+      if (targetId) discardPendingWorkspaceDefault(targetId);
+    }
     setDraftThreadContext(draftId ?? threadRef, {
       branch,
       worktreePath,

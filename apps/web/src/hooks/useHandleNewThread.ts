@@ -116,6 +116,10 @@ export function createNewThreadHandler(router: AnyRouter) {
       environmentSelection?: "manual";
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
+      /** Appends explicitly supplied context before the draft route is opened. */
+      onDraftReady?: (draft: { readonly draftId: DraftId; readonly threadId: ThreadId }) => void;
+      /** Leaves a reusable draft on its current machine when it differs from the requested one. */
+      reuseDraftOnTargetEnvironmentOnly?: boolean;
       /**
        * Opens the project's draft for this thread group, which joins the group when sent. It is
        * never the project's ordinary draft, and an ordinary call never opens or changes it.
@@ -272,9 +276,10 @@ export function createNewThreadHandler(router: AnyRouter) {
       };
       return { envMode, applyProjectFile };
     };
-    const logicalProjectKey = project
+    const physicalProjectKey = scopedProjectKey(projectRef);
+    const groupedProjectKey = project
       ? deriveLogicalProjectKeyFromSettings(project, projectGroupingSettings)
-      : scopedProjectKey(projectRef);
+      : physicalProjectKey;
     const hasBranchOption = options?.branch !== undefined;
     const hasWorktreePathOption = options?.worktreePath !== undefined;
     const hasEnvModeOption = options?.envMode !== undefined;
@@ -283,7 +288,20 @@ export function createNewThreadHandler(router: AnyRouter) {
     const environmentOverride = options?.environmentSelection
       ? { environmentSelection: options.environmentSelection }
       : {};
-    const storedDraftThread = getDraftSessionByLogicalProjectKey(logicalProjectKey, group?.id);
+    const projectDraft = getDraftSessionByLogicalProjectKey(groupedProjectKey, group?.id);
+    const targetAllowsReuse = (draft: DraftThreadState) =>
+      !options?.reuseDraftOnTargetEnvironmentOnly ||
+      (draft.environmentId === projectRef.environmentId &&
+        draft.projectId === projectRef.projectId);
+    // Mapping a new draft over an empty grouped draft can remove that previous draft.
+    const logicalProjectKey =
+      projectDraft && !targetAllowsReuse(projectDraft) ? physicalProjectKey : groupedProjectKey;
+    const mappedDraftThread =
+      logicalProjectKey === groupedProjectKey
+        ? projectDraft
+        : getDraftSessionByLogicalProjectKey(logicalProjectKey, group?.id);
+    const keepMappedDraft = mappedDraftThread !== null && !targetAllowsReuse(mappedDraftThread);
+    const storedDraftThread = keepMappedDraft ? null : mappedDraftThread;
     const storedDraftThreadRef = storedDraftThread
       ? scopeThreadRef(storedDraftThread.environmentId, storedDraftThread.threadId)
       : null;
@@ -370,6 +388,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         };
         seedPrompt(emptyStoredDraftThread.draftId);
         applyProjectFile?.(emptyStoredDraftThread.draftId);
+        options?.onDraftReady?.(opened);
         const routeTargetAfterWrites = getCurrentRouteTarget();
         if (
           routeTargetAfterWrites?.kind === "draft" &&
@@ -387,7 +406,9 @@ export function createNewThreadHandler(router: AnyRouter) {
     }
 
     if (
+      !keepMappedDraft &&
       latestActiveDraftThread &&
+      targetAllowsReuse(latestActiveDraftThread) &&
       currentRouteTarget?.kind === "draft" &&
       latestActiveDraftThread.logicalProjectKey === logicalProjectKey &&
       // An open group draft stays that group's draft; an ordinary draft does not become one.
@@ -412,10 +433,12 @@ export function createNewThreadHandler(router: AnyRouter) {
         ...pickExplicitWorkspaceOptions(options),
       });
       seedPrompt(currentRouteTarget.draftId);
-      return Promise.resolve({
+      const opened = {
         draftId: currentRouteTarget.draftId,
         threadId: latestActiveDraftThread.threadId,
-      });
+      };
+      options?.onDraftReady?.(opened);
+      return Promise.resolve(opened);
     }
 
     const draftId = newDraftId();
@@ -424,21 +447,27 @@ export function createNewThreadHandler(router: AnyRouter) {
     return (async () => {
       const defaultEnvMode = options?.envMode === undefined ? resolveDefaultEnvMode() : null;
       const initialEnvMode = options?.envMode ?? defaultEnvMode?.envMode ?? "local";
-      setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, draftId, {
-        threadId,
-        createdAt,
-        branch: options?.branch ?? null,
-        worktreePath: options?.worktreePath ?? null,
-        envMode: initialEnvMode,
-        startFromOrigin: options?.startFromOrigin ?? startFromOriginFor(initialEnvMode),
-        ...(options?.envMode !== undefined || options?.startFromOrigin !== undefined
-          ? { workspaceExplicit: true }
-          : {}),
-        runtimeMode: defaultRuntimeMode,
-        ...environmentOverride,
-        ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
-        ...(group ? { group } : {}),
-      });
+      setLogicalProjectDraftThreadId(
+        keepMappedDraft ? groupedProjectKey : logicalProjectKey,
+        projectRef,
+        draftId,
+        {
+          threadId,
+          createdAt,
+          ...(keepMappedDraft ? { mapToProject: false } : {}),
+          branch: options?.branch ?? null,
+          worktreePath: options?.worktreePath ?? null,
+          envMode: initialEnvMode,
+          startFromOrigin: options?.startFromOrigin ?? startFromOriginFor(initialEnvMode),
+          ...(options?.envMode !== undefined || options?.startFromOrigin !== undefined
+            ? { workspaceExplicit: true }
+            : {}),
+          runtimeMode: defaultRuntimeMode,
+          ...environmentOverride,
+          ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
+          ...(group ? { group } : {}),
+        },
+      );
       applyStickyState(draftId);
       const modelSelectionOverride = resolveModelSelectionOverride(draftId);
       if (modelSelectionOverride) {
@@ -446,6 +475,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       }
       seedPrompt(draftId);
       defaultEnvMode?.applyProjectFile(draftId);
+      options?.onDraftReady?.({ draftId, threadId });
       await router.navigate({
         to: "/draft/$draftId",
         params: { draftId },

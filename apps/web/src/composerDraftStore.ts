@@ -700,6 +700,8 @@ interface ComposerDraftStoreState {
       environmentSelection?: "auto" | "manual";
       loadBalancedEnvironmentId?: EnvironmentId | null;
       checkoutPullRequest?: DraftCheckoutPullRequest | null;
+      /** 创建独立草稿，保留项目当前的草稿映射。 */
+      mapToProject?: false;
       /** Omitted keeps the draft's group. */
       group?: ThreadGroup | null;
     },
@@ -3165,6 +3167,16 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               existingThread,
               options,
             );
+            if (options?.mapToProject === false) {
+              return existingThread
+                ? state
+                : {
+                    draftThreadsByThreadKey: {
+                      ...state.draftThreadsByThreadKey,
+                      [draftId]: nextDraftThread,
+                    },
+                  };
+            }
             const mappingKey = draftMappingKey(
               normalizedLogicalProjectKey,
               nextDraftThread.group?.id,

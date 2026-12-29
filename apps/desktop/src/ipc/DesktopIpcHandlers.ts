@@ -15,6 +15,13 @@ import {
   hakenOpenNative,
   hakenTranslate,
 } from "./methods/haken.cn.ts";
+import {
+  browserExcerptCancel,
+  browserExcerptList,
+  browserExcerptPrepare,
+  browserExcerptReadForQuote,
+  browserExcerptSave,
+} from "./methods/browserExcerpts.cn.ts";
 import * as DesktopIpc from "./DesktopIpc.ts";
 import { installNotificationBadge } from "./methods/notificationBadge.ts";
 import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
@@ -194,6 +201,11 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(appleSpeechAvailable);
   yield* ipc.handle(appleSpeechPrepare);
   yield* ipc.handle(appleSpeechTranscribe);
+  yield* ipc.handle(browserExcerptPrepare);
+  yield* ipc.handle(browserExcerptCancel);
+  yield* ipc.handle(browserExcerptReadForQuote);
+  yield* ipc.handle(browserExcerptSave);
+  yield* ipc.handle(browserExcerptList);
   yield* ipc.handle(hakenListMeetings);
   yield* ipc.handle(hakenGetMeeting);
   yield* ipc.handle(hakenGetMeetingStatus);

@@ -286,6 +286,33 @@ import {
 import { readPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
 import { resolveDefaultProjectRef, useNewThreadHandler } from "./useHandleNewThread";
 
+it("opens a local draft without replacing either project mapping occupied on another machine", async () => {
+  const groupedDraft = {
+    draftId: "grouped-draft",
+    environmentId: "environment-primary",
+    promotedTo: null,
+    threadId: "thread-grouped",
+  };
+  const movedDraft = { ...groupedDraft, draftId: "moved-draft", threadId: "thread-moved" };
+  testState.reset(groupedDraft);
+  testState.draftStore.getDraftSessionByLogicalProjectKey
+    .mockReturnValueOnce(groupedDraft)
+    .mockReturnValueOnce(movedDraft);
+  const opened = await useNewThreadHandler()(
+    { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+    { environmentSelection: "manual", reuseDraftOnTargetEnvironmentOnly: true },
+  );
+  expect(opened?.draftId).toBeDefined();
+  expect(opened?.draftId).not.toBe(groupedDraft.draftId);
+  expect(opened?.draftId).not.toBe(movedDraft.draftId);
+  expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenCalledExactlyOnceWith(
+    "remote-project",
+    { environmentId: "environment-ssh", projectId: "project-remote" },
+    opened?.draftId,
+    expect.objectContaining({ mapToProject: false, environmentSelection: "manual" }),
+  );
+});
+
 describe.each([
   ["new", null],
   [

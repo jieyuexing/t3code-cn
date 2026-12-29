@@ -1,8 +1,13 @@
+import { Link } from "@tanstack/react-router";
+import { useAtomValue } from "@effect/atom-react";
 import { msg, useMessages, type M } from "gt-react";
 import { webQuoteDisplay } from "@t3tools/shared/composerQuote";
 import { ExternalLinkIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { useHakenDesktopCopy } from "~/cn/haken/copy.cn";
+import { parseMeetingQuotePath, quoteSourceToken } from "~/cn/haken/meetingQuote.logic";
+import { hostEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { textDirection } from "~/textDirection";
 
@@ -43,6 +48,22 @@ export function webQuoteSourceText(source: string, resolve: M): string {
   return progress === undefined
     ? resolve(msg`Video · ${{ subtitles }}`)
     : resolve(msg`Video ${{ progress }} · ${{ subtitles }}`);
+}
+
+function MeetingQuoteLink({ path }: { readonly path: string }) {
+  const host = useAtomValue(hostEnvironmentIdAtom);
+  const copy = useHakenDesktopCopy();
+  const source = parseMeetingQuotePath(path);
+  if (!source || source.host !== host) return null;
+  return (
+    <Link
+      to="/meetings"
+      search={{ ref: quoteSourceToken(source) }}
+      className="inline-flex max-w-full items-center gap-1 text-2xs text-muted-foreground hover:text-foreground hover:underline"
+    >
+      {copy.openMeetingSource(source.paragraph)}
+    </Link>
+  );
 }
 
 /** Card body for `quote:` items in both draft popovers and sent messages. */
@@ -92,6 +113,9 @@ export function WebQuoteCard({
             <span className="min-w-0 truncate">{quote.url}</span>
             <ExternalLinkIcon className="size-3 shrink-0" />
           </a>
+        ) : null}
+        {comment.filePath.startsWith("/meetings?") ? (
+          <MeetingQuoteLink path={comment.filePath} />
         ) : null}
         {source.length > 0 ? (
           <div className="text-2xs text-muted-foreground" dir={textDirection(source)}>

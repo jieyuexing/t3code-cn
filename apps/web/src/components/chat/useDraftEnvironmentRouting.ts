@@ -46,6 +46,7 @@ import { readInitialBranchRefs } from "../../state/queries";
 import { resolveDefaultWorktreeBaseBranch } from "@t3tools/client-runtime/state/vcs";
 import { seedDraftModelSelection } from "../../lib/seedDraftModelSelection";
 import { draftFanoutSelectionsAtom } from "./chatViewSend";
+import { parseMeetingQuotePath } from "../../cn/haken/meetingQuote.logic";
 
 interface DraftEnvironmentRoutingInput {
   readonly draftId: DraftId | null;
@@ -237,6 +238,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     if (!originalDraft || originalDraft.promotedTo || !scope) return null;
     const shouldBalance =
       automaticEnvironment &&
+      originalDraft.environmentSelection !== "manual" &&
       originalDraft.loadBalancedEnvironmentId != null &&
       !composerHasAttachments;
     if (
@@ -387,7 +389,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     );
     if (!target?.projectId) return;
     const draft = getDraftSession(draftId);
-    if (!draft) return;
+    if (!draft || draft.promotedTo || draft.environmentSelection === "manual") return;
     const projectRef = scopeProjectRef(target.environmentId, target.projectId);
     const base = worktreeBase(draft);
     carryFanoutSelections(draft, target.environmentId);
@@ -528,11 +530,22 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     };
     environmentChangeRef.current = request;
     setBusyEnvironmentChange(null);
+    const originalComposer = getComposerDraft(draftId);
     const readSwitchingDraft = () => {
       const currentDraft = getDraftSession(draftId);
+      const currentComposer = getComposerDraft(draftId);
+      // A newer explicit meeting quote wins over a machine switch still in flight.
+      const newLocalQuote =
+        target.environmentId !== originalDraft.environmentId &&
+        currentComposer?.reviewComments.some(
+          ({ id, filePath }) =>
+            parseMeetingQuotePath(filePath)?.host === originalDraft.environmentId &&
+            !originalComposer?.reviewComments.some((previous) => previous.id === id),
+        );
       if (
         environmentChangeRef.current !== request ||
-        pastedSecretReferenceFiles(getComposerDraft(draftId)?.prompt ?? "").length > 0 ||
+        newLocalQuote ||
+        pastedSecretReferenceFiles(currentComposer?.prompt ?? "").length > 0 ||
         environmentChangeScopeRef.current !== request.scope ||
         sendInFlightRef.current ||
         !currentDraft ||

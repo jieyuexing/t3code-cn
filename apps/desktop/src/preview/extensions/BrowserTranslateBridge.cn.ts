@@ -234,6 +234,10 @@ function createCompanyPatternsLoader(autoTagsFilePath: string): () => ReadonlyAr
   };
 }
 
+export function createBrowserCompanyPatternsLoader(stateDir: string) {
+  return createCompanyPatternsLoader(NodePath.join(stateDir, AUTO_TAGS_FILE));
+}
+
 export function normalizeTranslateLanguageTag(raw: string | undefined, fallback: string): string {
   const trimmed = raw?.trim() ?? "";
   if (trimmed.length === 0) return fallback;
@@ -1071,7 +1075,7 @@ export async function startBrowserTranslateBridge(
   const now = options.now ?? (() => Date.now());
   const isOnBatteryPower = options.isOnBatteryPower ?? (() => false);
   const token = options.token ?? NodeCrypto.randomBytes(32).toString("hex");
-  const loadCompanyPatterns = createCompanyPatternsLoader(NodePath.join(stateDir, AUTO_TAGS_FILE));
+  const loadCompanyPatterns = createBrowserCompanyPatternsLoader(stateDir);
   const translateCache = new BrowserTranslateCache({
     filePath: NodePath.join(stateDir, "cn-browser-translate-cache.json"),
   });

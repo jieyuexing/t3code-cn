@@ -9,7 +9,7 @@ import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useRouter } from "@tanstack/react-router";
 import { ChevronDown, ChevronRight, Plus, Search } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -32,7 +32,7 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { toastManager } from "~/components/ui/toast";
-import { useComposerDraftStore } from "~/composerDraftStore";
+import { useComposerDraftStore, type DraftId } from "~/composerDraftStore";
 import { useHandleNewThread } from "~/hooks/useHandleNewThread";
 import { cn } from "~/lib/utils";
 import { useProjects, useThreadShell, useVisibleThreadShells } from "~/state/entities";
@@ -96,6 +96,7 @@ export function QuoteTargetDialog(props: {
   readonly quote: ExtractedPageQuote;
   readonly currentThreadRef: ScopedThreadRef;
   readonly onClose: () => void;
+  readonly refreshQuote?: () => Promise<ExtractedPageQuote>;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -112,6 +113,20 @@ export function QuoteTargetDialog(props: {
   const [showDeferred, setShowDeferred] = useState(false);
   const [switchAfterDeliver, setSwitchAfterDeliver] = useState(true);
   const [creating, setCreating] = useState(false);
+  const dismissed = useRef(false);
+  const resolving = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 忽略弹窗卸载后的受控读回。
+  useEffect(() => {
+    dismissed.current = false;
+    return () => {
+      dismissed.current = true;
+    };
+  }, []);
+
+  const closeDialog = () => {
+    dismissed.current = true;
+    props.onClose();
+  };
   const [pickedProjectKey, setPickedProjectKey] = useState<string | null>(null);
 
   const liveProjects = projects.filter((project) => project.archivedAt == null);
@@ -164,75 +179,108 @@ export function QuoteTargetDialog(props: {
     });
   };
 
-  const handleSelectThread = (target: QuoteTargetThread) => {
-    try {
-      deliverQuoteToThread(target.threadRef, quote, resolve);
-      props.onClose();
-      if (switchAfterDeliver) {
-        navigateToThread(target.threadRef);
-        toastManager.add({
-          type: "success",
-          title: gt`Quoted and switched to the target thread`,
-          description: target.title,
-        });
-      } else {
-        toastManager.add({
-          type: "success",
-          title: gt`Quoted in “${{ title: target.title }}”`,
-          description: quote.title,
-          actionProps: {
-            children: gt`Go to thread`,
-            onClick: () => navigateToThread(target.threadRef),
-          },
-        });
-      }
-    } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: gt`Could not deliver quote`,
-        description: error instanceof Error ? error.message : String(error),
-      });
-    }
+  const runOnce = (action: () => Promise<void>) => {
+    if (resolving.current || creating || dismissed.current) return;
+    resolving.current = true;
+    return action().finally(() => {
+      resolving.current = false;
+      if (!dismissed.current) setCreating(false);
+    });
   };
 
-  const handleCreateNewThread = async () => {
-    if (!selectedProject || creating) return;
-    setCreating(true);
-    try {
-      const projectRef = scopeProjectRef(selectedProject.environmentId, selectedProject.id);
-      const created = await handleNewThread(projectRef);
-      if (!created) {
-        setCreating(false);
-        toastManager.add({
-          type: "error",
-          title: gt`Could not create a new thread draft`,
-        });
-        return;
+  const handleSelectThread = (target: QuoteTargetThread) =>
+    runOnce(async () => {
+      try {
+        const verified = props.refreshQuote ? await props.refreshQuote() : quote;
+        if (dismissed.current) return;
+        deliverQuoteToThread(target.threadRef, verified, resolve);
+        closeDialog();
+        if (switchAfterDeliver) {
+          navigateToThread(target.threadRef);
+          toastManager.add({
+            type: "success",
+            title: gt`Quoted and switched to the target thread`,
+            description: target.title,
+          });
+        } else {
+          toastManager.add({
+            type: "success",
+            title: gt`Quoted in “${{ title: target.title }}”`,
+            description: quote.title,
+            actionProps: {
+              children: gt`Go to thread`,
+              onClick: () => navigateToThread(target.threadRef),
+            },
+          });
+        }
+      } catch (error) {
+        if (!dismissed.current) {
+          toastManager.add({
+            type: "error",
+            title: gt`Could not deliver quote`,
+            description: error instanceof Error ? error.message : String(error),
+          });
+        }
       }
-      const session = useComposerDraftStore.getState().getDraftSession(created.draftId);
-      const targetRef = session
-        ? scopeThreadRef(session.environmentId, session.threadId)
-        : scopeThreadRef(projectRef.environmentId, created.threadId);
-      deliverQuoteToThread(targetRef, quote, resolve, { draftId: created.draftId });
-      setCreating(false);
-      props.onClose();
-      toastManager.add({
-        type: "success",
-        title: gt`Quoted in a new thread draft`,
-        description: quote.title,
-      });
-    } catch (error) {
-      setCreating(false);
-      toastManager.add({
-        type: "error",
-        title: gt`Could not create a thread and quote the page`,
-        description: error instanceof Error ? error.message : String(error),
-      });
-    }
-  };
+    });
+
+  const handleCreateNewThread = () =>
+    runOnce(async () => {
+      if (!selectedProject) return;
+      setCreating(true);
+      try {
+        const verified = props.refreshQuote ? await props.refreshQuote() : quote;
+        if (dismissed.current) return;
+        const projectRef = scopeProjectRef(selectedProject.environmentId, selectedProject.id);
+        let delivered = false;
+        const addToDraft = (created: {
+          readonly draftId: DraftId;
+          readonly threadId: ScopedThreadRef["threadId"];
+        }) => {
+          const session = useComposerDraftStore.getState().getDraftSession(created.draftId);
+          const targetRef = session
+            ? scopeThreadRef(session.environmentId, session.threadId)
+            : scopeThreadRef(projectRef.environmentId, created.threadId);
+          deliverQuoteToThread(targetRef, verified, resolve, { draftId: created.draftId });
+          delivered = true;
+        };
+        const created = await handleNewThread(
+          projectRef,
+          props.refreshQuote
+            ? {
+                onDraftReady: (draft) => {
+                  if (!dismissed.current) addToDraft(draft);
+                },
+              }
+            : undefined,
+        );
+        if (!created) {
+          if (!dismissed.current) {
+            toastManager.add({ type: "error", title: gt`Could not create a new thread draft` });
+          }
+          return;
+        }
+        if (!props.refreshQuote) addToDraft(created);
+        if (!delivered) return;
+        if (!dismissed.current) closeDialog();
+        toastManager.add({
+          type: "success",
+          title: gt`Quoted in a new thread draft`,
+          description: verified.title,
+        });
+      } catch (error) {
+        if (!dismissed.current) {
+          toastManager.add({
+            type: "error",
+            title: gt`Could not create a thread and quote the page`,
+            description: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    });
 
   return (
-    <Dialog open onOpenChange={(open) => (open ? undefined : props.onClose())}>
+    <Dialog open onOpenChange={(open) => (open ? undefined : closeDialog())}>
       <DialogPopup className="max-w-lg">
         <DialogHeader>
           <DialogTitle>
@@ -332,7 +380,7 @@ export function QuoteTargetDialog(props: {
                     <ThreadRowButton
                       key={`${item.threadRef.environmentId}:${item.threadRef.threadId}`}
                       item={item}
-                      onSelect={handleSelectThread}
+                      onSelect={(item) => void handleSelectThread(item)}
                     />
                   ))}
                 </div>
@@ -359,7 +407,7 @@ export function QuoteTargetDialog(props: {
                         <ThreadRowButton
                           key={`${item.threadRef.environmentId}:${item.threadRef.threadId}`}
                           item={item}
-                          onSelect={handleSelectThread}
+                          onSelect={(item) => void handleSelectThread(item)}
                         />
                       ))}
                     </div>
@@ -382,7 +430,7 @@ export function QuoteTargetDialog(props: {
               </span>
             </Label>
           </div>
-          <Button type="button" variant="outline" onClick={props.onClose}>
+          <Button type="button" variant="outline" onClick={closeDialog}>
             <T>Cancel</T>
           </Button>
         </DialogFooter>

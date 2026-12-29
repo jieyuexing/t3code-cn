@@ -160,7 +160,7 @@ export function isAllowedHakenNativeUrl(rawUrl: unknown): rawUrl is string {
   );
 }
 
-function resolveHakenBinary(env: NodeJS.ProcessEnv = process.env): string | null {
+export function resolveHakenBinary(env: NodeJS.ProcessEnv = process.env): string | null {
   const override = env[HAKEN_BIN_ENV]?.trim();
   const homeDir = env.HOME;
   const usual = homeDir ? [NodePath.join(homeDir, ".local", "bin", "haken")] : [];
@@ -182,7 +182,7 @@ function resolveHakenBinary(env: NodeJS.ProcessEnv = process.env): string | null
   return null;
 }
 
-const defaultRunHakenProcess: HakenProcessRunner = (input) =>
+export const defaultRunHakenProcess: HakenProcessRunner = (input) =>
   new Promise((resolve) => {
     let settled = false;
     let timedOut = false;

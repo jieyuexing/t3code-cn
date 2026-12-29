@@ -81,6 +81,7 @@ import {
   RotateCcwIcon,
   SettingsIcon,
   MonitorIcon,
+  MicIcon,
   PinIcon,
   PinOffIcon,
   PlugIcon,
@@ -89,6 +90,7 @@ import {
   UserPlusIcon,
   WorkflowIcon,
 } from "lucide-react";
+import { isHakenDesktopSupported } from "~/cn/haken/hakenDesktop.logic";
 import { openThreadFind } from "./chat/threadFindStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
@@ -2052,6 +2054,19 @@ function OpenCommandPaletteDialog(props: {
       icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({ to: "/workflows" });
+      },
+    });
+  }
+
+  if (isHakenDesktopSupported()) {
+    actionItems.push({
+      kind: "action",
+      value: "action:meetings",
+      searchTerms: ["meetings", "transcript", "meeting notes", "recording"],
+      title: gt`Open meetings`,
+      icon: <MicIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/meetings", search: {} });
       },
     });
   }

@@ -12,6 +12,7 @@ const DEFAULT_EXTRACT_TIMEOUT_MS = 3000;
 const VALID_KINDS = new Set<PageQuoteKind>(["selection", "x-post", "article", "fallback"]);
 
 export interface PreviewWebviewElement {
+  getWebContentsId?: () => number;
   executeJavaScript?: (code: string, userGesture?: boolean) => Promise<unknown>;
 }
 
@@ -31,7 +32,7 @@ function escapeAttributeValue(value: string): string {
   return value.replace(/["\\]/g, "\\$&");
 }
 
-function findPreviewWebviewElement(
+export function findPreviewWebviewElement(
   doc: Pick<Document, "querySelector"> | null | undefined,
   runtimeTabId?: string | null,
   tabId?: string | null,

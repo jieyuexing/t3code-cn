@@ -151,6 +151,11 @@ export const APPLE_SPEECH_AVAILABLE_CHANNEL = "desktop:apple-speech-available";
 export const APPLE_SPEECH_PREPARE_CHANNEL = "desktop:apple-speech-prepare";
 export const APPLE_SPEECH_TRANSCRIBE_CHANNEL = "desktop:apple-speech-transcribe";
 
+export const BROWSER_EXCERPT_PREPARE_CHANNEL = "desktop:browser-excerpt-prepare";
+export const BROWSER_EXCERPT_CANCEL_CHANNEL = "desktop:browser-excerpt-cancel";
+export const BROWSER_EXCERPT_READ_FOR_QUOTE_CHANNEL = "desktop:browser-excerpt-read-for-quote";
+export const BROWSER_EXCERPT_SAVE_CHANNEL = "desktop:browser-excerpt-save";
+export const BROWSER_EXCERPT_LIST_CHANNEL = "desktop:browser-excerpt-list";
 export const HAKEN_LIST_MEETINGS_CHANNEL = "desktop:haken-list-meetings";
 export const HAKEN_GET_MEETING_CHANNEL = "desktop:haken-get-meeting";
 export const HAKEN_GET_MEETING_STATUS_CHANNEL = "desktop:haken-get-meeting-status";

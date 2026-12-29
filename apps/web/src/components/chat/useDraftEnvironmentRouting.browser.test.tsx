@@ -24,6 +24,8 @@ import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
+import { buildQuoteComment } from "../../browser/composerQuote";
+import { meetingQuotePath } from "../../cn/haken/meetingQuote.logic";
 import { appAtomRegistry, AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { draftFanoutSelectionsAtom } from "./chatViewSend";
 
@@ -602,6 +604,44 @@ it("keeps the selected models when the draft switches machine by hand", async ()
   await screen.getByRole("button", { name: `Switch to ${a}` }).click();
   await expect.element(screen.getByText(a)).toBeInTheDocument();
   await expect.element(screen.getByText("gpt-6.1-sol", { exact: true })).toBeInTheDocument();
+});
+
+it("keeps a meeting quote on its original machine when a previous switch finishes", async () => {
+  const { a, b, draftId, input, store } = fanoutSetup();
+  const releaseProjectRead = holdProjectFile();
+  const localDraft = store.getDraftSession(draftId);
+  await using screen = await render(
+    <Harness input={{ ...input, automaticEnvironment: false, draftThread: localDraft }} />,
+  );
+
+  await screen.getByRole("button", { name: `Switch to ${b}` }).click();
+  const send = screen.getByRole("button", { name: "Send" });
+  await expect.element(send).toBeDisabled();
+  const comment = buildQuoteComment(
+    {
+      title: "Fixture review",
+      url: meetingQuotePath({ host: a, meeting: "fixture-review", paragraph: 2, mark: "ab123400" }),
+      text: "Only this sentence.",
+      source: "Paragraph 2",
+    },
+    "fixture-meeting-quote",
+  );
+  await act(() => {
+    store.setDraftThreadContext(draftId, {
+      environmentSelection: "manual",
+      loadBalancedEnvironmentId: null,
+    });
+    store.addReviewComment(draftId, comment, { insertAtCaret: false });
+    releaseProjectRead("{}");
+  });
+
+  await expect.element(send).toBeEnabled();
+  expect(store.getDraftSession(draftId)).toMatchObject({
+    environmentId: a,
+    environmentSelection: "manual",
+  });
+  expect(store.getComposerDraft(draftId)?.prompt).toContain("Keep this prompt");
+  expect(store.getComposerDraft(draftId)?.reviewComments).toEqual([comment]);
 });
 
 it.each([

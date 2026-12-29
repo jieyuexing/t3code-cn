@@ -13,6 +13,14 @@ import {
   NATIVE_TOOL_PAGES,
 } from "./hakenDesktop.logic";
 
+import {
+  meetingQuotePath,
+  parseMeetingQuotePath,
+  parseMeetingSourceToken,
+  quoteSourceToken,
+  transcriptExcerpt,
+} from "./meetingQuote.logic";
+
 describe("isHakenDesktopSupported", () => {
   it("enables the surface only on macOS Electron with the typed bridge", () => {
     assert.isTrue(
@@ -100,5 +108,42 @@ describe("meeting timestamp formatting", () => {
     assert.equal(formatMeetingTimeRangeLabel(65, 65), "01:05");
     assert.equal(formatMeetingStartTime("invalid", "zh"), null);
     assert.isString(formatMeetingStartTime("2026-12-28T02:00:00Z", "zh"));
+  });
+});
+
+describe("meeting quote sources", () => {
+  it("round-trips just a scoped locator and rejects unsafe or ambiguous links", () => {
+    const source = {
+      host: "local-mac",
+      meeting: "meeting/1/transcript/w0",
+      paragraph: 3,
+      mark: "01234567",
+    };
+    const path = meetingQuotePath(source);
+    assert.deepEqual(parseMeetingQuotePath(path), source);
+    assert.deepEqual(parseMeetingSourceToken(quoteSourceToken(source)), source);
+    for (const bad of [
+      `${path}&ref=other`,
+      `${path}#outside`,
+      `https://example.test${path}`,
+      "/meetings?ref=v1:[]",
+    ]) {
+      assert.isNull(parseMeetingQuotePath(bad));
+    }
+    assert.isNull(parseMeetingSourceToken(quoteSourceToken({ ...source, meeting: "--help" })));
+    assert.isNull(parseMeetingSourceToken(quoteSourceToken({ ...source, paragraph: 0 })));
+    assert.isNull(parseMeetingSourceToken(quoteSourceToken({ ...source, host: "../other" })));
+  });
+
+  it("only captures text from one real paragraph and refuses whole single-line transcripts and oversized selections", () => {
+    assert.deepEqual(transcriptExcerpt(["One", "  Exact phrase"], 2, 0, 7), {
+      paragraph: 2,
+      start: 2,
+      text: "Exact",
+    });
+    assert.isNull(transcriptExcerpt(["One"], 1, 0, 3));
+    assert.isNull(transcriptExcerpt(["One", "Two"], 0, 0, 3));
+    assert.isNull(transcriptExcerpt(["One", "Two"], 1, 0, 4));
+    assert.isNull(transcriptExcerpt(["x".repeat(2_001), "Two"], 1, 0, 2_001));
   });
 });

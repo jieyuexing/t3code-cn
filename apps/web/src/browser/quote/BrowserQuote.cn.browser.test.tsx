@@ -22,6 +22,7 @@ import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import "~/index.css";
 import quoteTranslations from "~/i18n/translations-cn/zh.json";
 import { render } from "../../../test/render";
+import { QuoteTargetDialog } from "./QuoteTargetDialog.cn";
 import { buildPageQuoteScript } from "./extractors/registry.cn";
 import type { QuoteTargetProjectInput, QuoteTargetShellInput } from "./quoteDelivery.cn";
 
@@ -102,7 +103,10 @@ vi.mock(import("~/hooks/useHandleNewThread"), async (original) => {
         defaultProjectFallbackReady: true,
         routeDraftId: null,
         routeThreadRef: CURRENT_THREAD_REF,
-        handleNewThread: async (projectRef: ScopedProjectRef) => {
+        handleNewThread: async (
+          projectRef: ScopedProjectRef,
+          options?: { onDraftReady?: (draft: { draftId: DraftId; threadId: ThreadId }) => void },
+        ) => {
           mocks.createdDraftCounter += 1;
           const draftId = DraftId.make(`draft-quote-${mocks.createdDraftCounter}`);
           const threadId = ThreadId.make(`thread-new-draft-${mocks.createdDraftCounter}`);
@@ -111,6 +115,7 @@ vi.mock(import("~/hooks/useHandleNewThread"), async (original) => {
             .setLogicalProjectDraftThreadId(scopedProjectKey(projectRef), projectRef, draftId, {
               threadId,
             });
+          options?.onDraftReady?.({ draftId, threadId });
           await router.navigate({ to: "/draft/$draftId", params: { draftId } });
           return { draftId, threadId };
         },
@@ -421,6 +426,52 @@ describe("Browser quote UI & Chromium extractor", () => {
     expect(isQuoteComment(newDraft!.reviewComments[0]!)).toBe(true);
     expect(newDraft?.reviewComments[0]?.filePath).toBe("https://x.com/alice/status/555666");
   });
+  it("rechecks a saved quote at the final target action before writing any draft", async () => {
+    resetFixture();
+    const quote = {
+      kind: "selection",
+      title: "Saved source",
+      url: "https://example.invalid/excerpt",
+      text: "Original excerpt",
+      source: "网页选区",
+      fallback: false,
+      partial: false,
+      translated: false,
+      truncated: false,
+    } as const;
+    const refreshQuote = vi.fn(async () => quote);
+    refreshQuote.mockRejectedValueOnce(new Error("Excerpt access revoked"));
+    const onClose = vi.fn();
+    await using screen = await render(
+      <ToastProvider timeout={0}>
+        <QuoteTargetDialog
+          quote={quote}
+          currentThreadRef={CURRENT_THREAD_REF}
+          onClose={onClose}
+          refreshQuote={refreshQuote}
+        />
+      </ToastProvider>,
+      { locale: "en" },
+    );
+
+    await page.getByRole("button", { name: "New thread" }).click();
+    await expect.element(page.getByText("Excerpt access revoked")).toBeVisible();
+    expect(mocks.createdDraftCounter).toBe(0);
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(DraftId.make("draft-quote-1")),
+    ).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+
+    await page.getByRole("button", { name: "New thread" }).click();
+    await expect.element(page.getByText("Quoted in a new thread draft")).toBeVisible();
+    expect(refreshQuote).toHaveBeenCalledTimes(2);
+    expect(screen.router?.state.location.pathname).toBe("/draft/draft-quote-1");
+    const draft = useComposerDraftStore.getState().getComposerDraft(DraftId.make("draft-quote-1"));
+    expect(draft?.reviewComments).toHaveLength(1);
+    expect(draft?.reviewComments[0]?.diff).toBe(quote.text);
+    expect(draft?.reviewComments[0]?.filePath).toBe(quote.url);
+  });
+
   it("AI presets quote the page, append the ask after typed text, and restore chat beside the page", async () => {
     resetFixture();
     const runtimeTabId = previewRuntimeTabId(CURRENT_THREAD_REF, null, "tab-1");

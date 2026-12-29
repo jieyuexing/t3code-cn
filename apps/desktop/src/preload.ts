@@ -1,3 +1,4 @@
+import type { DesktopBrowserExcerptsBridge } from "@t3tools/contracts/browserExcerpts.cn";
 import type {
   DesktopBridge,
   DesktopPreviewAnnotationVoiceEvent,
@@ -299,6 +300,19 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     transcribe: (input: { locale: string; pcm: Uint8Array }) =>
       ipcRenderer.invoke(IpcChannels.APPLE_SPEECH_TRANSCRIBE_CHANNEL, input),
   },
+  ...(clientPlatform === "darwin"
+    ? {
+        browserExcerpts: {
+          prepare: (input) =>
+            ipcRenderer.invoke(IpcChannels.BROWSER_EXCERPT_PREPARE_CHANNEL, input),
+          cancel: (input) => ipcRenderer.invoke(IpcChannels.BROWSER_EXCERPT_CANCEL_CHANNEL, input),
+          save: (input) => ipcRenderer.invoke(IpcChannels.BROWSER_EXCERPT_SAVE_CHANNEL, input),
+          list: (range) => ipcRenderer.invoke(IpcChannels.BROWSER_EXCERPT_LIST_CHANNEL, range),
+          readForQuote: (input) =>
+            ipcRenderer.invoke(IpcChannels.BROWSER_EXCERPT_READ_FOR_QUOTE_CHANNEL, input),
+        } satisfies DesktopBrowserExcerptsBridge,
+      }
+    : {}),
   haken: {
     listMeetings: (input) => ipcRenderer.invoke(IpcChannels.HAKEN_LIST_MEETINGS_CHANNEL, input),
     getMeeting: (input) => ipcRenderer.invoke(IpcChannels.HAKEN_GET_MEETING_CHANNEL, input),

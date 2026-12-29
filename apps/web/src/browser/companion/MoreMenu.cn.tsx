@@ -8,6 +8,7 @@ import { BrowserBookmarksMenu } from "~/browser/bookmarks/BrowserBookmarksMenu.c
 import { BrowserExtensionsMenu } from "~/browser/extensions/BrowserExtensionsMenu.cn";
 import { isPseudoPanelRef } from "~/browser/mode/browserMode.logic.cn";
 import { BrowserPinButton } from "~/browser/pin/BrowserPinButton.cn";
+import { BrowserExcerpts } from "~/browser/quote/BrowserExcerpts.cn";
 import { BrowserQuoteMenu } from "~/browser/quote/BrowserQuoteMenu.cn";
 
 import {
@@ -41,6 +42,7 @@ export function PreviewMoreMenu(props: ComponentProps<typeof UpstreamPreviewMore
           <BrowserQuoteMenu threadRef={page.threadRef} tabId={page.tabId} />
         </BrowserToolbarItem>
       ) : null}
+      {page ? <BrowserExcerpts threadRef={page.threadRef} tabId={page.tabId} /> : null}
       {page ? (
         <BrowserToolbarItem id="extensions">
           <BrowserExtensionsMenu threadRef={page.threadRef} tabId={page.tabId} />
