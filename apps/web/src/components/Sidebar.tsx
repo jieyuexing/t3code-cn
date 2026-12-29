@@ -502,6 +502,12 @@ type SidebarOptimisticDrop = {
   readonly group?: { readonly from: string | null; readonly to: ThreadGroup | null };
 };
 
+/** Stays in the section its rename began in, so a run or a settle does not take the typed title. */
+interface SidebarRenamingRow {
+  readonly key: string;
+  readonly section: SidebarSection;
+}
+
 interface SidebarThreadPartitionInput {
   readonly threads: readonly EnvironmentThreadShell[];
   readonly scopedProjectKeys: ReadonlySet<string> | null;
@@ -510,6 +516,7 @@ interface SidebarThreadPartitionInput {
   readonly serverConfigs: ReadonlySet<EnvironmentId>;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
   readonly optimisticDrop: SidebarOptimisticDrop | null;
+  readonly renamingRow: SidebarRenamingRow | null;
   readonly workingShelfEnabled: boolean;
   /** Boring mode: folders list active threads by the user's latest message. */
   readonly sortActiveBySend: boolean;
@@ -603,6 +610,7 @@ function useSidebarThreads(input: {
   readonly serverConfigs: ReadonlySet<EnvironmentId>;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
   readonly optimisticDrop: SidebarOptimisticDrop | null;
+  readonly renamingRow: SidebarRenamingRow | null;
   readonly threads: readonly EnvironmentThreadShell[];
   readonly delegatedUnderParent: ReadonlySet<string>;
   /** fork: threads drawn inside another row; found by search and menus, but listed nowhere. */
@@ -620,6 +628,7 @@ function useSidebarThreads(input: {
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
+    renamingRow,
     threads,
     delegatedUnderParent,
     routeRowThreadKey,
@@ -667,6 +676,7 @@ function useSidebarThreads(input: {
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
+    renamingRow,
     workingShelfEnabled,
     sortActiveBySend: folderGroups !== null,
     listOff,
@@ -886,6 +896,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     delegatedUnderParent,
     serverConfigs,
     optimisticDrop,
+    renamingRow,
     workingShelfEnabled,
     sortActiveBySend,
     listOff,
@@ -905,6 +916,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     isWorking: inboxObservation.isWorking,
     inboxReturnAt: inboxObservation.returnedAt,
     sortSettled,
+    heldRow: renamingRow,
     overrideThread:
       optimisticDrop === null
         ? undefined
@@ -1317,6 +1329,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     renamingThreadRef !== null && canOperateRenamingThread
       ? scopedThreadKey(renamingThreadRef)
       : null;
+  const [renamingSection, setRenamingSection] = useState<SidebarSection>("active");
   const [renamingTitle, setRenamingTitle] = useState("");
   const renamingOriginalTitleRef = useRef("");
   const settlingThreadKeysRef = useRef(new Set<string>());
@@ -1692,6 +1705,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
+    renamingRow:
+      renamingThreadKey === null ? null : { key: renamingThreadKey, section: renamingSection },
     threads: listedThreads,
     delegatedUnderParent: research.underParent,
     nestedThreads: research.nestedThreads,
@@ -1728,6 +1743,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       loadedThreads: threads,
     });
   const settledMoreCount = Math.min(hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT);
+  // An archived, deleted or filtered row takes its editor along without a blur. End the rename, or
+  // the editor would take focus when the row returns.
+  if (renamingThreadKey !== null && !orderedThreadKeys.includes(renamingThreadKey)) {
+    setRenamingThreadRef(null);
+  }
   const pinnedByGroup = pinnedThreadsByGroup(threads);
   // 隐藏的子组也跟着整组置顶，范围仍是组头所在的分区。
   const groupMembersBySection = groupFilter.active
@@ -2031,6 +2051,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const startThreadRename = useStableCallback((threadRef: ScopedThreadRef, title: string) => {
     if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
     setRenamingThreadRef(threadRef);
+    setRenamingSection(sectionByThreadKey.get(scopedThreadKey(threadRef)) ?? "active");
     setRenamingTitle(title);
     renamingOriginalTitleRef.current = title;
   });

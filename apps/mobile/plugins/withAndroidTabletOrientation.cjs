@@ -8,7 +8,9 @@ const ORIENTATION_METHODS = `
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
     // WebView 全屏期间临时放开方向，退出时由 WebView 恢复。
-    if (requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) applyTabletOrientation()
+    if (requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
+      applyTabletOrientation()
+    }
   }
 
   private fun applyTabletOrientation() {
