@@ -181,7 +181,7 @@ function load(environmentId: EnvironmentId): Promise<void> {
       }
       overtaken = !acceptList(ledger, startedAt, outcome.payload.items);
       showLedger(environmentId, {
-        degraded: outcome.payload.degraded,
+        ...(!overtaken ? { degraded: outcome.payload.degraded } : {}),
         loaded: true,
         loading: false,
         error: null,
@@ -280,8 +280,9 @@ async function commitChange(environmentId: EnvironmentId, change: Change): Promi
     const { items } = outcome.payload;
     const current = acceptList(ledger, startedAt, items);
     // 读取和保存交错时，先显示已保存的改动，重读后再确认最新状态。
-    if (!current && !hasChange(change, ledger.confirmed, items)) ledger.provisional = items;
-    settle(current ? { degraded: outcome.payload.degraded } : undefined);
+    const showSaved = current || !hasChange(change, ledger.confirmed, items);
+    if (!current && showSaved) ledger.provisional = items;
+    settle(showSaved ? { degraded: outcome.payload.degraded } : undefined);
     if (!current) void load(environmentId);
     return true;
   });
@@ -344,10 +345,16 @@ export const useBrowserBookmarksStore = create<BrowserBookmarksState>()((set) =>
     const existing = starOf(listOf(environmentId).items);
     if (existing !== null) {
       const ok = await commitChange(environmentId, (current) => {
-        const target = starOf(current);
-        return target === null ? current : current.filter((item) => item !== target);
+        // 手动添加的同网址副本是独立书签，不能在重放时改删另一条。
+        const target = current.find((item) => item.id === existing.id);
+        if (!target || !starOf([target])) return null;
+        return current.filter((item) => item !== target);
       });
-      return { ok, bookmarked: !ok, title: existing.title };
+      return {
+        ok,
+        bookmarked: !ok && starOf(listOf(environmentId).items) !== null,
+        title: existing.title,
+      };
     }
     const resolvedTitle = deriveBookmarkTitle(title, normalizedUrl);
     const added = buildNormalizedBookmark({

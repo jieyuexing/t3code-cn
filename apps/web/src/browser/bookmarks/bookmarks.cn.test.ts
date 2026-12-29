@@ -592,12 +592,27 @@ describe("useBrowserBookmarksStore", () => {
       requests,
       changed,
       save,
-      readAnswers: async (items: ReadonlyArray<BrowserBookmark>) => {
-        requests.loads[2]!.reply(answer(items));
+      readAnswers: async (items: ReadonlyArray<BrowserBookmark>, degraded = false) => {
+        requests.loads[2]!.reply({ ok: true, payload: { version: 1, items, degraded } });
         await returning;
       },
     };
   }
+
+  it.each(["读取", "保存"])("%s先返回时，旧的损坏警告不覆盖已修复的清单", async (first) => {
+    const { requests, save, changed, readAnswers } = await readDuringSave(() =>
+      store().addBookmark(envE, bookmark("d")),
+    );
+    const read = () => readAnswers([bookmark("a"), bookmark("b")], true);
+    if (first === "读取") await read();
+    save.reply(answer(save.items));
+    await changed;
+    if (first === "保存") await read();
+    requests.loads[3]!.reply(failure);
+    await vi.waitFor(() => expect(listIn(envE).error).toBe(failure.message));
+    expect(listIn(envE).items).toEqual(save.items);
+    expect(listIn(envE).degraded).toBe(false);
+  });
 
   const starred = "https://d.example.test/";
   it.each([
@@ -675,6 +690,41 @@ describe("useBrowserBookmarksStore", () => {
     await Promise.all([removeA, removeB]);
     expect(listIn().items).toEqual(refreshed);
     expect(mocks.saveBrowserBookmarks).not.toHaveBeenCalled();
+  });
+
+  it("取消的书签已在另一端消失时不报告删除成功", async () => {
+    const requests = holdRequests();
+    const loading = store().ensureLoaded(env);
+    requests.loads[0]!.reply(answer([bookmark("d")]));
+    await loading;
+    const reading = store().reload(env);
+    const removed = store().toggleUrlBookmark(env, { url: starred });
+    requests.loads[1]!.reply(answer([]));
+    await reading;
+    expect(await removed).toMatchObject({ ok: false, bookmarked: false });
+    expect(requests.saves).toHaveLength(0);
+  });
+
+  it("取消星标只移除原书签，保留同网址副本和刷新中新出现的书签", async () => {
+    const requests = holdRequests();
+    const loading = store().ensureLoaded(env);
+    const original = bookmark("d");
+    const copy = { ...original, id: "copy" };
+    requests.loads[0]!.reply(answer([original, copy]));
+    await loading;
+    const removed = store().toggleUrlBookmark(env, { url: starred });
+    const save = await requests.nextSave(0);
+    expect(save.items).toEqual([copy]);
+    const reading = store().reload(env);
+    const synced = [copy, bookmark("c")];
+    requests.loads[1]!.reply(answer(synced));
+    await reading;
+    expect(listIn().items).toEqual(synced);
+    save.reply(answer(save.items));
+    await removed;
+    requests.loads[2]!.reply(failure);
+    await vi.waitFor(() => expect(listIn().error).toBe(failure.message));
+    expect(listIn().items).toEqual(synced);
   });
 
   it("does not star a page twice when the list being read already has it", async () => {
