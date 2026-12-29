@@ -172,7 +172,7 @@ publish_signed_apk() {
   mv -f "$out.tmp" "$out"
   write_source_record "$out" "$source_commit"
   # App 设置「关于 → 从电脑更新」读它找最新包；先写临时文件再改名，手机不会读到半截。
-  # 带大小和摘要，App 从电脑下到的包才能核对并静默安装。
+  # 带大小和摘要，App 从电脑下到的包才能核对。
   printf '{"file":"%s","versionCode":%s,"size":%s,"sha256":"%s"}\n' "$(basename "$out")" "$version_code" \
     "$(($(wc -c <"$out")))" "$(file_sha256 "$out")" >"$OUT_DIR/latest.json.tmp"
   mv -f "$OUT_DIR/latest.json.tmp" "$OUT_DIR/latest.json"

@@ -163,23 +163,11 @@
   "4a5e5a5493ee6dd3": ["The agent is recording ", ["time"], ", connection lost"],
   "5a15ba8c508bfccf": ["The agent is recording ", ["time"], ", but cannot see for now"],
   "8c959b6ec229b9f9": ["The agent is recording ", ["time"]],
-  "e7c1534cd9126e9e": [
-    "Version ",
-    ["versionCode"],
-    " is downloaded and installs after you leave the app. Tap to install now"
-  ],
   "b2998b80b6373ef6": ["Version ", ["versionCode"], " is downloaded, tap to install"],
-  "d4e8db4fe7606e3b": "Download new versions on Wi-Fi and install them while you are away from the app",
-  "bb13948928f4ce11": "Installing…",
   "760188cd540218bb": "Waiting for the network, tap to cancel",
-  "b3c57dfa7e2557a1": "What has been downloaded can only continue on Wi-Fi.",
-  "2a0f3a6da283f667": "Keep waiting",
-  "405d50667b15790b": "Waiting for Wi-Fi, tap for options",
-  "cda6ee01daea34a4": ["Download about ", ["megabytes"], " MB on mobile data"],
   "5a9b76584d1ef9ad": "Cancel this download?",
   "d437f03c6388ad47": "What has been downloaded will be deleted.",
   "810a339cc8bad476": "Keep downloading",
-  "f31aeae456c8e92b": "Waiting for Wi-Fi",
   "77aa399ef182eb0f": "X video",
   "5a830ef8c0fa3912": "Web video",
   "b86134ee5600c075": [
@@ -535,5 +523,6 @@
         "other": ["Merge ", ["count"]]
       }
     ]
-  ]
+  ],
+  "72023955b0aa186d": "Check for a newer version"
 }

@@ -62,22 +62,26 @@ internal class ApkDownload(private val context: Context) {
 
   fun tags(): List<String> = jobs().map { it.tag }
 
-  /** 只留这个身份的任务和这个名字的包（连同正在复制的临时文件）；哪个传空，哪个就全部移除。 */
+  /**
+   * 只留这个身份的任务和这个名字的包（连同正在复制的临时文件）；哪个传空，哪个就全部移除。
+   * 26122907 的静默安装中断时会留下安装会话，一并放弃：现在只经系统安装器安装，不建会话。
+   */
   fun prune(tag: String?, name: String?) {
     jobs().filter { it.tag != tag }.forEach { manager.remove(it.id) }
     directory.listFiles()
       ?.filterNot { name != null && it.name.startsWith(name) }
       ?.forEach { it.delete() }
+    val installer = context.packageManager.packageInstaller
+    installer.mySessions.forEach { runCatching { installer.abandonSession(it.sessionId) } }
   }
 
   /** 接上同身份的任务，没有才新建。进程不在时已经失败的也接上，由 [watch] 报出原来的结果。 */
-  fun claim(tag: String, title: String, url: String, name: String, allowMetered: Boolean): Long =
+  fun claim(tag: String, title: String, url: String, name: String): Long =
     jobs().firstOrNull { it.tag == tag }?.id
       ?: manager.enqueue(
         DownloadManager.Request(Uri.parse(url))
           .setTitle(title)
           .setDescription(tag)
-          .setAllowedOverMetered(allowMetered)
           .setNotificationVisibility(DownloadManager.Request.VISIBILITY_HIDDEN)
           .setDestinationInExternalFilesDir(context, null, "$TAG/$name")
       )
@@ -89,12 +93,11 @@ internal class ApkDownload(private val context: Context) {
   suspend fun watch(
     id: Long,
     name: String,
-    allowMetered: Boolean,
     onProgress: (bytes: Long, total: Long, waiting: String?) -> Unit
   ): String {
     var job = find(id)
     while (job != null && job.status !in ENDED) {
-      onProgress(job.bytes, job.total, waitingFor(job, allowMetered))
+      onProgress(job.bytes, job.total, waitingFor(job))
       delay(POLL_MS)
       job = find(id)
     }
@@ -114,11 +117,9 @@ internal class ApkDownload(private val context: Context) {
 
   private fun find(id: Long) = jobs().firstOrNull { it.id == id }
 
-  private fun waitingFor(job: Job, allowMetered: Boolean): String? = when {
+  private fun waitingFor(job: Job): String? = when {
     job.status == DownloadManager.STATUS_RUNNING -> null
-    // 一个网络都没有时系统也报“计费”，要先排除。
     !hasUsableNetwork() -> "network"
-    !allowMetered && connectivity.isActiveNetworkMetered -> "wifi"
     job.status != DownloadManager.STATUS_PAUSED -> null
     job.reason == DownloadManager.PAUSED_WAITING_TO_RETRY -> "retry"
     else -> "network"

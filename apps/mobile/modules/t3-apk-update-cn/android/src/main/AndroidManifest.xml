@@ -2,6 +2,4 @@
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <!-- 下载进度在 App 内显示，不另弹系统下载通知。 -->
   <uses-permission android:name="android.permission.DOWNLOAD_WITHOUT_NOTIFICATION" />
-  <!-- Android 12 起应用更新自己可以免确认安装。 -->
-  <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 </manifest>

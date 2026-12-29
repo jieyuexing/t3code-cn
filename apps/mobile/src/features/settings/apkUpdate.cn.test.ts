@@ -13,6 +13,7 @@ import {
   openApkInstaller,
   parseApkJobTag,
   parseApkManifest,
+  parseReadyApk,
   planApkUpdate,
   RELEASE_MANIFEST_URL,
   verifiedApk,
@@ -180,68 +181,65 @@ describe("App 内更新 APK", () => {
   });
 });
 
-describe("拿清单决定当前目标的去留", () => {
-  const found = (versionCode: number, fields: Partial<ApkTarget> = {}) => ({
-    versionCode,
-    integrity: { size: 3, sha256: SHA256 },
-    source: "github" as const,
-    url: `https://x.example/yuezhan-${versionCode}.apk`,
-    ...fields,
-  });
-  const base = {
-    installedBuild: "100",
-    clicked: false,
-    autoUpdate: true,
-    dismissed: 0,
-  };
-  const auto = { ...found(101), manual: false };
-  const computer = { ...found(102, { source: "computer" }), manual: true };
-  const other = { size: 3, sha256: "b".repeat(64) };
+const found = (versionCode: number, fields: Partial<ApkTarget> = {}): ApkTarget => ({
+  versionCode,
+  integrity: { size: 3, sha256: SHA256 },
+  source: "github",
+  url: `https://x.example/yuezhan-${versionCode}.apk`,
+  ...fields,
+});
+const github = found(102);
+const computer = found(102, { source: "computer" });
+const other = { size: 3, sha256: "b".repeat(64) };
 
+describe("用户点了检查、读到清单后，手上的包怎么办", () => {
   it.each([
-    ["读不到什么都不改", null, auto, {}, "keep"],
-    ["没有新版", found(100), auto, {}, "drop"],
-    ["不降级", found(99), null, { clicked: true }, "drop"],
-    ["三项都相同", found(101), auto, { autoUpdate: false }, "keep"],
-    ["摘要变了", found(101, { integrity: other }), auto, {}, "aim"],
-    ["大小变了", found(101, { integrity: { ...other, sha256: SHA256, size: 4 } }), auto, {}, "aim"],
-    ["版本变了", found(103), auto, {}, "aim"],
-    ["换版时开关关着", found(103), { ...auto, manual: true }, { autoUpdate: false }, "drop"],
-    ["换成取消过的版本", found(103), auto, { dismissed: 103 }, "drop"],
-    ["退回比取消过的更低的版本", found(102), auto, { dismissed: 103 }, "drop"],
-    [
-      "用户点了就不管开关和取消过",
-      found(103),
-      null,
-      { clicked: true, autoUpdate: false, dismissed: 103 },
-      "aim",
-    ],
-    ["电脑的包比 GitHub 新", found(101), computer, {}, "keep"],
-    ["电脑的包，GitHub 没有新版", found(100), computer, {}, "keep"],
-    ["电脑的包和 GitHub 一样", found(102), computer, {}, "confirm"],
-    ["电脑的包和 GitHub 同版不同摘要", found(102, { integrity: other }), computer, {}, "aim"],
-    ["电脑的包没有摘要", found(102), { ...computer, integrity: null }, {}, "aim"],
-    ["电脑的包，GitHub 更高", found(103), computer, {}, "aim"],
-  ] as const)("%s", (_name, manifest, current, fields, kind) => {
-    const plan = planApkUpdate({ ...base, found: manifest, current, ...fields });
-    expect(plan.kind).toBe(kind);
-    if (plan.kind === "aim") {
-      expect(plan.target).toEqual({ ...manifest, manual: "clicked" in fields });
-    }
+    ["手上没有，有新版", found(101), null, "aim"],
+    ["没有新版", found(100), null, "drop"],
+    ["不降级", found(99), null, "drop"],
+    ["三项都相同", found(102), github, "keep"],
+    ["摘要变了", found(102, { integrity: other }), github, "aim"],
+    ["大小变了", found(102, { integrity: { size: 4, sha256: SHA256 } }), github, "aim"],
+    ["有更新的版本", found(103), github, "aim"],
+    ["GitHub 退回较低的新版", found(101), github, "aim"],
+    ["GitHub 撤回", found(100), github, "drop"],
+    ["电脑的包比 GitHub 新", found(101), computer, "keep"],
+    ["电脑的包和 GitHub 一样", found(102), computer, "keep"],
+    ["电脑的包和 GitHub 同版不同摘要", found(102, { integrity: other }), computer, "aim"],
+    ["电脑的包没有摘要，GitHub 有", found(102), { ...computer, integrity: null }, "aim"],
+    ["GitHub 的包，电脑的旧清单没写摘要", { ...computer, integrity: null }, github, "keep"],
+    ["GitHub 的包，电脑同版不同摘要", { ...computer, integrity: other }, github, "keep"],
+    ["GitHub 的包，电脑上更旧", found(101, { source: "computer" }), github, "keep"],
+    ["GitHub 的包，电脑上更新", found(103, { source: "computer" }), github, "aim"],
+  ] as const)("%s", (_name, manifest, current, plan) => {
+    expect(planApkUpdate({ found: manifest, installedBuild: "100", current })).toBe(plan);
   });
+});
 
-  it("系统任务的身份标记能原样读回，别的格式都不认", () => {
-    expect(parseApkJobTag(apkJobTag(computer))).toEqual(computer);
-    for (const tag of ["", "t3-apk-update", "t3-apk-update:wifi", "t3-apk-update/1 {"]) {
+describe("留在手机上的身份和记录", () => {
+  const LEGACY =
+    `{"versionCode":102,"integrity":{"size":3,"sha256":"${SHA256}"},"source":"github",` +
+    `"url":"https://x.example/yuezhan-102.apk","manual":true}`;
+
+  it("系统任务的身份和 26122907 写的逐字相同，才接得上它的下载；自动下的不认", () => {
+    expect(apkJobTag(github)).toBe(`t3-apk-update/1 ${LEGACY}`);
+    expect(parseApkJobTag(`t3-apk-update/1 ${LEGACY}`)).toEqual(github);
+    expect(parseApkJobTag(`t3-apk-update/1 ${LEGACY.replace("true", "false")}`)).toBeNull();
+    for (const tag of [
+      "",
+      "t3-apk-update",
+      "t3-apk-update:wifi",
+      "t3-apk-update/1 {",
+      "t3-apk-update/1 null",
+    ]) {
       expect(parseApkJobTag(tag)).toBeNull();
     }
   });
 
-  it("身份标记缺字段或类型不对都不认，GitHub 来源必须有大小和摘要", () => {
-    const tag = (fields: object) => apkJobTag({ ...auto, ...fields } as ApkTarget);
-    for (const good of [{}, { tried: ["https://x.example/apk/latest.json"] }]) {
-      expect(parseApkJobTag(tag(good))).toEqual({ ...auto, ...good });
-    }
+  it("缺字段或类型不对都不认，GitHub 来源必须有大小和摘要", () => {
+    const tag = (fields: object) => apkJobTag({ ...github, ...fields } as ApkTarget);
+    const tried = ["https://x.example/apk/latest.json"];
+    expect(parseApkJobTag(tag({ tried }))).toEqual({ ...github, tried });
     expect(parseApkJobTag(tag({ source: "computer", integrity: null }))).not.toBeNull();
     for (const bad of [
       { integrity: null },
@@ -254,17 +252,26 @@ describe("拿清单决定当前目标的去留", () => {
       { source: "computer", integrity: undefined },
       { url: undefined },
       { url: "file:///x.apk" },
-      { manual: undefined },
       { tried: "https://x.example" },
       { tried: [1] },
     ]) {
       expect(parseApkJobTag(tag(bad)), JSON.stringify(bad)).toBeNull();
     }
-    expect(parseApkJobTag("t3-apk-update/1 null")).toBeNull();
+  });
+
+  it("设置文件只取已下好的包，自动下好的也算；开关等一律不看，坏文件当没有", () => {
+    const old = { ...github, manual: false };
+    for (const autoUpdate of [true, false]) {
+      const text = JSON.stringify({ autoUpdate, ready: old, attempted: 102, dismissed: 102 });
+      expect(parseReadyApk(text)).toEqual(github);
+    }
+    for (const text of ["", "{", "null", "[]", "{}", '{"ready":null}', '{"ready":{"url":"x"}}']) {
+      expect(parseReadyApk(text), text).toBeNull();
+    }
   });
 
   it("内容不同的同版本用不同的文件名", () => {
-    const names = [auto, { ...auto, integrity: other }, { ...auto, integrity: null }].map(
+    const names = [github, { ...github, integrity: other }, { ...github, integrity: null }].map(
       apkPackageName,
     );
     expect(new Set(names).size).toBe(3);

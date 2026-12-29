@@ -27,14 +27,12 @@ export interface ApkTarget {
   readonly integrity: ApkIntegrity | null;
   readonly source: ApkSource;
   readonly url: string;
-  /** 用户点出来的：可用流量，开关关着也下。 */
-  readonly manual: boolean;
   /** GitHub 的包改从电脑下时，这次点击已经问过的电脑；跟着系统任务走，重启后也不重复试。 */
   readonly tried?: ReadonlyArray<string>;
 }
 
 /** 清单里写的那个包。 */
-export type ApkFound = Omit<ApkTarget, "manual" | "tried">;
+export type ApkFound = Omit<ApkTarget, "tried">;
 
 export interface ApkFile {
   readonly uri: string;
@@ -166,89 +164,76 @@ export function apkPackageName({ versionCode, integrity }: ApkTarget): string {
 /** 写进系统下载任务的身份；格式变了就改版本号，旧任务会因认不出而被移除。 */
 const JOB_TAG = "t3-apk-update/1 ";
 
-export function apkJobTag({
-  versionCode,
-  integrity,
-  source,
-  url,
-  manual,
-  tried,
-}: ApkTarget): string {
-  return JOB_TAG + JSON.stringify({ versionCode, integrity, source, url, manual, tried });
+/**
+ * `manual` 恒为真：26122907 用它区分用户点的和自动下的，写法要一致才接得上它留下的任务。
+ */
+export function apkJobTag({ versionCode, integrity, source, url, tried }: ApkTarget): string {
+  return JOB_TAG + JSON.stringify({ versionCode, integrity, source, url, manual: true, tried });
 }
 
-/** 字段不全或类型不对的都不认，由调用方当作认不出的任务移除。 */
+/** 自动下的、字段不全或类型不对的都不认，由调用方当作认不出的任务移除。 */
 export function parseApkJobTag(tag: string): ApkTarget | null {
   if (!tag.startsWith(JOB_TAG)) return null;
+  const value = parseJson(tag.slice(JOB_TAG.length));
+  return value?.manual === true ? parseApkTarget(value) : null;
+}
+
+/** 设置文件里只认已下好的目标；26122907 写的自动更新开关等其余内容一律不看。 */
+export function parseReadyApk(text: string): ApkTarget | null {
+  return parseApkTarget(parseJson(text)?.ready);
+}
+
+function parseJson(text: string): Record<string, unknown> | null {
   try {
-    const value = JSON.parse(tag.slice(JOB_TAG.length));
-    return isApkTarget(value) ? value : null;
+    return JSON.parse(text);
   } catch {
     return null;
   }
 }
 
-function isApkTarget(value: unknown): value is ApkTarget {
-  const { versionCode, integrity, source, url, manual, tried } = (value ?? {}) as Record<
-    string,
-    unknown
-  >;
-  return (
-    isPositiveInteger(versionCode) &&
-    // 只有电脑的旧清单可以没有摘要。
-    (isApkIntegrity(integrity) || (source === "computer" && integrity === null)) &&
-    (source === "github" || source === "computer") &&
-    typeof url === "string" &&
-    /^https?:\/\//.test(url) &&
-    typeof manual === "boolean" &&
-    (tried === undefined ||
-      (Array.isArray(tried) && tried.every((item) => typeof item === "string")))
-  );
+function parseApkTarget(value: unknown): ApkTarget | null {
+  const { versionCode, integrity, source, url, tried } = (value ?? {}) as Record<string, unknown>;
+  if (!isPositiveInteger(versionCode)) return null;
+  if (source !== "github" && source !== "computer") return null;
+  // 只有电脑的旧清单可以没有摘要。
+  if (!isApkIntegrity(integrity) && !(source === "computer" && integrity === null)) return null;
+  if (typeof url !== "string" || !/^https?:\/\//.test(url)) return null;
+  if (tried === undefined) return { versionCode, integrity, source, url };
+  if (!Array.isArray(tried) || !tried.every((item) => typeof item === "string")) return null;
+  return { versionCode, integrity, source, url, tried };
 }
 
-export type ApkUpdatePlan =
-  | { readonly kind: "keep" | "drop" }
-  /** 从电脑拿的包和 GitHub 发布的一模一样，改记为 GitHub 来源。 */
-  | { readonly kind: "confirm" }
-  | { readonly kind: "aim"; readonly target: ApkTarget };
-
-const sameContent = (one: ApkIntegrity | null, other: ApkIntegrity | null) =>
-  one?.size === other?.size && one?.sha256 === other?.sha256;
-
-/** 电脑上的是不是同一个包；没写摘要的先当是，下完仍按 `target` 的摘要核对。 */
+/** 清单里的是不是同一个包；没写摘要的先当是，下完仍按 `target` 的摘要核对。 */
 export function isSameApk(found: ApkFound, target: ApkTarget): boolean {
+  const { versionCode, integrity } = found;
   return (
-    found.versionCode === target.versionCode &&
-    (found.integrity === null || sameContent(found.integrity, target.integrity))
+    versionCode === target.versionCode &&
+    (integrity === null ||
+      (integrity.size === target.integrity?.size && integrity.sha256 === target.integrity.sha256))
   );
 }
 
-/** 读到清单后拿当前目标怎么办。手动权限只跟着用户点的那个包，换版后按自动规则。 */
-export function planApkUpdate(input: {
-  /** 读不到清单时为 `null`。 */
-  readonly found: ApkFound | null;
+/** 用户点了检查、读到清单后，手上下好的包（没有则为 `null`）怎么办。 */
+export function planApkUpdate({
+  found,
+  installedBuild,
+  current,
+}: {
+  readonly found: ApkFound;
   readonly installedBuild: string | null;
   readonly current: ApkTarget | null;
-  readonly clicked: boolean;
-  readonly autoUpdate: boolean;
-  readonly dismissed: number;
-}): ApkUpdatePlan {
-  const { found, current, clicked } = input;
-  if (found === null) return { kind: "keep" };
-  if (
-    current?.versionCode === found.versionCode &&
-    sameContent(current.integrity, found.integrity)
-  ) {
-    return { kind: current.source === found.source ? "keep" : "confirm" };
+}): "keep" | "drop" | "aim" {
+  if (current) {
+    if (isSameApk(found, current)) return "keep";
+    // 退回旧版只在原来的来源说了才算；同版本内容不同时以 GitHub 为准。
+    const ahead = found.versionCode - current.versionCode;
+    if (
+      found.source !== current.source &&
+      (ahead < 0 || (ahead === 0 && found.source !== "github"))
+    )
+      return "keep";
   }
-  // 用户从电脑拿的包可以比 GitHub 新；GitHub 没有同版或更高的版本就管不着它。
-  if (current?.source === "computer" && found.versionCode < current.versionCode) {
-    return { kind: "keep" };
-  }
-  const wanted =
-    isApkNewer(found.versionCode, input.installedBuild) &&
-    (clicked || (input.autoUpdate && found.versionCode > input.dismissed));
-  return wanted ? { kind: "aim", target: { ...found, manual: clicked } } : { kind: "drop" };
+  return isApkNewer(found.versionCode, installedBuild) ? "aim" : "drop";
 }
 
 /** 核对不过的删掉，不留到下次。 */

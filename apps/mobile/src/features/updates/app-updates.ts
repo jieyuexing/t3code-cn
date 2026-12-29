@@ -408,7 +408,7 @@ async function defaultConfirmInstallNow(): Promise<boolean> {
   });
 }
 
-export async function defaultFlushPendingWrites(): Promise<void> {
+async function defaultFlushPendingWrites(): Promise<void> {
   const results = await Promise.allSettled([
     import("../../state/use-composer-drafts").then((drafts) => drafts.flushComposerDrafts()),
     import("../../state/thread-outbox").then((outbox) => outbox.flushThreadOutbox()),

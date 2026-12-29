@@ -13,7 +13,3 @@ android {
     versionName '0.0.0'
   }
 }
-
-dependencies {
-  implementation 'androidx.lifecycle:lifecycle-process:2.9.3'
-}

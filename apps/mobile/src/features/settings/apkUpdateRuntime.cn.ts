@@ -3,21 +3,13 @@ import * as Application from "expo-application";
 import { File, Paths } from "expo-file-system";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
-import { AppState, Platform } from "react-native";
+import { Platform } from "react-native";
 
 import { appName, isYuezhanBrand } from "../../lib/appBrand.cn";
 import { writeFileAtomically } from "../../lib/atomic-file";
-import { isAudioSessionHeld } from "../../lib/audioSession";
-import { isForegroundHandoffActive } from "../../lib/foreground-handoff";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { composerAttachmentUploadsAtom } from "../../state/composer-attachment-uploads";
 import { environmentPresentations } from "../../state/presentation";
 import { environmentSession } from "../../state/session";
-import { dispatchingQueuedMessageIdsAtom } from "../../state/use-thread-outbox";
-import { cameraLease, microphoneLease } from "../liveCamera/captureLease.cn";
-import { voiceConversation } from "../voiceAssistant/voiceConversation.cn";
-import { defaultFlushPendingWrites } from "../updates/app-updates";
-import { voiceInputAtom } from "../voice-input/VoiceInputProvider";
 import {
   apkJobTag,
   apkPackageName,
@@ -25,33 +17,22 @@ import {
   computerManifestUrls,
   fetchApkManifest,
   openApkInstaller,
+  parseReadyApk,
   verifiedApk,
 } from "./apkUpdate.cn";
-import {
-  type ApkProgress,
-  type ApkUpdateSaved,
-  createApkUpdateController,
-  DEFAULT_SAVED,
-  parseSaved,
-} from "./apkUpdateController.cn";
+import { type ApkProgress, createApkUpdateController } from "./apkUpdateController.cn";
 
 interface ApkUpdateNative {
   packageUri(name: string): string;
   jobs(): string[];
-  isVisible(): boolean;
-  canAutoInstall(): boolean;
   prune(tag: string | null, name: string | null): Promise<void>;
   download(
     tag: string,
     title: string,
     url: string,
     name: string,
-    allowMetered: boolean,
   ): Promise<"done" | "failed" | "cancelled">;
   delay(milliseconds: number): Promise<void>;
-  prepareInstall(uri: string): Promise<number>;
-  commitInstall(session: number): Promise<"needs-user" | "foreground" | "failed">;
-  abandonInstall(session: number): Promise<void>;
   addListener(
     event: "onProgress",
     listener: (progress: ApkProgress & { readonly tag: string }) => void,
@@ -76,8 +57,8 @@ const settingsFile = () => new File(Paths.document, "t3-apk-update.json");
 /** 写入排队，后改的不会被先改的盖掉。 */
 let saving: Promise<void> = Promise.resolve();
 
-function save(saved: ApkUpdateSaved): Promise<void> {
-  const next = saving.then(() => writeFileAtomically(settingsFile(), JSON.stringify(saved)));
+function saveReady(ready: ApkTarget | null): Promise<void> {
+  const next = saving.then(() => writeFileAtomically(settingsFile(), JSON.stringify({ ready })));
   saving = next.catch(() => {});
   return next;
 }
@@ -94,22 +75,6 @@ export async function openReadyApk(target: ApkTarget): Promise<boolean> {
     ),
   );
   return true;
-}
-
-/** 安装会结束进程，这些工作会被打断。 */
-function isBusy(): boolean {
-  return (
-    isForegroundHandoffActive() ||
-    isAudioSessionHeld() ||
-    cameraLease.held ||
-    microphoneLease.held ||
-    voiceConversation.get() !== null ||
-    appAtomRegistry.get(voiceInputAtom).session.getSnapshot().state.phase !== "idle" ||
-    Object.values(appAtomRegistry.get(composerAttachmentUploadsAtom)).some(
-      (upload) => upload.status === "uploading",
-    ) ||
-    Object.keys(appAtomRegistry.get(dispatchingQueuedMessageIdsAtom)).length > 0
-  );
 }
 
 export const apkUpdate = createApkUpdateController({
@@ -132,44 +97,29 @@ export const apkUpdate = createApkUpdateController({
         `${appName()} ${target.versionCode}`,
         target.url,
         apkPackageName(target),
-        target.manual,
       );
     } finally {
       subscription.remove();
     }
   },
-  isVisible: () => native().isVisible(),
-  isBusy,
-  canAutoInstall: () => native().canAutoInstall(),
-  delay: (milliseconds) => native().delay(milliseconds),
-  flushPendingWrites: defaultFlushPendingWrites,
-  prepareInstall: (uri) => native().prepareInstall(uri),
-  commitInstall: (session) => native().commitInstall(session),
-  abandonInstall: (session) => native().abandonInstall(session),
-  load: () => {
+  loadReady: () => {
     try {
-      const file = settingsFile();
-      return file.exists ? parseSaved(file.textSync()) : DEFAULT_SAVED;
+      return parseReadyApk(settingsFile().textSync());
     } catch {
-      return parseSaved("");
+      return null;
     }
   },
-  save,
+  saveReady,
 });
 
-/** 启动和回到前台时检查并下载，离开应用时安装；自动流程不弹提示，失败等下一次机会。开发包签名不同，不参与。 */
-export function installApkAutoUpdate(): () => void {
+/** 启动时接回用户点过、还没下完的下载，不检查新版。开发包签名不同，不参与。 */
+export function installApkUpdateResume(): () => void {
   if (Platform.OS !== "android" || __DEV__) return () => {};
-  const quietly = (step: () => Promise<unknown>) => void step().catch(() => {});
-  quietly(() => apkUpdate.check(false));
-  const appState = AppState.addEventListener("change", (next) => {
-    if (next === "background") quietly(apkUpdate.leave);
-    else if (next === "active") quietly(apkUpdate.enter);
-  });
+  try {
+    apkUpdate.getState();
+  } catch (error) {
+    console.warn("Could not resume the APK download", error);
+  }
   // 用户点完就离开本页时，电脑地址也要读得到。
-  const unmount = appAtomRegistry.mount(computerUrlsAtom);
-  return () => {
-    appState.remove();
-    unmount();
-  };
+  return appAtomRegistry.mount(computerUrlsAtom);
 }
