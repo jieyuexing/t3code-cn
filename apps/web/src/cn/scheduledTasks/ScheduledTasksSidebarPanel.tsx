@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { scheduledRelativeLabel } from "~/components/settings/scheduledTasksSettings.logic";
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -11,12 +11,12 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type ScheduledTask, reportedScheduledRunStatus } from "@t3tools/contracts/scheduledTask";
 import { useNavigate } from "@tanstack/react-router";
-import { useGT, useMessages } from "gt-react";
+import { useGT, useMessages, T } from "gt-react";
 import { CalendarClockIcon, ChevronDownIcon, PlayIcon, Settings2Icon } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 
 import { STATUS_DOT_CLASS } from "~/components/chat/ThreadAutomationsPanel";
-import { ScheduledRelativeLabel } from "~/components/settings/ScheduledRelativeLabel";
+import { useNowMinute } from "~/hooks/useNowMinute";
 import { scheduleLabel } from "~/components/settings/scheduledTasksSettings.logic";
 import { Button } from "~/components/ui/button";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
@@ -104,23 +104,24 @@ function TaskSubline(props: {
   readonly timeZone: string | undefined;
 }) {
   const { task } = props;
+  const gt = useGT();
   const m = useMessages();
+  const now = Date.parse(`${useNowMinute()}:00.000Z`);
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const status = reportedScheduledRunStatus(task);
   const blocked = task.blockedByPolicy !== undefined && task.blockedByPolicy !== "";
   return (
     <>
-      {status === "failed" ? <span className="text-destructive">上次失败 · </span> : null}
-      {blocked ? <span className="text-destructive">{task.blockedByPolicy} · </span> : null}
-      {status === "running" ? "运行中 · " : status === "queued" ? "排队中 · " : null}
-      {scheduleLabel(task.schedule, timestampFormat, props.timeZone, task.nextRunAt, m)}
-      {task.enabled && !blocked && task.nextRunAt !== null ? (
-        <>
-          {" · 下次 "}
-          <ScheduledRelativeLabel value={task.nextRunAt} />
-        </>
+      {status === "failed" ? (
+        <span className="text-destructive">{gt`Last run failed · `}</span>
       ) : null}
-      {task.threadId === null ? " · 未绑线程" : null}
+      {blocked ? <span className="text-destructive">{task.blockedByPolicy} · </span> : null}
+      {status === "running" ? gt`Running · ` : status === "queued" ? gt`Queued · ` : null}
+      {scheduleLabel(task.schedule, timestampFormat, props.timeZone, task.nextRunAt, m)}
+      {task.enabled && !blocked && task.nextRunAt !== null
+        ? gt` · Next ${{ time: scheduledRelativeLabel(task.nextRunAt, now, m) }}`
+        : null}
+      {task.threadId === null ? gt` · No thread` : null}
     </>
   );
 }
@@ -131,6 +132,7 @@ function TaskRow(props: {
   readonly timeZone: string | undefined;
   readonly actions: ReturnType<typeof useTaskActions>;
 }) {
+  const gt = useGT();
   const { environmentId, task, actions } = props;
   const navigate = useNavigate();
   const ref = task.threadId === null ? null : scopeThreadRef(environmentId, task.threadId);
@@ -178,14 +180,14 @@ function TaskRow(props: {
               <Button
                 size="icon-xs"
                 variant="ghost"
-                aria-label={`立即运行 ${task.title}`}
+                aria-label={gt`Run ${{ title: task.title }} now`}
                 disabled={
                   !actions.canOperate || busy || status === "running" || status === "queued"
                 }
                 onClick={() => void actions.runNow(task)}
               />
             }
-            label="立即运行"
+            label={gt`Run now`}
           >
             <PlayIcon />
           </SharedTooltipTrigger>
@@ -194,7 +196,11 @@ function TaskRow(props: {
           size="sm"
           checked={task.enabled}
           disabled={!actions.canOperate || busy}
-          aria-label={`${task.enabled ? "停用" : "启用"} ${task.title}`}
+          aria-label={
+            task.enabled
+              ? gt`Disable ${{ title: task.title }}`
+              : gt`Enable ${{ title: task.title }}`
+          }
           onCheckedChange={(enabled) => void actions.toggleEnabled(task, enabled)}
         />
       </span>
@@ -247,6 +253,7 @@ function TaskGroup(props: {
 
 /** Sits in the sidebar's fixed header, which hides its other children while the panel is open. */
 export function ScheduledTasksSidebarHeader() {
+  const gt = useGT();
   const closePanel = useScheduledTasksStore((store) => store.closePanel);
   const { environmentId } = useScheduledTasksAtom();
   const navigate = useNavigate();
@@ -258,24 +265,24 @@ export function ScheduledTasksSidebarHeader() {
             size="icon"
             type="button"
             isActive
-            aria-label="返回会话列表"
+            aria-label={gt`Back to threads`}
             className="size-7 shrink-0"
             onClick={closePanel}
           />
         }
-        label="返回会话列表"
+        label={gt`Back to threads`}
       >
         <CalendarClockIcon />
       </SharedTooltipTrigger>
       <span className="min-w-0 flex-1 truncate px-1 text-sm font-medium text-sidebar-foreground">
-        定时任务
+        <T>Scheduled tasks</T>
       </span>
       <SharedTooltipTrigger
         render={
           <SidebarMenuButton
             size="icon"
             type="button"
-            aria-label="管理定时任务"
+            aria-label={gt`Manage scheduled tasks`}
             className="size-7 shrink-0"
             onClick={() =>
               void navigate({
@@ -285,7 +292,7 @@ export function ScheduledTasksSidebarHeader() {
             }
           />
         }
-        label="管理定时任务"
+        label={gt`Manage scheduled tasks`}
       >
         <Settings2Icon />
       </SharedTooltipTrigger>
@@ -326,21 +333,23 @@ export function ScheduledTasksSidebarPanel() {
             </p>
           ) : (
             <p className="px-2 py-1.5 text-xs text-sidebar-muted-foreground" role="status">
-              正在读取…
+              <T>Loading tasks…</T>
             </p>
           )
         ) : tasks?.length === 0 ? (
           <p className="px-2 py-1.5 text-xs text-sidebar-muted-foreground" role="status">
-            还没有定时任务，
-            <button
-              type="button"
-              className="cursor-pointer underline underline-offset-2 hover:text-sidebar-foreground"
-              onClick={() =>
-                void navigate({ to: "/settings/scheduled-tasks", search: { environmentId } })
-              }
-            >
-              去设置页新建
-            </button>
+            <T>
+              No scheduled tasks yet.{" "}
+              <button
+                type="button"
+                className="cursor-pointer underline underline-offset-2 hover:text-sidebar-foreground"
+                onClick={() =>
+                  void navigate({ to: "/settings/scheduled-tasks", search: { environmentId } })
+                }
+              >
+                Create one in Settings
+              </button>
+            </T>
           </p>
         ) : (
           <PanelLists
@@ -363,6 +372,7 @@ function PanelLists(props: {
   readonly disabledExpanded: boolean;
   readonly onToggleDisabled: () => void;
 }) {
+  const gt = useGT();
   const actions = useTaskActions(props.environmentId);
   const row = (task: ScheduledTask) => (
     <TaskRow
@@ -377,13 +387,13 @@ function PanelLists(props: {
   return (
     <>
       {enabled.length === 0 ? null : (
-        <TaskGroup label="已启用" count={enabled.length}>
+        <TaskGroup label={gt({ context: "scheduled tasks group" })`Enabled`} count={enabled.length}>
           {enabled.map(row)}
         </TaskGroup>
       )}
       {disabled.length === 0 ? null : (
         <TaskGroup
-          label="已停用"
+          label={gt({ context: "scheduled tasks group" })`Disabled`}
           count={disabled.length}
           expanded={props.disabledExpanded}
           onToggle={props.onToggleDisabled}

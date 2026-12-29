@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
-import { useLocale } from "gt-react";
+import { useLocale, useMessages } from "gt-react";
 import { use } from "react";
 
 import { turnSpeedPref } from "../../cn/settings/displayPrefs.cn";
@@ -17,6 +17,7 @@ export function AssistantTurnSpeed({
 }) {
   const ctx = use(TimelineRowCtx);
   const locale = useLocale();
+  const resolve = useMessages();
   const shown = turnSpeedPref.useValue();
   const threadRef = ctx?.threadRef ?? null;
   const speed = useAtomValue(
@@ -33,7 +34,7 @@ export function AssistantTurnSpeed({
   );
   if (speed === null) return null;
 
-  const copy = formatTurnSpeedCopy(speed, locale);
+  const copy = formatTurnSpeedCopy(speed, locale, resolve);
 
   return (
     <SharedTooltipTrigger

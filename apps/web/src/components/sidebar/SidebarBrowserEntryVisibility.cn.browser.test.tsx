@@ -23,7 +23,7 @@ describe("sidebar browser entry visibility", () => {
       </SidebarProvider>,
     );
 
-    const entry = () => screen.container.querySelector('button[aria-label="浏览器"]');
+    const entry = () => screen.container.querySelector('button[aria-label="Browser"]');
     expect(entry()).not.toBeNull();
 
     await userEvent.click(screen.getByRole("button", { name: /^Navigation entries:/ }));

@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { getMessages, msg } from "gt-react";
 import { resolveDeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
@@ -47,13 +47,18 @@ export async function listSshDirectory(
   path: string | undefined,
   signal?: AbortSignal,
 ): Promise<SshListOutcome> {
-  if (!isSafeSshAlias(alias)) return { ok: false, message: "主机别名不合法。" };
+  const resolve = await getMessages();
+  if (!isSafeSshAlias(alias)) return { ok: false, message: resolve(msg("Invalid host alias.")) };
   if (appAtomRegistry.get(localEnvironmentIdAtom) !== environmentId) {
-    return { ok: false, message: "只有本机环境可以浏览远程文件。" };
+    return {
+      ok: false,
+      message: resolve(msg("Only the local environment can browse remote files.")),
+    };
   }
   for (const renew of [false, true]) {
     const access = await readSshAccess(environmentId, renew);
-    if (access === null) return { ok: false, message: "未连接到本机环境。" };
+    if (access === null)
+      return { ok: false, message: resolve(msg("The local environment is disconnected.")) };
     const query = new URLSearchParams(Object.entries(access.query)).toString();
     const response = await fetch(`${access.httpBase}/ssh/list${query ? `?${query}` : ""}`, {
       method: "POST",
@@ -65,7 +70,8 @@ export async function listSshDirectory(
       if (signal?.aborted) throw cause;
       return null;
     });
-    if (response === null) return { ok: false, message: "无法连接本机服务。" };
+    if (response === null)
+      return { ok: false, message: resolve(msg("Could not reach the local server.")) };
     if (response.status === 401 && !renew) continue;
     const json = (await response.json().catch(() => null)) as {
       readonly error?: unknown;
@@ -73,13 +79,21 @@ export async function listSshDirectory(
     if (!response.ok) {
       return {
         ok: false,
-        message: typeof json?.error === "string" ? json.error : `请求失败（${response.status}）。`,
+        message:
+          typeof json?.error === "string"
+            ? json.error
+            : resolve(msg`Request failed (${{ status: response.status }}).`),
       };
     }
     const listing = parseSshListing(json);
     return listing === null
-      ? { ok: false, message: "服务返回了无法识别的目录数据。" }
+      ? { ok: false, message: resolve(msg("The server returned unrecognized directory data.")) }
       : { ok: true, listing };
   }
-  return { ok: false, message: "认证失败。" };
+  return {
+    ok: false,
+    message: resolve(
+      msg({ context: "SSH directory request authentication" })`Authentication failed.`,
+    ),
+  };
 }

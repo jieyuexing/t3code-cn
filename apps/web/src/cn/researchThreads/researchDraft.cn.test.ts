@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { COMPOSER_CONTEXT_MAX_RECORDS } from "@t3tools/contracts/composerContext";
@@ -6,7 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { droppedThreadContextRecord } from "../../components/chat/threadContextDrop.logic";
 import { useComposerDraftStore } from "../../composerDraftStore";
-import { RESEARCH_COPY } from "./copy.cn";
+import { resolveResearchCopy } from "./copy.cn";
 import { draftResearchBrief, draftResearchSummary } from "./researchDraft.cn";
 
 const HERE = EnvironmentId.make("machine-a");
@@ -26,9 +27,17 @@ const brief = { requests: ["先定存储"], answer: "用 SQLite" };
 describe("draftResearchSummary", () => {
   it("points at this machine's thread when the draft holds the same id from another one", () => {
     const { target, draft } = draftOf("collision");
-    draftResearchSummary(target, [source(THERE, "same", "另一台")], RESEARCH_COPY.zh);
+    draftResearchSummary(
+      target,
+      [source(THERE, "same", "另一台")],
+      resolveResearchCopy(mSource, "zh"),
+    );
     store().setPrompt(target, `${draft().prompt}\n\n先看上面那条`);
-    draftResearchSummary(target, [source(HERE, "same", "本机")], RESEARCH_COPY.zh);
+    draftResearchSummary(
+      target,
+      [source(HERE, "same", "本机")],
+      resolveResearchCopy(mSource, "zh"),
+    );
 
     const { prompt, threadContexts } = draft();
     expect(threadContexts.map(({ environmentId, title }) => [environmentId, title])).toEqual([
@@ -43,7 +52,11 @@ describe("draftResearchSummary", () => {
 
   it("keeps its thread when the same id from another machine is attached by hand after it", () => {
     const { target, draft } = draftOf("collision-reversed");
-    draftResearchSummary(target, [source(HERE, "same", "本机")], RESEARCH_COPY.zh);
+    draftResearchSummary(
+      target,
+      [source(HERE, "same", "本机")],
+      resolveResearchCopy(mSource, "zh"),
+    );
     const before = draft();
     const drop = (environmentId: EnvironmentId) =>
       droppedThreadContextRecord(
@@ -69,10 +82,10 @@ describe("draftResearchSummary", () => {
     const many = Array.from({ length: COMPOSER_CONTEXT_MAX_RECORDS }, (_, index) =>
       source(HERE, `line-${index}`, `${index}`),
     );
-    expect(draftResearchSummary(target, many, RESEARCH_COPY.zh)).toBe(true);
+    expect(draftResearchSummary(target, many, resolveResearchCopy(mSource, "zh"))).toBe(true);
     const before = draft();
     const extra = [source(HERE, "one-more", "多出来的")];
-    expect(draftResearchSummary(target, extra, RESEARCH_COPY.zh)).toBe(false);
+    expect(draftResearchSummary(target, extra, resolveResearchCopy(mSource, "zh"))).toBe(false);
     expect(draft()).toEqual(before);
   });
 
@@ -81,10 +94,10 @@ describe("draftResearchSummary", () => {
     const written = "- 列表\n  - 写到一半  ";
     store().setPrompt(target, written);
     const sources = [source(HERE, "one", "一"), source(HERE, "two", "二")];
-    draftResearchSummary(target, sources, RESEARCH_COPY.zh);
+    draftResearchSummary(target, sources, resolveResearchCopy(mSource, "zh"));
     const { prompt } = draft();
     expect(prompt.startsWith(`${written}\n\n`)).toBe(true);
-    draftResearchSummary(target, sources, RESEARCH_COPY.zh);
+    draftResearchSummary(target, sources, resolveResearchCopy(mSource, "zh"));
     expect(draft().prompt).toBe(prompt);
     expect(draft().threadContexts).toHaveLength(2);
   });
@@ -94,7 +107,12 @@ describe("draftResearchBrief", () => {
   it("never replaces what the user typed while the thread was still being linked", () => {
     const { target, draft } = draftOf("brief");
     store().setPrompt(target, "我已经开始写了");
-    draftResearchBrief(target, source(HERE, "origin", "主线"), brief, RESEARCH_COPY.zh);
+    draftResearchBrief(
+      target,
+      source(HERE, "origin", "主线"),
+      brief,
+      resolveResearchCopy(mSource, "zh"),
+    );
     expect(draft().prompt.startsWith("我已经开始写了\n\n")).toBe(true);
     expect(draft().prompt).toContain("用 SQLite");
   });

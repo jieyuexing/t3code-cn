@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { useLocale } from "gt-react";
+import { useLocale, useMessages } from "gt-react";
 
 import { turnSpeedPref } from "../../cn/settings/displayPrefs.cn";
 import { useQuietThreadShell } from "../../state/entities";
@@ -13,9 +13,10 @@ export function ThreadDetailsSpeed({ threadRef }: { readonly threadRef: ScopedTh
   const shown = turnSpeedPref.useValue();
   const summary = useAtomValue(threadSpeedSummaryAtom(shown && shell !== null ? threadRef : null));
   const locale = useLocale();
+  const resolve = useMessages();
   if (summary === null) return null;
 
-  const copy = formatThreadSpeedCopy(summary, locale);
+  const copy = formatThreadSpeedCopy(summary, locale, resolve);
 
   return (
     <div

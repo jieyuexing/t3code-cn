@@ -1,3 +1,5 @@
+import { GTProvider } from "gt-react";
+import zh from "../../i18n/translations-cn/zh.json";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -101,15 +103,15 @@ it("displays current non-internal tags, validates cn: input, adds and toggles ta
   expect(screen.container.textContent).not.toContain("cn:favorite");
   await expect.element(screen.getByRole("button", { name: "已有标签" })).toBeVisible();
 
-  const input = screen.getByPlaceholder("输入新标签，回车添加…");
+  const input = screen.getByPlaceholder("Type a new tag and press Enter…");
   await userEvent.fill(input, "cn:secret");
-  await userEvent.click(screen.getByRole("button", { name: "添加" }));
-  await expect.element(screen.getByRole("alert")).toHaveTextContent("不能使用系统保留前缀 cn:");
+  await userEvent.click(screen.getByRole("button", { name: "Add" }));
+  await expect.element(screen.getByRole("alert")).toHaveTextContent("The cn: prefix is reserved");
   expect(setTagMock).not.toHaveBeenCalled();
 
   await userEvent.clear(input);
   await userEvent.fill(input, "新标签");
-  await userEvent.click(screen.getByRole("button", { name: "添加" }));
+  await userEvent.click(screen.getByRole("button", { name: "Add" }));
   await vi.waitFor(() => expect(setTagMock).toHaveBeenCalledTimes(1));
   expect(setTagMock).toHaveBeenLastCalledWith({
     environmentId: ENV_A,
@@ -130,7 +132,7 @@ it("displays current non-internal tags, validates cn: input, adds and toggles ta
     .toHaveAttribute("aria-pressed", "true");
 
   // Removing via × sends exact stored spelling
-  await userEvent.click(screen.getByRole("button", { name: "移除标签 WorkItem" }));
+  await userEvent.click(screen.getByRole("button", { name: "Remove tag WorkItem" }));
   await vi.waitFor(() => expect(setTagMock).toHaveBeenCalledTimes(3));
   expect(setTagMock).toHaveBeenLastCalledWith({
     environmentId: ENV_A,
@@ -172,8 +174,8 @@ it.each([
   );
   const current = screen.getByText("#ETECH", { exact: true });
   await expect.element(current).not.toBeInTheDocument();
-  const input = screen.getByPlaceholder("输入新标签，回车添加…");
-  const addButton = screen.getByRole("button", { name: "添加" });
+  const input = screen.getByPlaceholder("Type a new tag and press Enter…");
+  const addButton = screen.getByRole("button", { name: "Add" });
   await userEvent.fill(input, fixture.inputValue);
   if (fixture.submitWithEnter) await userEvent.keyboard("{Enter}");
   else await userEvent.click(addButton);
@@ -221,9 +223,9 @@ it("输入已有的自动 ETECH 可直接改为手动", async () => {
       }}
     />,
   );
-  const badge = screen.getByText("自动", { exact: true });
+  const badge = screen.getByText("Auto", { exact: true });
   await expect.element(badge).toBeVisible();
-  await userEvent.fill(screen.getByPlaceholder("输入新标签，回车添加…"), "etech");
+  await userEvent.fill(screen.getByPlaceholder("Type a new tag and press Enter…"), "etech");
   await userEvent.keyboard("{Enter}");
   await expect.element(badge).not.toBeInTheDocument();
   await expect.element(screen.getByText("#ETECH")).toBeVisible();
@@ -248,9 +250,9 @@ it("自动 ETECH 可撤标，重新添加后不再显示自动标记", async () 
       }}
     />,
   );
-  const badge = screen.getByText("自动", { exact: true });
+  const badge = screen.getByText("Auto", { exact: true });
   await expect.element(badge).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "移除标签 ETECH" }));
+  await userEvent.click(screen.getByRole("button", { name: "Remove tag ETECH" }));
   await expect.element(screen.getByText("#ETECH")).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "ETECH", exact: true }));
   await expect.element(screen.getByText("#ETECH")).toBeVisible();
@@ -293,20 +295,22 @@ it("shows auto tags with 自动 badge, persists cn:untag:* suppression on remova
   expect(currentTagsContainer!.textContent).toContain("#T3");
   expect(currentTagsContainer!.textContent).toContain("#定时");
   expect(currentTagsContainer!.textContent).not.toContain("#总仓");
-  expect(currentTagsContainer!.textContent).toContain("自动");
+  expect(currentTagsContainer!.textContent).toContain("Auto");
 
   // Remove auto #WORK -> stores cn:untag:work
-  await userEvent.click(screen.getByRole("button", { name: "移除标签 WORK" }));
+  await userEvent.click(screen.getByRole("button", { name: "Remove tag WORK" }));
   await vi.waitFor(() => expect(setTagMock).toHaveBeenCalledTimes(1));
   expect(setTagMock).toHaveBeenLastCalledWith({
     environmentId: ENV_A,
     input: { threadId: initialThread.id, tag: "cn:untag:work", tagged: true },
   });
   await expect.element(screen.getByText("#WORK")).not.toBeInTheDocument();
-  await expect.element(screen.getByRole("button", { name: "恢复自动标签" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Restore automatic tags" }))
+    .toBeVisible();
 
   // Restore via 恢复自动标签 -> clears cn:untag:work
-  await userEvent.click(screen.getByRole("button", { name: "恢复自动标签" }));
+  await userEvent.click(screen.getByRole("button", { name: "Restore automatic tags" }));
   await vi.waitFor(() => expect(setTagMock).toHaveBeenCalledTimes(2));
   expect(setTagMock).toHaveBeenLastCalledWith({
     environmentId: ENV_A,
@@ -316,7 +320,7 @@ it("shows auto tags with 自动 badge, persists cn:untag:* suppression on remova
   expect(document.querySelector("[data-thread-suppressed-auto-tags]")).toBeNull();
 
   // Remove auto #T3 and re-enable via suggestion toggle -> only removes cn:untag:t3
-  await userEvent.click(screen.getByRole("button", { name: "移除标签 T3" }));
+  await userEvent.click(screen.getByRole("button", { name: "Remove tag T3" }));
   await vi.waitFor(() => expect(setTagMock).toHaveBeenCalledTimes(3));
   expect(setTagMock).toHaveBeenLastCalledWith({
     environmentId: ENV_A,
@@ -332,11 +336,11 @@ it("shows auto tags with 自动 badge, persists cn:untag:* suppression on remova
   await expect.element(screen.getByText("#T3")).toBeVisible();
 
   // Manual spelling override after removing auto #T3: removes cn:untag:t3 and writes lowercase t3
-  await userEvent.click(screen.getByRole("button", { name: "移除标签 T3" }));
+  await userEvent.click(screen.getByRole("button", { name: "Remove tag T3" }));
   await vi.waitFor(() => expect(setTagMock).toHaveBeenCalledTimes(5));
-  const input = screen.getByPlaceholder("输入新标签，回车添加…");
+  const input = screen.getByPlaceholder("Type a new tag and press Enter…");
   await userEvent.fill(input, "t3");
-  await userEvent.click(screen.getByRole("button", { name: "添加" }));
+  await userEvent.click(screen.getByRole("button", { name: "Add" }));
   await vi.waitFor(() => expect(setTagMock).toHaveBeenCalledTimes(7));
   expect(setTagMock).toHaveBeenNthCalledWith(6, {
     environmentId: ENV_A,
@@ -373,9 +377,9 @@ it("deletes cn:auto:* marker, writes cn:untag:*, shows recovery row, and restore
 
   const currentTagsContainer = document.querySelector("[data-thread-current-tags]");
   expect(currentTagsContainer?.textContent).toContain("#WORK");
-  expect(currentTagsContainer?.textContent).toContain("自动");
+  expect(currentTagsContainer?.textContent).toContain("Auto");
 
-  await userEvent.click(screen.getByRole("button", { name: "移除标签 WORK" }));
+  await userEvent.click(screen.getByRole("button", { name: "Remove tag WORK" }));
   await vi.waitFor(() => expect(setTagMock).toHaveBeenCalledTimes(3));
   expect(setTagMock).toHaveBeenNthCalledWith(1, {
     environmentId: ENV_A,
@@ -393,9 +397,11 @@ it("deletes cn:auto:* marker, writes cn:untag:*, shows recovery row, and restore
   await expect.element(screen.getByText("#WORK")).not.toBeInTheDocument();
   const suppressedRow = document.querySelector("[data-thread-suppressed-auto-tags]");
   expect(suppressedRow?.textContent).toContain("#WORK");
-  await expect.element(screen.getByRole("button", { name: "恢复自动标签" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Restore automatic tags" }))
+    .toBeVisible();
 
-  await userEvent.click(screen.getByRole("button", { name: "恢复自动标签" }));
+  await userEvent.click(screen.getByRole("button", { name: "Restore automatic tags" }));
   await vi.waitFor(() => expect(setTagMock).toHaveBeenCalledTimes(6));
   expect(setTagMock).toHaveBeenNthCalledWith(4, {
     environmentId: ENV_A,
@@ -410,4 +416,26 @@ it("deletes cn:auto:* marker, writes cn:untag:*, shows recovery row, and restore
     input: { threadId: initialThread.id, tag: "cn:auto:work", tagged: true },
   });
   await expect.element(screen.getByText("#WORK")).toBeVisible();
+});
+
+it.each([
+  ["en", "Manage thread tags"],
+  ["zh", "管理会话标签"],
+])("uses the tag editor language for %s", async (locale, title) => {
+  const thread = makeThreadFixture({
+    environmentId: ENV_A,
+    id: ThreadId.make("tag-locale"),
+    projectId: PROJECT_A,
+    title: "标签测试会话",
+  });
+  await using screen = await render(
+    <GTProvider
+      locale={locale}
+      translations={locale === "zh" ? { zh: { "7c2ead2d18904da3": zh["7c2ead2d18904da3"] } } : {}}
+    >
+      <TagEditor initialThread={thread} onWrite={() => {}} />
+    </GTProvider>,
+    { locale: false },
+  );
+  await expect.element(screen.getByRole("heading", { name: title, exact: true })).toBeVisible();
 });

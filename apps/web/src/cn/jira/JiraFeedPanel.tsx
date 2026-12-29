@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only Jira sidebar */
+import { part, plural, useMessages, T, useGT } from "gt-react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useLayoutEffect, useRef, useState } from "react";
 
@@ -25,14 +25,22 @@ function CommentLine(props: {
   readonly onRetry: () => void;
 }) {
   const { read } = props;
+  const gt = useGT();
+  const resolve = useMessages();
   const now = Date.parse(`${useNowMinute()}:00Z`);
   if (read === undefined || read.status === "loading") {
-    return <p className="truncate text-xs text-muted-foreground/70">正在读取最新评论…</p>;
+    return (
+      <p className="truncate text-xs text-muted-foreground/70">
+        <T>Loading the latest comment…</T>
+      </p>
+    );
   }
   if (read.status === "error") {
     return (
       <p className="flex items-center gap-1.5 text-xs text-destructive-foreground">
-        <span className="truncate">评论读取失败</span>
+        <span className="truncate">
+          <T>Could not load comment</T>
+        </span>
         <button
           type="button"
           className="shrink-0 underline underline-offset-2"
@@ -41,19 +49,23 @@ function CommentLine(props: {
             props.onRetry();
           }}
         >
-          重试
+          <T>Retry</T>
         </button>
       </p>
     );
   }
   if (read.latest === null) {
-    return <p className="truncate text-xs text-muted-foreground/70">暂无评论</p>;
+    return (
+      <p className="truncate text-xs text-muted-foreground/70">
+        <T>No comments</T>
+      </p>
+    );
   }
   const { author, createdAt, snippet } = read.latest;
   return (
     <p className="truncate text-xs text-muted-foreground">
-      <span className="text-foreground/80">{author}</span>
-      {` · ${formatCommentAge(createdAt, now)}`}
+      <span className="text-foreground/80">{author ?? gt`Unknown author`}</span>
+      {` · ${formatCommentAge(createdAt, now, resolve)}`}
       {snippet ? ` · ${snippet}` : ""}
     </p>
   );
@@ -63,17 +75,28 @@ function EmptyList(props: {
   readonly problem: JiraListProblem | null;
   readonly onRetry: () => void;
 }) {
+  const gt = useGT();
   const { problem } = props;
   if (problem === null) {
-    return <p className="p-3 text-sm text-muted-foreground">没有分配给你的未关闭票。</p>;
+    return (
+      <p className="p-3 text-sm text-muted-foreground">
+        <T>No open issues assigned to you.</T>
+      </p>
+    );
   }
   if (problem.kind === "absent") {
-    return <p className="p-3 text-sm text-muted-foreground">当前环境没有关联 Jira 的项目。</p>;
+    return (
+      <p className="p-3 text-sm text-muted-foreground">
+        <T>No projects in this environment link to Jira.</T>
+      </p>
+    );
   }
   return (
     <div className="flex flex-col items-start gap-2 p-3 text-sm">
       <p className="text-destructive-foreground">
-        {problem.kind === "unconfigured" ? "Jira 未配置或暂不可用" : "Jira 读取失败"}
+        {problem.kind === "unconfigured"
+          ? gt`Jira is unconfigured or unavailable`
+          : gt`Could not load Jira`}
       </p>
       {problem.messages.map((message) => (
         <p key={message} className="text-xs break-words text-muted-foreground">
@@ -81,7 +104,7 @@ function EmptyList(props: {
         </p>
       ))}
       <Button size="sm" variant="outline" onClick={props.onRetry}>
-        重试
+        <T>Retry</T>
       </Button>
     </div>
   );
@@ -133,6 +156,7 @@ export function JiraFeedPanel(props: {
   /** Narrow windows show list or page, so opening an issue hands the panel back to the page. */
   readonly onShowPage?: (() => void) | undefined;
 }) {
+  const gt = useGT();
   const { threadRef, tabId, onShowPage } = props;
   const environmentId = threadRef.environmentId;
   const feed = useJiraAssigned(environmentId);
@@ -179,10 +203,12 @@ export function JiraFeedPanel(props: {
     if (!feed.loaded && feed.error !== null) {
       return (
         <div className="flex flex-col items-start gap-2 p-3 text-sm">
-          <p className="text-destructive-foreground">Jira 列表读取失败</p>
+          <p className="text-destructive-foreground">
+            <T>Could not load Jira issues</T>
+          </p>
           <p className="text-xs text-muted-foreground">{feed.error}</p>
           <Button size="sm" variant="outline" onClick={feed.retry}>
-            重试
+            <T>Retry</T>
           </Button>
         </div>
       );
@@ -191,7 +217,7 @@ export function JiraFeedPanel(props: {
       return (
         <p className="flex items-center gap-2 p-3 text-sm text-muted-foreground">
           <Spinner size="sm" tone="muted" />
-          正在读取分配给你的票…
+          <T>Loading issues assigned to you…</T>
         </p>
       );
     }
@@ -215,13 +241,15 @@ export function JiraFeedPanel(props: {
     <div className="flex size-full min-h-0 flex-col" data-testid="jira-feed">
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
         <span className="truncate text-xs text-muted-foreground">
-          {feed.loaded ? `分配给我 · ${feed.rows.length} 张` : "分配给我"}
+          {feed.loaded
+            ? gt`${plural({ count: feed.rows.length }, { one: part`Assigned to me · ${{ count: feed.rows.length }} issue`, other: part`Assigned to me · ${{ count: feed.rows.length }} issues` })}`
+            : gt`Assigned to me`}
         </span>
         <Button
           size="icon-sm"
           variant="ghost-muted"
-          aria-label="刷新"
-          title="刷新"
+          aria-label={gt`Refresh`}
+          title={gt`Refresh`}
           onClick={feed.refresh}
         >
           <RefreshIcon size="sm" refreshing={feed.isPending} />
@@ -229,7 +257,8 @@ export function JiraFeedPanel(props: {
       </div>
       {feed.failures.length > 0 ? (
         <p className="shrink-0 border-b border-border px-3 py-1 text-xs text-muted-foreground">
-          部分 Jira 项目读取失败，列表可能不全：{feed.failures.join("；")}
+          {" "}
+          {gt`Some Jira projects could not be loaded. The list may be incomplete: ${{ failures: feed.failures.join(gt({ context: "separator between Jira project errors" })`; `) }}`}{" "}
         </p>
       ) : null}
       {openFailure !== null ? (
@@ -237,7 +266,8 @@ export function JiraFeedPanel(props: {
           role="alert"
           className="shrink-0 border-b border-border px-3 py-1 text-xs text-destructive-foreground"
         >
-          无法打开 {openFailure.title}，请再点一次。
+          {" "}
+          {gt`Could not open ${{ title: openFailure.title }}. Click again to retry.`}{" "}
         </p>
       ) : null}
       <div

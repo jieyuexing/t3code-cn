@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import type { DesktopDiscoveredSshHost } from "@t3tools/contracts/ipc";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -33,6 +34,7 @@ export interface SshConnection {
  * The host shown follows the drawer's active terminal, and terminals are never closed here.
  */
 export function useSshConnection(threadRef: ScopedThreadRef): SshConnection {
+  const gt = useGT();
   const key = sshSessionKey(threadRef.environmentId, threadRef.threadId);
   const sessions = useSshStore((store) => store.sessionsByKey[key]) ?? EMPTY_SSH_THREAD_SESSIONS;
   const activeTerminalId = useTerminalUiStateStore(
@@ -52,7 +54,7 @@ export function useSshConnection(threadRef: ScopedThreadRef): SshConnection {
 
   const connect = async (host: DesktopDiscoveredSshHost): Promise<string | null> => {
     const command = sshConnectCommand(host);
-    if (command === null) return "只能连接 SSH 配置里显式写出的主机别名。";
+    if (command === null) return gt`Use a host alias defined in your SSH config.`;
     const { alias } = host;
     const { setSession, settleSession, dropSessions } = useSshStore.getState();
     const terminalUi = useTerminalUiStateStore.getState();
@@ -82,19 +84,20 @@ export function useSshConnection(threadRef: ScopedThreadRef): SshConnection {
         setSession(key, terminalId, { alias, phase: "launching", error: null });
       },
     });
-    if (!launched) return "无法打开终端：需要项目与终端操作权限。";
+    if (!launched)
+      return gt`Could not open terminal: project and terminal permissions are required.`;
     const { terminalId } = launched;
     const fail = (error: string) => settleSession(key, terminalId, { phase: "failed", error });
 
     const opened = await launched.result;
     if (opened._tag === "Failure") {
       if (isAtomCommandInterrupted(opened)) {
-        fail("连接被中断。");
+        fail(gt`Connection interrupted.`);
         return null;
       }
       terminalUi.closeTerminal(threadRef, terminalId);
       dropSessions(key, (id) => id !== terminalId);
-      return "终端打开失败。";
+      return gt`Could not open terminal.`;
     }
     const stillOurs =
       useSshStore.getState().sessionsByKey[key]?.[terminalId]?.phase === "launching" &&
@@ -103,19 +106,21 @@ export function useSshConnection(threadRef: ScopedThreadRef): SshConnection {
         threadRef,
       ).terminalIds.includes(terminalId);
     if (!stillOurs) {
-      fail("终端已被关闭。");
+      fail(gt`The terminal is closed.`);
       return null;
     }
     const written = await terminalActions.writeToTerminal(
       terminalId,
       projectScriptTerminalInput(command),
-      () => fail("终端写入被拒绝。"),
+      () => fail(gt`Terminal write denied.`),
     );
     if (written?._tag === "Success") {
       settleSession(key, terminalId, { phase: "ready", error: null });
     } else {
       fail(
-        written !== null && isAtomCommandInterrupted(written) ? "连接被中断。" : "无法启动 SSH。",
+        written !== null && isAtomCommandInterrupted(written)
+          ? gt`Connection interrupted.`
+          : gt`Could not start SSH.`,
       );
     }
     return null;

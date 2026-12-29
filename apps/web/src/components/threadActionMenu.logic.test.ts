@@ -89,7 +89,7 @@ describe("buildThreadActionMenuItems", () => {
       supports: { ...baseState.supports, tags: true },
     });
     const tagItem = enabledItems.find((item) => item.id === "edit-tags");
-    expect(tagItem).toMatchObject({ id: "edit-tags", label: "标签…", icon: "hash" });
+    expect(tagItem).toMatchObject({ id: "edit-tags", label: "Tags…", icon: "hash" });
     expect(tagItem?.disabled).toBeUndefined();
 
     const readonlyItems = buildThreadActionMenuItems({

@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { researchTagFor } from "@t3tools/client-runtime/state/research-threads";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "vite-plus/test";
@@ -5,7 +6,7 @@ import { expect, it } from "vite-plus/test";
 import { makeThreadFixture } from "~/test-fixtures";
 import type { Thread } from "~/types";
 
-import { RESEARCH_COPY } from "./copy.cn";
+import { resolveResearchCopy } from "./copy.cn";
 import { researchMenuItems } from "./researchMenu.cn";
 
 const thread = (id: string, childOf?: Thread) => {
@@ -17,7 +18,7 @@ const thread = (id: string, childOf?: Thread) => {
 
 /** 第一层的 id，子菜单写在方括号里。 */
 const shape = (of: Thread, all: readonly Thread[], visible: readonly Thread[] = all) =>
-  researchMenuItems(of, all, visible, RESEARCH_COPY.en).map((item) =>
+  researchMenuItems(of, all, visible, resolveResearchCopy(mSource, "en")).map((item) =>
     item.children
       ? `${item.id}[${item.children.map(({ id }) => id.replace("research:", "")).join(" ")}]`
       : item.id,
@@ -68,7 +69,7 @@ it("never starts the submenu with a separator", () => {
     [child, [main, child], [child]],
     [child, [main, child], [main]],
   ] as const) {
-    const submenu = researchMenuItems(of, all, visible, RESEARCH_COPY.en).at(-1)!;
+    const submenu = researchMenuItems(of, all, visible, resolveResearchCopy(mSource, "en")).at(-1)!;
     expect(submenu.children![0]!.separatorBefore).not.toBe(true);
   }
 });

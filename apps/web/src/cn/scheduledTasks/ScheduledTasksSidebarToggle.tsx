@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { useGT } from "gt-react";
 import { CalendarClockIcon } from "lucide-react";
 
 import { useSshStore } from "~/cn/ssh/sshStore.cn";
@@ -10,11 +10,12 @@ import { useScheduledTasksStore } from "./scheduledTasksStore.cn";
 import { useScheduledTasksAtom } from "./useScheduledTasksAtom.cn";
 
 export function ScheduledTasksSidebarToggle() {
+  const gt = useGT();
   const tasks = useEnvironmentQueryData(useScheduledTasksAtom().atom)?.tasks;
   const openPanel = useScheduledTasksStore((store) => store.openPanel);
   return (
     <SidebarHeaderIconButton
-      label="定时任务"
+      label={gt`Scheduled tasks`}
       onClick={(event) => {
         // The panel replaces the thread list in the same scroll viewport, which clamps the list's offset.
         const viewport = event.currentTarget

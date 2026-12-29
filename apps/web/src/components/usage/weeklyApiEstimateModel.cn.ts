@@ -1,3 +1,4 @@
+import { msg, type M } from "gt-react";
 import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type ServerProvider } from "@t3tools/contracts/server";
 import { type UsageBucket, UsageDay, type UsageSummaryInput } from "@t3tools/contracts/usage";
@@ -309,46 +310,30 @@ export interface WeeklyApiEstimateCopy {
 
 export function formatWeeklyApiEstimateCopy(
   estimate: WeeklyApiEstimateResult | undefined,
-  locale: string | undefined,
+  resolve: M,
 ): WeeklyApiEstimateCopy | null {
   if (!estimate) return null;
-  const isZh = locale?.toLowerCase().startsWith("zh") ?? false;
-
   if (estimate.status === "ready") {
     const weekly = formatWholeDollarAmount(estimate.weeklyUsd);
     const monthly = formatWholeDollarAmount(estimate.monthlyUsd);
     const cost = formatUsd(estimate.windowCostUsd, "en-US");
     const used = Number(estimate.usedPercent.toFixed(1));
-    /* oxlint-disable t3code/no-untranslated-copy -- follow usage-speed precedent keeping fork copy out of GT translation catalogs */
-    return isZh
-      ? {
-          text: `满额≈${weekly}/周 · 约${monthly}/月（API 估算）`,
-          tooltip: `按本机记录估算，账号在别处也用时偏低（窗口内本机花费 ${cost}，已用 ${used}%）`,
-        }
-      : {
-          text: `Full week ≈ ${weekly}/wk · ~${monthly}/mo (API est.)`,
-          tooltip: `Estimated from local logs on this machine; lower if this account is also used elsewhere (${cost} local spend at ${used}% used)`,
-        };
-    /* oxlint-enable t3code/no-untranslated-copy */
+    return {
+      text: resolve(msg`Full week ≈ ${{ weekly }}/wk · ~${{ monthly }}/mo (API est.)`),
+      tooltip: resolve(
+        msg`Estimated from local logs on this machine; lower if this account is also used elsewhere (${{ cost }} local spend at ${{ used }}% used)`,
+      ),
+    };
   }
-
   if (estimate.status === "unavailable" && estimate.reason === "multiAccount") {
-    /* oxlint-disable t3code/no-untranslated-copy -- follow usage-speed precedent keeping fork copy out of GT translation catalogs */
     return {
-      text: isZh
-        ? "多账号共用本机用量记录，暂不按账号估算"
-        : "Multiple accounts share local usage logs; per-account estimate unavailable",
+      text: resolve(
+        msg("Multiple accounts share local usage logs; per-account estimate unavailable"),
+      ),
     };
-    /* oxlint-enable t3code/no-untranslated-copy */
   }
-
   if (estimate.status === "loading") {
-    /* oxlint-disable t3code/no-untranslated-copy -- follow usage-speed precedent keeping fork copy out of GT translation catalogs */
-    return {
-      text: isZh ? "正在估算周满额 API 费用…" : "Estimating full-week API value…",
-    };
-    /* oxlint-enable t3code/no-untranslated-copy */
+    return { text: resolve(msg("Estimating full-week API value…")) };
   }
-
   return null;
 }

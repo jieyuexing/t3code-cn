@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import type { IssueComment, IssueListResult } from "@t3tools/contracts/issue";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -36,10 +37,10 @@ describe("jiraFeed.logic", () => {
 
   it("formats age in Chinese", () => {
     const now = Date.parse("2026-01-10T00:00:00.000Z");
-    expect(formatCommentAge("2026-01-09T23:59:50.000Z", now)).toBe("刚刚");
-    expect(formatCommentAge("2026-01-09T22:00:00.000Z", now)).toBe("2 小时前");
-    expect(formatCommentAge("2025-01-11T00:00:00.000Z", now)).toBe("12 个月前");
-    expect(formatCommentAge("2026-01-07T00:00:00.000Z", now)).toBe("3 天前");
+    expect(formatCommentAge("2026-01-09T23:59:50.000Z", now, mSource)).toBe("Just now");
+    expect(formatCommentAge("2026-01-09T22:00:00.000Z", now, mSource)).toBe("2 hours ago");
+    expect(formatCommentAge("2025-01-11T00:00:00.000Z", now, mSource)).toBe("12 months ago");
+    expect(formatCommentAge("2026-01-07T00:00:00.000Z", now, mSource)).toBe("3 days ago");
   });
 
   it("schedules unread rows only, within free slots", () => {

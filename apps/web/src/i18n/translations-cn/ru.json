@@ -1059,5 +1059,364 @@
   "01759bf50818c47c": ["Show ", ["label"]],
   "b3a9263550a7003b": "URL",
   "3d601b8914eda931": "Open in browser",
-  "cf4884b7d5b37172": "Could not find a single post. Open the post or select text first."
+  "cf4884b7d5b37172": "Could not find a single post. Open the post or select text first.",
+  "bd717fd7619ecb1c": [["free"], " free"],
+  "28a37002bbd3e9f5": [["total"], " total"],
+  "059d3f51dec78c07": [["free"], " free of ", ["total"]],
+  "8acd5e0cccb00e3d": "Default WSL",
+  "9969173c28b804c8": ["Refresh Docker on ", ["name"]],
+  "c1a6e39cb4073356": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " container"],
+        "other": [["count"], " containers"]
+      }
+    ]
+  ],
+  "b22e36e82f52f606": "On",
+  "74dc3956b380d314": "Off",
+  "a97b4ffe51ca3b63": "Loading…",
+  "1b6e4b219d2fea32": "Could not read this from the server.",
+  "338fbfdc66656301": "Available in the desktop app.",
+  "ff2d506e8aa07cc3": "Show turn speed",
+  "702637739df6b623": "Show the measured output speed under each finished reply and in the thread details card.",
+  "623a4023593504e6": "Summarize steps while working",
+  "4a6ae4d86f0b6321": "Under a running turn without a todo list, tally the tool calls since the last message, such as “Ran 2 commands”.",
+  "bc1e50497c3e023d": "This turns each provider's own next-prompt prediction on or off. The context advisor has its own switch under Assistant. The composer's quick replies show while either one is on; Tab fills the first one.",
+  "052a03dcb64e2cfb": "Context advisor",
+  "475f5cdcaac4df0d": "Run the context advisor",
+  "3c874f775fe2d03c": "After every finished turn, a tier-1 model reads the conversation and suggests next steps as quick replies in the composer. Each run uses quota. While it runs, it replaces each provider's own prediction.",
+  "eadbca5fcef28c92": "Could not save the switch.",
+  "156ee56092f018da": "Antigravity threads follow this too: unless it is Never, an idle Antigravity thread over 200,000 tokens is sent /compact 55–60 minutes after its last run, without asking when you return.",
+  "09bc03c2e535d765": "Dispatch and quota",
+  "9b9789b78dfec915": "Model balancing",
+  "d57ba548b2ce7836": [
+    "Moves delegate_task and scheduled task targets to models with quota left, and checks dispatch tiers. Read from ",
+    ["bridgeFile"],
+    ", written by universe render."
+  ],
+  "e8e47aa47f3ed89f": "Not configured",
+  "bca5cfb617ff123d": "Dispatch policy",
+  "85feb966aedd2cd8": "No dispatch policy file.",
+  "2443e29c29b4ff37": "Who may dispatch",
+  "74d5890e59531617": [
+    "Only threads on ",
+    ["tiers"],
+    " models may call delegate_task, t3_thread_launch, or create_threads."
+  ],
+  "9f6c1b8fbdc5bf13": "No lead tier in the policy, so every thread may dispatch.",
+  "e23481d3a35e6604": "Spread across machines",
+  "ca52907059416cdf": "Off in the dispatch policy.",
+  "91aac0d8aadb72d1": [
+    "Follows the Load balancing switch in Connections, which is ",
+    [
+      "enabled",
+      "select",
+      {
+        "off": "off",
+        "on": "on",
+        "other": ""
+      }
+    ],
+    "."
+  ],
+  "01dddc0781cd62b7": "Runs regardless of the Load balancing switch in Connections.",
+  "391298a6d57fa059": "Why a dispatch was refused or moved shows only in that tool call's result; it is not kept here.",
+  "b75727b7686f94d9": "Look up words while browsing",
+  "668dbe7a3e48bed7": "Select an English word or phrase in the browser to look it up with haken and save it. Press ⌥E with text selected or a text field focused to write it in English.",
+  "6ed16c90e8416a46": "Sites without lookup",
+  "a4e5e4f4f2c4826b": "None. Turn lookup off for a site from the browser's AI menu.",
+  "07424b763f5c2e1a": ["Look up words on ", ["host"], " again"],
+  "9d3cbcfe8e4f7f9f": "Userscripts and translation bridge",
+  "0e4c9aa6656e2fb8": "Violentmonkey is loaded in browser tabs.",
+  "25355c259de11681": "Violentmonkey is not loaded in browser tabs yet.",
+  "d030f7a01241672f": "haken is ready for lookups and translation.",
+  "8185a41bad200f55": "haken is not installed on this machine.",
+  "45bfc39e8e348980": "haken is too old; update it.",
+  "3a7e55e9e308b94d": "haken has not been checked yet.",
+  "073db1e3368eafd5": [
+    "Translation userscripts: kiss-translator ",
+    [
+      "kissState",
+      "select",
+      {
+        "missing": "missing",
+        "other": "",
+        "served": "served"
+      }
+    ],
+    ", X translator ",
+    [
+      "xState",
+      "select",
+      {
+        "missing": "missing",
+        "other": "",
+        "served": "served"
+      }
+    ],
+    "."
+  ],
+  "ace6ffe7b2bd47eb": "Checkpoints",
+  "088249f2ff6ab0bb": "On. Each turn records a Git checkpoint for reverting and per-turn diffs.",
+  "8fa3604f48cb6809": "Off: this checkout's t3.json sets disableCheckpoints, so reverting to an earlier turn and per-turn diffs are unavailable. Edit the file to change it.",
+  "00a269537268119c": "Suggested next steps",
+  "4fbeac923a85e425": "No task is ready to move right now.",
+  "7f4ab5a1fef2c606": "Run Linux-compatible tests in WSL.",
+  "f851e8db8b5f4c30": "Check the WSL toolchain, then build for Linux.",
+  "f4edf11ad4095890": "Check the assets and renderer, then run the next render batch.",
+  "84e2dff88790ce49": "Open the committed revision and check the affected page in a browser.",
+  "6d0f7185ee1c4323": "From the thread title",
+  "e6ebc3302dda33dd": "Background command found",
+  "30cd40549ea68457": "CPU usage attributed to this thread",
+  "e088ccf1fe240796": ["CPU ", ["cpu"], "%, memory ", ["free"], "% free"],
+  "dba9c00ab2c89e1a": "Unknown author",
+  "fb96ae5408d29a46": "Jira is unconfigured or unavailable",
+  "02a0e5cb890a9605": "Could not load Jira",
+  "642d9b8fcbd9e8c1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Assigned to me · ", ["count"], " issue"],
+        "other": ["Assigned to me · ", ["count"], " issues"]
+      }
+    ]
+  ],
+  "b0682a61894cc9c4": "Tags…",
+  "9fc3d08412ea5e89": "Use a host alias defined in your SSH config.",
+  "eacd4fedd4c1a791": "Could not open terminal: project and terminal permissions are required.",
+  "8e3949c69e7744c5": "Connection interrupted.",
+  "d5f3f8a4f1186749": "Could not open terminal.",
+  "6eece7d943564193": "The terminal is closed.",
+  "d66424a02d4d8de8": "Terminal write denied.",
+  "55d076be0370303b": "Could not start SSH.",
+  "b85adf96e6dcde12": "This session cannot check Docker",
+  "6b959d35999a016e": "Session expired. Reconnect and try again.",
+  "bbcb92d25d236d93": "This T3 version does not support Docker status",
+  "9ac1c0252d345b0f": "Docker CLI not found",
+  "220108665c397b08": "Docker access denied",
+  "f90aa349d6d1e8ac": "Docker engine unavailable",
+  "2e8b133222bcb6cc": "Docker check timed out",
+  "546079d42072525f": "Invalid Docker response",
+  "53cd3d6a4f2791e2": "Could not check Docker",
+  "25ab371580b9e928": "No running containers",
+  "a8ab15fbafce1c1b": "A tag cannot be empty",
+  "177a9916b4258a32": "Tags must be single-line text without control characters",
+  "152de5eaf192399f": "Tags cannot exceed 64 characters",
+  "820c221269ac441b": "The cn: prefix is reserved",
+  "6126202279b20716": "Refresh file tree",
+  "97adda4c2a748675": "Loading",
+  "a2ef501a15c70dbb": "The file tree uses a separate, read-only SFTP connection. It requires a key or agent. On first connect, confirm the fingerprint and sign in in the terminal, then retry.",
+  "afcd66a87ec6e0d7": "Empty directory",
+  "b3fa8f17bb85d4fe": "Showing some entries",
+  "9c127d6280753bfb": "Starting",
+  "c2f8370fa1dc51c8": "Terminal running",
+  "99ad397d3afd5c4e": "Ended",
+  "a4298bf17fd29634": "Remote terminal is available on desktop only.",
+  "5d7b0b02d0319b41": "Remote terminal is unavailable on Windows.",
+  "1ddfd2e3e527f0d7": "Select a thread to use the remote terminal.",
+  "4e9034ecce0fbbba": "This thread is in a remote environment. Remote terminal is unavailable.",
+  "e786907c8289486d": "Terminal read and operate permissions are required.",
+  "9c2e69233b2aa4b5": "Search hosts",
+  "8d4d8703385830cb": "Hosts",
+  "d7d0284518c23001": "No matching hosts",
+  "7fd3e084abcf5027": "No SSH hosts found",
+  "bfe3e48eb5136f0d": ["Unstar ", ["alias"]],
+  "622fc009636d723f": ["Star ", ["alias"]],
+  "f8dda0cc6dd7802f": [
+    "Starting SSH for ",
+    ["alias"],
+    ". Check the host fingerprint and sign in in the terminal."
+  ],
+  "e98103e2da87de9d": ["The terminal for ", ["alias"], " is running. Sign in in the terminal."],
+  "f6b47c97d84d83e8": ["The SSH terminal for ", ["alias"], " ended. Click the host to reconnect."],
+  "98748ecc37acd32b": "Remote terminal",
+  "c5eed0941906c361": "Loading hosts",
+  "8771a238912624bc": "Remote terminal",
+  "59499dd95667ef73": "Invalid host alias.",
+  "3aed89e95c6ae72f": "Only the local environment can browse remote files.",
+  "4711288fb5ba6dc5": "The local environment is disconnected.",
+  "30d5ed637e1b6b6c": "Could not reach the local server.",
+  "e6bfa1277885e759": "The server returned unrecognized directory data.",
+  "579d22ab545e44ab": [
+    "No scheduled tasks yet.",
+    " ",
+    {
+      "t": "button",
+      "i": 1,
+      "c": "Create one in Settings"
+    }
+  ],
+  "a02ddec561b503c6": [
+    "Some Jira projects could not be loaded. The list may be incomplete: ",
+    ["failures"]
+  ],
+  "22f11db514dee77c": ["Could not open ", ["title"], ". Click again to retry."],
+  "8add2682d3d6104e": "Loading the latest comment…",
+  "07f0fbe2991cef95": "Could not load comment",
+  "09e8aa921858b1a0": "No comments",
+  "215d4ac01f44ad27": "No open issues assigned to you.",
+  "f31797280263fc46": "No projects in this environment link to Jira.",
+  "b96c1469eab2a090": "Could not load Jira issues",
+  "e47181a7c7d1691b": "Loading issues assigned to you…",
+  "2e718052fdaaf1fc": "Just now",
+  "c53e973c843b20e7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " minute ago"],
+        "other": [["count"], " minutes ago"]
+      }
+    ]
+  ],
+  "2464b007be71f8d6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hour ago"],
+        "other": [["count"], " hours ago"]
+      }
+    ]
+  ],
+  "ca4299a727540260": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " day ago"],
+        "other": [["count"], " days ago"]
+      }
+    ]
+  ],
+  "35f4fa2dd8abd7b7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " month ago"],
+        "other": [["count"], " months ago"]
+      }
+    ]
+  ],
+  "98bba924ffa5c9b8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " year ago"],
+        "other": [["count"], " years ago"]
+      }
+    ]
+  ],
+  "27e7b1c885eb6a00": "Last run failed · ",
+  "6d0e58d67c291847": "Running · ",
+  "c82bf9d22235ff59": "Queued · ",
+  "275dc859c436886d": [" · Next ", ["time"]],
+  "8ee1053104ee81e1": " · No thread",
+  "2fea6db068f34ffc": "Enabled",
+  "08acdeff56b7d940": "Disabled",
+  "df1fb90eb9a77fbf": "Scheduled tasks",
+  "ee3624f690dee81b": "Run now",
+  "b371af227132b940": ["Disable ", ["title"]],
+  "0796acd59253a2d3": [
+    ["output"],
+    " output tokens (incl. ",
+    ["reasoning"],
+    " thinking) · ",
+    ["duration"]
+  ],
+  "68bb35de46705a19": [["output"], " output tokens · ", ["duration"]],
+  "747fb987280a717d": ["Turn speed: ", ["rate"], " tok/s"],
+  "9fd2ddedc8eeafc8": "Measured across the full turn (including thinking and tool waits)",
+  "75653e636147f877": ["Latest turn: ", ["latestRate"], " tok/s"],
+  "05657ba8ddd384e9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Thread average: ",
+          ["avgRate"],
+          " tok/s (",
+          ["count"],
+          " turn, ",
+          ["totalTokens"],
+          " tokens / ",
+          ["totalDuration"],
+          ")"
+        ],
+        "other": [
+          "Thread average: ",
+          ["avgRate"],
+          " tok/s (",
+          ["count"],
+          " turns, ",
+          ["totalTokens"],
+          " tokens / ",
+          ["totalDuration"],
+          ")"
+        ]
+      }
+    ]
+  ],
+  "7dd066c22ce93ca2": "Measured across each full turn (including thinking and tool waits)",
+  "0fada6723658816a": [["latestRate"], " tokens per second"],
+  "05c59775b71189b2": "Checking…",
+  "a3c364237e977bc5": "T3 data volume",
+  "d40f59715b3d3c11": "Back to threads",
+  "b60fc662544d11ab": [
+    "Child threads of ",
+    ["title"],
+    ": ",
+    ["count"],
+    ", child thread status: ",
+    ["status"]
+  ],
+  "76cfb000381e22de": ["Child threads of ", ["title"], ": ", ["count"]],
+  "403ed9a9db97d96d": "Child thread created but left closed. No draft was added.",
+  "a9377511198537c2": "This connection cannot change threads.",
+  "033acf4f0177a835": "Not everything was undone",
+  "810121ba532e1556": "Some links changed elsewhere since, so they were left as they are now.",
+  "0d5429cbb9cd2c43": "The child thread was created without the brief",
+  "67cc7647969ac114": "The main thread changed in the meantime, so nothing was copied from it.",
+  "93962982132a17c6": "A message can hold up to 200 context items. Remove some, then try again. The draft was not changed.",
+  "c7ec075b9554ebce": ["Link under “", ["title"], "”"],
+  "ced610769af2ae6c": "Could not summarize",
+  "ff3c2af1a4045042": "Some chosen threads hold company material, but this thread is not marked for it. Tag this thread ETECH first, then summarize.",
+  "b155e385be9c0e60": "Company material",
+  "7ecbae351a2be230": ["Full week ≈ ", ["weekly"], "/wk · ~", ["monthly"], "/mo (API est.)"],
+  "a8331a0a69cd5683": [
+    "Estimated from local logs on this machine; lower if this account is also used elsewhere (",
+    ["cost"],
+    " local spend at ",
+    ["used"],
+    "% used)"
+  ],
+  "9e91de0f87eb5f2e": "Multiple accounts share local usage logs; per-account estimate unavailable",
+  "7549edbc50bafadb": "Estimating full-week API value…",
+  "be8ad8ec17fb7434": "Could not update tags. Try again.",
+  "005fcc3a0d6ff8d1": ", ",
+  "c1fdf153780cfba3": ["Remove tag ", ["tag"]],
+  "3fdb8871915e5150": ["Hidden automatic tags: ", ["tags"]],
+  "aa982ed6c4ae41f9": "Type a new tag and press Enter…",
+  "f5f8c03e18405e44": "New tag",
+  "a308c931410d1437": "This tag already exists",
+  "7c2ead2d18904da3": "Manage thread tags",
+  "0bf6a17b31b13e74": "Current tags",
+  "85aeb63243aa1605": "No tags yet",
+  "adae883fd7189da7": "Loading tasks…",
+  "52376b2aa6c6ad37": "Common and existing tags",
+  "b35d1e6b2e029a3f": "Click a common tag to add or remove it. Changes save automatically. If you remove ETECH, it won’t be added to this thread again.",
+  "4a991266f929f6ad": "Restore automatic tags",
+  "4a263e02e162d2ed": "Not reported",
+  "9bcf7147846b71d4": ["Checked ", ["time"]],
+  "5908a9fc3af1c6c6": "Not checked",
+  "c2b5747adf1503c0": "Authentication failed.",
+  "e5145ec7a7857cf1": "; ",
+  "92220c7f8a3a1e4f": "Output speed"
 }

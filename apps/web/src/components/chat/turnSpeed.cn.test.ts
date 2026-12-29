@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import * as DateTime from "effect/DateTime";
 import { ProviderTurnId, RunAttemptId, RunId } from "@t3tools/contracts/baseSchemas";
 import { type OrchestrationV2RunAttempt } from "@t3tools/contracts/orchestrationV2";
@@ -378,17 +379,17 @@ describe("turnSpeed.cn", () => {
     expect(summary?.averageRate).toBeCloseTo(1_090 / 15, 6);
   });
 
-  it("formats single-turn and thread-summary copy in Chinese and English", () => {
+  it("formats single-turn and thread-summary copy with both regional formats", () => {
     const turn = computeTurnSpeed(makeTurn())!;
-    const zhTurn = formatTurnSpeedCopy(turn, "zh-CN");
+    const zhTurn = formatTurnSpeedCopy(turn, "zh-CN", mSource);
     expect(zhTurn.text).toBe("· 65.1 tok/s");
-    expect(zhTurn.detail).toContain("651 tokens");
-    expect(zhTurn.detail).toContain("含思考 120");
+    expect(zhTurn.detail).toContain("651 output tokens");
+    expect(zhTurn.detail).toContain("120 thinking");
     expect(zhTurn.detail).toContain("10s");
-    expect(zhTurn.modelLine).toBe("模型：claude-opus-5-5");
-    expect(zhTurn.note).toContain("含思考与工具等待");
+    expect(zhTurn.modelLine).toBe("Model: claude-opus-5-5");
+    expect(zhTurn.note).toContain("thinking and tool waits");
 
-    const enTurn = formatTurnSpeedCopy(turn, "en-US");
+    const enTurn = formatTurnSpeedCopy(turn, "en-US", mSource);
     expect(enTurn.text).toBe("· 65.1 tok/s");
     expect(enTurn.detail).toContain("651 output tokens (incl. 120 thinking)");
     expect(enTurn.modelLine).toBe("Model: claude-opus-5-5");
@@ -408,12 +409,12 @@ describe("turnSpeed.cn", () => {
         },
       }),
     )!;
-    expect(formatTurnSpeedCopy(fastTurn, "en-US").text).toBe("· 118 tok/s");
-    expect(formatTurnSpeedCopy(fastTurn, "en-US").modelLine).toBeNull();
+    expect(formatTurnSpeedCopy(fastTurn, "en-US", mSource).text).toBe("· 118 tok/s");
+    expect(formatTurnSpeedCopy(fastTurn, "en-US", mSource).modelLine).toBeNull();
 
     const singleSummary = summarizeThreadSpeed([makeTurn()])!;
-    expect(formatThreadSpeedCopy(singleSummary, "zh-CN").averageLine).toBeNull();
-    expect(formatThreadSpeedCopy(singleSummary, "zh-CN").value).toBe("65.1 tok/s");
+    expect(formatThreadSpeedCopy(singleSummary, "zh-CN", mSource).averageLine).toBeNull();
+    expect(formatThreadSpeedCopy(singleSummary, "zh-CN", mSource).value).toBe("65.1 tok/s");
 
     const multiSummary = summarizeThreadSpeed([
       makeTurn(),
@@ -431,12 +432,12 @@ describe("turnSpeed.cn", () => {
         },
       }),
     ])!;
-    const zhSummary = formatThreadSpeedCopy(multiSummary, "zh-CN");
+    const zhSummary = formatThreadSpeedCopy(multiSummary, "zh-CN", mSource);
     expect(zhSummary.value).toBe("118 tok/s");
-    expect(zhSummary.averageLine).toContain("共 2 轮");
+    expect(zhSummary.averageLine).toContain("2 turns");
     expect(zhSummary.averageLine).toContain("1,241 tokens / 15s");
 
-    const enSummary = formatThreadSpeedCopy(multiSummary, "en-US");
+    const enSummary = formatThreadSpeedCopy(multiSummary, "en-US", mSource);
     expect(enSummary.averageLine).toContain("2 turns");
     expect(enSummary.averageLine).toContain("1,241 tokens / 15s");
   });

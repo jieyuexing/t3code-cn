@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { useMessages, type Msg, msg, useGT, T } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { AuthTerminalOperateScope, AuthTerminalReadScope } from "@t3tools/contracts/auth";
 import { type ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -19,14 +19,15 @@ import { arrangeSshHosts, sshSessionKey, type SshTerminalState } from "./ssh.log
 import { useSshStore } from "./sshStore.cn";
 import { useSshConnection } from "./useSshConnection.cn";
 
-const STATE_LABEL: Record<SshTerminalState, string> = {
-  starting: "启动中",
-  running: "终端运行中",
-  ended: "已结束",
+const STATE_LABEL: Record<SshTerminalState, string | Msg> = {
+  starting: msg({ context: "SSH terminal status" })`Starting`,
+  running: msg("Terminal running"),
+  ended: msg({ context: "SSH terminal status" })`Ended`,
 };
 
 /** SSH goes through the local terminal, so it needs the desktop shell, the local environment and a POSIX shell. */
 function useSshAvailability(threadRef: ScopedThreadRef | null): string | null {
+  const gt = useGT();
   const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
   const canOperate = useEnvironmentScope(
     threadRef?.environmentId ?? null,
@@ -34,18 +35,19 @@ function useSshAvailability(threadRef: ScopedThreadRef | null): string | null {
   );
   const canRead = useEnvironmentScope(threadRef?.environmentId ?? null, AuthTerminalReadScope);
   if (typeof window === "undefined" || window.desktopBridge === undefined) {
-    return "远程终端只在桌面端可用。";
+    return gt`Remote terminal is available on desktop only.`;
   }
-  if (isWindowsPlatform(navigator.platform)) return "暂不支持在 Windows 上使用远程终端。";
-  if (threadRef === null) return "先选择一个会话，再使用远程终端。";
+  if (isWindowsPlatform(navigator.platform)) return gt`Remote terminal is unavailable on Windows.`;
+  if (threadRef === null) return gt`Select a thread to use the remote terminal.`;
   if (threadRef.environmentId !== localEnvironmentId) {
-    return "当前会话不在本机环境，远程终端不可用。";
+    return gt`This thread is in a remote environment. Remote terminal is unavailable.`;
   }
-  if (!canOperate || !canRead) return "需要终端的读取和操作权限。";
+  if (!canOperate || !canRead) return gt`Terminal read and operate permissions are required.`;
   return null;
 }
 
 export function SshSidebarPanel({ threadRef }: { readonly threadRef: ScopedThreadRef | null }) {
+  const gt = useGT();
   const setOpen = useSshStore((store) => store.setOpen);
   const unavailable = useSshAvailability(threadRef);
   return (
@@ -58,17 +60,17 @@ export function SshSidebarPanel({ threadRef }: { readonly threadRef: ScopedThrea
                 size="icon"
                 type="button"
                 isActive
-                aria-label="返回会话列表"
+                aria-label={gt`Back to threads`}
                 className="size-7 shrink-0"
                 onClick={() => setOpen(false)}
               />
             }
-            label="返回会话列表"
+            label={gt`Back to threads`}
           >
             <SquareTerminalIcon />
           </SharedTooltipTrigger>
           <span className="min-w-0 flex-1 truncate px-1 text-sm font-medium text-sidebar-foreground">
-            远程终端
+            <T>Remote terminal</T>
           </span>
         </div>
         {unavailable !== null || threadRef === null ? (
@@ -87,6 +89,8 @@ export function SshSidebarPanel({ threadRef }: { readonly threadRef: ScopedThrea
 }
 
 function SshHostBrowser({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  const gt = useGT();
+  const resolve = useMessages();
   const [query, setQuery] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const favorites = useSshStore((store) => store.favorites);
@@ -115,16 +119,22 @@ function SshHostBrowser({ threadRef }: { readonly threadRef: ScopedThreadRef }) 
           type="search"
           value={query}
           onChange={(event) => setQuery(event.currentTarget.value)}
-          placeholder="搜索主机"
-          aria-label="搜索主机"
+          placeholder={gt`Search hosts`}
+          aria-label={gt`Search hosts`}
           className="min-w-0 flex-1"
         />
       </div>
-      <div className="flex max-h-56 min-h-0 flex-col overflow-y-auto" role="list" aria-label="主机">
+      <div
+        className="flex max-h-56 min-h-0 flex-col overflow-y-auto"
+        role="list"
+        aria-label={gt`Hosts`}
+      >
         {loading ? (
           <div className="flex h-7 items-center gap-1.5 px-2 text-xs text-sidebar-muted-foreground">
             <Spinner size="xs" tone="muted" />
-            <span>读取主机</span>
+            <span>
+              <T>Loading hosts</T>
+            </span>
           </div>
         ) : null}
         {hosts.error !== null && hosts.data === null ? (
@@ -132,7 +142,7 @@ function SshHostBrowser({ threadRef }: { readonly threadRef: ScopedThreadRef }) 
         ) : null}
         {!loading && hosts.error === null && visibleHosts.length === 0 ? (
           <p className="px-2 py-1.5 text-xs text-sidebar-muted-foreground">
-            {query.trim() ? "没有匹配的主机" : "未发现 SSH 主机"}
+            {query.trim() ? gt`No matching hosts` : gt`No SSH hosts found`}
           </p>
         ) : null}
         {visibleHosts.map((host) => {
@@ -168,13 +178,15 @@ function SshHostBrowser({ threadRef }: { readonly threadRef: ScopedThreadRef }) 
                       connection.state === "starting" && "text-warning",
                     )}
                   >
-                    {STATE_LABEL[connection.state]}
+                    {resolve(STATE_LABEL[connection.state])}
                   </span>
                 ) : null}
               </button>
               <button
                 type="button"
-                aria-label={starred ? `取消收藏 ${host.alias}` : `收藏 ${host.alias}`}
+                aria-label={
+                  starred ? gt`Unstar ${{ alias: host.alias }}` : gt`Star ${{ alias: host.alias }}`
+                }
                 aria-pressed={starred}
                 className={cn(
                   "me-1.5 shrink-0 rounded-sm p-0.5 hover:text-sidebar-foreground focus-visible:opacity-100",
@@ -197,10 +209,11 @@ function SshHostBrowser({ threadRef }: { readonly threadRef: ScopedThreadRef }) 
         <div className="mt-1 flex min-w-0 flex-col border-t border-sidebar-border pt-1">
           <p className="px-2 py-1.5 text-xs text-sidebar-muted-foreground" role="status">
             {connection.state === "starting"
-              ? `正在启动 ${connection.alias} 的 SSH 终端，请在终端中确认主机指纹并登录。`
+              ? gt`Starting SSH for ${{ alias: connection.alias }}. Check the host fingerprint and sign in in the terminal.`
               : connection.state === "running"
-                ? `${connection.alias} 的终端运行中，登录请在终端里完成。`
-                : (connection.error ?? `${connection.alias} 的 SSH 终端已结束，点击主机重新连接。`)}
+                ? gt`The terminal for ${{ alias: connection.alias }} is running. Sign in in the terminal.`
+                : (connection.error ??
+                  gt`The SSH terminal for ${{ alias: connection.alias }} ended. Click the host to reconnect.`)}
           </p>
           {connection.state === "running" ? (
             <SshFileTree

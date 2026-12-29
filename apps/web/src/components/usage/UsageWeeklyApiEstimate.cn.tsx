@@ -9,7 +9,7 @@ import {
   type WeeklyApiEstimateResult,
 } from "@t3tools/shared/usageLimitsApiEstimate.cn";
 import * as Atom from "effect/reactivity/Atom";
-import { useLocale } from "gt-react";
+import { useMessages } from "gt-react";
 import { InfoIcon } from "lucide-react";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -105,8 +105,8 @@ export function WeeklyApiEstimateLine({
 }: {
   readonly estimate: WeeklyApiEstimateResult | undefined;
 }) {
-  const locale = useLocale();
-  const copy = formatWeeklyApiEstimateCopy(estimate, locale);
+  const resolve = useMessages();
+  const copy = formatWeeklyApiEstimateCopy(estimate, resolve);
   if (copy === null) return null;
 
   if (!copy.tooltip) {

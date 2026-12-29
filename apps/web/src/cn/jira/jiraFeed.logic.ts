@@ -1,3 +1,4 @@
+import { part, plural, type M, msg } from "gt-react";
 import type { IssueComment, IssueListEntry, IssueListResult } from "@t3tools/contracts/issue";
 
 export const JIRA_FEED_ID = "jira";
@@ -6,7 +7,7 @@ export const JIRA_COMMENT_PAGE_LIMIT = 3;
 const JIRA_SNIPPET_LENGTH = 90;
 
 export interface JiraLatestComment {
-  readonly author: string;
+  readonly author: string | null;
   readonly createdAt: string;
   readonly snippet: string;
 }
@@ -51,26 +52,40 @@ export function latestComment(comments: ReadonlyArray<IssueComment>): JiraLatest
   }
   if (newest === null) return null;
   return {
-    author: newest.author?.name?.trim() || newest.author?.login || "未知作者",
+    author: newest.author?.name?.trim() || newest.author?.login || null,
     createdAt: newest.createdAt,
     snippet: commentSnippet(newest.body),
   };
 }
 
-export function formatCommentAge(createdAt: string, now: number): string {
+export function formatCommentAge(createdAt: string, now: number, resolve: M): string {
   const time = Date.parse(createdAt);
   if (!Number.isFinite(time)) return "";
   const seconds = Math.max(0, Math.round((now - time) / 1000));
-  if (seconds < 60) return "刚刚";
+  if (seconds < 60) return resolve(msg("Just now"));
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes} 分钟前`;
+  if (minutes < 60)
+    return resolve(
+      msg`${plural({ count: minutes }, { one: part`${{ count: minutes }} minute ago`, other: part`${{ count: minutes }} minutes ago` })}`,
+    );
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} 小时前`;
+  if (hours < 24)
+    return resolve(
+      msg`${plural({ count: hours }, { one: part`${{ count: hours }} hour ago`, other: part`${{ count: hours }} hours ago` })}`,
+    );
   const days = Math.floor(hours / 24);
-  if (days < 30) return `${days} 天前`;
+  if (days < 30)
+    return resolve(
+      msg`${plural({ count: days }, { one: part`${{ count: days }} day ago`, other: part`${{ count: days }} days ago` })}`,
+    );
   const months = Math.floor(days / 30);
-  if (days < 365) return `${months} 个月前`;
-  return `${Math.floor(days / 365)} 年前`;
+  if (days < 365)
+    return resolve(
+      msg`${plural({ count: months }, { one: part`${{ count: months }} month ago`, other: part`${{ count: months }} months ago` })}`,
+    );
+  return resolve(
+    msg`${plural({ count: Math.floor(days / 365) }, { one: part`${{ count: Math.floor(days / 365) }} year ago`, other: part`${{ count: Math.floor(days / 365) }} years ago` })}`,
+  );
 }
 
 /** Entries not yet read and not being read, in list order, up to the free worker slots. */

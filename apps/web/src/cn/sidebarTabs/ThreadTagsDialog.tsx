@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { useMessages, useGT, T, msg } from "gt-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -7,7 +7,6 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type OrchestrationV2AppThreadLineage } from "@t3tools/contracts/orchestrationV2";
-import { useMessages } from "gt-react";
 import { CheckIcon, TagIcon, XIcon } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
 
@@ -71,6 +70,7 @@ export function ThreadTagsDialog<T extends ThreadTagDialogThread = ThreadTagDial
 export function ThreadTagsDialogView<T extends ThreadTagDialogThread>(
   props: ThreadTagsDialogProps<T> & ReturnType<typeof useThreadTags>,
 ) {
+  const gt = useGT();
   const {
     open,
     onOpenChange,
@@ -142,13 +142,14 @@ export function ThreadTagsDialogView<T extends ThreadTagDialogThread>(
       tag,
       tagged,
     ).catch((error: unknown) => {
-      reportError(thrownErrorMessage(error, m) ?? "标签更新失败，请稍后重试");
+      reportError(thrownErrorMessage(error, m) ?? gt`Could not update tags. Try again.`);
       return null;
     });
     if (result === null) return false;
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       reportError(
-        thrownErrorMessage(squashAtomCommandFailure(result), m) ?? "标签更新失败，请稍后重试",
+        thrownErrorMessage(squashAtomCommandFailure(result), m) ??
+          gt`Could not update tags. Try again.`,
       );
     }
     return result._tag === "Success";
@@ -193,7 +194,7 @@ export function ThreadTagsDialogView<T extends ThreadTagDialogThread>(
       parsed.value.toUpperCase() === "ETECH" &&
       effectiveTags.some((item) => item.source === "auto" && item.tag.toUpperCase() === "ETECH");
     if (!promoteEtech && isTagInList(currentTags, parsed.value)) {
-      setDraftState((prev) => ({ ...prev, error: "该标签已存在" }));
+      setDraftState((prev) => ({ ...prev, error: msg("This tag already exists") }));
       return;
     }
     if (await editTag(parsed.value, true)) {
@@ -224,6 +225,9 @@ export function ThreadTagsDialogView<T extends ThreadTagDialogThread>(
   const parsedDraft = normalizeUserTagInput(draftState.value);
   const isSubmittingInput = parsedDraft.ok && isTagPending(parsedDraft.value);
   const isRestoringAuto = suppressedAutoTags.some(isTagPending);
+  const hiddenTags = suppressedAutoTags
+    .map((tag) => `#${tag}`)
+    .join(gt({ context: "separator between tags" })`, `);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -232,7 +236,9 @@ export function ThreadTagsDialogView<T extends ThreadTagDialogThread>(
           <DialogTitle>
             <span className="flex items-center gap-2 text-base">
               <TagIcon aria-hidden className="size-4 text-muted-foreground" />
-              <span>管理会话标签</span>
+              <span>
+                <T>Manage thread tags</T>
+              </span>
             </span>
           </DialogTitle>
           <DialogDescription>
@@ -242,9 +248,13 @@ export function ThreadTagsDialogView<T extends ThreadTagDialogThread>(
 
         <DialogPanel>
           <div className="space-y-1.5">
-            <div className="text-xs font-medium text-muted-foreground">当前标签</div>
+            <div className="text-xs font-medium text-muted-foreground">
+              <T>Current tags</T>
+            </div>
             {effectiveTags.length === 0 ? (
-              <p className="text-xs text-muted-foreground">暂无标签</p>
+              <p className="text-xs text-muted-foreground">
+                <T>No tags yet</T>
+              </p>
             ) : (
               <div data-thread-current-tags className="flex flex-wrap items-center gap-1.5">
                 {effectiveTags.map(({ tag, source }) => {
@@ -257,12 +267,12 @@ export function ThreadTagsDialogView<T extends ThreadTagDialogThread>(
                       <span>#{tag}</span>
                       {source === "auto" ? (
                         <span className="rounded-sm bg-background/80 px-1 text-3xs leading-4 text-muted-foreground">
-                          自动
+                          <T>Auto</T>
                         </span>
                       ) : null}
                       <button
                         type="button"
-                        aria-label={`移除标签 ${tag}`}
+                        aria-label={gt`Remove tag ${{ tag }}`}
                         disabled={isPending}
                         onClick={() => void editTag(tag, false)}
                         className="inline-flex size-4 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
@@ -279,14 +289,14 @@ export function ThreadTagsDialogView<T extends ThreadTagDialogThread>(
                 data-thread-suppressed-auto-tags
                 className="flex flex-wrap items-center gap-1.5 pt-0.5 text-xs text-muted-foreground"
               >
-                <span>已隐藏自动标签：{suppressedAutoTags.map((tag) => `#${tag}`).join("、")}</span>
+                <span>{gt`Hidden automatic tags: ${{ tags: hiddenTags }}`}</span>
                 <button
                   type="button"
                   disabled={isRestoringAuto}
                   onClick={() => void handleRestoreAutoTags()}
                   className="cursor-pointer font-medium text-primary underline-offset-2 hover:underline disabled:pointer-events-none disabled:opacity-50"
                 >
-                  恢复自动标签
+                  <T>Restore automatic tags</T>
                 </button>
               </div>
             ) : null}
@@ -303,23 +313,25 @@ export function ThreadTagsDialogView<T extends ThreadTagDialogThread>(
                     error: null,
                   }))
                 }
-                placeholder="输入新标签，回车添加…"
-                aria-label="输入新标签"
+                placeholder={gt`Type a new tag and press Enter…`}
+                aria-label={gt`New tag`}
                 size="compact"
               />
               <Button type="submit" size="sm" disabled={isSubmittingInput}>
-                添加
+                <T>Add</T>
               </Button>
             </div>
             {draftState.error ? (
               <p role="alert" className="text-xs text-destructive">
-                {draftState.error}
+                {m(draftState.error)}
               </p>
             ) : null}
           </form>
 
           <div className="space-y-1.5">
-            <div className="text-xs font-medium text-muted-foreground">常用与已有标签</div>
+            <div className="text-xs font-medium text-muted-foreground">
+              <T>Common and existing tags</T>
+            </div>
             <div data-thread-suggested-tags className="flex flex-wrap items-center gap-1.5">
               {suggestions.map((tag) => {
                 const active = isTagInList(currentTags, tag);
@@ -347,13 +359,16 @@ export function ThreadTagsDialogView<T extends ThreadTagDialogThread>(
           </div>
 
           <p className="text-xs text-muted-foreground">
-            点常用标签即可添加或移除，修改自动保存。手动移除 ETECH 后，本会话不会再自动加回。
+            <T>
+              Click a common tag to add or remove it. Changes save automatically. If you remove
+              ETECH, it won’t be added to this thread again.
+            </T>
           </p>
         </DialogPanel>
 
         <DialogFooter variant="bare">
           <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
-            完成
+            <T>Done</T>
           </Button>
         </DialogFooter>
       </DialogPopup>

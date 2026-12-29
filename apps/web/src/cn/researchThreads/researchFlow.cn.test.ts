@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   type CreateResearchThreadInput,
@@ -12,7 +13,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { makeThreadFixture, type ThreadFixtureOverrides } from "~/test-fixtures";
 
-import { RESEARCH_COPY } from "./copy.cn";
+import { resolveResearchCopy } from "./copy.cn";
 import {
   createResearch,
   linkResearch,
@@ -23,7 +24,7 @@ import {
   type Thread,
 } from "./researchFlow.cn";
 
-const copy = RESEARCH_COPY.zh;
+const copy = resolveResearchCopy(mSource, "zh");
 const linkTo = (main: string) => researchTagFor(ThreadId.make(main));
 const settle = () => Promise.resolve(AsyncResult.success(undefined));
 

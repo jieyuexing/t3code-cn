@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { useGT } from "gt-react";
 import { SquareTerminalIcon } from "lucide-react";
 
 import { SidebarHeaderIconButton } from "~/components/sidebar/SidebarThreadHeader";
@@ -6,9 +6,10 @@ import { SidebarHeaderIconButton } from "~/components/sidebar/SidebarThreadHeade
 import { useSshStore } from "./sshStore.cn";
 
 export function SshSidebarToggle() {
+  const gt = useGT();
   const setOpen = useSshStore((store) => store.setOpen);
   return (
-    <SidebarHeaderIconButton label="远程终端" onClick={() => setOpen(true)}>
+    <SidebarHeaderIconButton label={gt`Remote terminal`} onClick={() => setOpen(true)}>
       <SquareTerminalIcon />
     </SidebarHeaderIconButton>
   );

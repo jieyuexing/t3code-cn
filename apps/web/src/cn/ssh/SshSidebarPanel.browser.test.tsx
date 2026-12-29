@@ -160,7 +160,7 @@ it("lists only explicit ssh-config aliases, connects on click and reports a runn
   using _setup = setup();
   await using screen = await render(panel());
 
-  const hosts = screen.getByRole("list", { name: "主机" });
+  const hosts = screen.getByRole("list", { name: "Hosts" });
   await expect.element(hosts.getByRole("listitem")).toHaveLength(3);
   await expect
     .element(hosts.getByRole("listitem").first())
@@ -169,11 +169,11 @@ it("lists only explicit ssh-config aliases, connects on click and reports a runn
   expect(screen.container.textContent).not.toContain("10.0.0.5");
   expect(control.launches).toEqual([]);
 
-  await userEvent.type(screen.getByRole("searchbox", { name: "搜索主机" }), "build");
+  await userEvent.type(screen.getByRole("searchbox", { name: "Search hosts" }), "build");
   await expect.element(hosts.getByRole("listitem")).toHaveLength(1);
   await userEvent.click(hosts.getByRole("button", { name: hostButton("build-box") }));
 
-  await expect.element(screen.getByText("启动中")).toBeVisible();
+  await expect.element(screen.getByText("Starting")).toBeVisible();
   expect(control.writes).toHaveLength(1);
   expect(control.writes[0]?.data).toContain("exec ssh -- build-box");
   expect(list).not.toHaveBeenCalled();
@@ -183,7 +183,7 @@ it("lists only explicit ssh-config aliases, connects on click and reports a runn
     listing: { path: "/home/dev", entries: [], truncated: false },
   });
   control.setKnown({ [control.launches[0]!]: "running" });
-  await expect.element(screen.getByText("终端运行中", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Terminal running", { exact: true })).toBeVisible();
   expect(screen.container.textContent).not.toContain("已连接");
   await vi.waitFor(() =>
     expect(list).toHaveBeenCalledExactlyOnceWith(
@@ -201,12 +201,12 @@ it("browses lazily, explains a failed first read and retries from the refresh bu
   list.mockResolvedValueOnce({ ok: false, message: "Host key verification failed." });
   await using screen = await render(panel());
   await userEvent.click(
-    screen.getByRole("list", { name: "主机" }).getByRole("button", { name: hostButton("alpha") }),
+    screen.getByRole("list", { name: "Hosts" }).getByRole("button", { name: hostButton("alpha") }),
   );
   control.setKnown({ [control.launches[0]!]: "running" });
 
   await expect.element(screen.getByText("Host key verification failed.")).toBeVisible();
-  await expect.element(screen.getByText(/首次连接请先在终端确认主机指纹/)).toBeVisible();
+  await expect.element(screen.getByText(/On first connect, confirm the fingerprint/)).toBeVisible();
 
   list.mockImplementation(async (_env, _alias, path?: string) =>
     path === undefined
@@ -229,9 +229,9 @@ it("browses lazily, explains a failed first read and retries from the refresh bu
           }
         : { ok: false, message: "权限不足" },
   );
-  await userEvent.click(screen.getByRole("button", { name: "重试" }));
+  await userEvent.click(screen.getByRole("button", { name: "Retry" }));
   await expect.element(screen.getByText("notes.txt")).toBeVisible();
-  await expect.element(screen.getByText("仅显示部分条目")).toBeVisible();
+  await expect.element(screen.getByText("Showing some entries")).toBeVisible();
 
   await userEvent.click(screen.getByRole("button", { name: /src/ }));
   await expect.element(screen.getByText("main.ts")).toBeVisible();
@@ -246,7 +246,7 @@ it("follows the drawer's active terminal and never presents a plain terminal as 
     listing: { path: "/home/dev", entries: [], truncated: false },
   });
   await using screen = await render(panel());
-  const hosts = screen.getByRole("list", { name: "主机" });
+  const hosts = screen.getByRole("list", { name: "Hosts" });
 
   await userEvent.click(hosts.getByRole("button", { name: hostButton("alpha") }));
   await userEvent.click(hosts.getByRole("button", { name: hostButton("gamma") }));
@@ -280,7 +280,7 @@ it("follows the drawer's active terminal and never presents a plain terminal as 
     expect(screen.container.querySelector("[data-testid=ssh-file-tree]")).toBeNull(),
   );
   expect(screen.container.querySelector("[aria-current=true]")).toBeNull();
-  expect(screen.container.textContent).not.toContain("终端运行中");
+  expect(screen.container.textContent).not.toContain("Terminal running");
   expect(list.mock.calls).toHaveLength(callsBeforePlain);
 
   await userEvent.click(hosts.getByRole("button", { name: hostButton("alpha") }));
@@ -298,12 +298,12 @@ it("follows the drawer's active terminal and never presents a plain terminal as 
 it("shows an ended terminal as ended and reconnects on a new terminal without touching the old one", async () => {
   using _setup = setup();
   await using screen = await render(panel());
-  const hosts = screen.getByRole("list", { name: "主机" });
+  const hosts = screen.getByRole("list", { name: "Hosts" });
   await userEvent.click(hosts.getByRole("button", { name: hostButton("alpha") }));
   control.setKnown({ [control.launches[0]!]: "exited" });
 
   await expect
-    .element(screen.getByText("alpha 的 SSH 终端已结束，点击主机重新连接。"))
+    .element(screen.getByText("The SSH terminal for alpha ended. Click the host to reconnect."))
     .toBeVisible();
   expect(screen.container.querySelector("[data-testid=ssh-file-tree]")).toBeNull();
   expect(list).not.toHaveBeenCalled();
@@ -311,14 +311,14 @@ it("shows an ended terminal as ended and reconnects on a new terminal without to
   await userEvent.click(hosts.getByRole("button", { name: hostButton("alpha") }));
   expect(control.launches).toHaveLength(2);
   expect(control.launches[0]).not.toBe(control.launches[1]);
-  await expect.element(screen.getByText("启动中")).toBeVisible();
+  await expect.element(screen.getByText("Starting")).toBeVisible();
   expect(control.close).not.toHaveBeenCalled();
 });
 
 it("keeps a session whose terminal status is missing or late instead of replacing it", async () => {
   using _setup = setup();
   await using screen = await render(panel());
-  const hosts = screen.getByRole("list", { name: "主机" });
+  const hosts = screen.getByRole("list", { name: "Hosts" });
   await userEvent.click(hosts.getByRole("button", { name: hostButton("alpha") }));
 
   await userEvent.click(hosts.getByRole("button", { name: hostButton("alpha") }));
@@ -332,17 +332,17 @@ it("keeps a session whose terminal status is missing or late instead of replacin
 it("never stays launching: an interrupted start ends, a failed open leaves no phantom terminal", async () => {
   using _setup = setup();
   await using screen = await render(panel());
-  const hosts = screen.getByRole("list", { name: "主机" });
+  const hosts = screen.getByRole("list", { name: "Hosts" });
 
   control.open = async () => ({ _tag: "Failure", cause: Cause.interrupt() });
   await userEvent.click(hosts.getByRole("button", { name: hostButton("alpha") }));
-  await expect.element(screen.getByText("连接被中断。")).toBeVisible();
-  await expect.element(screen.getByText("已结束", { exact: true })).toBeVisible();
-  expect(screen.container.textContent).not.toContain("启动中");
+  await expect.element(screen.getByText("Connection interrupted.")).toBeVisible();
+  await expect.element(screen.getByText("Ended", { exact: true })).toBeVisible();
+  expect(screen.container.textContent).not.toContain("Starting");
 
   control.open = async () => ({ _tag: "Failure", cause: Cause.fail("boom") });
   await userEvent.click(hosts.getByRole("button", { name: hostButton("gamma") }));
-  await expect.element(screen.getByText("终端打开失败。")).toBeVisible();
+  await expect.element(screen.getByText("Could not open terminal.")).toBeVisible();
   expect(
     selectThreadTerminalUiState(
       useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
@@ -353,14 +353,14 @@ it("never stays launching: an interrupted start ends, a failed open leaves no ph
   control.open = async () => ({ _tag: "Success" });
   control.write = async () => null;
   await userEvent.click(hosts.getByRole("button", { name: hostButton("build-box") }));
-  await expect.element(screen.getByText("终端写入被拒绝。")).toBeVisible();
+  await expect.element(screen.getByText("Terminal write denied.")).toBeVisible();
   expect(control.close).not.toHaveBeenCalled();
 });
 
 it("returns to the thread list from the active S1 button", async () => {
   using _setup = setup();
   await using screen = await render(panel());
-  await userEvent.click(screen.getByRole("button", { name: "返回会话列表" }));
+  await userEvent.click(screen.getByRole("button", { name: "Back to threads" }));
   expect(useSshStore.getState().open).toBe(false);
 });
 
@@ -368,7 +368,9 @@ it("needs terminal read and operate access before offering any host", async () =
   using _setup = setup();
   control.deniedScope = AuthTerminalReadScope;
   await using screen = await render(panel());
-  await expect.element(screen.getByText("需要终端的读取和操作权限。")).toBeVisible();
+  await expect
+    .element(screen.getByText("Terminal read and operate permissions are required."))
+    .toBeVisible();
   expect(screen.container.querySelector("[role=list]")).toBeNull();
   expect(control.launches).toEqual([]);
 });
@@ -383,7 +385,7 @@ it("does not type into a terminal that was closed or replaced while it was openi
   control.open = () => new Promise((resolve) => (finishOpen = resolve));
   await using screen = await render(panel());
   await userEvent.click(
-    screen.getByRole("list", { name: "主机" }).getByRole("button", { name: hostButton("alpha") }),
+    screen.getByRole("list", { name: "Hosts" }).getByRole("button", { name: hostButton("alpha") }),
   );
   replaceWithLocalTerminal(control.launches[0]!);
   finishOpen({ _tag: "Success" });

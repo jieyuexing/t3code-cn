@@ -602,8 +602,7 @@ export function buildThreadActionMenuItems(
       ? [
           {
             id: "edit-tags" as const,
-            // oxlint-disable-next-line t3code/no-untranslated-copy -- fork-only tag menu item, outside upstream catalogs
-            label: "标签…",
+            label: resolve(msg("Tags…")),
             icon: "hash",
           },
         ]

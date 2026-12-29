@@ -4,6 +4,8 @@ import { type ServerProvider } from "@t3tools/contracts/server";
 import { type ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import { type UsageBucket, UsageDay, USAGE_CONTRACT_VERSION } from "@t3tools/contracts/usage";
 import { GTProvider } from "gt-react";
+import type { ComponentProps } from "react";
+import zh from "../../i18n/translations-cn/zh.json";
 import { describe, expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -238,7 +240,10 @@ describe("UsageLimitsPooled weekly API estimate", () => {
     ).toMatchObject({ status: "ready", windowCostUsd: 1432.22 });
 
     await using screen = await render(
-      <GTProvider locale="zh" translations={{}}>
+      <GTProvider
+        locale="zh"
+        translations={{ zh } as unknown as ComponentProps<typeof GTProvider>["translations"]}
+      >
         <UsageLimitsPooled presentations={presentations} now={now} weeklyEstimates={estimates} />
       </GTProvider>,
     );

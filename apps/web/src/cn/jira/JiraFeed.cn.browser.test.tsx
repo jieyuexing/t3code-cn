@@ -219,15 +219,15 @@ it("shows three lines per ticket, and tells loading, failed and really-empty com
   await expect.element(screen.getByText("alice")).toBeVisible();
   await expect.element(screen.getByText(/请看 文档 里的 步骤/)).toBeVisible();
   await expect.element(screen.getByText("DEMO-1 · 处理中 · Major")).toBeVisible();
-  await expect.element(screen.getByText("暂无评论")).toBeVisible();
-  await expect.element(screen.getByText("评论读取失败")).toBeVisible();
+  await expect.element(screen.getByText("No comments")).toBeVisible();
+  await expect.element(screen.getByText("Could not load comment")).toBeVisible();
 
   fixture.details["DEMO-1"] = commented("刷新后的评论");
-  await screen.getByRole("button", { name: "刷新" }).click();
+  await screen.getByRole("button", { name: "Refresh" }).click();
   await expect.element(screen.getByText(/刷新后的评论/)).toBeVisible();
 
   fixture.details["DEMO-3"] = commented("重试后读到", "carol");
-  await screen.getByRole("button", { name: "重试" }).click();
+  await screen.getByRole("button", { name: "Retry" }).click();
   await expect.element(screen.getByText("carol")).toBeVisible();
 });
 
@@ -315,7 +315,7 @@ it("on a narrow panel hands back to the page after opening, and the list returns
   const remembered = jiraEnvironmentView(env1).scrollTop;
   expect(remembered).toBeGreaterThan(100);
 
-  await screen.getByRole("button", { name: "展开伴随侧栏" }).click();
+  await screen.getByRole("button", { name: "Open companion sidebar" }).click();
   await expect.element(screen.getByText("票 12", { exact: true })).toBeVisible();
   expect(selectedTitle()).toContain("票 12");
   await vi.waitFor(() =>
@@ -534,13 +534,13 @@ it("tells an unreadable Jira apart from having no tickets, and retries", async (
     container: sizedContainer(400),
     router: false,
   });
-  await expect.element(screen.getByText("Jira 读取失败")).toBeVisible();
+  await expect.element(screen.getByText("Could not load Jira")).toBeVisible();
   await expect.element(screen.getByText("Jira 返回 401，请重新登录")).toBeVisible();
-  expect(screen.container.textContent).not.toContain("没有分配给你");
+  expect(screen.container.textContent).not.toContain("No open issues assigned to you");
 
   fixture.results[env1] = undefined;
   fixture.entries[env1] = [entry("DEMO-1", "恢复后的票")];
-  await screen.getByRole("button", { name: "重试" }).click();
+  await screen.getByRole("button", { name: "Retry" }).click();
   await screen.rerender(<JiraFeedPanel threadRef={{ ...threadRef }} tabId="tab-1" />);
   await expect.element(screen.getByText("恢复后的票")).toBeVisible();
 });
@@ -557,12 +557,14 @@ it("says so when Jira is not configured, or no project uses Jira", async () => {
     container: sizedContainer(400),
     router: false,
   });
-  await expect.element(screen.getByText("Jira 未配置或暂不可用")).toBeVisible();
+  await expect.element(screen.getByText("Jira is unconfigured or unavailable")).toBeVisible();
   await expect.element(screen.getByText("未找到 Jira 登录信息")).toBeVisible();
 
   fixture.results[env1] = { entries: [], errors: [], trackers: [], scopes: [] };
   await screen.rerender(<JiraFeedPanel threadRef={{ ...threadRef }} tabId="tab-1" />);
-  await expect.element(screen.getByText("当前环境没有关联 Jira 的项目。")).toBeVisible();
+  await expect
+    .element(screen.getByText("No projects in this environment link to Jira."))
+    .toBeVisible();
 });
 
 it("does not blame Jira for another tracker's failure, and names Jira's own partial failures", async () => {
@@ -583,7 +585,7 @@ it("does not blame Jira for another tracker's failure, and names Jira's own part
     router: false,
   });
   await expect.element(screen.getByText("票一")).toBeVisible();
-  expect(screen.container.textContent).not.toContain("读取失败，列表可能不全");
+  expect(screen.container.textContent).not.toContain("The list may be incomplete");
 
   fixture.results[env1] = {
     ...(fixture.results[env1] as object),
@@ -610,7 +612,7 @@ it("keeps the list and says so when the page cannot be opened", async () => {
   await screen.getByText("票一").click();
   await expect
     .element(screen.getByRole("alert"))
-    .toHaveTextContent("无法打开 DEMO-1，请再点一次。");
+    .toHaveTextContent("Could not open DEMO-1. Click again to retry.");
   expect(onShowPage).not.toHaveBeenCalled();
   expect(selectedTitle()).toContain("票一");
 

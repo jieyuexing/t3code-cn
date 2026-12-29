@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { useGT, T } from "gt-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ChevronRightIcon, FileIcon, FolderIcon, LinkIcon, RefreshCwIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -26,6 +26,7 @@ export function SshFileTree({
   readonly environmentId: EnvironmentId;
   readonly alias: string;
 }) {
+  const gt = useGT();
   const [dirs, setDirs] = useState<Readonly<Record<string, DirState>>>({});
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const controller = useRef<AbortController | null>(null);
@@ -79,11 +80,11 @@ export function SshFileTree({
     <div className="flex min-w-0 flex-col" data-testid="ssh-file-tree">
       <div className="flex h-7 items-center gap-1.5 px-2 text-xs text-sidebar-muted-foreground">
         <span className="min-w-0 flex-1 truncate">
-          {root?.status === "ready" ? root.listing.path : "文件"}
+          {root?.status === "ready" ? root.listing.path : gt`Files`}
         </span>
         <button
           type="button"
-          aria-label="刷新文件树"
+          aria-label={gt`Refresh file tree`}
           className="shrink-0 rounded-sm p-0.5 hover:text-sidebar-foreground"
           onClick={refresh}
         >
@@ -93,7 +94,9 @@ export function SshFileTree({
       {root === undefined || root.status === "loading" ? (
         <StatusRow depth={0}>
           <Spinner size="xs" tone="muted" />
-          <span>读取中</span>
+          <span>
+            <T>Loading</T>
+          </span>
         </StatusRow>
       ) : root.status === "error" ? (
         <>
@@ -102,8 +105,11 @@ export function SshFileTree({
           </StatusRow>
           <StatusRow depth={0}>
             <span className="min-w-0 break-words">
-              文件树走独立的只读 SFTP 连接，只能用密钥或 Agent
-              免密登录。首次连接请先在终端确认主机指纹并登录，再重试。
+              <T>
+                The file tree uses a separate, read-only SFTP connection. It requires a key or
+                agent. On first connect, confirm the fingerprint and sign in in the terminal, then
+                retry.
+              </T>
             </span>
           </StatusRow>
           <button
@@ -111,7 +117,7 @@ export function SshFileTree({
             className="mx-2 mt-1 h-7 self-start rounded-md px-2 text-xs text-sidebar-foreground hover:bg-sidebar-row-hover"
             onClick={refresh}
           >
-            重试
+            <T>Retry</T>
           </button>
         </>
       ) : (
@@ -169,7 +175,9 @@ function DirRows({
     <>
       {entries.length === 0 ? (
         <StatusRow depth={depth}>
-          <span>空目录</span>
+          <span>
+            <T>Empty directory</T>
+          </span>
         </StatusRow>
       ) : null}
       {entries.map((entry) => {
@@ -211,7 +219,9 @@ function DirRows({
             {isOpen && child?.status === "loading" ? (
               <StatusRow depth={depth + 1}>
                 <Spinner size="xs" tone="muted" />
-                <span>读取中</span>
+                <span>
+                  <T>Loading</T>
+                </span>
               </StatusRow>
             ) : null}
             {isOpen && child?.status === "error" ? (
@@ -234,7 +244,9 @@ function DirRows({
       })}
       {truncated ? (
         <StatusRow depth={depth}>
-          <span>仅显示部分条目</span>
+          <span>
+            <T>Showing some entries</T>
+          </span>
         </StatusRow>
       ) : null}
     </>

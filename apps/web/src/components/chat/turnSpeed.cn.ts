@@ -1,3 +1,4 @@
+import { msg, part, plural, type M } from "gt-react";
 import * as DateTime from "effect/DateTime";
 import * as Atom from "effect/reactivity/Atom";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -305,104 +306,65 @@ export function threadSpeedSummaryAtom(
     : threadSpeedSummaryAtomFamily(threadKey(ref));
 }
 
-function isZhLocale(locale: string | undefined): boolean {
-  return locale?.toLowerCase().startsWith("zh") ?? false;
-}
-
-function formatTurnBreakdown(
-  speed: TurnSpeedInfo,
-  locale: string | undefined,
-  isZh: boolean,
-): string {
+function formatTurnBreakdown(speed: TurnSpeedInfo, locale: string | undefined, resolve: M): string {
   const output = formatCount(speed.outputTokens, locale);
   const duration = formatDuration(speed.elapsedMs);
   const reasoning = speed.reasoningTokens > 0 ? formatCount(speed.reasoningTokens, locale) : null;
-  if (isZh) {
-    return reasoning
-      ? `输出 ${output} tokens（含思考 ${reasoning}） · 耗时 ${duration}`
-      : `输出 ${output} tokens · 耗时 ${duration}`;
-  }
   return reasoning
-    ? `${output} output tokens (incl. ${reasoning} thinking) · ${duration}`
-    : `${output} output tokens · ${duration}`;
+    ? resolve(msg`${{ output }} output tokens (incl. ${{ reasoning }} thinking) · ${{ duration }}`)
+    : resolve(msg`${{ output }} output tokens · ${{ duration }}`);
 }
+
+const modelText = (model: string, resolve: M) => resolve(msg`Model: ${{ model }}`);
 
 export function formatTurnSpeedCopy(
   speed: TurnSpeedInfo,
   locale: string | undefined,
+  resolve: M,
 ): TurnSpeedCopy {
-  const isZh = isZhLocale(locale);
   const rate = formatRate(speed.rate);
-  const detail = formatTurnBreakdown(speed, locale, isZh);
-
-  /* oxlint-disable t3code/no-untranslated-copy -- follow usage-speed precedent keeping fork copy out of GT translation catalogs */
-  if (isZh) {
-    return {
-      text: `· ${rate} tok/s`,
-      title: `本轮输出速率：${rate} tok/s`,
-      detail,
-      modelLine: speed.model ? `模型：${speed.model}` : null,
-      note: "按整轮耗时计算（含思考与工具等待）",
-    };
-  }
   return {
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- 数值和速率单位。
     text: `· ${rate} tok/s`,
-    title: `Turn speed: ${rate} tok/s`,
-    detail,
-    modelLine: speed.model ? `Model: ${speed.model}` : null,
-    note: "Measured across the full turn (including thinking and tool waits)",
+    title: resolve(msg`Turn speed: ${{ rate }} tok/s`),
+    detail: formatTurnBreakdown(speed, locale, resolve),
+    modelLine: speed.model ? modelText(speed.model, resolve) : null,
+    note: resolve(msg("Measured across the full turn (including thinking and tool waits)")),
   };
-  /* oxlint-enable t3code/no-untranslated-copy */
 }
 
 export function formatThreadSpeedCopy(
   summary: ThreadSpeedSummary,
   locale: string | undefined,
+  resolve: M,
 ): ThreadSpeedCopy {
-  const isZh = isZhLocale(locale);
   const latestRate = formatRate(summary.latest.rate);
-  const latestDetail = formatTurnBreakdown(summary.latest, locale, isZh);
+  const latestDetail = formatTurnBreakdown(summary.latest, locale, resolve);
   const avgRate = formatRate(summary.averageRate);
   const totalTokens = formatCount(summary.totalOutputTokens, locale);
   const totalDuration = formatDuration(summary.totalElapsedMs);
-
-  /* oxlint-disable t3code/no-untranslated-copy -- follow usage-speed precedent keeping fork copy out of GT translation catalogs */
-  if (isZh) {
-    const latestTitle = `最近一轮：${latestRate} tok/s`;
-    const latestModelLine = summary.latest.model ? `模型：${summary.latest.model}` : null;
-    const averageLine =
-      summary.turnCount > 1
-        ? `会话均速：${avgRate} tok/s（共 ${summary.turnCount} 轮，${totalTokens} tokens / ${totalDuration}）`
-        : null;
-    const note = "按整轮耗时计算（含思考与工具等待）";
-    return {
-      sectionTitle: "输出速率",
-      label: "输出速率",
-      value: `${latestRate} tok/s`,
-      ariaValue: `${latestRate} tokens 每秒`,
-      description: [latestTitle, latestDetail, latestModelLine, averageLine, note].filter(
-        (line): line is string => line !== null,
-      ),
-      latestTitle,
-      latestDetail,
-      latestModelLine,
-      averageLine,
-      note,
-    };
-  }
-
-  const latestTitle = `Latest turn: ${latestRate} tok/s`;
-  const latestModelLine = summary.latest.model ? `Model: ${summary.latest.model}` : null;
+  const count = summary.turnCount;
+  const latestTitle = resolve(msg`Latest turn: ${{ latestRate }} tok/s`);
+  const latestModelLine = summary.latest.model ? modelText(summary.latest.model, resolve) : null;
   const averageLine =
-    summary.turnCount > 1
-      ? `Thread average: ${avgRate} tok/s (${summary.turnCount} turns, ${totalTokens} tokens / ${totalDuration})`
+    count > 1
+      ? resolve(
+          msg`${plural(
+            { count },
+            {
+              one: part`Thread average: ${{ avgRate }} tok/s (${{ count }} turn, ${{ totalTokens }} tokens / ${{ totalDuration }})`,
+              other: part`Thread average: ${{ avgRate }} tok/s (${{ count }} turns, ${{ totalTokens }} tokens / ${{ totalDuration }})`,
+            },
+          )}`,
+        )
       : null;
-  const note = "Measured across each full turn (including thinking and tool waits)";
+  const note = resolve(msg("Measured across each full turn (including thinking and tool waits)"));
+  const label = resolve(msg({ context: "thread details output token rate" })`Output speed`);
   return {
-    sectionTitle: "Output speed",
-    label: "Output speed",
+    sectionTitle: label,
+    label,
     value: `${latestRate} tok/s`,
-    ariaValue: `${latestRate} tokens per second`,
+    ariaValue: resolve(msg`${{ latestRate }} tokens per second`),
     description: [latestTitle, latestDetail, latestModelLine, averageLine, note].filter(
       (line): line is string => line !== null,
     ),
@@ -412,5 +374,4 @@ export function formatThreadSpeedCopy(
     averageLine,
     note,
   };
-  /* oxlint-enable t3code/no-untranslated-copy */
 }
