@@ -117,6 +117,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/devices": SmartphoneIcon,
   "/settings/scheduled-tasks": CalendarClockIcon,
   "/settings/assistant": SlidersHorizontalIcon,
+  "/settings/haken": MicIcon,
   "/settings/source-control": GitBranchIcon,
   "/settings/worktrees": FolderTreeIcon,
   "/settings/connections": ServerIcon,

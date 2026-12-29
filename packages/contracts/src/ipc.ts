@@ -25,6 +25,7 @@ import type {
   DesktopAppActivationRequest,
   DesktopAppActivationResponse,
 } from "./desktopAppActivation.ts";
+import type { DesktopHakenBridge } from "./hakenDesktop.cn.ts";
 
 export interface ContextMenuItem<T extends string = string> {
   id: T;
@@ -1298,6 +1299,8 @@ export interface DesktopBridge {
     prepare: (locale: string) => Promise<DesktopAppleSpeechResult>;
     transcribe: (input: { locale: string; pcm: Uint8Array }) => Promise<DesktopAppleSpeechResult>;
   };
+  /** macOS-only restricted local haken meeting reads and native UI deep-link launcher. */
+  haken?: DesktopHakenBridge;
 }
 
 /** Renderer callback invoked by Electron with a fresh user gesture before display-media capture. */

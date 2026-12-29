@@ -1,3 +1,4 @@
+import { isHakenDesktopSupported } from "../../cn/haken/hakenDesktop.logic";
 import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
@@ -36,6 +37,7 @@ export type SettingsPath =
   | "/settings/devices"
   | "/settings/scheduled-tasks"
   | "/settings/assistant"
+  | "/settings/haken"
   | "/settings/source-control"
   | "/settings/worktrees"
   | "/settings/connections"
@@ -120,6 +122,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
   "/settings/tools": msg("Tools"),
   "/settings/assistant": msg("Assistant"),
+  "/settings/haken": msg("Meetings & Translation"),
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
   "/settings/connections": msg("Environments"),
@@ -172,6 +175,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/devices",
       "/settings/scheduled-tasks",
       "/settings/assistant",
+      ...(isHakenDesktopSupported() ? ["/settings/haken" as const] : []),
     ],
   },
   {
@@ -1833,6 +1837,16 @@ const SETTINGS_ROWS = [
     to: "/settings/archived",
     searchTerms: [msg("restore reopen deleted history projects")],
   },
+  {
+    id: "haken-meetings-translation",
+    title: msg("Meetings & Translation"),
+    to: "/settings/haken",
+    searchTerms: [
+      msg("haken meeting transcript note voice translation explain native tray microphone"),
+    ],
+    desktopOnly: true,
+    macOnly: true,
+  },
 ] as const satisfies ReadonlyArray<SettingsSearchItem>;
 
 export type SettingsSearchItemId = (typeof SETTINGS_ROWS)[number]["id"];
@@ -2089,6 +2103,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/scheduled-tasks": null,
   "/settings/tools": null,
   "/settings/assistant": "environment",
+  "/settings/haken": null,
   "/settings/maintenance": null,
   "/settings/labs": null,
   "/settings/about": null,
@@ -2243,6 +2258,7 @@ export function settingsForThisPlatform(
   const platform = typeof navigator === "undefined" ? "" : navigator.platform;
   return items.filter(
     (item) =>
+      (item.to !== "/settings/haken" || isHakenDesktopSupported()) &&
       (isElectron || item.desktopOnly !== true) &&
       (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
       (!item.macOnly || isMacPlatform(platform)) &&
