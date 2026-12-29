@@ -34,7 +34,7 @@ import {
   resolveSearchUrlTemplate,
 } from "@t3tools/shared/preview";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { use, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react";
 
 import {
   BROWSER_HISTORY_MAX_ENTRIES_PER_PROJECT,
@@ -87,6 +87,7 @@ import { PreviewChromeRow } from "./PreviewChromeRow";
 import { PreviewEmptyState } from "~/browser/bookmarks/BookmarksEmptyState.cn";
 import { PreviewMoreMenu, type PreviewMoreMenuActions } from "~/browser/companion/MoreMenu.cn";
 import { useBrowserComposerRef } from "~/browser/pin/pinnedBrowserStore.cn";
+import { StreamedPageContext } from "~/browser/companion/companionPageContext.cn";
 import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { BrowserProfileMenu } from "~/browser/profiles/BrowserProfileMenu.cn";
@@ -151,6 +152,8 @@ interface Props {
   tabId?: string | null;
   configuredUrls?: ReadonlyArray<string> | undefined;
   visible: boolean;
+  /** Not visible only because a sidebar is drawn over it; a streamed page then stays connected. */
+  covered?: boolean;
   onSendAnnotation?: (
     annotation: PreviewAnnotationPayload,
     image: ComposerImageAttachment | null,
@@ -216,6 +219,7 @@ export function PreviewView({
   tabId: requestedTabId,
   configuredUrls,
   visible,
+  covered = false,
   onSendAnnotation,
 }: Props) {
   const gt = useGT();
@@ -383,6 +387,14 @@ export function PreviewView({
       ? (result.value.profileId ?? DEFAULT_BROWSER_PROFILE_ID)
       : null;
   };
+
+  useImperativeHandle(
+    use(StreamedPageContext),
+    () => async (url) =>
+      isServerTab &&
+      serverSurfaceRef.current !== null &&
+      (await navigateToResolvedUrl(url)) !== null,
+  );
 
   // Incognito visits stay out of the project's persisted history.
   const isHistoryProfile = (profileId: string | null) =>
@@ -1210,7 +1222,8 @@ export function PreviewView({
                     ? previewPdfAssetUrl(url, environmentHttpBaseUrl)
                     : null
                 }
-                visible={visible}
+                visible={visible || covered}
+                covered={covered}
                 onFirstFrame={() => setServerStreamSettledTabId(runtimeTabId)}
                 onNoFrames={() => setServerStreamSettledTabId(runtimeTabId)}
                 onControl={(control) =>

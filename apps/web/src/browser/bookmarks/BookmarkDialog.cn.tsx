@@ -41,6 +41,8 @@ export interface BookmarkFormValue {
 
 export function BookmarkDialog(props: {
   readonly bookmark: BrowserBookmark | null;
+  /** Whether a new bookmark starts pinned to the rail. */
+  readonly pinByDefault?: boolean;
   readonly busy?: boolean;
   readonly onClose: () => void;
   readonly onSubmit: (value: BookmarkFormValue) => Promise<boolean>;
@@ -53,7 +55,9 @@ export function BookmarkDialog(props: {
   const [url, setUrl] = useState(bookmark?.url ?? "");
   const [hostsText, setHostsText] = useState(bookmark ? bookmark.hosts.join(", ") : "");
   const [profileId, setProfileId] = useState(bookmark?.profileId ?? FOLLOW_DEFAULT_PROFILE_VALUE);
-  const [pinToSidebar, setPinToSidebar] = useState(bookmark?.pinToSidebar === true);
+  const [pinToSidebar, setPinToSidebar] = useState(
+    bookmark === null ? props.pinByDefault === true : bookmark.pinToSidebar === true,
+  );
   const [invalidUrl, setInvalidUrl] = useState(false);
   const [invalidHosts, setInvalidHosts] = useState(false);
 
@@ -188,11 +192,11 @@ export function BookmarkDialog(props: {
             <div className="flex items-center justify-between gap-3 pt-1">
               <div className="flex flex-col">
                 <Label htmlFor={`${formId}-pin`}>
-                  <T>Pin to sidebar</T>
+                  <T>Pin to app rail</T>
                 </Label>
                 <span className="text-xs text-muted-foreground">
                   <T>
-                    Show a shortcut in the desktop sidebar and reuse an open tab for the same site.
+                    Show it at the bottom of the app rail and reuse an open tab at the same address.
                   </T>
                 </span>
               </div>

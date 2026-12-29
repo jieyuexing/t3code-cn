@@ -23,7 +23,7 @@ describe("SidebarNavigationSettings", () => {
     await using screen = await render(<SidebarNavigationSettings />);
 
     const trigger = screen.getByRole("button", {
-      name: "Navigation entries: Pull requests, Issues, Usage, Browser",
+      name: "Navigation entries: Pull requests, Issues, Usage",
     });
     await expect.element(trigger).toBeVisible();
     await userEvent.click(trigger);
@@ -34,9 +34,7 @@ describe("SidebarNavigationSettings", () => {
     await expect.element(issuesItem).toHaveAttribute("aria-checked", "false");
 
     await expect
-      .element(
-        screen.getByRole("button", { name: "Navigation entries: Pull requests, Usage, Browser" }),
-      )
+      .element(screen.getByRole("button", { name: "Navigation entries: Pull requests, Usage" }))
       .toBeVisible();
 
     await userEvent.keyboard("{Escape}");
@@ -47,7 +45,7 @@ describe("SidebarNavigationSettings", () => {
     await expect
       .element(
         screen.getByRole("button", {
-          name: "Navigation entries: Pull requests, Issues, Usage, Browser",
+          name: "Navigation entries: Pull requests, Issues, Usage",
         }),
       )
       .toBeVisible();

@@ -159,3 +159,22 @@ export function fitRailItems(
   }
   return { visible, hidden };
 }
+
+/**
+ * How many web app icons fit below the built-in items shown in `available` px. The rest move into
+ * the overflow menu; the built-ins keep their room first.
+ */
+export function countFittingWebApps(
+  count: number,
+  builtins: ReturnType<typeof fitRailItems>,
+  available: number | null,
+): number {
+  if (available === null || count === 0) return count;
+  const overflowing = builtins.hidden.length > 0;
+  const room =
+    available - railItemsHeight(builtins.visible) - (overflowing ? RAIL_OVERFLOW_ROW : 0);
+  const fits = (height: number) =>
+    Math.max(0, Math.floor((height - GROUP_SEPARATOR + ITEM_GAP) / (ITEM_HEIGHT + ITEM_GAP)));
+  if (fits(room) >= count) return count;
+  return Math.min(count, fits(room - (overflowing ? 0 : RAIL_OVERFLOW_ROW)));
+}

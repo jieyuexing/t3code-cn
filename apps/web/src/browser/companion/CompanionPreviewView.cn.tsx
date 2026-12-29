@@ -9,7 +9,9 @@ export function PreviewView(props: ComponentProps<typeof UpstreamPreviewView>) {
   const { threadRef, tabId, visible } = props;
   return (
     <BrowserCompanionShell threadRef={threadRef} tabId={tabId} visible={visible}>
-      {(pageVisible) => <UpstreamPreviewView {...props} visible={pageVisible} />}
+      {(pageVisible, covered) => (
+        <UpstreamPreviewView {...props} visible={pageVisible} covered={covered} />
+      )}
     </BrowserCompanionShell>
   );
 }

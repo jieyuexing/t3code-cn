@@ -1,10 +1,9 @@
+import {
+  NAVIGATION_ENTRY_LABELS,
+  OPTIONAL_NAVIGATION_ENTRIES,
+} from "@t3tools/client-runtime/navigation-entries";
 import { T, useGT, useLocale, useMessages } from "gt-react";
 import { ChartNoAxesColumnIcon, ChevronDownIcon } from "lucide-react";
-import {
-  CN_NAVIGATION_ENTRY_ICONS,
-  WEB_NAVIGATION_ENTRIES as OPTIONAL_NAVIGATION_ENTRIES,
-  WEB_NAVIGATION_ENTRY_LABELS as NAVIGATION_ENTRY_LABELS,
-} from "../../hooks/navigationEntries.cn";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
@@ -17,7 +16,6 @@ const NAVIGATION_ENTRY_ICONS = {
   pullRequests: PullRequestGlyph.pullRequest,
   issues: IssueGlyph.issue,
   usage: ChartNoAxesColumnIcon,
-  ...CN_NAVIGATION_ENTRY_ICONS,
 } as const;
 
 export function SidebarNavigationSettings() {

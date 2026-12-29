@@ -229,6 +229,21 @@ export function findBookmarkTab(
   );
 }
 
+/** Puts the pinned bookmarks in `orderedIds` order within their own slots; the rest stay put. */
+export function reorderPinnedBookmarks(
+  bookmarks: ReadonlyArray<BrowserBookmark>,
+  orderedIds: ReadonlyArray<string>,
+): ReadonlyArray<BrowserBookmark> {
+  const byId = new Map(bookmarks.map((bookmark) => [bookmark.id, bookmark]));
+  const ordered = orderedIds.flatMap((id) => {
+    const bookmark = byId.get(id);
+    return bookmark?.pinToSidebar === true ? [bookmark] : [];
+  });
+  const slots = new Set(ordered.map((bookmark) => bookmark.id));
+  let next = 0;
+  return bookmarks.map((bookmark) => (slots.has(bookmark.id) ? ordered[next++]! : bookmark));
+}
+
 const BookmarkSchema = Schema.Struct({
   id: Schema.String,
   title: Schema.String,

@@ -49,7 +49,6 @@ import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
-import { SidebarWebEntries } from "./SidebarWebEntries.cn";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
@@ -346,9 +345,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               label={gt`Usage`}
               onClick={handleUsageClick}
             />
-          ) : null}
-          {!hiddenEntries.includes("browser") ? (
-            <SidebarWebEntries onOpen={closeMobileSidebar} />
           ) : null}
           {isHakenDesktopSupported() ? (
             <SidebarUtilityItem

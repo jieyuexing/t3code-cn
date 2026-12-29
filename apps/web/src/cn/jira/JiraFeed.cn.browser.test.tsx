@@ -1,19 +1,21 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- fork(cn): the Jira feed reads through RPC atoms that need a connected environment.
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { use } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
-import { act, fakeTimers, render } from "../../../test/render";
+import { render } from "../../../test/render";
 
 import { BrowserCompanionShell } from "~/browser/companion/BrowserCompanionShell.cn";
 import { BrowserCompanionToggle } from "~/browser/companion/BrowserCompanionToggle.cn";
+import { CompanionPageContext } from "~/browser/companion/companionPageContext.cn";
 import { companionTabKey, useCompanionStore } from "~/browser/companion/companionStore.cn";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
+import { useWebAppStore } from "~/cn/rail/webAppStore.cn";
 
 import { JiraFeedPanel } from "./JiraFeedPanel";
 import { jiraEnvironmentView, useJiraFeedStore } from "./jiraFeedStore";
 import { JIRA_TARGET } from "./jiraTarget";
-import { useJiraRail } from "./useJiraRail";
 
 const fixture = vi.hoisted(() => ({
   jiraTracker: {
@@ -33,6 +35,7 @@ const fixture = vi.hoisted(() => ({
   started: [] as string[],
   active: 0,
   peak: 0,
+  pageUrl: "https://pages.example.test/a" as string | null,
   navigate: vi.fn<(tabId: string, url: string) => Promise<void>>(async () => {}),
   openLink: vi.fn(async () => {}),
 }));
@@ -89,7 +92,7 @@ vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
   }) as never,
 }));
 vi.mock(import("~/previewStateStore"), async (original) => {
-  const state = {
+  const read = () => ({
     activeTabId: "tab-1",
     serverEpoch: null,
     desktopByTabId: {},
@@ -97,14 +100,17 @@ vi.mock(import("~/previewStateStore"), async (original) => {
       "tab-1": {
         tabId: "tab-1",
         runtime: "desktop",
-        navStatus: { _tag: "Success", url: "https://pages.example.test/a", title: "A" },
+        navStatus:
+          fixture.pageUrl === null
+            ? { _tag: "Idle" }
+            : { _tag: "Success", url: fixture.pageUrl, title: "A" },
       },
     },
-  };
+  });
   return {
     ...(await original()),
-    useThreadPreviewState: (() => state) as never,
-    readThreadPreviewState: (() => state) as never,
+    useThreadPreviewState: (() => read()) as never,
+    readThreadPreviewState: (() => read()) as never,
   };
 });
 vi.mock(import("~/components/preview/previewBridge"), () => ({
@@ -166,6 +172,8 @@ const commented = (body: string, login = "alice") => ({
 function reset() {
   useCompanionStore.getState().resetForTest();
   useJiraFeedStore.setState({ reads: {} });
+  useWebAppStore.getState().resetForTest();
+  fixture.pageUrl = "https://pages.example.test/a";
   fixture.entries = {};
   fixture.details = {};
   fixture.results = {};
@@ -362,127 +370,92 @@ it("re-reads a ticket whose updatedAt moved on", async () => {
   await expect.element(screen.getByText(/新评论内容/)).toBeVisible();
 });
 
-function RailHarness(props: {
-  readonly withTab: boolean;
-  readonly open: () => void;
-  readonly owner?: typeof threadRef;
-}) {
-  const surfaces = props.withTab
-    ? [{ id: "browser:tab-1", kind: "preview", resourceId: "tab-1" } as const]
-    : [];
-  const jira = useJiraRail({
-    owner: props.owner ?? threadRef,
-    panel: { isOpen: true, activeSurfaceId: surfaces[0]?.id ?? null, surfaces: [...surfaces] },
-    onActivate: () => {},
-    browser: { available: true, open: props.open },
-  });
+function AppTab() {
   return (
-    <button type="button" data-showing={String(jira.showing)} onClick={jira.click}>
-      Jira 入口
-    </button>
+    <BrowserCompanionShell threadRef={threadRef} tabId="tab-1" visible>
+      {(pageVisible) => (
+        <div data-testid="page" data-visible={String(pageVisible)} className="min-h-0 flex-1">
+          <PageContent />
+        </div>
+      )}
+    </BrowserCompanionShell>
   );
 }
 
-it("rail button opens the Jira sidebar beside the browser tab, toggles it off, and asks for a tab when there is none", async () => {
-  reset();
-  const open = vi.fn();
-  await using screen = await render(<RailHarness withTab open={open} />, { router: false });
-  await screen.getByRole("button", { name: "Jira 入口" }).click();
-  expect(useCompanionStore.getState().tabs[tabKey]).toMatchObject({
-    open: true,
-    selectedTarget: JIRA_TARGET,
-  });
-  await expect
-    .element(screen.getByRole("button", { name: "Jira 入口" }))
-    .toHaveAttribute("data-showing", "true");
-  await screen.getByRole("button", { name: "Jira 入口" }).click();
-  expect(useCompanionStore.getState().tabs[tabKey]?.open).toBe(false);
-  expect(open).not.toHaveBeenCalled();
+/** What the start page does: an app's own page takes its place. */
+function PageContent() {
+  return use(CompanionPageContext)?.appPage ?? <p>Start page</p>;
+}
 
-  await screen.rerender(<RailHarness withTab={false} open={open} />);
-  await screen.getByRole("button", { name: "Jira 入口" }).click();
-  expect(open).toHaveBeenCalledTimes(1);
-  expect(Object.values(useCompanionStore.getState().pendingByThread)).toEqual([JIRA_TARGET]);
-});
+const claimJiraTab = () =>
+  useWebAppStore
+    .getState()
+    .claim({ threadKey: "env-1:t-1", appKey: "jira", tabId: "tab-1", url: "", profileId: "" });
 
-it("opens a requested Jira sidebar once the browser tab exists", async () => {
+const layout = () =>
+  document.querySelector("[data-companion-layout]")?.getAttribute("data-companion-layout");
+
+it("draws the list as the Jira app's blank tab, never beside it, and records the Jira site", async () => {
   reset();
-  useCompanionStore.getState().requestOpen("env-1:t-1", JIRA_TARGET);
-  await using screen = await render(<Harness visible={false} />, {
+  fixture.pageUrl = null;
+  claimJiraTab();
+  useCompanionStore.getState().openTabWithTarget(tabKey, JIRA_TARGET, undefined);
+  fixture.entries[env1] = [entry("DEMO-1", "票一")];
+  await using screen = await render(<AppTab />, {
     container: sizedContainer(1000),
     router: false,
   });
-  expect(Object.values(useCompanionStore.getState().pendingByThread)).toEqual([JIRA_TARGET]);
-  await screen.rerender(<Harness />);
+  await expect.element(screen.getByText("票一")).toBeVisible();
+  expect(document.querySelectorAll("[data-testid=jira-feed]")).toHaveLength(1);
+  expect(document.querySelector("[data-testid=page] [data-testid=jira-feed]")).not.toBeNull();
+  expect(layout()).toBe("closed");
+  await vi.waitFor(() =>
+    expect(useWebAppStore.getState().jiraHosts).toEqual({ [env1]: ["jira.example.test"] }),
+  );
+});
+
+it("gives no page or tab the list unless the rail claimed that tab for Jira", async () => {
+  reset();
+  fixture.pageUrl = null;
+  fixture.entries[env1] = [entry("DEMO-1", "票一")];
+  await using screen = await render(<AppTab />, {
+    container: sizedContainer(1000),
+    router: false,
+  });
+  await expect.element(screen.getByText("Start page")).toBeVisible();
+  expect(document.querySelector("[data-testid=jira-feed]")).toBeNull();
+});
+
+it.each([
+  [1000, "wide"],
+  [600, "closed"],
+])("opening a ticket from the app page at %i px leaves the list %s", async (width, expected) => {
+  reset();
+  fixture.pageUrl = null;
+  claimJiraTab();
+  fixture.entries[env1] = [entry("DEMO-1", "票一")];
+  let loaded = () => {};
+  fixture.navigate.mockImplementation(async () => loaded());
+  await using screen = await render(<AppTab />, {
+    container: sizedContainer(width),
+    router: false,
+  });
+  loaded = () => {
+    fixture.pageUrl = "https://jira.example.test/browse/DEMO-1";
+  };
+  await screen.getByText("票一").click();
   await vi.waitFor(() =>
     expect(useCompanionStore.getState().tabs[tabKey]).toMatchObject({
-      open: true,
+      open: expected === "wide",
       selectedTarget: JIRA_TARGET,
     }),
   );
-  expect(useCompanionStore.getState().pendingByThread).toEqual({});
-});
-
-it("keeps the pinned browser's thread as the owner of the rail's Jira sidebar", async () => {
-  reset();
-  const owner = { ...threadRef, threadId: ThreadId.make("t-2") };
-  const ownerTabKey = companionTabKey(owner, "tab-1");
-  await using screen = await render(<RailHarness withTab open={() => {}} owner={owner} />, {
-    router: false,
-  });
-  await screen.getByRole("button", { name: "Jira 入口" }).click();
-  expect(useCompanionStore.getState().tabs[ownerTabKey]).toMatchObject({ open: true });
-  expect(useCompanionStore.getState().tabs[tabKey]).toBeUndefined();
-  await expect
-    .element(screen.getByRole("button", { name: "Jira 入口" }))
-    .toHaveAttribute("data-showing", "true");
-});
-
-it.each([600, 1000])(
-  "matches the actual visibility of a remembered Jira sidebar at %i px",
-  async (width) => {
-    reset();
-    useCompanionStore.getState().addRule({
-      id: "rule-1",
-      title: "页面",
-      urlPattern: "pages.example.test/*",
-      target: JIRA_TARGET,
-      autoOpen: true,
-    });
-    await using screen = await render(
-      <>
-        <RailHarness withTab open={() => {}} />
-        <Harness />
-      </>,
-      { router: false, container: sizedContainer(width) },
-    );
-    const button = screen.getByRole("button", { name: "Jira 入口" });
-    if (width === 600) {
-      await expect.element(button).toHaveAttribute("data-showing", "false");
-      await button.click();
-    }
-    await expect.element(screen.getByTestId("jira-feed")).toBeVisible();
-    await expect.element(button).toHaveAttribute("data-showing", "true");
-    await button.click();
-    await expect.element(button).toHaveAttribute("data-showing", "false");
-    expect(screen.container.querySelector("[data-testid=jira-feed]")).toBeNull();
-  },
-);
-
-it("forgets a sidebar request when no browser tab ever appeared", async () => {
-  reset();
-  await using screen = await render(<RailHarness withTab={false} open={() => {}} />, {
-    router: false,
-  });
-  using _timers = fakeTimers({ shouldAdvanceTime: true });
-  await screen.getByRole("button", { name: "Jira 入口" }).click();
-  expect(useCompanionStore.getState().pendingByThread).not.toEqual({});
-  await act(() => vi.advanceTimersByTime(5_000));
-  await screen.getByRole("button", { name: "Jira 入口" }).click();
-  await act(() => vi.advanceTimersByTime(5_000));
-  expect(useCompanionStore.getState().pendingByThread).not.toEqual({});
-  await act(() => vi.advanceTimersByTime(5_000));
-  expect(useCompanionStore.getState().pendingByThread).toEqual({});
+  expect(fixture.navigate).toHaveBeenCalledWith(
+    previewRuntimeTabId(threadRef, null, "tab-1"),
+    "https://jira.example.test/browse/DEMO-1",
+  );
+  await screen.rerender(<AppTab />);
+  await vi.waitFor(() => expect(layout()).toBe(expected));
 });
 
 it("does not let a stuck environment hold the read slots of the next one", async () => {

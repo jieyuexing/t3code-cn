@@ -133,4 +133,4 @@ fork 自有（`apps/mobile/src/features/xPanel/`）：
 
 ## 电脑端对应
 
-侧栏左下角固定的「浏览器」入口，打开后浏览器占主区（浏览器形态），详见 [browser-mode.md](browser-mode.md)。书签见 [browser-bookmarks.md](browser-bookmarks.md)，引文见 [browser-quote.md](browser-quote.md)，脚本与翻译桥见 [browser-extensions.cn.md](browser-extensions.cn.md)。
+右侧应用栏的「Browser」图标打开浏览器，右键可切整页（浏览器形态），详见 [browser-mode.md](browser-mode.md)。书签见 [browser-bookmarks.md](browser-bookmarks.md)，引文见 [browser-quote.md](browser-quote.md)，脚本与翻译桥见 [browser-extensions.cn.md](browser-extensions.cn.md)。

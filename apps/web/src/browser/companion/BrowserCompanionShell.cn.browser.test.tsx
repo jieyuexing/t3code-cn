@@ -94,10 +94,11 @@ function resetFixture() {
 function Harness(props: { readonly revision?: number }) {
   return (
     <BrowserCompanionShell threadRef={threadRef} tabId="tab-1" visible>
-      {(pageVisible) => (
+      {(pageVisible, covered) => (
         <div
           data-testid="page"
           data-visible={String(pageVisible)}
+          data-covered={String(covered)}
           data-revision={props.revision}
           className="min-h-0 flex-1"
         >
@@ -147,7 +148,12 @@ it("hides the page and offers the way back on a narrow panel in swap mode", asyn
     document.querySelector("[data-companion-layout]")?.getAttribute("data-companion-layout"),
   ).toBe("swap");
   expect(document.querySelector("[data-testid=page]")?.getAttribute("data-visible")).toBe("false");
-  expect(box("[data-companion-page]").width).toBe(0);
+  // Covered, not gone: it keeps its size for a streamed page, and cannot be seen or focused.
+  expect(document.querySelector("[data-testid=page]")?.getAttribute("data-covered")).toBe("true");
+  expect(Math.round(box("[data-companion-page]").width)).toBe(600);
+  const page = document.querySelector<HTMLElement>("[data-companion-page]")!;
+  expect(getComputedStyle(page).visibility).toBe("hidden");
+  expect(page.inert).toBe(true);
   expect(Math.round(box("[data-companion-sidebar]").width)).toBe(600);
 
   await screen.getByRole("button", { name: "Back to page" }).click();

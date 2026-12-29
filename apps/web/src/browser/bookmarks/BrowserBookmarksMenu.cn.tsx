@@ -1,7 +1,6 @@
 import { useGT, T } from "gt-react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { BookmarkIcon, PlusIcon } from "lucide-react";
-import { useEffect } from "react";
 
 import { getBrowserDefaults } from "~/browser/browserDefaults";
 import { addBrowserSurface } from "~/components/preview/addBrowserSurface";
@@ -21,7 +20,7 @@ import { BrowserToolbarItem } from "~/browser/toolbar/BrowserToolbar.cn";
 
 import { findBookmarkTab, type BrowserBookmark } from "./bookmarkLogic.cn";
 import { BookmarkSiteIcon } from "./BookmarkSiteIcon.cn";
-import { useBrowserBookmarksStore } from "./bookmarksStore.cn";
+import { useBrowserBookmarks } from "./useBrowserBookmarks.cn";
 
 /**
  * The browser toolbar's one-click new tab and bookmark list: each bookmark switches to its open
@@ -30,14 +29,8 @@ import { useBrowserBookmarksStore } from "./bookmarksStore.cn";
 export function BrowserBookmarksMenu(props: { readonly threadRef: ScopedThreadRef }) {
   const gt = useGT();
   const { threadRef } = props;
-  const items = useBrowserBookmarksStore((state) => state.items);
-  const ensureLoaded = useBrowserBookmarksStore((state) => state.ensureLoaded);
+  const { items, loaded, error } = useBrowserBookmarks(threadRef.environmentId);
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads shared browser bookmarks for this menu
-  useEffect(() => {
-    void ensureLoaded(threadRef.environmentId);
-  }, [ensureLoaded, threadRef.environmentId]);
 
   const failed = (description?: string) =>
     toastManager.add({
@@ -115,7 +108,7 @@ export function BrowserBookmarksMenu(props: { readonly threadRef: ScopedThreadRe
           <MenuPopup align="end" sideOffset={6}>
             {items.length === 0 ? (
               <MenuItem disabled>
-                <T>No bookmarks. Add one from a new tab.</T>
+                {loaded ? <T>No bookmarks. Add one from a new tab.</T> : (error ?? <T>Loading…</T>)}
               </MenuItem>
             ) : null}
             {items.map((bookmark) => (

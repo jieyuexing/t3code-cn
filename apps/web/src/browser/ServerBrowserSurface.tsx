@@ -196,6 +196,8 @@ export function ServerBrowserSurface(props: {
   readonly threadId: string;
   readonly tabId: string;
   readonly visible: boolean;
+  /** Something is drawn over the page: it stops painting and taking input but stays connected. */
+  readonly covered?: boolean;
   readonly followSize?: boolean;
   readonly controlPosition?: "top" | "bottom";
   readonly onFirstFrame?: () => void;
@@ -213,6 +215,7 @@ export function ServerBrowserSurface(props: {
     threadId,
     tabId,
     visible,
+    covered = false,
     followSize = true,
     controlPosition = "top",
     onFirstFrame,
@@ -273,6 +276,8 @@ export function ServerBrowserSurface(props: {
     getDocumentHidden,
     getServerDocumentHidden,
   );
+  const paused = documentHidden || covered;
+  const readPaused = useEffectEvent(() => paused);
   const access = usePreviewStreamAccess(environmentId, { retry: visible && !accessDenied });
   const [hostSetup, setHostSetup] = useState<PreviewStreamHostSetup | null>(null);
   const [unavailable, setUnavailable] = useState<string | null>(null);
@@ -553,7 +558,7 @@ export function ServerBrowserSurface(props: {
         tabId,
         maxWidth: cap.width,
         maxHeight: cap.height,
-        paused: getDocumentHidden(),
+        paused: readPaused(),
       },
       {
         onFrame: (jpeg) => {
@@ -622,7 +627,7 @@ export function ServerBrowserSurface(props: {
         onConnectedChange: (connected) => {
           connectedRef.current = connected;
           if (connected) {
-            syncNoFrameTimer(getDocumentHidden());
+            syncNoFrameTimer(readPaused());
             return;
           }
           syncNoFrameTimer(true);
@@ -675,15 +680,15 @@ export function ServerBrowserSurface(props: {
     visible,
   ]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pauses frame streaming while the document is hidden without detaching viewer presence
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pauses frame streaming while the page cannot be seen without detaching viewer presence
   useEffect(() => {
-    if (documentHidden) {
+    if (paused) {
       releaseHeldInput();
       clearInput();
     }
-    clientRef.current?.setPaused(documentHidden);
-    syncNoFrameTimer(documentHidden);
-  }, [clearInput, documentHidden, releaseHeldInput]);
+    clientRef.current?.setPaused(paused);
+    syncNoFrameTimer(paused);
+  }, [clearInput, paused, releaseHeldInput]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers a non-passive wheel listener on the canvas so it can stop the panel scrolling
   useEffect(() => {
@@ -1053,7 +1058,7 @@ export function ServerBrowserSurface(props: {
             if (text) send({ type: "text", text });
           }}
         />
-        {selectMenu && control?.controller === "you" ? (
+        {selectMenu && !covered && control?.controller === "you" ? (
           <Menu open modal={false} onOpenChange={(open) => !open && setSelectMenu(null)}>
             <MenuPopup
               anchor={() => selectMenuAnchor(selectMenu, canvasRef.current, viewportRef.current)}
