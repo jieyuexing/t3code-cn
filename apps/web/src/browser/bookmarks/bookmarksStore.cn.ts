@@ -1,5 +1,6 @@
 import { getMessages, msg } from "gt-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Equal from "effect/Equal";
 import { create } from "zustand";
 
 import { toastManager } from "~/components/ui/toast";
@@ -81,12 +82,17 @@ export interface BrowserBookmarksState {
   readonly resetForTest: () => void;
 }
 
+/**
+ * 同一改动可用于显示和保存。已生效的改动应保持清单不变，目标失效时返回 null。
+ */
 type Change = (items: ReadonlyArray<BrowserBookmark>) => ReadonlyArray<BrowserBookmark> | null;
 
 /** What saving one environment's list needs beyond what is shown. */
 interface Ledger {
-  /** The server's last answer; unsaved changes are replayed over it. */
+  /** 服务端已确认的清单，作为保存的依据。 */
   confirmed: ReadonlyArray<BrowserBookmark>;
+  /** 重读成功前的临时显示，不能据此保存。 */
+  provisional: ReadonlyArray<BrowserBookmark> | null;
   pending: ReadonlyArray<{ readonly change: Change }>;
   /** 同一环境的读取和保存共用计数，响应先后不能说明服务端写入顺序。 */
   revision: number;
@@ -104,6 +110,7 @@ function ledgerOf(environmentId: EnvironmentId): Ledger {
   if (existing) return existing;
   const ledger = {
     confirmed: [],
+    provisional: null,
     pending: [],
     revision: 0,
     failedLoads: 0,
@@ -124,12 +131,12 @@ function updateList(environmentId: EnvironmentId, patch: Partial<BookmarkList>) 
   }));
 }
 
-/** Shows the confirmed list with the changes still being saved on top. */
+/** 在当前显示的清单上叠加尚未保存的改动。 */
 function showLedger(environmentId: EnvironmentId, patch: Partial<BookmarkList> = {}) {
-  const { confirmed, pending } = ledgerOf(environmentId);
+  const { confirmed, provisional, pending } = ledgerOf(environmentId);
   updateList(environmentId, {
     ...patch,
-    items: pending.reduce((items, { change }) => change(items) ?? items, confirmed),
+    items: pending.reduce((items, { change }) => change(items) ?? items, provisional ?? confirmed),
     saving: pending.length > 0,
   });
 }
@@ -142,8 +149,21 @@ function acceptList(
 ): boolean {
   const current = startedAt === ledger.revision;
   ledger.revision += 1;
-  if (current) ledger.confirmed = items;
+  if (current) {
+    ledger.confirmed = items;
+    ledger.provisional = null;
+  }
   return current;
+}
+
+/** 判断读到的清单是否已含这项改动，删除后找不到目标也算已生效。 */
+function hasChange(
+  change: Change,
+  read: ReadonlyArray<BrowserBookmark>,
+  saved: ReadonlyArray<BrowserBookmark>,
+): boolean {
+  const again = change(read);
+  return again === null ? change(saved) === null : Equal.equals(again, read);
 }
 
 function load(environmentId: EnvironmentId): Promise<void> {
@@ -245,6 +265,11 @@ async function commitChange(environmentId: EnvironmentId, change: Change): Promi
       settle();
       return false;
     }
+    // 刷新后的清单已符合用户意图，无需再写。
+    if (next === ledger.confirmed) {
+      settle();
+      return true;
+    }
     const startedAt = ledger.revision;
     const outcome = await saveBrowserBookmarks(environmentId, next);
     if (!outcome.ok) {
@@ -252,7 +277,10 @@ async function commitChange(environmentId: EnvironmentId, change: Change): Promi
       settle();
       return false;
     }
-    const current = acceptList(ledger, startedAt, outcome.payload.items);
+    const { items } = outcome.payload;
+    const current = acceptList(ledger, startedAt, items);
+    // 读取和保存交错时，先显示已保存的改动，重读后再确认最新状态。
+    if (!current && !hasChange(change, ledger.confirmed, items)) ledger.provisional = items;
     settle(current ? { degraded: outcome.payload.degraded } : undefined);
     if (!current) void load(environmentId);
     return true;
@@ -261,7 +289,7 @@ async function commitChange(environmentId: EnvironmentId, change: Change): Promi
   return saved;
 }
 
-export const useBrowserBookmarksStore = create<BrowserBookmarksState>()((set, get) => ({
+export const useBrowserBookmarksStore = create<BrowserBookmarksState>()((set) => ({
   byEnvironmentId: {},
   ensureLoaded: async (environmentId) => {
     const { loaded, error } = listOf(environmentId);
@@ -274,10 +302,11 @@ export const useBrowserBookmarksStore = create<BrowserBookmarksState>()((set, ge
   addBookmark: async (environmentId, input) => {
     const bookmark = buildNormalizedBookmark({ ...input, id: input.id?.trim() || randomUUID() });
     if (bookmark === null) return false;
-    return commitChange(environmentId, (current) => [
-      ...current.filter((item) => item.id !== bookmark.id),
-      bookmark,
-    ]);
+    return commitChange(environmentId, (current) =>
+      current.some((item) => Equal.equals(item, bookmark))
+        ? current
+        : [...current.filter((item) => item.id !== bookmark.id), bookmark],
+    );
   },
   updateBookmark: async (environmentId, id, input) => {
     const updated = buildNormalizedBookmark({ ...input, id });
@@ -309,13 +338,20 @@ export const useBrowserBookmarksStore = create<BrowserBookmarksState>()((set, ge
     if (normalizedUrl === null) {
       return { ok: false, bookmarked: false, title: "" };
     }
-    const existing = findBookmarkForUrl(listOf(environmentId).items, normalizedUrl, profile);
+    // 等待刷新期间，同一编号的书签可能已换网址或账号。保存时重新匹配。
+    const starOf = (items: ReadonlyArray<BrowserBookmark>) =>
+      findBookmarkForUrl(items, normalizedUrl, profile);
+    const existing = starOf(listOf(environmentId).items);
     if (existing !== null) {
-      const ok = await get().removeBookmark(environmentId, existing.id);
+      const ok = await commitChange(environmentId, (current) => {
+        const target = starOf(current);
+        return target === null ? current : current.filter((item) => item !== target);
+      });
       return { ok, bookmarked: !ok, title: existing.title };
     }
     const resolvedTitle = deriveBookmarkTitle(title, normalizedUrl);
-    const ok = await get().addBookmark(environmentId, {
+    const added = buildNormalizedBookmark({
+      id: randomUUID(),
       title: resolvedTitle,
       url: normalizedUrl,
       hosts: hostsForUrl(normalizedUrl),
@@ -324,6 +360,10 @@ export const useBrowserBookmarksStore = create<BrowserBookmarksState>()((set, ge
         : {}),
       pinToSidebar: false,
     });
+    if (added === null) return { ok: false, bookmarked: false, title: resolvedTitle };
+    const ok = await commitChange(environmentId, (current) =>
+      starOf(current) === null ? [...current, added] : current,
+    );
     return { ok, bookmarked: ok, title: resolvedTitle };
   },
   resetForTest: () => {

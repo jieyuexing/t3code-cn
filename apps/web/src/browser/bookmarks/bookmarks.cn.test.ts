@@ -575,4 +575,141 @@ describe("useBrowserBookmarksStore", () => {
     await unpinned;
     expect(pinned()).toEqual(["b*", "a", "c*"]);
   });
+
+  /** 切走再切回，刷新结果先于保存回执返回。 */
+  async function readDuringSave(change: () => Promise<unknown>) {
+    const requests = holdRequests();
+    const loading = store().ensureLoaded(envE);
+    requests.loads[0]!.reply(answer([bookmark("a"), bookmark("b")]));
+    await loading;
+    const changed = change();
+    const save = await requests.nextSave(0);
+    const away = store().ensureLoaded(envF);
+    requests.loads[1]!.reply(answer([]));
+    await away;
+    const returning = store().ensureLoaded(envE);
+    return {
+      requests,
+      changed,
+      save,
+      readAnswers: async (items: ReadonlyArray<BrowserBookmark>) => {
+        requests.loads[2]!.reply(answer(items));
+        await returning;
+      },
+    };
+  }
+
+  const starred = "https://d.example.test/";
+  it.each([
+    ["an order", () => store().reorderPinned(envE, ["b", "a"])],
+    ["a new bookmark", () => store().addBookmark(envE, bookmark("d"))],
+    ["a star", () => store().toggleUrlBookmark(envE, { url: starred })],
+    ["an edit", () => store().updateBookmark(envE, "a", { ...bookmark("a"), title: "New" })],
+    ["an unpinning", () => store().togglePinBookmark(envE, "a")],
+    ["a removal", () => store().removeBookmark(envE, "a")],
+  ])("keeps %s that was saved while the list was being read", async (_name, change) => {
+    // 服务端先读后写，后续重读失败。
+    const older = await readDuringSave(change);
+    const { items } = older.save;
+    await older.readAnswers([bookmark("a"), bookmark("b")]);
+    older.save.reply(answer(items));
+    await older.changed;
+    expect(listIn(envE).items).toEqual(items);
+    older.requests.loads[3]!.reply(failure);
+    await vi.waitFor(() => expect(listIn(envE).error).toBe(failure.message));
+    expect(listIn(envE).items).toEqual(items);
+    // 只供显示，不能据此保存。
+    expect(await store().addBookmark(envE, bookmark("e"))).toBe(false);
+    expect(older.requests.saves).toHaveLength(1);
+    expect(listIn(envE).items).toEqual(items);
+    older.requests.loads[4]!.reply(answer([...items, bookmark("c")]));
+    await vi.waitFor(() => expect(listIn(envE).items).toEqual([...items, bookmark("c")]));
+
+    // 服务端先保存，另一端新增 c 后才读取。
+    store().resetForTest();
+    const newer = await readDuringSave(change);
+    const withC = [...newer.save.items, bookmark("c")];
+    await newer.readAnswers(withC);
+    expect(listIn(envE).items).toEqual(withC);
+    newer.save.reply(answer(newer.save.items));
+    await newer.changed;
+    expect(listIn(envE).items).toEqual(withC);
+    newer.requests.loads[3]!.reply(failure);
+    await vi.waitFor(() => expect(listIn(envE).error).toBe(failure.message));
+    expect(listIn(envE).items).toEqual(withC);
+  });
+
+  it("takes a star back, rather than adding a second one, while the list is read again", async () => {
+    const { requests, changed, save, readAnswers } = await readDuringSave(() =>
+      store().toggleUrlBookmark(envE, { url: starred }),
+    );
+    await readAnswers([bookmark("a"), bookmark("b")]);
+    save.reply(answer(save.items));
+    await changed;
+    const again = store().toggleUrlBookmark(envE, { url: starred });
+    requests.loads[3]!.reply(answer([...save.items, bookmark("c")]));
+    const second = await requests.nextSave(1);
+    second.reply(answer(second.items));
+    expect(await again).toMatchObject({ ok: true, bookmarked: false });
+    expect(pinned(envE)).toEqual(["a*", "b*", "c*"]);
+  });
+
+  it("取消星标时保留刷新后已换网址或账号的同编号书签", async () => {
+    const requests = holdRequests();
+    const loading = store().ensureLoaded(env);
+    const a = bookmark("a");
+    const b = bookmark("b");
+    requests.loads[0]!.reply(answer([a, b]));
+    await loading;
+    const profile = { profileId: "default", defaultProfileId: "default" };
+    const reading = store().reload(env);
+    const removeA = store().toggleUrlBookmark(env, { url: a.url, profile });
+    const removeB = store().toggleUrlBookmark(env, { url: b.url, profile });
+    const refreshed = [
+      { ...bookmark("c"), id: a.id },
+      { ...b, profileId: "work" },
+    ];
+    mocks.saveBrowserBookmarks.mockImplementation(async (_env, items) => answer(items));
+    requests.loads[1]!.reply(answer(refreshed));
+    await reading;
+    await Promise.all([removeA, removeB]);
+    expect(listIn().items).toEqual(refreshed);
+    expect(mocks.saveBrowserBookmarks).not.toHaveBeenCalled();
+  });
+
+  it("does not star a page twice when the list being read already has it", async () => {
+    const requests = holdRequests();
+    const loading = store().ensureLoaded(env);
+    requests.loads[0]!.reply(answer([bookmark("a")]));
+    await loading;
+    const account = (profileId: string) => ({ profileId, defaultProfileId: "default" });
+
+    // 另一端已用默认账号收藏 d。
+    const reading = store().reload(env);
+    const star = store().toggleUrlBookmark(env, { url: starred, profile: account("default") });
+    const otherAccount = store().toggleUrlBookmark(env, { url: starred, profile: account("work") });
+    const otherPage = store().toggleUrlBookmark(env, { url: `${starred}page` });
+    mocks.saveBrowserBookmarks.mockImplementation(async (_env, items) => answer(items));
+    requests.loads[1]!.reply(answer([bookmark("a"), bookmark("d")]));
+    await reading;
+    expect(await star).toMatchObject({ ok: true, bookmarked: true });
+    expect(await otherAccount).toMatchObject({ ok: true, bookmarked: true });
+    expect(await otherPage).toMatchObject({ ok: true, bookmarked: true });
+    expect(mocks.saveBrowserBookmarks).toHaveBeenCalledTimes(2);
+    expect(listIn().items.map((item) => [item.url, item.profileId])).toEqual([
+      ["https://a.example.test/", undefined],
+      [starred, undefined],
+      [starred, "work"],
+      [`${starred}page`, undefined],
+    ]);
+
+    expect(
+      await store().toggleUrlBookmark(env, { url: starred, profile: account("default") }),
+    ).toMatchObject({ ok: true, bookmarked: false });
+    expect(listIn().items.map((item) => item.url)).toEqual([
+      "https://a.example.test/",
+      starred,
+      `${starred}page`,
+    ]);
+  });
 });
