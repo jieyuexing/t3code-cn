@@ -183,10 +183,12 @@ const webAppName = (app: WebApp, account: string | null) =>
 async function showWebAppMenu(event: React.MouseEvent, web: WebApps, app: WebApp, slot?: WebApp) {
   event.preventDefault();
   const api = readLocalApi();
-  if (api === undefined || !web.canEdit) return;
+  // Jira's pin is this device's own; the sites' pins and everyone's order are the bookmarks'.
+  const canUnpin = web.canEdit || app.kind === "jira";
+  if (api === undefined || !canUnpin) return;
   const action = await api.contextMenu.show(
     [
-      ...(slot ? [{ id: "show" as const, label: "Move to rail" }] : []),
+      ...(slot && web.canEdit ? [{ id: "show" as const, label: "Move to rail" }] : []),
       { id: "unpin" as const, label: "Unpin" },
     ],
     { x: event.clientX, y: event.clientY },

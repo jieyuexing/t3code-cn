@@ -72,6 +72,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
@@ -95,6 +96,7 @@ import {
 } from "~/previewStateStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { readEnvironmentScope } from "~/state/session";
 import {
   answerRpc,
   ENVIRONMENT_ID,
@@ -141,7 +143,7 @@ async function openWorkspace(
   threadIds: ReadonlyArray<string>,
   saved: Array<BrowserBookmark>,
   /** Headless tabs stream from the server instead of being drawn by this desktop. */
-  { headless = false } = {},
+  { headless = false, holding = false } = {},
 ) {
   await page.viewport(1500, 900);
   await using stack = new AsyncDisposableStack();
@@ -170,7 +172,7 @@ async function openWorkspace(
   let bookmarks = saved;
   /** While `holding`, bookmark requests wait here for the test to answer them, oldest first. */
   const server = {
-    holding: false,
+    holding,
     held: [] as Array<{ readonly method: string; readonly reply: (status?: number) => void }>,
     replaceItems: (items: Array<BrowserBookmark>) => void (bookmarks = items),
   };
@@ -197,9 +199,11 @@ async function openWorkspace(
   stack.defer(() => {
     globalThis.fetch = environmentFetch;
   });
+  let issueReads = 0;
   stack.use(
-    answerRpc(WS_METHODS.issuesList, () =>
-      Effect.succeed({
+    answerRpc(WS_METHODS.issuesList, () => {
+      issueReads += 1;
+      return Effect.succeed({
         viewers: {},
         trackers: [
           {
@@ -214,8 +218,8 @@ async function openWorkspace(
         entries: [issue("DEMO-1", "Fictional ticket one"), issue("DEMO-2", "Fictional ticket two")],
         errors: [],
         nextCursors: {},
-      }),
-    ),
+      });
+    }),
   );
   const opened: Array<{
     environmentId: string;
@@ -260,7 +264,14 @@ async function openWorkspace(
   });
   const { router } = stack.use(await openApp(`/${ENVIRONMENT_ID}/${threadIds[0]}`));
   await expect.element(page.getByText(`Answer 0 for ${threadIds[0]}.`)).toBeVisible();
-  return { app: stack.move(), router, opened, server, bookmarks: () => bookmarks };
+  return {
+    app: stack.move(),
+    router,
+    opened,
+    server,
+    bookmarks: () => bookmarks,
+    issueReads: () => issueReads,
+  };
 }
 
 const refOf = (threadId: string) => scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(threadId));
@@ -470,6 +481,37 @@ it("adds, unpins and reorders web apps from the rail", async () => {
   await vi.waitFor(() => expect(panelOf("apps-c").maximized).toBe(true));
 });
 
+it("takes Jira off the rail while the bookmarks have not been read", async () => {
+  const workspace = await openWorkspace(["unread-a"], [site("mail", "Mail", "https://m.test/")], {
+    holding: true,
+  });
+  await using _app = workspace.app;
+  const unpin = page.getByRole("menuitem", { name: "Unpin" });
+  await vi.waitFor(() => expect(railApps()).toEqual(["Jira"]));
+  await userEvent.click(await appButton("Jira"), { button: "right" });
+  await userEvent.click(unpin, { timeout: 2_000 });
+  await vi.waitFor(() => expect(railApps()).toEqual([]));
+
+  // The first read fails, and a short window has Jira in the overflow menu.
+  await userEvent.click(page.getByRole("button", { name: "Add apps" }));
+  await userEvent.click(page.getByRole("checkbox", { name: "Jira" }));
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(railApps()).toEqual(["Jira"]));
+  workspace.server.held.shift()!.reply(500);
+  await vi.waitFor(() =>
+    expect(
+      useBrowserBookmarksStore.getState().byEnvironmentId[ENVIRONMENT_ID]?.error,
+    ).not.toBeNull(),
+  );
+  await page.viewport(1500, 290);
+  await userEvent.click(page.getByRole("button", { name: "More apps" }));
+  const row = page.getByRole("button", { name: "Jira", exact: true });
+  await userEvent.click(row, { button: "right" });
+  await userEvent.click(unpin, { timeout: 2_000 });
+  await expect.element(row).not.toBeInTheDocument();
+  expect(useWebAppStore.getState().jiraPinned).toBe(false);
+});
+
 it("opens apps in the pinned browser's own thread while another thread is on screen", async () => {
   const workspace = await openWorkspace(
     ["pin-a", "pin-b"],
@@ -619,6 +661,64 @@ function fakeStreamServer() {
   };
 }
 
+it("keeps a streamed tab's control bar off the list that is its first page", async () => {
+  using stream = fakeStreamServer();
+  const workspace = await openWorkspace(["bar-a"], [], { headless: true });
+  await using _app = workspace.app;
+  await vi.waitFor(() => expect(railApps()).toEqual(["Jira"]));
+  await userEvent.click(await appButton("Jira"));
+  const take = page.getByRole("button", { name: "Take control" });
+  await expect.element(take).toBeVisible();
+  await expect.element(page.getByText("Fictional ticket one")).toBeVisible();
+
+  const refresh = page.getByTestId("jira-feed").getByRole("button", { name: "Refresh" });
+  const reachable = (button: Element) => {
+    const { left, top, width, height } = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+  };
+  const bothReachable = async (control = take) => {
+    await vi.waitFor(() => {
+      expect(reachable(control.element())).toBe(true);
+      expect(reachable(refresh.element())).toBe(true);
+    });
+    const reads = workspace.issueReads();
+    await userEvent.click(refresh, { timeout: 2_000 });
+    await vi.waitFor(() => expect(workspace.issueReads()).toBe(reads + 1));
+  };
+  await bothReachable();
+
+  // A device size moves the page below a toolbar this blank page does not show.
+  const surface = document.querySelector("[data-server-browser-surface]")!;
+  const body = surface.parentElement!.parentElement!;
+  applyPreviewServerSnapshot(refOf("bar-a"), {
+    threadId: "bar-a",
+    tabId: "tab-1",
+    runtime: "server",
+    headless: true,
+    viewport: { _tag: "freeform", width: 390, height: 844 },
+    navStatus: { _tag: "Idle" },
+    canGoBack: false,
+    canGoForward: false,
+    updatedAt: "2026-07-14T00:00:00.000Z",
+  });
+  await bothReachable();
+  expect(surface.getBoundingClientRect().top).toBe(body.getBoundingClientRect().top);
+
+  // However many lines the bar takes, it pushes the list down rather than covering it.
+  const bar = take.element().parentElement!;
+  bar.style.height = "96px";
+  await bothReachable();
+  bar.style.height = "";
+
+  await userEvent.click(take);
+  await bothReachable(page.getByRole("button", { name: "Release control" }));
+  expect(stream.connections()).toBe(1);
+
+  // A narrow window shows the panel as a sheet, which connects anew.
+  await page.viewport(700, 900);
+  await bothReachable();
+});
+
 it("steers a streamed tab ticket after ticket while this viewer controls it", async () => {
   using stream = fakeStreamServer();
   const workspace = await openWorkspace(["ticket-b", "ticket-c"], [], { headless: true });
@@ -723,13 +823,10 @@ async function leaveOnlyRemotes(
     );
   });
   await vi.waitFor(() => expect(connections()).toEqual([]), settled);
-  for (const environmentId of [ENVIRONMENT_ID, remote]) {
+  const pair = (environmentId: EnvironmentId) => {
     const connectionId = `bearer:${environmentId}`;
     const shared = { environmentId, label: environmentId, connectionId };
-    cleanup.defer(async () => {
-      await runAtomCommand(appAtomRegistry, environmentCatalog.remove, environmentId);
-    });
-    await runAtomCommand(
+    return runAtomCommand(
       appAtomRegistry,
       environmentCatalog.register,
       new BearerConnectionRegistration({
@@ -742,12 +839,18 @@ async function leaveOnlyRemotes(
         credential: new BearerConnectionCredential({ token: "token" }),
       }),
     );
+  };
+  for (const environmentId of [ENVIRONMENT_ID, remote]) {
+    cleanup.defer(async () => {
+      await runAtomCommand(appAtomRegistry, environmentCatalog.remove, environmentId);
+    });
+    await pair(environmentId);
   }
   const go = (environmentId: string) =>
     router.navigate({ to: "/$environmentId/$threadId", params: { environmentId, threadId } });
   await go(ENVIRONMENT_ID);
   const stack = cleanup.move();
-  return { go, remote, [Symbol.asyncDispose]: () => stack.disposeAsync() };
+  return { go, pair, remote, [Symbol.asyncDispose]: () => stack.disposeAsync() };
 }
 
 it("never offers one environment's bookmarks to another's browser while the next list loads", async () => {
@@ -862,6 +965,57 @@ it("saves no order over a list that could not be refreshed on coming back to it"
     expect(workspace.bookmarks().map((bookmark) => bookmark.id)).toEqual(["b", "a", "c"]),
   );
   expect(railApps()).toEqual(["B", "A", "Jira", "C"]);
+});
+
+it("offers the pinned browser by its own environment's permission, not the thread's on screen", async () => {
+  const workspace = await openWorkspace(
+    ["scope-a"],
+    [site("mail", "Mail", "https://mail.example.test/")],
+  );
+  await using _app = workspace.app;
+  let mayBrowse = true;
+  const environmentFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const response = await environmentFetch(input, init);
+    const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
+    if (mayBrowse || !url.pathname.endsWith("/api/auth/session")) return response;
+    const session = (await response.json()) as { scopes: ReadonlyArray<string> };
+    return Response.json({
+      ...session,
+      permissions: session.scopes.filter((scope) => scope !== AuthPreviewOperateScope),
+    });
+  };
+  using _fetch = { [Symbol.dispose]: () => (globalThis.fetch = environmentFetch) };
+  await using remotes = await leaveOnlyRemotes(workspace.router, "scope-a");
+  const browser = page.getByRole("button", { name: "Browser", exact: true });
+  await userEvent.click(await appButton("Mail"));
+  await vi.waitFor(() => expect(panelOf("scope-a").activeSurfaceId).toBe("browser:tab-1"));
+  await expect.element(browser).not.toHaveAttribute("aria-disabled");
+  usePinnedBrowserStore.getState().pin(refOf("scope-a"));
+  using _pin = { [Symbol.dispose]: () => usePinnedBrowserStore.getState().unpin() };
+
+  // Only the environment on screen refuses the browser: it was paired again with less access.
+  await runAtomCommand(appAtomRegistry, environmentCatalog.remove, remotes.remote);
+  mayBrowse = false;
+  await remotes.pair(remotes.remote);
+  await remotes.go(remotes.remote);
+  await vi.waitFor(() =>
+    expect(
+      [remotes.remote, ENVIRONMENT_ID].map((id) =>
+        readEnvironmentScope(id, AuthPreviewOperateScope),
+      ),
+    ).toEqual([false, true]),
+  );
+  // This computer's own environment connects again when the test ends.
+  mayBrowse = true;
+  await expect.element(page.getByRole("button", { name: "Mail", exact: true })).toBeVisible();
+  await expect.element(browser).toHaveAttribute("data-showing");
+  await expect.element(browser, { timeout: 2_000 }).not.toHaveAttribute("aria-disabled");
+  await userEvent.click(browser);
+  await vi.waitFor(() => expect(usePinnedBrowserStore.getState().sourceThreadRef).toBeNull());
+
+  // Unpinned, the browser is that thread's own, and refused.
+  await expect.element(browser).toHaveAttribute("aria-disabled", "true");
 });
 
 it("puts Jira and the sites back together when saving their order fails", async () => {

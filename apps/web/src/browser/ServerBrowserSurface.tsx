@@ -23,6 +23,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
+  type ReactNode,
   type Ref,
   useEffect,
   useEffectEvent,
@@ -208,6 +209,8 @@ export function ServerBrowserSurface(props: {
   readonly onPopup?: (tabId: string) => void;
   readonly className?: string;
   readonly pdfUrl?: string | null;
+  /** Drawn in place of the page, below the control bar; the stream stays connected under it. */
+  readonly children?: ReactNode;
   readonly ref?: Ref<ServerBrowserHandle>;
 }) {
   const {
@@ -226,6 +229,7 @@ export function ServerBrowserSurface(props: {
     onPopup,
     className,
     pdfUrl = null,
+    children,
     ref,
   } = props;
   const gt = useGT();
@@ -1223,6 +1227,13 @@ export function ServerBrowserSurface(props: {
                 <T>Take control to respond.</T>
               </p>
             )}
+          </div>
+        ) : null}
+        {children ? (
+          <div
+            className={cn("absolute inset-0 z-10 bg-background", visible && !covered && "visible")}
+          >
+            {children}
           </div>
         ) : null}
       </div>

@@ -5140,7 +5140,7 @@ export default function ChatView(props: ChatViewProps) {
           onCollapse={closePreviewPanelStable}
           builtins={{
             browser: {
-              available: canOperatePreview && browserAvailable,
+              available: effectiveCanOperatePreview && effectiveBrowserAvailable,
               open: createBrowserSurface,
             },
             terminal: {

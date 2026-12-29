@@ -1049,6 +1049,18 @@ export function PreviewView({
   const desktopSlotShown = Boolean(
     runtimeTabId && snapshot && !isServerTab && !showEmptyState && previewBridge,
   );
+  const emptyState = showEmptyState ? (
+    <PreviewEmptyState
+      threadRef={threadRef}
+      environmentId={threadRef.environmentId}
+      configuredUrls={configuredUrls}
+      recentEntries={recentHistoryEntries}
+      onRemoveRecent={(url) => removeUrlForThread(threadRef, url)}
+      openDisabled={serverInputDisabled}
+      onOpenUrl={(next) => void handleOpenServerUrl(next)}
+      profileId={snapshot?.profileId}
+    />
+  ) : null;
   const pageOverlays = (
     <>
       {runtimeTabId &&
@@ -1209,7 +1221,10 @@ export function PreviewView({
                 "absolute inset-x-0 bottom-0",
                 (showEmptyState || isUnreachable) && "invisible",
               )}
-              style={{ top: viewport._tag !== "fill" ? BROWSER_DEVICE_TOOLBAR_HEIGHT : 0 }}
+              style={{
+                top:
+                  viewport._tag !== "fill" && !showEmptyState ? BROWSER_DEVICE_TOOLBAR_HEIGHT : 0,
+              }}
             >
               <ServerBrowserSurface
                 key={runtimeTabId}
@@ -1232,7 +1247,9 @@ export function PreviewView({
                 onPopup={(popupTabId) => showPreviewPopup(threadRef, popupTabId, "panel")}
                 // Stays connected under the empty state so a URL picked there reaches the page.
                 className="absolute inset-0 h-full w-full"
-              />
+              >
+                {emptyState}
+              </ServerBrowserSurface>
             </div>
           </>
         ) : runtimeTabId && snapshot && !showEmptyState ? (
@@ -1253,18 +1270,7 @@ export function PreviewView({
             </div>
           )
         ) : null}
-        {showEmptyState ? (
-          <PreviewEmptyState
-            threadRef={threadRef}
-            environmentId={threadRef.environmentId}
-            configuredUrls={configuredUrls}
-            recentEntries={recentHistoryEntries}
-            onRemoveRecent={(url) => removeUrlForThread(threadRef, url)}
-            openDisabled={serverInputDisabled}
-            onOpenUrl={(next) => void handleOpenServerUrl(next)}
-            profileId={snapshot?.profileId}
-          />
-        ) : null}
+        {isServerTab ? null : emptyState}
         {snapshot && desktopOverlay ? (
           <ZoomIndicator zoomFactor={desktopOverlay.zoomFactor} />
         ) : null}
