@@ -1,7 +1,5 @@
 // fork：会话实时摄像头的状态机。手机每秒送一帧给电脑，电脑的答复里带着 Agent 的指令。
 // 同一时刻全 App 只有一个实况。用户自己录的放进所属会话的输入框，Agent 录的直接传到电脑。
-import type { AgentVideo } from "./liveCameraAgentVideo.cn";
-
 export type CameraFacing = "back" | "front";
 
 export type LiveCameraError =
@@ -42,6 +40,15 @@ export interface LiveCameraClip {
   readonly hasAudio: boolean;
   /** 有值时不进输入框，直接传到电脑上的这一段。 */
   readonly agentRecordingId?: string;
+}
+
+export interface AgentVideo {
+  readonly threadKey: string;
+  /** 电脑上的那一段。 */
+  readonly recordingId: string;
+  /** 没录成时为 null，只告诉电脑不用等。 */
+  readonly clip: LiveCameraClip | null;
+  readonly problem: LiveCameraError | null;
 }
 
 /** Agent 让手机做的一件事，跟着送帧的答复来。 */

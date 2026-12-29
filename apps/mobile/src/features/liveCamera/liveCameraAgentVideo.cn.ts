@@ -1,14 +1,7 @@
 // fork：把 Agent 录的视频直接传到电脑上那一段的录制目录，不进输入框。
-import type { LiveCameraClip, LiveCameraError } from "./liveCameraSession.cn";
+import type { AgentVideo } from "./liveCameraSession.cn";
 
-export interface AgentVideo {
-  readonly threadKey: string;
-  /** 电脑上的那一段。 */
-  readonly recordingId: string;
-  /** 没录成时为 null，只告诉电脑不用等。 */
-  readonly clip: LiveCameraClip | null;
-  readonly problem: LiveCameraError | null;
-}
+export type { AgentVideo };
 
 const MAX_WAIT_MS = 10_000;
 
