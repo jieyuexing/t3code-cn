@@ -1333,7 +1333,46 @@ describe("DesktopBrowserHost", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("a new backend shows the dialogs the old one never answered", () =>
+  it.effect.each([
+    ["the turn ending", { restarted: false, focused: true }],
+    ["a new backend", { restarted: true, focused: true }],
+    ["the turn ending while another app is in front", { restarted: false, focused: false }],
+    ["a new backend while another app is in front", { restarted: true, focused: false }],
+  ] as const)("an unanswered dialog shows once after %s", ([, { restarted, focused }]) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const host = yield* makeDrawnHost;
+        const { tab } = makeDebuggee();
+        const page = tab.webContents as unknown as NodeEvents.EventEmitter;
+        const window = Object.assign(new NodeEvents.EventEmitter(), {
+          isDestroyed: () => false,
+          isVisible: () => true,
+          isMinimized: () => false,
+          isFocused: () => focused,
+        });
+        Object.assign(page, { hostWebContents: { getOwnerBrowserWindow: () => window } });
+        const native = vi.fn();
+        page.on("-run-dialog", native);
+        host.attach(key, tab);
+        host.setShown(key, true);
+        yield* watchReplies(host);
+        const turn = (active: boolean) =>
+          host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
+        yield* turn(true);
+        yield* command(host, 1, "Input.dispatchMouseEvent");
+        yield* settle;
+        page.emit("-run-dialog", { message: "Unanswered" }, vi.fn());
+        expect(native).not.toHaveBeenCalled();
+        yield* restarted ? watchReplies(host) : turn(false);
+        expect(native).toHaveBeenCalledTimes(focused ? 1 : 0);
+        window.emit("focus");
+        window.emit("focus");
+        expect(native).toHaveBeenCalledTimes(1);
+      }),
+    ),
+  );
+
+  it.effect("a person pressing the page takes it over and sees its waiting dialog", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const host = yield* makeDrawnHost;
@@ -1350,8 +1389,9 @@ describe("DesktopBrowserHost", () => {
         yield* command(host, 1, "Input.dispatchMouseEvent");
         yield* settle;
         page.emit("-run-dialog", { message: "Unanswered" }, vi.fn());
+        page.emit("before-mouse-event", {}, { type: "mouseMove" });
         expect(native).not.toHaveBeenCalled();
-        yield* watchReplies(host);
+        page.emit("before-mouse-event", {}, { type: "mouseDown" });
         expect(native).toHaveBeenCalledTimes(1);
       }),
     ),

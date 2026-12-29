@@ -7,21 +7,36 @@ import { answersWindowHidden, keepPopupsQuiet, quietPopupOptions } from "./Backg
 
 const RUN_DIALOG = "-run-dialog";
 
-const makePage = (state: { shown: boolean; agentActing: boolean }) => {
+const makeHost = () => {
+  const state = { visible: true, minimized: false, focused: true, destroyed: false };
+  const whenAlive = (read: () => boolean) => () => {
+    if (state.destroyed) throw new TypeError("Object has been destroyed");
+    return read();
+  };
+  const window = Object.assign(new NodeEvents.EventEmitter(), {
+    isDestroyed: () => state.destroyed,
+    isVisible: whenAlive(() => state.visible),
+    isMinimized: whenAlive(() => state.minimized),
+    isFocused: whenAlive(() => state.focused),
+  });
+  const setFocus = (focused: boolean) => {
+    state.focused = focused;
+    window.emit(focused ? "focus" : "blur");
+  };
+  return { setFocus, state, window };
+};
+
+const makePage = (
+  state: { shown: boolean; agentActing: boolean },
+  host: ReturnType<typeof makeHost> | null = makeHost(),
+) => {
   const events = new NodeEvents.EventEmitter();
   const native = vi.fn();
   events.on(RUN_DIALOG, native);
-  const windowState = { visible: true, minimized: false, focused: true };
-  const window = Object.assign(new NodeEvents.EventEmitter(), {
-    isDestroyed: () => false,
-    isVisible: () => windowState.visible,
-    isMinimized: () => windowState.minimized,
-    isFocused: () => windowState.focused,
-  });
   const page = Object.assign(events, {
     isDestroyed: () => false,
     hostWebContents: {
-      getOwnerBrowserWindow: () => window,
+      getOwnerBrowserWindow: () => host?.window ?? null,
       executeJavaScript: async () => "visible",
     },
   }) as never as Electron.WebContents;
@@ -34,7 +49,17 @@ const makePage = (state: { shown: boolean; agentActing: boolean }) => {
     events.emit(RUN_DIALOG, { message: "你好" }, answer);
     return answer;
   };
-  return { alert, events, native, page, popups, state, window, windowState };
+  return {
+    alert,
+    events,
+    native,
+    page,
+    popups,
+    state,
+    setFocus: host?.setFocus ?? (() => undefined),
+    window: host?.window ?? new NodeEvents.EventEmitter(),
+    windowState: host?.state ?? {},
+  };
 };
 
 it("后台标签和 Agent 正在操作的标签不弹原生框，用户自己浏览时照常弹", () => {
@@ -92,8 +117,99 @@ it.each([
   Object.assign(page.windowState, { visible: true, minimized: false });
   page.window.emit(back);
   expect(page.native).toHaveBeenCalledTimes(1);
+});
+
+it("T3 看得见但没有焦点时一直暂扣，真的拿到焦点才补弹一次", () => {
+  const page = makePage({ shown: true, agentActing: false });
+  page.setFocus(false);
+  const answer = page.alert();
+  page.window.emit("restore");
+  page.window.emit("show");
+  page.popups.showWaiting();
+  expect(page.native).not.toHaveBeenCalled();
+
+  page.setFocus(true);
+  expect(page.native).toHaveBeenCalledExactlyOnceWith({ message: "你好" }, answer);
+  page.setFocus(false);
+  page.setFocus(true);
+  expect(page.native).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ["标签没显示", { shown: false, agentActing: false }],
+  ["Agent 还在操作", { shown: true, agentActing: true }],
+] as const)("T3 拿到焦点但%s：继续暂扣，轮到用户时补弹一次", (_name, state) => {
+  const page = makePage({ ...state });
+  page.setFocus(false);
+  page.alert();
+  page.setFocus(true);
+  expect(page.native).not.toHaveBeenCalled();
+
+  Object.assign(page.state, { shown: true, agentActing: false });
+  page.popups.showWaiting();
+  page.popups.showWaiting();
+  expect(page.native).toHaveBeenCalledTimes(1);
+});
+
+it("暂扣的对话框被答掉或页面走掉之后，T3 再拿到焦点也不弹", () => {
+  const page = makePage({ shown: true, agentActing: false });
+  page.setFocus(false);
+  page.alert();
+  page.popups.answered();
+  page.setFocus(true);
+
+  page.setFocus(false);
+  page.alert();
+  page.events.emit("-cancel-dialogs");
+  page.setFocus(true);
+  expect(page.native).not.toHaveBeenCalled();
+});
+
+it("放手时只替自己的页面答掉并摘掉监听，同一窗口里别的页面照样补弹", () => {
+  const host = makeHost();
+  const page = makePage({ shown: true, agentActing: false }, host);
+  const other = makePage({ shown: true, agentActing: false }, host);
+  host.setFocus(false);
+  const [answer, otherAnswer] = [page.alert(), other.alert()];
   page.popups.dispose();
-  expect(page.window.listenerCount(back)).toBe(0);
+  expect(answer).toHaveBeenCalledExactlyOnceWith(false, "");
+
+  host.setFocus(true);
+  expect(page.native).not.toHaveBeenCalled();
+  expect(other.native).toHaveBeenCalledExactlyOnceWith({ message: "你好" }, otherAnswer);
+  other.popups.dispose();
+  for (const event of host.window.eventNames()) expect(host.window.listenerCount(event)).toBe(0);
+});
+
+it("T3 窗口销毁后不再去问它，放手时照样答掉", () => {
+  const page = makePage({ shown: true, agentActing: false });
+  page.setFocus(false);
+  Object.assign(page.windowState, { destroyed: true });
+  const answer = page.alert();
+  page.popups.showWaiting();
+  expect(page.native).not.toHaveBeenCalled();
+  page.popups.dispose();
+  expect(answer).toHaveBeenCalledExactlyOnceWith(false, "");
+});
+
+it("用户答完一个，页面马上又弹一个：T3 没有离开前台就直接弹", () => {
+  const page = makePage({ shown: true, agentActing: false });
+  page.alert();
+  // macOS 收起对话框的那一刻，键盘焦点还没回到 T3 窗口，之后也不会再有 focus 事件。
+  Object.assign(page.windowState, { focused: false });
+  page.alert();
+  expect(page.native).toHaveBeenCalledTimes(2);
+  expect(quietPopupOptions(page.page)).toEqual({});
+});
+
+it("找不到 T3 窗口就等不到它的焦点：对话框轮到用户时照常弹，小窗不激活", () => {
+  const page = makePage({ shown: true, agentActing: true }, null);
+  page.alert();
+  expect(page.native).not.toHaveBeenCalled();
+  page.state.agentActing = false;
+  page.popups.showWaiting();
+  expect(page.native).toHaveBeenCalledTimes(1);
+  expect(quietPopupOptions(page.page)).toEqual({ show: false });
 });
 
 const makeWindow = () => {
@@ -129,9 +245,7 @@ it("用户自己浏览时弹出的小窗照常打开", () => {
 
 it("标签显示着、回合也结束了，但用户在用别的程序：小窗不激活", () => {
   const page = makePage({ shown: true, agentActing: false });
-  page.windowState.focused = false;
-  expect(quietPopupOptions(page.page)).toEqual({ show: false });
-  Object.assign(page.page.hostWebContents!, { getOwnerBrowserWindow: () => null });
+  page.setFocus(false);
   expect(quietPopupOptions(page.page)).toEqual({ show: false });
 });
 

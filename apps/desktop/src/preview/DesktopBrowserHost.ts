@@ -949,7 +949,9 @@ export const make = Effect.gen(function* () {
       agentOwnsPage: false,
       relayedPresses: 0,
       onLocalInput: (_event, input) => {
-        if (LOCAL_PRESS.has(input.type) && tab.relayedPresses === 0) tab.agentOwnsPage = false;
+        if (!LOCAL_PRESS.has(input.type) || tab.relayedPresses > 0) return;
+        tab.agentOwnsPage = false;
+        tab.popups.showWaiting();
       },
       popups: keepPopupsQuiet(debuggee.webContents, {
         shown: () => shownTabs.get(id) === true,

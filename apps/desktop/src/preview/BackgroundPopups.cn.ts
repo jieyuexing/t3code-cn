@@ -1,15 +1,22 @@
 import { PREVIEW_WINDOW_HIDDEN_METHOD } from "@t3tools/contracts/previewAutomation";
 import type * as Electron from "electron";
 
-/** Electron 内部事件：网页调 alert、confirm 时弹原生框，弹出会把 T3 激活到系统前台。prompt 在 Electron 里直接抛错。 */
+/** Electron 内部事件：网页调 alert、confirm 时弹原生框，弹出可能把 T3 激活到系统前台。prompt 在 Electron 里直接抛错。 */
 const RUN_DIALOG = "-run-dialog";
 const CANCEL_DIALOGS = "-cancel-dialogs";
 
 type RunDialog = (info: unknown, answer: (accept: boolean, promptText: string) => void) => void;
 
-interface Watching {
+interface Tab {
   readonly shown: () => boolean;
   readonly agentActing: () => boolean;
+}
+
+interface Watching {
+  /** 标签显示在屏幕上，Agent 也没在操作。 */
+  readonly usersTurn: () => boolean;
+  /** T3 窗口有没有焦点；找不到窗口时不知道，是 null。 */
+  readonly focused: () => boolean | null;
 }
 
 /** Electron 内部方法，`BrowserWindow.fromWebContents` 也靠它；拿不到时按看得见处理。 */
@@ -23,34 +30,31 @@ const hostWindowOf = (webContents: Electron.WebContents) =>
 const isOnScreen = (window: Electron.BrowserWindow | null) =>
   !window || window.isDestroyed() || (window.isVisible() && !window.isMinimized());
 
-const isFocused = (window: Electron.BrowserWindow | null) =>
-  window !== null && !window.isDestroyed() && window.isFocused();
-
 const quietPages = new WeakMap<Electron.WebContents, Watching>();
-const isQuiet = ({ shown, agentActing }: Watching) => !shown() || agentActing();
 
-/**
- * 网页弹小窗时用的窗口选项。标签显示着、回合也结束了，用户仍可能在用别的程序，
- * 所以只有 T3 窗口真的拿着焦点、标签也轮到用户时才照常激活，其余先不显示，创建后再不激活地显示。
- */
+/** 网页弹小窗时用的窗口选项：轮到用户、T3 也拿着焦点才照常激活，其余先不显示，创建后再不激活地显示。 */
 export const quietPopupOptions = (
   opener: Electron.WebContents,
 ): Electron.BrowserWindowConstructorOptions => {
   const watching = quietPages.get(opener);
-  if (!watching) return {};
-  return isQuiet(watching) || !isFocused(hostWindowOf(opener)) ? { show: false } : {};
+  return !watching || (watching.usersTurn() && watching.focused()) ? {} : { show: false };
 };
 
 /**
- * 没人在看或 Agent 正在操作的标签先不弹原生框，轮到用户时还没人回应再补弹。T3 窗口最小化或隐藏也算没人在看。
+ * 标签没轮到用户，或者用户在用别的程序时，先不弹原生框，等 T3 拿到焦点、也轮到用户时还没人回应再补弹。
  * 小窗分不清是谁打开的，可能是用户的登录窗，所以从不藏起或关掉，要不要激活见 `quietPopupOptions`。
  */
-export const keepPopupsQuiet = (webContents: Electron.WebContents, tab: Watching) => {
+export const keepPopupsQuiet = (webContents: Electron.WebContents, tab: Tab) => {
   const hostWindow = hostWindowOf(webContents);
+  // macOS 的 `isFocused` 看键盘焦点，focus、blur 事件看主窗口。对话框收起时键盘焦点可能还没回来，
+  // 之后又不再有 focus 事件，所以没收到 blur 就算还在前台。
+  let active = hostWindow?.isFocused() ?? false;
   const watching: Watching = {
-    shown: () => tab.shown() && isOnScreen(hostWindow),
-    agentActing: tab.agentActing,
+    usersTurn: () => tab.shown() && isOnScreen(hostWindow) && !tab.agentActing(),
+    focused: () => hostWindow && !hostWindow.isDestroyed() && (active || hostWindow.isFocused()),
   };
+  // 找不到窗口就永远等不到它的焦点，只能轮到用户就弹，免得页面一直停着。
+  const mayShow = () => watching.usersTurn() && watching.focused() !== false;
   const events = webContents as unknown as NodeJS.EventEmitter;
   const native = events.listeners(RUN_DIALOG) as Array<RunDialog>;
   let waiting: Parameters<RunDialog> | null = null;
@@ -58,8 +62,8 @@ export const keepPopupsQuiet = (webContents: Electron.WebContents, tab: Watching
     for (const listener of native) Reflect.apply(listener, webContents, dialog);
   };
   const onDialog: RunDialog = (...dialog) => {
-    if (isQuiet(watching)) waiting = dialog;
-    else show(dialog);
+    if (mayShow()) show(dialog);
+    else waiting = dialog;
   };
   const answered = () => {
     waiting = null;
@@ -75,13 +79,22 @@ export const keepPopupsQuiet = (webContents: Electron.WebContents, tab: Watching
     events.on(CANCEL_DIALOGS, answered);
   }
   const showWaiting = () => {
-    if (!waiting || isQuiet(watching)) return;
+    if (!waiting || !mayShow()) return;
     const dialog = waiting;
     waiting = null;
     show(dialog);
   };
+  const onFocus = () => {
+    active = true;
+    showWaiting();
+  };
+  const onBlur = () => {
+    active = false;
+  };
   hostWindow?.on("restore", showWaiting);
   hostWindow?.on("show", showWaiting);
+  hostWindow?.on("focus", onFocus);
+  hostWindow?.on("blur", onBlur);
   return {
     answered,
     showWaiting,
@@ -90,6 +103,8 @@ export const keepPopupsQuiet = (webContents: Electron.WebContents, tab: Watching
       quietPages.delete(webContents);
       hostWindow?.off("restore", showWaiting);
       hostWindow?.off("show", showWaiting);
+      hostWindow?.off("focus", onFocus);
+      hostWindow?.off("blur", onBlur);
       if (webContents.isDestroyed()) return;
       webContents.off("did-create-window", onWindow);
       if (native.length === 0) return;
