@@ -299,6 +299,14 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     transcribe: (input: { locale: string; pcm: Uint8Array }) =>
       ipcRenderer.invoke(IpcChannels.APPLE_SPEECH_TRANSCRIBE_CHANNEL, input),
   },
+  haken: {
+    listMeetings: (input) => ipcRenderer.invoke(IpcChannels.HAKEN_LIST_MEETINGS_CHANNEL, input),
+    getMeeting: (input) => ipcRenderer.invoke(IpcChannels.HAKEN_GET_MEETING_CHANNEL, input),
+    getMeetingStatus: () =>
+      ipcRenderer.invoke(IpcChannels.HAKEN_GET_MEETING_STATUS_CHANNEL, undefined),
+    translate: (input) => ipcRenderer.invoke(IpcChannels.HAKEN_TRANSLATE_CHANNEL, input),
+    openNative: (target) => ipcRenderer.invoke(IpcChannels.HAKEN_OPEN_NATIVE_CHANNEL, target),
+  },
   openSystemSettings: (pane: string) =>
     ipcRenderer.invoke(IpcChannels.OPEN_SYSTEM_SETTINGS_CHANNEL, pane),
   probeRemoteEditors: () => ipcRenderer.invoke(IpcChannels.PROBE_REMOTE_EDITORS_CHANNEL, undefined),

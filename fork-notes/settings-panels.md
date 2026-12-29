@@ -4,19 +4,20 @@
 
 ## 放在哪
 
-| 定制                                | 位置                                                                    | 形态                                    |
-| ----------------------------------- | ----------------------------------------------------------------------- | --------------------------------------- |
-| Prompt suggestions 与顾问开关的分工 | 该开关下方（`status` 槽）说明；`/settings/assistant` 顶部「上下文顾问」 | 说明；顾问开关（默认关，存服务端）      |
-| 派活均衡、派活档位、跨机器分流      | `/settings/assistant`「派活与额度」                                     | 只读，读 `GET /api/cn/status`           |
-| 设备负载与 Docker 容器              | 设置 › 环境 › 列表                                                      | 资源条沿用轻量采样，Docker 手动刷新     |
-| 划词学英语                          | 浏览器 › Browsing                                                       | 开关、可逐个移除的屏蔽网站清单、⌥E 说明 |
-| 油猴与 haken 翻译桥                 | 浏览器 › Browsing                                                       | 只读状态，仅桌面版                      |
-| Prompt Refiner                      | 键位 › `composer.refine`                                                | 可改键，默认 `mod+shift+y`              |
-| Antigravity 闲置压缩                | Compact idle threads 下方（`status` 槽）                                | 说明                                    |
-| 回合速率                            | 通用 › Display                                                          | 开关，默认开                            |
-| 实时分段汇总                        | 聊天 › Activity                                                         | 开关，默认开                            |
-| `t3.json` 的 `disableCheckpoints`   | 项目页「检查点」                                                        | 只读，按检出显示                        |
-| 公司 VPN 开关与隧道流量             | 设置 › 环境 › 拓扑图选中机器的详情                                      | 开关、隧道总流量、最近连接；需本机配置  |
+| 定制                                | 位置                                                                    | 形态                                     |
+| ----------------------------------- | ----------------------------------------------------------------------- | ---------------------------------------- |
+| Prompt suggestions 与顾问开关的分工 | 该开关下方（`status` 槽）说明；`/settings/assistant` 顶部「上下文顾问」 | 说明；顾问开关（默认关，存服务端）       |
+| 派活均衡、派活档位、跨机器分流      | `/settings/assistant`「派活与额度」                                     | 只读，读 `GET /api/cn/status`            |
+| 设备负载与 Docker 容器              | 设置 › 环境 › 列表                                                      | 资源条沿用轻量采样，Docker 手动刷新      |
+| 划词学英语                          | 浏览器 › Browsing                                                       | 开关、可逐个移除的屏蔽网站清单、⌥E 说明  |
+| 油猴与 haken 翻译桥                 | 浏览器 › Browsing                                                       | 只读状态，仅桌面版                       |
+| Prompt Refiner                      | 键位 › `composer.refine`                                                | 可改键，默认 `mod+shift+y`               |
+| Antigravity 闲置压缩                | Compact idle threads 下方（`status` 槽）                                | 说明                                     |
+| 回合速率                            | 通用 › Display                                                          | 开关，默认开                             |
+| 实时分段汇总                        | 聊天 › Activity                                                         | 开关，默认开                             |
+| `t3.json` 的 `disableCheckpoints`   | 项目页「检查点」                                                        | 只读，按检出显示                         |
+| 公司 VPN 开关与隧道流量             | 设置 › 环境 › 拓扑图选中机器的详情                                      | 开关、隧道总流量、最近连接；需本机配置   |
+| haken 会议与翻译                    | 设置 › Agents › Meetings & Translation（`/settings/haken`）             | 仅 macOS 桌面端；详见 `haken-desktop.md` |
 
 ## 口径
 
