@@ -1372,6 +1372,58 @@ describe("DesktopBrowserHost", () => {
     ),
   );
 
+  // Chromium answers a focus emulation change on the page's thread, which a dialog holds until it
+  // is answered; the dialog's own command is answered off it.
+  it.effect.each([
+    ["before the guest goes idle", { driven: true, idle: "4 seconds" }],
+    ["after the turn ended and the guest went idle", { driven: true, idle: "10 seconds" }],
+    ["on a page the agent has not driven", { driven: false, idle: "0 seconds" }],
+  ] as const)("the agent can answer a dialog left open, %s", ([, { driven, idle }]) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const host = yield* makeDrawnHost;
+        const debuggee = makeDebuggee({
+          deferFocus: true,
+          answer: (method) => {
+            if (method !== "Page.handleJavaScriptDialog") return undefined;
+            debuggee.settleFocus();
+            return {};
+          },
+        });
+        host.attach(key, debuggee.tab);
+        const replies = yield* watchReplies(host);
+        const turn = (active: boolean) =>
+          host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
+        yield* turn(true);
+        if (driven) {
+          yield* command(host, 1, "Input.dispatchMouseEvent");
+          yield* settle;
+          debuggee.settleFocus();
+          yield* settle;
+        }
+        // The page's alert opens here, so from now on no focus change is answered.
+        yield* turn(false);
+        yield* TestClock.adjust(idle);
+        yield* turn(true);
+        expect(debuggee.focusEmulation).toEqual(
+          !driven ? [] : idle === "10 seconds" ? [true, false] : [true],
+        );
+
+        // Other commands wait for the guest to be focused, so only the answer can get through.
+        const before = debuggee.sent.length;
+        yield* command(host, 2, "Runtime.evaluate");
+        yield* command(host, 3, "Page.getLayoutMetrics");
+        yield* settle;
+        expect(debuggee.sent.slice(before)).toEqual(idle === "4 seconds" ? [2, 3] : []);
+        yield* command(host, 4, "Page.handleJavaScriptDialog");
+        yield* settle;
+        expect(yield* Queue.clear(replies)).toEqual([4]);
+        expect(debuggee.sent.slice(before)).toEqual([2, 3]);
+        expect(debuggee.focusEmulation.at(-1)).toBe(true);
+      }),
+    ),
+  );
+
   it.effect("a person pressing the page takes it over and sees its waiting dialog", () =>
     Effect.scoped(
       Effect.gen(function* () {

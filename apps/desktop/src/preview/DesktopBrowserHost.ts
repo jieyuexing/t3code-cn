@@ -772,7 +772,10 @@ export const make = Effect.gen(function* () {
               current === undefined || stale()
                 ? sendUnlessStale()
                 : paintUntilAnswered(tab, sendUnlessStale);
-            return change === null ? run() : change.then(run);
+            // Chromium answers a focus change on the page's thread, which an open dialog holds.
+            return change === null || method === "Page.handleJavaScriptDialog"
+              ? run()
+              : change.then(run);
           };
           return method === "Page.captureScreenshot"
             ? takeScreenshot(
