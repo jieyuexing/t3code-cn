@@ -33,7 +33,18 @@
     "apps/mobile/src/i18n/translations/pt-BR.json",
     "apps/mobile/src/i18n/translations/ru.json",
     "apps/mobile/src/i18n/translations/sv.json",
-    "apps/mobile/src/i18n/translations/zh.json"
+    "apps/mobile/src/i18n/translations/zh.json",
+    "apps/desktop/src/i18n/translations/de.json",
+    "apps/desktop/src/i18n/translations/en.json",
+    "apps/desktop/src/i18n/translations/es.json",
+    "apps/desktop/src/i18n/translations/fr.json",
+    "apps/desktop/src/i18n/translations/ja.json",
+    "apps/desktop/src/i18n/translations/ko.json",
+    "apps/desktop/src/i18n/translations/pl.json",
+    "apps/desktop/src/i18n/translations/pt-BR.json",
+    "apps/desktop/src/i18n/translations/ru.json",
+    "apps/desktop/src/i18n/translations/sv.json",
+    "apps/desktop/src/i18n/translations/zh.json"
   ],
   "ignore": []
 }

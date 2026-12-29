@@ -24,23 +24,40 @@ export type DubSynthesisOutcome =
       readonly message: string;
     };
 
-type DubFailure = Extract<DubSynthesisOutcome, { readonly ok: false }>;
+const DEFAULT_DUB_ERROR_MESSAGES = {
+  startFailed: "本机配音服务启动失败",
+  notConfigured: "这台电脑没有安装本机配音",
+  invalidWav: "本机配音服务没有返回可用的 wav 音频",
+  busy: "本机配音正忙",
+  invalidInput: "本机配音服务不接受这段文字",
+  invalidAudio: "本机配音服务生成的音频不可用",
+  synthesisFailed: "本机配音合成失败",
+  timeout: "本机配音超时",
+  unreachable: "本机配音服务连不上",
+};
+
+export type DubErrorMessage = keyof typeof DEFAULT_DUB_ERROR_MESSAGES;
+type DubFailure = Omit<Extract<DubSynthesisOutcome, { readonly ok: false }>, "message"> & {
+  readonly messageKey: DubErrorMessage;
+};
+type DubResult = Extract<DubSynthesisOutcome, { readonly ok: true }> | DubFailure;
 
 export interface DubTtsClientOptions {
   readonly env?: NodeJS.ProcessEnv | undefined;
   readonly fetch?: typeof fetch | undefined;
   readonly now?: (() => number) | undefined;
   readonly slotWaitMs?: number | undefined;
+  readonly errorMessage?: (key: DubErrorMessage) => string;
 }
 
 export const isDubText = (text: unknown): text is string =>
   typeof text === "string" && text.trim().length > 0 && text.length <= MAX_DUB_TEXT_CHARS;
 
-const fail = (status: number, code: string, message: string): DubFailure => ({
+const fail = (status: number, code: string, messageKey: DubErrorMessage): DubFailure => ({
   ok: false,
   status,
   code,
-  message,
+  messageKey,
 });
 
 const isConnectionRefused = (cause: unknown) =>
@@ -55,20 +72,16 @@ function runStartCommand(env: NodeJS.ProcessEnv): Promise<DubFailure | null> {
       stdio: "ignore",
       timeout: START_TIMEOUT_MS,
     });
-    const failed = fail(503, "dub_start_failed", "本机配音服务启动失败");
+    const failed = fail(503, "dub_start_failed", "startFailed");
     child.once("error", (error: NodeJS.ErrnoException) =>
-      resolve(
-        error.code === "ENOENT"
-          ? fail(503, "dub_not_configured", "这台电脑没有安装本机配音")
-          : failed,
-      ),
+      resolve(error.code === "ENOENT" ? fail(503, "dub_not_configured", "notConfigured") : failed),
     );
     child.once("exit", (code) => resolve(code === 0 ? null : failed));
   });
 }
 
-async function readWav(response: Response): Promise<DubSynthesisOutcome> {
-  const badOutput = fail(502, "dub_bad_output", "本机配音服务没有返回可用的 wav 音频");
+async function readWav(response: Response): Promise<DubResult> {
+  const badOutput = fail(502, "dub_bad_output", "invalidWav");
   if (Number(response.headers.get("content-length") ?? 0) > MAX_AUDIO_BYTES) return badOutput;
   const bytes = Buffer.from(await response.arrayBuffer());
   const isWav =
@@ -84,11 +97,11 @@ async function serviceFailure(response: Response): Promise<DubFailure> {
     .json()
     .then((body) => (body as { error?: { code?: unknown } } | null)?.error?.code)
     .catch(() => undefined);
-  if (response.status === 429) return fail(429, "dub_rate_limited", "本机配音正忙");
-  if (code === "invalid_input") return fail(400, "dub_invalid_input", "本机配音服务不接受这段文字");
+  if (response.status === 429) return fail(429, "dub_rate_limited", "busy");
+  if (code === "invalid_input") return fail(400, "dub_invalid_input", "invalidInput");
   return code === "bad_output"
-    ? fail(502, "dub_bad_output", "本机配音服务生成的音频不可用")
-    : fail(502, "dub_synthesis_failed", "本机配音合成失败");
+    ? fail(502, "dub_bad_output", "invalidAudio")
+    : fail(502, "dub_synthesis_failed", "synthesisFailed");
 }
 
 /** 只在真实配音请求里调用：连不上本机服务时才执行一次 `dub-tts start`。 */
@@ -144,7 +157,7 @@ export function makeDubTtsClient(options: DubTtsClientOptions = {}) {
     else inFlight -= 1;
   };
 
-  const request = async (text: string, signal: AbortSignal): Promise<DubSynthesisOutcome> => {
+  const request = async (text: string, signal: AbortSignal): Promise<DubResult> => {
     const post = () =>
       fetchImpl(DUB_TTS_ENDPOINT, {
         method: "POST",
@@ -174,26 +187,37 @@ export function makeDubTtsClient(options: DubTtsClientOptions = {}) {
     return response.ok ? readWav(response) : serviceFailure(response);
   };
 
+  const synthesize = async (
+    text: string,
+    { signal, timeoutMs }: { readonly signal?: AbortSignal; readonly timeoutMs: number },
+  ): Promise<DubResult> => {
+    const deadline = AbortSignal.timeout(timeoutMs);
+    const cancel = signal ? AbortSignal.any([deadline, signal]) : deadline;
+    const timedOut = () => fail(504, "dub_timeout", "timeout");
+    if (!(await takeSlot(cancel))) {
+      return deadline.aborted ? timedOut() : fail(429, "dub_rate_limited", "busy");
+    }
+    try {
+      return await request(text, cancel);
+    } catch {
+      return deadline.aborted ? timedOut() : fail(502, "dub_synthesis_failed", "unreachable");
+    } finally {
+      releaseSlot();
+    }
+  };
+
   return {
     async synthesize(
       text: string,
-      { signal, timeoutMs }: { readonly signal?: AbortSignal; readonly timeoutMs: number },
+      input: Parameters<typeof synthesize>[1],
     ): Promise<DubSynthesisOutcome> {
-      const deadline = AbortSignal.timeout(timeoutMs);
-      const cancel = signal ? AbortSignal.any([deadline, signal]) : deadline;
-      const timedOut = () => fail(504, "dub_timeout", "本机配音超时");
-      if (!(await takeSlot(cancel))) {
-        return deadline.aborted ? timedOut() : fail(429, "dub_rate_limited", "本机配音正忙");
-      }
-      try {
-        return await request(text, cancel);
-      } catch {
-        return deadline.aborted
-          ? timedOut()
-          : fail(502, "dub_synthesis_failed", "本机配音服务连不上");
-      } finally {
-        releaseSlot();
-      }
+      const outcome = await synthesize(text, input);
+      if (outcome.ok) return outcome;
+      const { messageKey, ...failure } = outcome;
+      return {
+        ...failure,
+        message: options.errorMessage?.(messageKey) ?? DEFAULT_DUB_ERROR_MESSAGES[messageKey],
+      };
     },
   };
 }

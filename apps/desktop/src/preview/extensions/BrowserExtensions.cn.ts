@@ -7,7 +7,12 @@ import * as Effect from "effect/Effect";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { BRIDGE_URL_ARGUMENT_PREFIX, BRIDGE_URL_SYNC_CHANNEL } from "./ExtensionProtocol.cn.ts";
+import { getScriptPanelMessages } from "../../i18n/previewMessages.cn.ts";
+import {
+  BRIDGE_URL_ARGUMENT_PREFIX,
+  BRIDGE_URL_SYNC_CHANNEL,
+  SCRIPT_PANEL_MESSAGES_SYNC_CHANNEL,
+} from "./ExtensionProtocol.cn.ts";
 import {
   BRIDGE_TOKEN_HEADER,
   KISS_SCRIPT_ROUTE,
@@ -82,6 +87,10 @@ function ensureBridgeUrlIpcInstalled(): void {
   ipcMain.on(BRIDGE_URL_SYNC_CHANNEL, (event) => {
     const senderUrl = event.senderFrame?.url || event.sender.getURL();
     event.returnValue = isAllowedExtensionUrl(senderUrl) ? (activeBridge?.baseUrl ?? null) : null;
+  });
+  ipcMain.on(SCRIPT_PANEL_MESSAGES_SYNC_CHANNEL, (event) => {
+    const senderUrl = event.senderFrame?.url || event.sender.getURL();
+    event.returnValue = isAllowedExtensionUrl(senderUrl) ? getScriptPanelMessages() : null;
   });
 }
 

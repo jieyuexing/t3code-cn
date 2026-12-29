@@ -5,6 +5,7 @@ import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { msg } from "gt-i18n";
 import { isDubText, makeDubTtsClient, MAX_DUB_TEXT_CHARS } from "@t3tools/shared/browserDubTts.cn";
 import {
   BrowserTranslateCache,
@@ -14,6 +15,13 @@ import {
   runDesktopOcr,
   splitOcrParagraphs,
 } from "@t3tools/shared/browserTranslateSupport.cn";
+
+import { m } from "../../i18n/messages.ts";
+import {
+  dubErrorMessage,
+  imageFetchMessages,
+  ocrMessages,
+} from "../../i18n/browserBridgeMessages.cn.ts";
 
 const HAKEN_BIN_ENV = "T3CODE_CN_HAKEN_BIN";
 const BRIDGE_SERVER_STATE_FILE = "cn-browser-bridge.json";
@@ -377,7 +385,11 @@ type HakenParseResult =
 
 function interpretHakenRun(result: HakenRunResult, timeoutMessage: string): HakenParseResult {
   if (result.spawnError) {
-    return { ok: false, code: "haken_missing", message: "本机未装 haken" };
+    return {
+      ok: false,
+      code: "haken_missing",
+      message: m(msg("haken is not installed")),
+    };
   }
   if (result.timedOut) {
     return { ok: false, code: "haken_timeout", message: timeoutMessage };
@@ -386,27 +398,45 @@ function interpretHakenRun(result: HakenRunResult, timeoutMessage: string): Hake
     result.stdout.trim() === "" &&
     (result.code === 2 || /unrecognized subcommand/iu.test(result.stderr))
   ) {
-    return { ok: false, code: "haken_outdated", message: "haken 版本过旧，请更新" };
+    return {
+      ok: false,
+      code: "haken_outdated",
+      message: m(msg("Update haken to continue")),
+    };
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(result.stdout.trim());
   } catch {
-    return { ok: false, code: "haken_bad_output", message: "haken 输出不是合法 JSON" };
+    return {
+      ok: false,
+      code: "haken_bad_output",
+      message: m(msg("haken returned invalid JSON")),
+    };
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return { ok: false, code: "haken_bad_output", message: "haken 输出不是 JSON 对象" };
+    return {
+      ok: false,
+      code: "haken_bad_output",
+      message: m(msg("haken did not return a JSON object")),
+    };
   }
   const record = parsed as Record<string, unknown>;
   if (record.schema_version !== undefined && record.schema_version !== 1) {
-    return { ok: false, code: "haken_bad_output", message: "haken 输出的 schema_version 不是 1" };
+    return {
+      ok: false,
+      code: "haken_bad_output",
+      message: m(msg("haken returned a schema_version other than 1")),
+    };
   }
   if (result.code === 0) {
     return { ok: true, data: record };
   }
   const errorCode = typeof record.error_code === "string" ? record.error_code : "translate_failed";
   const message =
-    typeof record.error === "string" && record.error.length > 0 ? record.error : "haken 执行失败";
+    typeof record.error === "string" && record.error.length > 0
+      ? record.error
+      : m(msg("haken failed"));
   return { ok: false, code: errorCode, message };
 }
 
@@ -522,32 +552,56 @@ function validateTranslateBody(
   | { readonly ok: true; readonly body: ValidatedTranslateBody }
   | { readonly ok: false; readonly message: string } {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return { ok: false, message: "请求体必须是 JSON 对象" };
+    return {
+      ok: false,
+      message: m(msg("The request body must be a JSON object")),
+    };
   }
   const obj = raw as Record<string, unknown>;
   if (typeof obj.pageUrl !== "string" || obj.pageUrl.trim().length === 0) {
-    return { ok: false, message: "缺少必填字段 pageUrl" };
+    return {
+      ok: false,
+      message: m(msg("Missing required field: pageUrl")),
+    };
   }
   if (obj.pageTitle !== undefined && typeof obj.pageTitle !== "string") {
-    return { ok: false, message: "pageTitle 必须是字符串" };
+    return {
+      ok: false,
+      message: m(msg("pageTitle must be a string")),
+    };
   }
   if (obj.from !== undefined && typeof obj.from !== "string") {
-    return { ok: false, message: "from 必须是字符串" };
+    return {
+      ok: false,
+      message: m(msg("from must be a string")),
+    };
   }
   if (obj.to !== undefined && typeof obj.to !== "string") {
-    return { ok: false, message: "to 必须是字符串" };
+    return {
+      ok: false,
+      message: m(msg("to must be a string")),
+    };
   }
   if (obj.mode === "image") {
     const imageUrl = typeof obj.imageUrl === "string" ? obj.imageUrl.trim() : "";
     const imageDataUrl = typeof obj.imageDataUrl === "string" ? obj.imageDataUrl.trim() : "";
     if (!imageUrl && !imageDataUrl) {
-      return { ok: false, message: "图片翻译缺少 imageUrl 或 imageDataUrl" };
+      return {
+        ok: false,
+        message: m(msg("Image translation requires imageUrl or imageDataUrl")),
+      };
     }
     if (imageUrl && !isAllowedPublicImageUrl(imageUrl)) {
-      return { ok: false, message: "imageUrl 必须是公开 HTTPS 图片地址" };
+      return {
+        ok: false,
+        message: m(msg("imageUrl must be a public HTTPS image URL")),
+      };
     }
     if (imageDataUrl && !/^data:image\/[a-z0-9.+-]+;base64,/i.test(imageDataUrl)) {
-      return { ok: false, message: "imageDataUrl 格式不合法" };
+      return {
+        ok: false,
+        message: m(msg("imageDataUrl has an invalid format")),
+      };
     }
     return {
       ok: true,
@@ -567,21 +621,33 @@ function validateTranslateBody(
     obj.segments.length === 0 ||
     obj.segments.length > MAX_SEGMENTS
   ) {
-    return { ok: false, message: `segments 必须包含 1..${MAX_SEGMENTS} 条` };
+    return {
+      ok: false,
+      message: m(msg`segments must contain 1–${{ max: String(MAX_SEGMENTS) }} entries`),
+    };
   }
   const seenKeys = new Set<string>();
   const segments: Array<TranslateSegmentInput> = [];
   let totalChars = 0;
   for (const rawSegment of obj.segments) {
     if (typeof rawSegment !== "object" || rawSegment === null || Array.isArray(rawSegment)) {
-      return { ok: false, message: "每条 segment 必须是对象" };
+      return {
+        ok: false,
+        message: m(msg("Each segment must be an object")),
+      };
     }
     const seg = rawSegment as Record<string, unknown>;
     if (typeof seg.key !== "string" || seg.key.length === 0 || seg.key.length > MAX_KEY_CHARS) {
-      return { ok: false, message: "segment.key 长度必须在 1..256 之间" };
+      return {
+        ok: false,
+        message: m(msg("segment.key must be 1–256 characters long")),
+      };
     }
     if (seenKeys.has(seg.key)) {
-      return { ok: false, message: "segment.key 必须唯一" };
+      return {
+        ok: false,
+        message: m(msg("segment.key must be unique")),
+      };
     }
     seenKeys.add(seg.key);
     if (
@@ -589,11 +655,17 @@ function validateTranslateBody(
       seg.text.length === 0 ||
       seg.text.length > MAX_SEGMENT_CHARS
     ) {
-      return { ok: false, message: "segment.text 长度必须在 1..4000 之间" };
+      return {
+        ok: false,
+        message: m(msg("segment.text must be 1–4000 characters long")),
+      };
     }
     totalChars += seg.text.length;
     if (totalChars > MAX_TOTAL_CHARS) {
-      return { ok: false, message: "segments 总字符数超出 60000 上限" };
+      return {
+        ok: false,
+        message: m(msg("segments exceed the 60,000-character limit")),
+      };
     }
     segments.push({ key: seg.key, text: seg.text });
   }
@@ -630,27 +702,50 @@ function validateTranscribeBody(
   | { readonly ok: true; readonly body: ValidatedTranscribeBody }
   | { readonly ok: false; readonly message: string } {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return { ok: false, message: "请求体必须是 JSON 对象" };
+    return {
+      ok: false,
+      message: m(msg("The request body must be a JSON object")),
+    };
   }
   const obj = raw as Record<string, unknown>;
   if (obj.format !== "wav") {
-    return { ok: false, message: "format 只支持 wav" };
+    return {
+      ok: false,
+      message: m(msg("Only WAV is supported")),
+    };
   }
   if (typeof obj.pageUrl !== "string" || obj.pageUrl.trim().length === 0) {
-    return { ok: false, message: "缺少必填字段 pageUrl" };
+    return {
+      ok: false,
+      message: m(msg("Missing required field: pageUrl")),
+    };
   }
   if (obj.pageTitle !== undefined && typeof obj.pageTitle !== "string") {
-    return { ok: false, message: "pageTitle 必须是字符串" };
+    return {
+      ok: false,
+      message: m(msg("pageTitle must be a string")),
+    };
   }
   if (obj.language !== undefined && typeof obj.language !== "string") {
-    return { ok: false, message: "language 必须是字符串" };
+    return {
+      ok: false,
+      message: m(msg("language must be a string")),
+    };
   }
   const language = (obj.language?.trim().split(/[-_]/u)[0] ?? "").toLowerCase() || "en";
   if (!TRANSCRIBE_LANGUAGES.has(language)) {
-    return { ok: false, message: `language 只支持 ${[...TRANSCRIBE_LANGUAGES].join("/")}` };
+    return {
+      ok: false,
+      message: m(
+        msg`Supported language values: ${{ languages: [...TRANSCRIBE_LANGUAGES].join("/") }}`,
+      ),
+    };
   }
   if (typeof obj.audio !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/u.test(obj.audio)) {
-    return { ok: false, message: "audio 必须是 base64 编码的 wav" };
+    return {
+      ok: false,
+      message: m(msg("audio must be a base64-encoded WAV")),
+    };
   }
   const audio = Buffer.from(obj.audio, "base64");
   if (
@@ -658,7 +753,10 @@ function validateTranscribeBody(
     audio.toString("latin1", 0, 4) !== "RIFF" ||
     audio.toString("latin1", 8, 12) !== "WAVE"
   ) {
-    return { ok: false, message: "audio 不是 wav 文件" };
+    return {
+      ok: false,
+      message: m(msg("audio is not a WAV file")),
+    };
   }
   return {
     ok: true,
@@ -680,10 +778,20 @@ function interpretTranscribeRun(result: HakenRunResult):
       readonly message: string;
     } {
   if (result.spawnError) {
-    return { ok: false, status: 503, code: "haken_missing", message: "本机未装 haken" };
+    return {
+      ok: false,
+      status: 503,
+      code: "haken_missing",
+      message: m(msg("haken is not installed")),
+    };
   }
   if (result.timedOut) {
-    return { ok: false, status: 504, code: "transcribe_timeout", message: "haken 转写超时" };
+    return {
+      ok: false,
+      status: 504,
+      code: "transcribe_timeout",
+      message: m(msg("haken transcription timed out")),
+    };
   }
   let record: Record<string, unknown> | null = null;
   try {
@@ -701,7 +809,7 @@ function interpretTranscribeRun(result: HakenRunResult):
       message:
         reported.slice(0, MAX_ERROR_MESSAGE_CHARS) ||
         lastLine(result.stderr) ||
-        `haken 转写失败（退出码 ${result.code}）`,
+        m(msg`haken transcription failed (exit code ${{ code: String(result.code) }})`),
     };
   }
   if (record === null || !Array.isArray(record.segments)) {
@@ -709,7 +817,7 @@ function interpretTranscribeRun(result: HakenRunResult):
       ok: false,
       status: 502,
       code: "haken_bad_output",
-      message: "haken transcribe 输出缺少 segments 数组",
+      message: m(msg("haken transcribe returned no segments array")),
     };
   }
   const segments: Array<TranscriptSegment> = [];
@@ -757,7 +865,9 @@ function readJsonBody(
         resolve({
           ok: false,
           tooLarge: true,
-          message: `请求体超过 ${Math.round(maxBytes / 1024)} KiB 上限`,
+          message: m(
+            msg`The request body exceeds the ${{ limit: String(Math.round(maxBytes / 1024)) }} KiB limit`,
+          ),
         });
         // 这里销毁请求会在客户端读到 413 前重置连接；剩余请求体由 Node 丢弃。
         return;
@@ -769,13 +879,21 @@ function readJsonBody(
       try {
         resolve({ ok: true, data: JSON.parse(Buffer.concat(chunks).toString("utf8")) });
       } catch {
-        resolve({ ok: false, tooLarge: false, message: "请求体不是合法 JSON" });
+        resolve({
+          ok: false,
+          tooLarge: false,
+          message: m(msg("The request body is not valid JSON")),
+        });
       }
     });
     req.on("error", () => {
       if (failed) return;
       failed = true;
-      resolve({ ok: false, tooLarge: false, message: "读取请求体失败" });
+      resolve({
+        ok: false,
+        tooLarge: false,
+        message: m(msg("Couldn’t read the request body")),
+      });
     });
   });
 }
@@ -958,7 +1076,12 @@ export async function startBrowserTranslateBridge(
     filePath: NodePath.join(stateDir, "cn-browser-translate-cache.json"),
   });
   const providerBalancer = new WarmProviderBalancer({ now });
-  const dubTts = makeDubTtsClient({ env, fetch: options.dubFetch, now });
+  const dubTts = makeDubTtsClient({
+    env,
+    fetch: options.dubFetch,
+    now,
+    errorMessage: dubErrorMessage,
+  });
 
   let cachedConfig: { readonly value: HakenBrowserConfig; readonly expiresAt: number } | null =
     null;
@@ -986,7 +1109,7 @@ export async function startBrowserTranslateBridge(
       timeoutMs: CONFIG_TIMEOUT_MS,
       env,
     });
-    const parsed = interpretHakenRun(raw, "haken 读取配置超时");
+    const parsed = interpretHakenRun(raw, m(msg("Reading haken configuration timed out")));
     if (!parsed.ok) {
       const hakenState =
         parsed.code === "haken_missing" || parsed.code === "haken_outdated" ? parsed.code : "error";
@@ -998,7 +1121,7 @@ export async function startBrowserTranslateBridge(
         ok: false,
         haken: "error",
         code: "haken_bad_output",
-        message: "haken browser config 输出缺少必要字段",
+        message: m(msg("haken browser config returned incomplete settings")),
       };
     }
     cachedConfig = { value: config, expiresAt: current + CONFIG_CACHE_TTL_MS };
@@ -1018,11 +1141,15 @@ export async function startBrowserTranslateBridge(
       timeoutMs: VOCAB_TIMEOUT_MS,
       env,
     });
-    const parsed = interpretHakenRun(raw, "haken 读取生词本超时");
+    const parsed = interpretHakenRun(raw, m(msg("Reading the haken vocabulary list timed out")));
     if (!parsed.ok) return parsed;
     const entries = parseVocabEntries(parsed.data);
     if (entries === null) {
-      return { ok: false, code: "haken_bad_output", message: "haken vocab list 输出缺少 entries" };
+      return {
+        ok: false,
+        code: "haken_bad_output",
+        message: m(msg("haken vocab list returned no entries")),
+      };
     }
     cachedVocab = { value: entries, expiresAt: current + VOCAB_CACHE_TTL_MS };
     return { ok: true, entries };
@@ -1046,14 +1173,14 @@ export async function startBrowserTranslateBridge(
       timeoutMs: input.timeoutMs,
       env,
     });
-    const parsed = interpretHakenRun(raw, "haken 翻译超时");
+    const parsed = interpretHakenRun(raw, m(msg("haken translation timed out")));
     if (!parsed.ok) return parsed;
     const results = parseHakenTranslateResults(parsed.data, input.segments);
     if (results === null) {
       return {
         ok: false as const,
         code: "haken_bad_output",
-        message: "haken translate 输出缺少 results 数组",
+        message: m(msg("haken translate returned no results array")),
       };
     }
     return { ok: true as const, results };
@@ -1138,7 +1265,7 @@ export async function startBrowserTranslateBridge(
         schema_version: 1,
         status: "error",
         code: "forbidden",
-        message: "仅允许内置油猴扩展调用",
+        message: m(msg("Only the built-in Violentmonkey extension can make this request")),
       });
       return;
     }
@@ -1149,7 +1276,7 @@ export async function startBrowserTranslateBridge(
         schema_version: 1,
         status: "error",
         code: "translate_invalid_input",
-        message: "非法请求路径",
+        message: m(msg("Invalid request path")),
       });
       return;
     }
@@ -1197,7 +1324,7 @@ export async function startBrowserTranslateBridge(
           status: "error",
           code: "dub_invalid_input",
           message: bodyResult.ok
-            ? `text 长度必须在 1..${MAX_DUB_TEXT_CHARS} 之间`
+            ? m(msg`text must be 1–${{ max: String(MAX_DUB_TEXT_CHARS) }} characters long`)
             : bodyResult.message,
         });
         return;
@@ -1249,7 +1376,7 @@ export async function startBrowserTranslateBridge(
           schema_version: 1,
           status: "error",
           code: "transcribe_busy",
-          message: "本机转写正忙，请稍后重试",
+          message: m(msg("Local transcription is busy. Try again shortly.")),
         });
         return;
       }
@@ -1386,7 +1513,7 @@ export async function startBrowserTranslateBridge(
           schema_version: 1,
           status: "error",
           code: "translate_failed",
-          message: "haken 未配置网页翻译服务",
+          message: m(msg("Browser translation isn’t configured in haken")),
         });
         return;
       }
@@ -1547,7 +1674,7 @@ export async function startBrowserTranslateBridge(
         }
         let dataUrl = body.imageDataUrl ?? "";
         if (!dataUrl && body.imageUrl) {
-          const fetched = await fetchPublicImageAsDataUrl(body.imageUrl);
+          const fetched = await fetchPublicImageAsDataUrl(body.imageUrl, imageFetchMessages);
           if (!fetched.ok) {
             sendJson(res, 200, {
               schema_version: 1,
@@ -1559,7 +1686,7 @@ export async function startBrowserTranslateBridge(
           }
           dataUrl = fetched.dataUrl;
         }
-        const ocr = await runDesktopOcr(dataUrl, env);
+        const ocr = await runDesktopOcr(dataUrl, env, ocrMessages);
         if (!ocr.ok) {
           sendJson(res, 200, {
             schema_version: 1,
@@ -1575,7 +1702,7 @@ export async function startBrowserTranslateBridge(
             schema_version: 1,
             status: "error",
             code: "ocr_empty",
-            message: "图片中未识别出可翻译的文字段落",
+            message: m(msg("No text suitable for translation was found in the image")),
           });
           return;
         }
@@ -1601,7 +1728,7 @@ export async function startBrowserTranslateBridge(
             schema_version: 1,
             status: "error",
             code: "translate_failed",
-            message: "图片中有段落翻译失败，请稍后重试",
+            message: m(msg("Some image text couldn’t be translated. Try again shortly.")),
           });
           return;
         }
@@ -1663,7 +1790,7 @@ export async function startBrowserTranslateBridge(
           schema_version: 1,
           status: "error",
           code: "not_found",
-          message: "未找到托管脚本文件",
+          message: m(msg("Managed script file not found")),
         });
         return;
       }
@@ -1679,7 +1806,7 @@ export async function startBrowserTranslateBridge(
           schema_version: 1,
           status: "error",
           code: "translate_failed",
-          message: "读取托管脚本失败",
+          message: m(msg("Couldn’t read the managed script")),
         });
       }
       return;
@@ -1689,7 +1816,7 @@ export async function startBrowserTranslateBridge(
       schema_version: 1,
       status: "error",
       code: "not_found",
-      message: "未知接口",
+      message: m(msg("Unknown endpoint")),
     });
   };
 
@@ -1700,7 +1827,7 @@ export async function startBrowserTranslateBridge(
           schema_version: 1,
           status: "error",
           code: "translate_failed",
-          message: "本机翻译桥内部错误",
+          message: m(msg("The local translation bridge encountered an error")),
         });
       }
     });

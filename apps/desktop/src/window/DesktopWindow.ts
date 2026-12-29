@@ -48,6 +48,7 @@ import { trackHostComposition } from "../preview/GuestInput.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import * as BrowserExtensions from "../preview/extensions/BrowserExtensions.cn.ts";
+import { attachStudyMessages } from "../preview/study/StudySpeech.cn.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
@@ -925,6 +926,7 @@ export const make = Effect.gen(function* () {
     installContextMenu(window, window.webContents);
     window.webContents.on("did-attach-webview", (_event, contents) => {
       installContextMenu(window, contents, true);
+      attachStudyMessages(contents);
       void runPromise(previewManager.prepareWebview(contents));
     });
 

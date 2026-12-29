@@ -12,6 +12,7 @@ import { testWorkerLimit } from "../../packages/shared/src/testing/workerLimit.t
 const repoEnv = loadRepoEnv();
 const domTests = [
   "src/preview/PickPreload.test.ts",
+  "src/preview/extensions/violentmonkeyApiShim.cn.test.ts",
   "src/preview/study/StudyPreload.cn.test.ts",
   "src/preview/youtube/YoutubeNoticeLogic.cn.test.ts",
 ];

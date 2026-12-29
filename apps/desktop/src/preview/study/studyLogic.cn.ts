@@ -1,3 +1,5 @@
+import type { StudyMessages } from "../../i18n/previewMessages.cn.ts";
+
 import type { StudyOutcome } from "./StudyProtocol.cn.ts";
 
 const MAX_AUTO_POP_CHARS = 1000;
@@ -81,19 +83,19 @@ const list = (value: unknown): ReadonlyArray<Record<string, unknown>> =>
       )
     : [];
 
-const RETRY_NOTICE: StudyNotice = { text: "查询失败，点此重试", retry: true };
-const TRANSLATION_OFF = "haken 未开启翻译外发";
-
-function translationNotice(unavailable: ReadonlyArray<Record<string, unknown>>): StudyNotice {
+function translationNotice(
+  unavailable: ReadonlyArray<Record<string, unknown>>,
+  copy: StudyMessages,
+): StudyNotice {
   const code = unavailable.find((item) => item.part === "translation")?.code;
-  if (code === "translation_timeout") return { text: "翻译超时", retry: true };
+  if (code === "translation_timeout") return { text: copy.translationTimeout, retry: true };
   if (code === "lookup_denied" || code === "translation_off") {
-    return { text: TRANSLATION_OFF, retry: false };
+    return { text: copy.translationDisabled, retry: false };
   }
-  return { text: "翻译服务暂不可用", retry: false };
+  return { text: copy.translationUnavailable, retry: false };
 }
 
-export function lookupView(outcome: StudyOutcome): StudyView {
+export function lookupView(outcome: StudyOutcome, copy: StudyMessages): StudyView {
   if (outcome.status === "skipped") return { type: "hidden" };
   if (outcome.status === "error") {
     switch (outcome.code) {
@@ -101,24 +103,24 @@ export function lookupView(outcome: StudyOutcome): StudyView {
       case "haken_outdated":
         return { type: "hidden" };
       case "study_no_result":
-        return { type: "notice", notice: { text: "没查到这个词", retry: false } };
+        return { type: "notice", notice: { text: copy.wordNotFound, retry: false } };
       case "lookup_denied":
         return {
           type: "notice",
-          notice: { text: `暂时无法查询：${TRANSLATION_OFF}`, retry: false },
+          notice: { text: copy.lookupDenied, retry: false },
         };
       case "study_unavailable":
         return {
           type: "notice",
-          notice: { text: "暂时无法查询：词典没有结果，翻译也不可用", retry: false },
+          notice: { text: copy.lookupUnavailable, retry: false },
         };
       case "study_invalid_input":
         return {
           type: "notice",
-          notice: { text: "暂时无法查询：选中的文字不合要求", retry: false },
+          notice: { text: copy.invalidSelection, retry: false },
         };
       default:
-        return { type: "notice", notice: RETRY_NOTICE };
+        return { type: "notice", notice: { text: copy.lookupRetry, retry: true } };
     }
   }
   const data = outcome.data;
@@ -144,9 +146,9 @@ export function lookupView(outcome: StudyOutcome): StudyView {
             return zh || en ? [{ pos: str(item.pos) ?? "", zh, en }] : [];
           }),
       excerpt: sentence ? null : str(data.dictionary_excerpt),
-      translation: str(data.translation) ?? translationNotice(unavailable),
+      translation: str(data.translation) ?? translationNotice(unavailable, copy),
       vocabHint: unavailable.some((item) => item.code === "history_write_failed")
-        ? "查词历史未写入"
+        ? copy.historyFailed
         : null,
     },
   };
@@ -156,18 +158,18 @@ export type ExplainView =
   | { readonly type: "markdown"; readonly markdown: string; readonly provider: string | null }
   | { readonly type: "notice"; readonly notice: StudyNotice };
 
-const EXPLAIN_NOTICES: Readonly<Record<string, StudyNotice>> = {
-  explain_quota: { text: "讲解额度用完，稍后再试", retry: false },
-  explain_task_off: { text: "haken 没有绑定讲解模型", retry: false },
-  explain_denied: { text: "haken 未开启讲解外发", retry: false },
-  explain_timeout: { text: "讲解超时", retry: true },
-  explain_failed: { text: "讲解失败", retry: true },
-  haken_missing: { text: "本机未装 haken，讲解不可用", retry: false },
-  haken_outdated: { text: "haken 版本过旧，请更新", retry: false },
-  haken_timeout: { text: "讲解超时，点此重试", retry: true },
-};
+const explainNotices = (copy: StudyMessages): Readonly<Record<string, StudyNotice>> => ({
+  explain_quota: { text: copy.explainQuota, retry: false },
+  explain_task_off: { text: copy.explainTaskOff, retry: false },
+  explain_denied: { text: copy.explainDenied, retry: false },
+  explain_timeout: { text: copy.explainTimeout, retry: true },
+  explain_failed: { text: copy.explainFailed, retry: true },
+  haken_missing: { text: copy.explainHakenMissing, retry: false },
+  haken_outdated: { text: copy.hakenOutdated, retry: false },
+  haken_timeout: { text: copy.explainTimeoutRetry, retry: true },
+});
 
-export function explainView(outcome: StudyOutcome): ExplainView {
+export function explainView(outcome: StudyOutcome, copy: StudyMessages): ExplainView {
   if (outcome.status === "ok") {
     const markdown = str(outcome.data.explanation_md);
     if (markdown !== null) {
@@ -177,7 +179,7 @@ export function explainView(outcome: StudyOutcome): ExplainView {
   const code = outcome.status === "error" ? outcome.code : "";
   return {
     type: "notice",
-    notice: EXPLAIN_NOTICES[code] ?? { text: "讲解失败，点此重试", retry: true },
+    notice: explainNotices(copy)[code] ?? { text: copy.explainRetry, retry: true },
   };
 }
 
@@ -212,13 +214,6 @@ export function markdownBlocks(markdown: string): ReadonlyArray<MarkdownBlock> {
 /** haken's `compose` input limit; longer text gets a notice instead of a request. */
 export const MAX_COMPOSE_CHARS = 2000;
 
-const TONE_LABELS: Readonly<Record<string, string>> = {
-  casual: "口语",
-  neutral: "中性",
-  formal: "正式",
-  concise: "简洁",
-};
-
 export interface ComposeResult {
   readonly mode: "to_en" | "polish";
   /** `tone` is haken's value (kept in vocabulary notes); `toneLabel` is what the card shows. */
@@ -246,33 +241,42 @@ export type ComposeView =
   | { readonly type: "result"; readonly result: ComposeResult }
   | { readonly type: "notice"; readonly notice: StudyNotice };
 
-const COMPOSE_FAILED: StudyNotice = { text: "生成失败，点此重试", retry: true };
-const COMPOSE_NOTICES: Readonly<Record<string, StudyNotice>> = {
-  compose_quota: { text: "模型额度用完，稍后再试", retry: false },
-  compose_task_off: { text: "haken 没有绑定讲解模型", retry: false },
-  compose_denied: { text: "haken 未开启讲解外发", retry: false },
-  compose_timeout: { text: "生成超时，点此重试", retry: true },
-  compose_failed: COMPOSE_FAILED,
-  study_invalid_input: { text: `文字为空或超过 ${MAX_COMPOSE_CHARS} 字`, retry: false },
-  haken_missing: { text: "本机未装 haken，不可用", retry: false },
-  haken_outdated: { text: "haken 版本过旧，请更新", retry: false },
-  haken_timeout: { text: "生成超时，点此重试", retry: true },
-};
-const SKIPPED_NOTICE: StudyNotice = { text: "内网和公司页面不使用", retry: false };
+const composeFailed = (copy: StudyMessages): StudyNotice => ({
+  text: copy.composeRetry,
+  retry: true,
+});
+const composeNotices = (copy: StudyMessages): Readonly<Record<string, StudyNotice>> => ({
+  compose_quota: { text: copy.composeQuota, retry: false },
+  compose_task_off: { text: copy.explainTaskOff, retry: false },
+  compose_denied: { text: copy.explainDenied, retry: false },
+  compose_timeout: { text: copy.composeTimeout, retry: true },
+  compose_failed: composeFailed(copy),
+  study_invalid_input: { text: copy.invalidCompose, retry: false },
+  haken_missing: { text: copy.composeHakenMissing, retry: false },
+  haken_outdated: { text: copy.hakenOutdated, retry: false },
+  haken_timeout: { text: copy.composeTimeout, retry: true },
+});
 
 const contains = (haystack: string, needle: string) =>
   haystack.toLowerCase().includes(needle.toLowerCase());
 
-export function composeView(outcome: StudyOutcome): ComposeView {
-  if (outcome.status === "skipped") return { type: "notice", notice: SKIPPED_NOTICE };
+export function composeView(outcome: StudyOutcome, copy: StudyMessages): ComposeView {
+  if (outcome.status === "skipped")
+    return { type: "notice", notice: { text: copy.restrictedPage, retry: false } };
   if (outcome.status === "ok") {
     const mode = outcome.data.mode === "polish" ? "polish" : "to_en";
+    const toneLabels: Readonly<Record<string, string>> = {
+      casual: copy.casual,
+      neutral: copy.neutral,
+      formal: copy.formal,
+      concise: copy.concise,
+    };
     const options = list(outcome.data.options).flatMap((option) => {
       const text = str(option.text);
       const tone = str(option.tone) ?? "";
       return text === null
         ? []
-        : [{ text, tone, toneLabel: TONE_LABELS[tone] ?? tone, note: str(option.note_zh) }];
+        : [{ text, tone, toneLabel: toneLabels[tone] ?? tone, note: str(option.note_zh) }];
     });
     const changes = list(outcome.data.changes).flatMap((change) => {
       const from = str(change.from);
@@ -295,5 +299,5 @@ export function composeView(outcome: StudyOutcome): ComposeView {
     }
   }
   const code = outcome.status === "error" ? outcome.code : "";
-  return { type: "notice", notice: COMPOSE_NOTICES[code] ?? COMPOSE_FAILED };
+  return { type: "notice", notice: composeNotices(copy)[code] ?? composeFailed(copy) };
 }

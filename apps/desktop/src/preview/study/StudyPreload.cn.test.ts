@@ -2,7 +2,8 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- fork(cn): written before upstream banned mocks (#53201); not in its legacy allowlist.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { afterEach, expect, it, vi } from "vite-plus/test";
+import { setLocale } from "gt-i18n";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 import {
   STUDY_COMPOSE_CHANNEL,
@@ -15,6 +16,7 @@ import {
   type StudyRequest,
 } from "./StudyProtocol.cn.ts";
 import { openLookup } from "./StudyPreload.cn.ts";
+import { attachStudyMessages } from "./StudySpeech.cn.ts";
 
 const ipc = vi.hoisted(() => ({
   listeners: new Map<string, (event: unknown, payload: unknown) => void>(),
@@ -63,7 +65,28 @@ const open = async (text: string, outcome: StudyOutcome) => {
   return root ?? null;
 };
 
-afterEach(() => {
+function studyGuest() {
+  let domReady: (() => void) | undefined;
+  const contents = {
+    on(event: string, listener: () => void) {
+      expect(event).toBe("dom-ready");
+      domReady = listener;
+    },
+    send(channel: string, payload: unknown) {
+      ipc.listeners.get(channel)?.({}, payload);
+    },
+  };
+  attachStudyMessages(contents as unknown as Electron.WebContents);
+  return { finishPageLoad: () => domReady?.() };
+}
+
+beforeEach(async () => {
+  await setLocale("en");
+  studyGuest().finishPageLoad();
+});
+
+afterEach(async () => {
+  await setLocale("en");
   document.documentElement
     .querySelectorAll("[data-t3code-cn-study]")
     .forEach((node) => node.remove());
@@ -113,13 +136,13 @@ it("rewrites the focused reply box only when asked, and never types into it by i
     op: "compose",
     text: "谢谢分享，回头试试再来反馈。",
   });
-  expect(root?.textContent).toContain("生成中…");
+  expect(root?.textContent).toContain("Generating…");
   await answerLast(toEn.outcome);
-  expect(root?.querySelector(".title")?.textContent).toBe("中转英");
+  expect(root?.querySelector(".title")?.textContent).toBe("To English");
   for (const option of toEn.options) expect(root?.textContent).toContain(option.text);
   expect(field.value).toBe("谢谢分享，回头试试再来反馈。");
 
-  const copies = buttonNamed(root, "复制");
+  const copies = buttonNamed(root, "Copy");
   expect(copies).toHaveLength(toEn.options.length);
   expect(copies.map((node) => node.className)).toEqual(
     toEn.options.map((_option, index) => (index === 0 ? "primary" : "")),
@@ -129,7 +152,7 @@ it("rewrites the focused reply box only when asked, and never types into it by i
     channel: STUDY_COPY_CHANNEL,
     payload: { text: toEn.options.at(-1)?.text },
   });
-  expect(copies.at(-1)?.textContent).toBe("已复制");
+  expect(copies.at(-1)?.textContent).toBe("Copied");
 
   window.dispatchEvent(new Event("scroll"));
   expect(document.querySelector("[data-t3code-cn-study]")).not.toBeNull();
@@ -146,10 +169,10 @@ it("fills by typing over the original text, and falls back to ⌘V when the page
   const root = compose();
   await answerLast(toEn.outcome);
 
-  buttonNamed(root, "填入")[0]?.click();
+  buttonNamed(root, "Insert")[0]?.click();
   expect(execCommand).toHaveBeenLastCalledWith("insertText", false, toEn.options[0]?.text);
   expect([field.selectionStart, field.selectionEnd]).toEqual([0, field.value.length]);
-  expect(root?.textContent).toContain("填入失败，已复制，请按 ⌘V");
+  expect(root?.textContent).toContain("Couldn’t insert. Copied, press ⌘V.");
   expect(ipc.toMain.at(-1)).toEqual({
     channel: STUDY_COPY_CHANNEL,
     payload: { text: toEn.options[0]?.text },
@@ -157,11 +180,11 @@ it("fills by typing over the original text, and falls back to ⌘V when the page
   expect(field.value).toBe("谢谢分享！");
 
   execCommand.mockReturnValue(false);
-  buttonNamed(root, "填入")[0]?.click();
-  expect(root?.textContent?.match(/请按 ⌘V/gu)).toHaveLength(2);
+  buttonNamed(root, "Insert")[0]?.click();
+  expect(root?.textContent?.match(/press ⌘V/gu)).toHaveLength(2);
 
   execCommand.mockReturnValue(true);
-  buttonNamed(root, "填入")[0]?.click();
+  buttonNamed(root, "Insert")[0]?.click();
   expect(document.querySelector("[data-t3code-cn-study]")).toBeNull();
 });
 
@@ -173,7 +196,7 @@ it("rewrites only the selected part of a field, and saves an expression with its
   const root = compose();
   expect(ipc.toHost.at(-1)?.request.text).toBe("I am very agree with your opinion.");
   await answerLast(polish.outcome);
-  expect(root?.querySelector(".title")?.textContent).toBe("改地道");
+  expect(root?.querySelector(".title")?.textContent).toBe("Polish");
   expect([...(root?.querySelectorAll("del") ?? [])].map((node) => node.textContent)).toEqual(
     polish.changes.map((change) => change.from),
   );
@@ -181,7 +204,7 @@ it("rewrites only the selected part of a field, and saves an expression with its
     polish.changes.map((change) => change.to),
   );
 
-  const saves = buttonNamed(root, "存表达");
+  const saves = buttonNamed(root, "Save expression");
   expect(saves).toHaveLength(polish.expressions.length);
   saves[0]?.click();
   expect(ipc.toHost.at(-1)?.request).toMatchObject({
@@ -191,7 +214,7 @@ it("rewrites only the selected part of a field, and saves an expression with its
     note: expect.stringMatching(/^\[expr\] \S/u),
   });
   await answerLast({ status: "ok", data: { added: true } });
-  expect(buttonNamed(root, "已存")).toHaveLength(1);
+  expect(buttonNamed(root, "Saved")).toHaveLength(1);
 });
 
 const post = (text: string, quoted = "") =>
@@ -240,13 +263,15 @@ it.each([
     context,
   });
   await answerLast(composed("compose-to-en").outcome);
-  expect(root?.textContent?.includes("已参考所回帖子")).toBe(context !== undefined);
+  expect(root?.textContent?.includes("Used the post you’re replying to")).toBe(
+    context !== undefined,
+  );
 });
 
 it("asks for text before calling haken, and stays off where study is off", () => {
   ipc.listeners.get(STUDY_CONFIG_CHANNEL)?.({}, { enabled: true });
   const root = compose();
-  expect(root?.textContent).toContain("先选中文字，或点进要写的输入框");
+  expect(root?.textContent).toContain("Select text or click the field you want to write in");
   expect(ipc.toHost).toHaveLength(0);
 
   ipc.listeners.get(STUDY_CONFIG_CHANNEL)?.({}, { enabled: false });
@@ -263,18 +288,35 @@ it("asks the host with text and context only, then draws the word card", async (
     request: { id: expect.any(Number), op: "lookup", text: "serendipity", context: undefined },
   });
   const text = root?.textContent ?? "";
-  expect(text).toContain("英 /ˌsɛr(ə)nˈdɪpɪti/");
-  expect(text).toContain("美 /ˌsɛrənˈdɪpədi/");
+  expect(text).toContain("UK /ˌsɛr(ə)nˈdɪpɪti/");
+  expect(text).toContain("US /ˌsɛrənˈdɪpədi/");
   expect(text).toContain("机缘凑巧");
   expect(text).toContain("机缘巧合");
-  expect(text).toContain("加入生词本");
-  expect(text).toContain("讲解");
+  expect(text).toContain("Add to vocabulary");
+  expect(text).toContain("Explain");
+});
+
+it("uses the current desktop language on a new page load", async () => {
+  const guest = studyGuest();
+  guest.finishPageLoad();
+  const en = await open("serendipity", golden("lookup-serendipity"));
+  expect(en?.textContent).toContain("Add to vocabulary");
+  expect(en?.querySelector("button[title='UK pronunciation']")).not.toBeNull();
+  expect(en?.querySelector("button.icon")?.getAttribute("title")).toBe("Close (Esc)");
+
+  await setLocale("zh");
+  guest.finishPageLoad();
+  const zh = await open("serendipity", golden("lookup-serendipity"));
+  expect(zh?.textContent).toContain("加入生词本");
+  expect(zh?.textContent).toContain("讲解");
+  expect(zh?.querySelector("button[title='英式发音']")).not.toBeNull();
+  expect(zh?.querySelector("button.icon")?.getAttribute("title")).toBe("关闭（Esc）");
 });
 
 it("marks missing phonetics and keeps the pronounce buttons", async () => {
   const text = (await open("qwzxv", golden("lookup-unknown-word")))?.textContent ?? "";
-  expect(text).toContain("暂无音标");
-  expect(text).toContain("英");
+  expect(text).toContain("No pronunciation guide");
+  expect(text).toContain("UK");
 });
 
 it("lets each word of a sentence open its own card and go back", async () => {
@@ -282,8 +324,8 @@ it("lets each word of a sentence open its own card and go back", async () => {
     "The meeting was postponed because of the storm.",
     golden("lookup-sentence"),
   );
-  expect(root?.textContent).not.toContain("暂无音标");
-  expect(root?.textContent).not.toContain("加入生词本");
+  expect(root?.textContent).not.toContain("No pronunciation guide");
+  expect(root?.textContent).not.toContain("Add to vocabulary");
   const word = [...(root?.querySelectorAll("button.word") ?? [])].find(
     (node) => node.textContent === "postponed",
   ) as HTMLButtonElement | undefined;
@@ -294,12 +336,12 @@ it("lets each word of a sentence open its own card and go back", async () => {
     context: "The meeting was postponed because of the storm.",
   });
   await answerLast(golden("lookup-unknown-word"));
-  expect(root?.textContent).toContain("‹ 返回句子");
+  expect(root?.textContent).toContain("‹ Back to sentence");
 });
 
 it("folds the dictionary excerpt when a word has no senses", async () => {
   const root = await open("greediness", golden("lookup-excerpt-only"));
-  expect(root?.querySelector("details summary")?.textContent).toBe("词典原文");
+  expect(root?.querySelector("details summary")?.textContent).toBe("Dictionary excerpt");
   expect(root?.querySelector("details")?.textContent).toContain("noun = greed 1");
 });
 
@@ -307,7 +349,7 @@ it("retries a timed-out translation with the same lookup", async () => {
   const root = await open("serendipity", golden("lookup-translation-timeout"));
   expect(root?.textContent).toContain("机缘凑巧");
   const retry = [...(root?.querySelectorAll("button") ?? [])].find(
-    (node) => node.textContent === "翻译超时",
+    (node) => node.textContent === "Translation timed out",
   );
   retry?.click();
   expect(ipc.toHost.at(-1)?.request).toMatchObject({ op: "lookup", text: "serendipity" });
@@ -315,16 +357,16 @@ it("retries a timed-out translation with the same lookup", async () => {
   expect(root?.textContent).toContain("机缘巧合");
 });
 
-it("keeps 加入生词本 open whatever the lookup history did", async () => {
+it("keeps Add to vocabulary open whatever the lookup history did", async () => {
   for (const name of ["lookup-history-write-failed", "lookup-unknown-word-not-recorded"]) {
     const text = (await open("serendipity", golden(name)))?.textContent ?? "";
-    expect(text, name).toContain("加入生词本");
-    expect(text, name).not.toContain("已加入");
+    expect(text, name).toContain("Add to vocabulary");
+    expect(text, name).not.toContain("Added");
   }
   const failed = (await open("serendipity", golden("lookup-history-write-failed")))?.textContent;
-  expect(failed).toContain("查词历史未写入");
+  expect(failed).toContain("Lookup history wasn’t saved");
   const plain = (await open("qwzxv", golden("lookup-unknown-word-not-recorded")))?.textContent;
-  expect(plain).not.toContain("查词历史未写入");
+  expect(plain).not.toContain("Lookup history wasn’t saved");
 });
 
 it("stops reading aloud when the card closes", async () => {

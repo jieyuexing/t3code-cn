@@ -387,13 +387,27 @@ export function splitOcrParagraphs(rawText: string): ReadonlyArray<string> {
   return blocks.slice(0, 40);
 }
 
+const defaultImageFetchMessages = {
+  publicHttpsOnly: () => "仅支持公开 HTTPS 图片地址",
+  redirectMissing: () => "图片重定向缺少目标地址",
+  redirectInvalid: () => "图片重定向目标地址无效",
+  redirectNotAllowed: () => "图片重定向目标不在公开 HTTPS 允许范围内",
+  tooManyRedirects: () => "图片重定向次数过多",
+  fetchHttpError: (status: number) => `图片拉取失败（HTTP ${status}）`,
+  notImage: () => "目标链接不是图片内容",
+  invalidSize: () => "图片为空或超过 6 MB 上限",
+  timeout: () => "拉取图片超时",
+  fetchFailed: (detail: string) => `拉取图片失败：${detail}`,
+};
+
 export async function fetchPublicImageAsDataUrl(
   imageUrl: string,
+  messages = defaultImageFetchMessages,
 ): Promise<
   { readonly ok: true; readonly dataUrl: string } | { readonly ok: false; readonly message: string }
 > {
   if (!isAllowedPublicImageUrl(imageUrl)) {
-    return { ok: false, message: "仅支持公开 HTTPS 图片地址" };
+    return { ok: false, message: messages.publicHttpsOnly() };
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), IMAGE_FETCH_TIMEOUT_MS);
@@ -410,26 +424,26 @@ export async function fetchPublicImageAsDataUrl(
       if (res.status < 300 || res.status >= 400) break;
       const location = res.headers.get("location");
       await res.body?.cancel();
-      if (!location) return { ok: false, message: "图片重定向缺少目标地址" };
+      if (!location) return { ok: false, message: messages.redirectMissing() };
       let next: string;
       try {
         next = new URL(location, currentUrl).toString();
       } catch {
-        return { ok: false, message: "图片重定向目标地址无效" };
+        return { ok: false, message: messages.redirectInvalid() };
       }
       if (!isAllowedPublicImageUrl(next)) {
-        return { ok: false, message: "图片重定向目标不在公开 HTTPS 允许范围内" };
+        return { ok: false, message: messages.redirectNotAllowed() };
       }
       currentUrl = next;
       res = undefined;
     }
-    if (!res) return { ok: false, message: "图片重定向次数过多" };
+    if (!res) return { ok: false, message: messages.tooManyRedirects() };
     if (!res.ok) {
-      return { ok: false, message: `图片拉取失败（HTTP ${res.status}）` };
+      return { ok: false, message: messages.fetchHttpError(res.status) };
     }
     const contentType = (res.headers.get("content-type") || "image/jpeg").split(";")[0]!.trim();
     if (!contentType.startsWith("image/")) {
-      return { ok: false, message: "目标链接不是图片内容" };
+      return { ok: false, message: messages.notImage() };
     }
     // 边读边计数，超过上限立即中止，避免整个响应体先占满内存。
     const chunks: Uint8Array[] = [];
@@ -442,29 +456,39 @@ export async function fetchPublicImageAsDataUrl(
         total += value.byteLength;
         if (total > MAX_IMAGE_BYTES) {
           await reader.cancel();
-          return { ok: false, message: "图片为空或超过 6 MB 上限" };
+          return { ok: false, message: messages.invalidSize() };
         }
         chunks.push(value);
       }
     }
-    if (total === 0) return { ok: false, message: "图片为空或超过 6 MB 上限" };
+    if (total === 0) return { ok: false, message: messages.invalidSize() };
     const base64 = Buffer.concat(chunks).toString("base64");
     return { ok: true, dataUrl: `data:${contentType};base64,${base64}` };
   } catch (err) {
     return {
       ok: false,
       message: controller.signal.aborted
-        ? "拉取图片超时"
-        : `拉取图片失败：${err instanceof Error ? err.message : String(err)}`,
+        ? messages.timeout()
+        : messages.fetchFailed(err instanceof Error ? err.message : String(err)),
     };
   } finally {
     clearTimeout(timer);
   }
 }
 
+const defaultOcrMessages = {
+  httpError: (status: number) => `台式机 OCR 服务暂不可用（HTTP ${status}）`,
+  httpErrorWithDetail: (status: number, detail: string) =>
+    `台式机 OCR 服务暂不可用（HTTP ${status}）: ${detail}`,
+  empty: () => "图片中未识别出有效文字",
+  timeout: () => "台式机 OCR 识别超时",
+  unreachable: (detail: string) => `连不上台式机 OCR 服务：${detail}`,
+};
+
 export async function runDesktopOcr(
   imageDataUrl: string,
   env: NodeJS.ProcessEnv = process.env,
+  messages = defaultOcrMessages,
 ): Promise<
   | { readonly ok: true; readonly text: string; readonly model: string }
   | { readonly ok: false; readonly code: string; readonly message: string }
@@ -498,7 +522,9 @@ export async function runDesktopOcr(
       return {
         ok: false,
         code: res.status === 503 ? "ocr_busy" : "ocr_failed",
-        message: `台式机 OCR 服务暂不可用（HTTP ${res.status}）${detail ? `: ${detail.slice(0, 120)}` : ""}`,
+        message: detail
+          ? messages.httpErrorWithDetail(res.status, detail.slice(0, 120))
+          : messages.httpError(res.status),
       };
     }
     const json = (await res.json()) as {
@@ -506,7 +532,7 @@ export async function runDesktopOcr(
     };
     const content = json.choices?.[0]?.message?.content?.trim() || "";
     if (!content) {
-      return { ok: false, code: "ocr_empty", message: "图片中未识别出有效文字" };
+      return { ok: false, code: "ocr_empty", message: messages.empty() };
     }
     return { ok: true, text: content, model };
   } catch (err) {
@@ -514,8 +540,8 @@ export async function runDesktopOcr(
       ok: false,
       code: controller.signal.aborted ? "ocr_timeout" : "ocr_unreachable",
       message: controller.signal.aborted
-        ? "台式机 OCR 识别超时"
-        : `连不上台式机 OCR 服务：${err instanceof Error ? err.message : String(err)}`,
+        ? messages.timeout()
+        : messages.unreachable(err instanceof Error ? err.message : String(err)),
     };
   } finally {
     clearTimeout(timer);

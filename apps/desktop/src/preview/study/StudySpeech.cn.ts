@@ -2,13 +2,21 @@
 import * as NodeChildProcess from "node:child_process";
 import { clipboard } from "electron";
 
+import { getStudyMessages } from "../../i18n/previewMessages.cn.ts";
+
 import {
   MAX_COPY_CHARS,
   MAX_SPEAK_CHARS,
+  STUDY_CONFIG_CHANNEL,
   STUDY_COPY_CHANNEL,
   STUDY_SPEAK_CHANNEL,
   type StudyAccent,
 } from "./StudyProtocol.cn.ts";
+
+// dom-ready 在每次完整导航后触发。保留 <webview> 自己发出的 enabled 配置。
+export function attachStudyMessages(wc: Electron.WebContents): void {
+  wc.on("dom-ready", () => wc.send(STUDY_CONFIG_CHANNEL, { messages: getStudyMessages() }));
+}
 
 const VOICES: Readonly<Record<StudyAccent, string>> = { uk: "Daniel", us: "Samantha" };
 

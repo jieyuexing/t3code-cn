@@ -4,7 +4,10 @@ import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { assert, describe, it } from "@effect/vitest";
+import { setLocale } from "gt-i18n";
 import { afterEach, vi } from "vite-plus/test";
+
+import "../../i18n/messages.ts";
 
 import {
   BRIDGE_TOKEN_HEADER,
@@ -145,7 +148,7 @@ describe("BrowserTranslateBridge", () => {
       schema_version: 1,
       status: "error",
       code: "forbidden",
-      message: "仅允许内置油猴扩展调用",
+      message: "Only the built-in Violentmonkey extension can make this request",
     });
 
     // Known bad sample 2: wrong token header on /v1/translate and /v1/vocab.
@@ -1144,6 +1147,53 @@ describe("BrowserTranslateBridge", () => {
       assert.strictEqual(unknownType.firstProvider, "desktop_translate");
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  it("localizes translation and dubbing errors with the same codes and response fields", async () => {
+    const handle = await startTrackedBridge({
+      env: isolatedEnv(),
+      dubFetch: async () => new Response("invalid audio"),
+    });
+    const call = (route: string, body: unknown) =>
+      fetch(handle.baseUrl + route, {
+        method: "POST",
+        headers: { [BRIDGE_TOKEN_HEADER]: handle.token },
+        body: JSON.stringify(body),
+      });
+    try {
+      for (const expected of [
+        {
+          locale: "en",
+          translate: "Missing required field: pageUrl",
+          dub: "The local dubbing service returned no usable WAV audio",
+        },
+        {
+          locale: "zh",
+          translate: "缺少必填字段 pageUrl",
+          dub: "本机配音服务没有返回可用的 wav 音频",
+        },
+      ]) {
+        await setLocale(expected.locale);
+        const translate = await call("/v1/translate", {});
+        assert.strictEqual(translate.status, 400);
+        assert.deepStrictEqual(await translate.json(), {
+          schema_version: 1,
+          status: "error",
+          code: "translate_invalid_input",
+          message: expected.translate,
+        });
+        const dub = await call("/v1/dub", { text: "你好" });
+        assert.strictEqual(dub.status, 502);
+        assert.deepStrictEqual(await dub.json(), {
+          schema_version: 1,
+          status: "error",
+          code: "dub_bad_output",
+          message: expected.dub,
+        });
+      }
+    } finally {
+      await setLocale("en");
     }
   });
 

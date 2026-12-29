@@ -1,4 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
+import { setLocale } from "gt-i18n";
+import { vi } from "vite-plus/test";
+
+import { getScriptPanelMessages } from "../../i18n/previewMessages.cn.ts";
 
 import {
   installViolentmonkeyApiShim,
@@ -113,6 +117,70 @@ describe("violentmonkeyApiShim", () => {
       browserApi.permissions as { contains: (p: object) => Promise<boolean> }
     ).contains({ permissions: ["downloads"] });
     assert.strictEqual(hasPerm, false);
+  });
+
+  it("renders the script library in the current desktop language when opened", async () => {
+    window.history.replaceState(null, "", "/options/index.html");
+    const script = { id: "example", name: "Example", version: "2", description: null };
+    vi.stubGlobal("chrome", {
+      runtime: {
+        id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        getManifest: () => ({ homepage_url: VIOLENTMONKEY_HOMEPAGE }),
+        sendMessage: () => ({ scripts: [{ meta: { name: script.name, version: "1" } }] }),
+      },
+    });
+    vi.stubGlobal("fetch", async () => Response.json({ scripts: [script] }));
+
+    try {
+      for (const expected of [
+        {
+          locale: "en",
+          label: "Local managed scripts",
+          refresh: "Refresh",
+          badge: "Update available (installed v1)",
+          action: "Update",
+        },
+        {
+          locale: "zh",
+          label: "本地托管脚本库",
+          refresh: "刷新",
+          badge: "可更新（已装 v1）",
+          action: "更新",
+        },
+      ]) {
+        await setLocale(expected.locale);
+        document.body.replaceChildren(document.createElement("main"));
+        const render = new Promise<void>((resolve) => {
+          const observer = new MutationObserver(() => {
+            if (document.querySelector(".t3cn-ms-badge")) {
+              observer.disconnect();
+              resolve();
+            }
+          });
+          observer.observe(document.body, { childList: true, subtree: true });
+        });
+        assert.isTrue(
+          installViolentmonkeyApiShim(
+            undefined,
+            undefined,
+            "http://127.0.0.1:4010",
+            getScriptPanelMessages(),
+          ),
+        );
+        await render;
+        const panel = document.querySelector("#t3cn-managed-scripts-host");
+        assert.strictEqual(panel?.getAttribute("aria-label"), expected.label);
+        assert.include(panel?.textContent ?? "", expected.refresh);
+        assert.strictEqual(panel?.querySelector(".t3cn-ms-badge")?.textContent, expected.badge);
+        assert.strictEqual(
+          panel?.querySelector("[data-t3cn-install-script]")?.textContent,
+          expected.action,
+        );
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      await setLocale("en");
+    }
   });
 
   it("constrains managed script rows so long descriptions never push action buttons off-screen", () => {

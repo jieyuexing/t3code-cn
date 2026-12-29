@@ -3,16 +3,23 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
+import { getStudyMessages } from "../../i18n/previewMessages.cn.ts";
+
 import type { StudyOutcome } from "./StudyProtocol.cn.ts";
 import {
-  composeView,
-  explainView,
+  composeView as localizedComposeView,
+  explainView as localizedExplainView,
   isMainlyEnglish,
-  lookupView,
+  lookupView as localizedLookupView,
   markdownBlocks,
   sentenceAround,
   splitSentence,
 } from "./studyLogic.cn.ts";
+
+const copy = getStudyMessages();
+const composeView = (outcome: StudyOutcome) => localizedComposeView(outcome, copy);
+const explainView = (outcome: StudyOutcome) => localizedExplainView(outcome, copy);
+const lookupView = (outcome: StudyOutcome) => localizedLookupView(outcome, copy);
 
 // Golden stdout of the real haken binary (contract §6.1); the server wraps it like parseHakenOutput.
 const golden = (name: string): StudyOutcome => {
@@ -63,7 +70,7 @@ describe("lookupView (contract §5)", () => {
 
   it("explains a missing translation when haken's lookup switch is off", () => {
     expect(card("lookup-serendipity-lookup-off").translation).toEqual({
-      text: "haken 未开启翻译外发",
+      text: "Translation is disabled in haken",
       retry: false,
     });
   });
@@ -71,10 +78,13 @@ describe("lookupView (contract §5)", () => {
   it("keeps the dictionary card when translation times out, fails or runs out of quota", () => {
     expect(card("lookup-translation-timeout")).toMatchObject({
       senses: [expect.anything(), expect.anything()],
-      translation: { text: "翻译超时", retry: true },
+      translation: { text: "Translation timed out", retry: true },
     });
     for (const name of ["lookup-translation-failed", "lookup-translation-quota"]) {
-      expect(card(name).translation, name).toEqual({ text: "翻译服务暂不可用", retry: false });
+      expect(card(name).translation, name).toEqual({
+        text: "Translation is temporarily unavailable",
+        retry: false,
+      });
     }
   });
 
@@ -89,7 +99,7 @@ describe("lookupView (contract §5)", () => {
   it("notes a failed history write without blocking the card, and ignores plain not-recorded", () => {
     expect(card("lookup-history-write-failed")).toMatchObject({
       translation: "机缘巧合",
-      vocabHint: "查词历史未写入",
+      vocabHint: "Lookup history wasn’t saved",
     });
     expect(card("lookup-unknown-word-not-recorded").vocabHint).toBeNull();
   });
@@ -110,11 +120,11 @@ describe("lookupView (contract §5)", () => {
   it("maps haken failures and T3-side states to notices", () => {
     expect(lookupView(golden("lookup-unknown-word-no-translation"))).toEqual({
       type: "notice",
-      notice: { text: "没查到这个词", retry: false },
+      notice: { text: "Word not found", retry: false },
     });
     expect(lookupView(golden("lookup-sentence-lookup-off"))).toMatchObject({
       type: "notice",
-      notice: { text: expect.stringMatching(/^暂时无法查询：/u), retry: false },
+      notice: { text: expect.stringMatching(/^Lookup unavailable:/u), retry: false },
     });
     expect(lookupView({ status: "error", code: "haken_missing", message: "" })).toEqual({
       type: "hidden",
@@ -122,7 +132,7 @@ describe("lookupView (contract §5)", () => {
     for (const code of ["haken_timeout", "haken_bad_output"]) {
       expect(lookupView({ status: "error", code, message: "" })).toEqual({
         type: "notice",
-        notice: { text: "查询失败，点此重试", retry: true },
+        notice: { text: "Lookup failed. Click to retry.", retry: true },
       });
     }
     expect(lookupView({ status: "skipped", reason: "company" })).toEqual({ type: "hidden" });
@@ -139,11 +149,11 @@ describe("explainView", () => {
   it("states why an explanation failed", () => {
     expect(explainView(golden("explain-lookup-off"))).toEqual({
       type: "notice",
-      notice: { text: "haken 未开启讲解外发", retry: false },
+      notice: { text: "Explanations are disabled in haken", retry: false },
     });
     expect(explainView({ status: "error", code: "explain_quota", message: "" })).toEqual({
       type: "notice",
-      notice: { text: "讲解额度用完，稍后再试", retry: false },
+      notice: { text: "Explanation quota reached. Try again later.", retry: false },
     });
   });
 
@@ -214,7 +224,7 @@ describe("composeView", () => {
         name,
       ).toEqual(data.options.map((option) => [option.text, option.tone]));
       expect(
-        view.options.every((option) => /^[口中正简]/u.test(option.toneLabel)),
+        view.options.every((option) => /^(Casual|Neutral|Formal|Concise)$/u.test(option.toneLabel)),
         name,
       ).toBe(true);
       expect(view.changes, name).toHaveLength(data.changes.length);
@@ -249,13 +259,13 @@ describe("composeView", () => {
   it("explains each failure, retrying only the ones that may pass next time", () => {
     expect(composeView(golden("compose-task-off"))).toEqual({
       type: "notice",
-      notice: { text: "haken 没有绑定讲解模型", retry: false },
+      notice: { text: "No explanation model is configured in haken", retry: false },
     });
     expect(composeView(golden("compose-invalid-input"))).toMatchObject({
       notice: { retry: false },
     });
     expect(composeView({ status: "skipped", reason: "company" })).toMatchObject({
-      notice: { text: "内网和公司页面不使用", retry: false },
+      notice: { text: "Unavailable on intranet and company pages", retry: false },
     });
     for (const code of ["compose_timeout", "compose_failed", "haken_timeout"]) {
       expect(composeView({ status: "error", code, message: "" }), code).toMatchObject({

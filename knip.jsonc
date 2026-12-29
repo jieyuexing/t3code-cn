@@ -118,7 +118,8 @@
       "ignore": ["resources/browser-extensions/violentmonkey-2.50.0/**"],
       // The injected runtime resolves Playwright by string; release tooling runs
       // electron-builder from this workspace, outside its package scripts.
-      "ignoreDependencies": ["playwright-core", "electron-builder"],
+      // fork: scripts/i18n-cn.mjs runs gt from this workspace by path.
+      "ignoreDependencies": ["playwright-core", "electron-builder", "gt"],
     },
     "apps/web": {
       // Worktree setup (scripts/setup-worktree.ts) runs this directly, and evidence

@@ -1,6 +1,8 @@
 // oxlint-disable effecttsgo/global-timers -- This isolated Electron preload does not run inside an Effect runtime.
 import { ipcRenderer } from "electron";
 
+import type { StudyMessages } from "../../i18n/previewMessages.cn.ts";
+
 import {
   STUDY_COMPOSE_CHANNEL,
   STUDY_CONFIG_CHANNEL,
@@ -82,6 +84,7 @@ const ICON_PATHS = {
 };
 
 let enabled = false;
+let messages: StudyMessages | undefined;
 /** Esc and scroll keep the selection, so only a selection changed since the last read may pop again. */
 let selectionChanged = false;
 let nextRequestId = 1;
@@ -136,11 +139,16 @@ const request = (
   });
 
 ipcRenderer.on(STUDY_CONFIG_CHANNEL, (_event, config: unknown) => {
-  enabled =
-    typeof config === "object" &&
-    config !== null &&
-    (config as { enabled?: unknown }).enabled === true;
-  if (!enabled) closePopup();
+  if (typeof config !== "object" || config === null) return;
+  const { enabled: nextEnabled, messages: nextMessages } = config as {
+    enabled?: unknown;
+    messages?: StudyMessages;
+  };
+  if (nextMessages !== undefined) messages = nextMessages;
+  if (typeof nextEnabled === "boolean") {
+    enabled = nextEnabled;
+    if (!enabled) closePopup();
+  }
 });
 
 ipcRenderer.on(STUDY_COMPOSE_CHANNEL, () => {
@@ -191,12 +199,12 @@ const button = (label: string, onClick: () => void, className?: string) => {
   return node;
 };
 
-const speakButton = (text: string, accent: StudyAccent, label: string) => {
+const speakButton = (text: string, accent: StudyAccent, label: string, copy: StudyMessages) => {
   const node = button(label, () => {
     ipcRenderer.send(STUDY_SPEAK_CHANNEL, { text, accent });
   });
   node.prepend(icon(ICON_PATHS.speaker));
-  node.title = accent === "uk" ? "英式发音" : "美式发音";
+  node.title = accent === "uk" ? copy.ukTitle : copy.usTitle;
   return node;
 };
 
@@ -227,17 +235,19 @@ function renderNotice(notice: StudyNotice, retry: () => void) {
   return notice.retry ? button(notice.text, retry) : el("div", "muted", notice.text);
 }
 
-function renderExplain(section: HTMLElement, entry: Entry) {
+function renderExplain(section: HTMLElement, entry: Entry, copy: StudyMessages) {
   section.replaceChildren(
-    button("讲解", () => {
+    button(copy.explain, () => {
       const token = generation;
-      section.replaceChildren(el("div", "muted", "讲解生成中…"));
+      section.replaceChildren(el("div", "muted", copy.explaining));
       place();
       void request("explain", entry.text, { context: entry.context }).then((outcome) => {
         if (token !== generation) return;
-        const view = explainView(outcome);
+        const view = explainView(outcome, copy);
         if (view.type === "notice") {
-          section.replaceChildren(renderNotice(view.notice, () => renderExplain(section, entry)));
+          section.replaceChildren(
+            renderNotice(view.notice, () => renderExplain(section, entry, copy)),
+          );
           place();
           return;
         }
@@ -256,7 +266,15 @@ function renderExplain(section: HTMLElement, entry: Entry) {
             box.append(node);
           }
         }
-        if (view.provider) box.append(el("div", "muted", `由 ${view.provider} 生成`));
+        const { provider } = view;
+        if (provider)
+          box.append(
+            el(
+              "div",
+              "muted",
+              copy.generatedBy.replace("{provider}", () => provider),
+            ),
+          );
         section.replaceChildren(box);
         place();
       });
@@ -264,13 +282,19 @@ function renderExplain(section: HTMLElement, entry: Entry) {
   );
 }
 
-function renderCard(card: StudyCard, entry: Entry, retry: () => void): Array<HTMLElement> {
+function renderCard(
+  card: StudyCard,
+  entry: Entry,
+  retry: () => void,
+  copy: StudyMessages,
+): Array<HTMLElement> {
   const nodes: Array<HTMLElement> = [];
   if (card.phonetics !== null) {
     const row = el("div", "row");
-    if (card.phonetics.length === 0) row.append(el("span", "muted", "暂无音标"));
+    if (card.phonetics.length === 0) row.append(el("span", "muted", copy.noPhonetics));
     for (const phonetic of card.phonetics) {
-      const label = phonetic.accent === "uk" ? "英 " : phonetic.accent === "us" ? "美 " : "";
+      const label =
+        phonetic.accent === "uk" ? `${copy.uk} ` : phonetic.accent === "us" ? `${copy.us} ` : "";
       row.append(el("span", "phonetic", `${label}/${phonetic.ipa}/`));
     }
     nodes.push(row);
@@ -286,7 +310,10 @@ function renderCard(card: StudyCard, entry: Entry, retry: () => void): Array<HTM
     nodes.push(senses);
   } else if (card.excerpt !== null) {
     const details = el("details", "row");
-    details.append(el("summary", undefined, "词典原文"), el("div", "excerpt", card.excerpt));
+    details.append(
+      el("summary", undefined, copy.dictionaryExcerpt),
+      el("div", "excerpt", card.excerpt),
+    );
     details.addEventListener("toggle", place);
     nodes.push(details);
   }
@@ -298,15 +325,18 @@ function renderCard(card: StudyCard, entry: Entry, retry: () => void): Array<HTM
 
   const actions = el("div", "actions");
   if (card.kind === "sentence") {
-    actions.append(speakButton(card.text, "us", "朗读"));
+    actions.append(speakButton(card.text, "us", copy.speak, copy));
   } else {
-    actions.append(speakButton(card.text, "uk", "英"), speakButton(card.text, "us", "美"));
-    const add = button("加入生词本", () => {
+    actions.append(
+      speakButton(card.text, "uk", copy.uk, copy),
+      speakButton(card.text, "us", copy.us, copy),
+    );
+    const add = button(copy.addToVocab, () => {
       add.disabled = true;
-      add.textContent = "加入中…";
+      add.textContent = copy.addingToVocab;
       const translationText = typeof card.translation === "string" ? card.translation : null;
       void request("vocab", card.text, { translation: translationText }).then((outcome) => {
-        add.textContent = outcome.status === "ok" ? "已加入生词本" : "加入失败";
+        add.textContent = outcome.status === "ok" ? copy.addedToVocab : copy.addToVocabFailed;
         add.disabled = outcome.status === "ok";
       });
     });
@@ -316,15 +346,16 @@ function renderCard(card: StudyCard, entry: Entry, retry: () => void): Array<HTM
   nodes.push(actions);
 
   const explain = el("div", "section");
-  renderExplain(explain, entry);
+  renderExplain(explain, entry, copy);
   nodes.push(explain);
   return nodes;
 }
 
 function render() {
-  if (!popup) return;
+  const copy = messages;
+  if (!popup || !copy) return;
   if (popup.compose !== null) {
-    renderCompose(popup.card, popup.compose);
+    renderCompose(popup.card, popup.compose, copy);
     return;
   }
   const { card, stack } = popup;
@@ -334,7 +365,7 @@ function render() {
   const head = el("div", "head");
   if (stack.length > 1) {
     head.append(
-      button("‹ 返回句子", () => {
+      button(copy.backToSentence, () => {
         stack.pop();
         render();
       }),
@@ -354,28 +385,30 @@ function render() {
     title.textContent = entry.text;
   }
   const close = button("", closePopup, "icon");
-  close.title = "关闭（Esc）";
+  close.title = copy.close;
   close.append(icon(ICON_PATHS.close));
   head.append(title, close);
   const body =
     view.type === "card"
-      ? renderCard(view.card, entry, retry)
+      ? renderCard(view.card, entry, retry, copy)
       : view.type === "notice"
         ? [renderNotice(view.notice, retry)]
-        : [el("div", "row muted", "查询中…")];
+        : [el("div", "row muted", copy.lookingUp)];
   card.replaceChildren(head, ...body);
   place();
 }
 
 async function lookupInto(entry: Entry) {
+  const copy = messages;
+  if (!copy) return;
   const token = generation;
   entry.view = { type: "hidden" };
   render();
-  const view = lookupView(await request("lookup", entry.text, { context: entry.context }));
+  const view = lookupView(await request("lookup", entry.text, { context: entry.context }), copy);
   if (token !== generation) return;
   entry.view =
     view.type === "hidden"
-      ? { type: "notice", notice: { text: "查询失败，点此重试", retry: true } }
+      ? { type: "notice", notice: { text: copy.lookupRetry, retry: true } }
       : view;
   render();
 }
@@ -407,10 +440,12 @@ function mountPopup(anchor: DOMRect, stack: Array<Entry>, compose: ComposeEntry 
 }
 
 export async function openLookup(text: string, context: string | undefined, anchor: DOMRect) {
+  const copy = messages;
+  if (!copy) return;
   closePopup();
   const entry: Entry = { text, context, view: { type: "hidden" } };
   const token = generation;
-  const view = lookupView(await request("lookup", text, { context }));
+  const view = lookupView(await request("lookup", text, { context }), copy);
   if (token !== generation || view.type === "hidden") return;
   entry.view = view;
   mountPopup(anchor, [entry], null);
@@ -513,6 +548,7 @@ function typeOver(target: ComposeTarget, text: string): boolean {
 function renderComposeResult(
   compose: ComposeEntry,
   view: Extract<ComposeView, { type: "result" }>,
+  copy: StudyMessages,
 ) {
   const { result } = view;
   const nodes: Array<HTMLElement> = [];
@@ -523,34 +559,34 @@ function renderComposeResult(
     if (option.note) meta.append(option.note);
     box.append(el("div", "option-text", option.text), meta);
     const actions = el("div", "actions");
-    const copy = button(
-      "复制",
+    const copyButton = button(
+      copy.copy,
       () => {
         copyText(option.text);
-        copy.textContent = "已复制";
+        copyButton.textContent = copy.copied;
       },
       index === 0 ? "primary" : undefined,
     );
-    actions.append(copy);
+    actions.append(copyButton);
     const target = compose.target;
     if (target !== null) {
-      const fill = button("填入", () => {
+      const fill = button(copy.insert, () => {
         if (fillTarget(target, option.text)) {
           closePopup();
           return;
         }
         copyText(option.text);
-        fill.replaceWith(el("span", "muted", "填入失败，已复制，请按 ⌘V"));
+        fill.replaceWith(el("span", "muted", copy.insertFailed));
       });
       actions.append(fill);
     }
-    actions.append(speakButton(option.text, "us", "朗读"));
+    actions.append(speakButton(option.text, "us", copy.speak, copy));
     box.append(actions);
     nodes.push(box);
   }
   if (result.changes.length > 0) {
     const section = el("div", "section");
-    section.append(el("div", "muted", "改动"));
+    section.append(el("div", "muted", copy.changes));
     for (const change of result.changes) {
       const line = el("div", "row change");
       line.append(el("del", undefined, change.from), " → ", el("ins", undefined, change.to));
@@ -561,18 +597,18 @@ function renderComposeResult(
   }
   if (result.expressions.length > 0) {
     const section = el("div", "section");
-    section.append(el("div", "muted", "值得记的表达"));
+    section.append(el("div", "muted", copy.usefulExpressions));
     for (const expression of result.expressions) {
       const line = el("div", "actions");
       line.append(el("span", undefined, [expression.en, expression.zh].filter(Boolean).join("  ")));
-      const save = button("存表达", () => {
+      const save = button(copy.saveExpression, () => {
         save.disabled = true;
-        save.textContent = "保存中…";
+        save.textContent = copy.saving;
         void request("vocab", expression.en, {
           translation: expression.zh,
           note: expression.note,
         }).then((outcome) => {
-          save.textContent = outcome.status === "ok" ? "已存" : "保存失败";
+          save.textContent = outcome.status === "ok" ? copy.saved : copy.saveFailed;
           save.disabled = outcome.status === "ok";
         });
       });
@@ -581,43 +617,57 @@ function renderComposeResult(
     }
     nodes.push(section);
   }
-  const origin = [
-    result.provider && `由 ${result.provider} 生成`,
-    compose.context !== undefined && "已参考所回帖子",
-  ].filter(Boolean);
-  if (origin.length > 0) nodes.push(el("div", "row muted", origin.join("，")));
+  const usedReply = compose.context !== undefined;
+  if (result.provider) {
+    const provider = result.provider;
+    const origin = usedReply ? copy.generatedByWithReply : copy.generatedBy;
+    nodes.push(
+      el(
+        "div",
+        "row muted",
+        origin.replace("{provider}", () => provider),
+      ),
+    );
+  } else if (usedReply) {
+    nodes.push(el("div", "row muted", copy.usedReply));
+  }
   return nodes;
 }
 
-function renderCompose(card: HTMLElement, compose: ComposeEntry) {
+function renderCompose(card: HTMLElement, compose: ComposeEntry, copy: StudyMessages) {
   const view = compose.view;
   const head = el("div", "head");
   const title =
     view?.type === "result"
       ? view.result.mode === "polish"
-        ? "改地道"
-        : "中转英"
-      : "中转英／改地道";
+        ? copy.polish
+        : copy.toEnglish
+      : copy.compose;
   const close = button("", closePopup, "icon");
-  close.title = "关闭（Esc）";
+  close.title = copy.close;
   close.append(icon(ICON_PATHS.close));
   head.append(el("div", "title", title), close);
   const source = el("div", "row muted", compose.text);
   const body =
     view === null
-      ? [el("div", "row muted", "生成中…（约 10–20 秒）")]
+      ? [el("div", "row muted", copy.composing)]
       : view.type === "notice"
         ? [renderNotice(view.notice, () => void composeInto(compose))]
-        : renderComposeResult(compose, view);
+        : renderComposeResult(compose, view, copy);
   card.replaceChildren(head, source, ...body);
   place();
 }
 
 async function composeInto(compose: ComposeEntry) {
+  const copy = messages;
+  if (!copy) return;
   const token = generation;
   compose.view = null;
   render();
-  const view = composeView(await request("compose", compose.text, { context: compose.context }));
+  const view = composeView(
+    await request("compose", compose.text, { context: compose.context }),
+    copy,
+  );
   if (token !== generation) return;
   compose.view = view;
   render();
@@ -625,6 +675,8 @@ async function composeInto(compose: ComposeEntry) {
 
 /** ⌥E and the AI menu: rewrite the selection or the focused field. Never sends anything. */
 function openCompose() {
+  const copy = messages;
+  if (!copy) return;
   closePopup();
   const source = composeSource();
   const text = source?.text.trim() ?? "";
@@ -634,11 +686,11 @@ function openCompose() {
     target: source?.target ?? null,
     view:
       text.length === 0
-        ? { type: "notice", notice: { text: "先选中文字，或点进要写的输入框", retry: false } }
+        ? { type: "notice", notice: { text: copy.selectText, retry: false } }
         : text.length > MAX_COMPOSE_CHARS
           ? {
               type: "notice",
-              notice: { text: `超过 ${MAX_COMPOSE_CHARS} 字，请选短一点`, retry: false },
+              notice: { text: copy.composeTooLong, retry: false },
             }
           : null,
   };

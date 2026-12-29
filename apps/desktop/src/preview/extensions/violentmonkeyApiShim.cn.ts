@@ -1,4 +1,6 @@
 // oxlint-disable effecttsgo/global-fetch -- Serialized into the extension page main world outside any Effect runtime.
+import type { ScriptPanelMessages } from "../../i18n/previewMessages.cn.ts";
+
 interface ChromeEventStub {
   addListener(listener: (...args: ReadonlyArray<unknown>) => void): void;
   removeListener(listener: (...args: ReadonlyArray<unknown>) => void): void;
@@ -36,6 +38,7 @@ export function installViolentmonkeyApiShim(
   rawApi?: ViolentmonkeyChromeApi,
   rawBrowserApi?: ViolentmonkeyChromeApi,
   rawBridgeBaseUrl?: string,
+  copy?: ScriptPanelMessages,
 ): boolean {
   const g = globalThis as typeof globalThis & {
     chrome?: ViolentmonkeyChromeApi;
@@ -222,7 +225,7 @@ export function installViolentmonkeyApiShim(
 
     const mountManagedScriptsPanel = () => {
       const bridgeUrl = resolveBridgeUrl();
-      if (!bridgeUrl || typeof document === "undefined") return;
+      if (!bridgeUrl || !copy || typeof document === "undefined") return;
       if (document.getElementById("t3cn-managed-scripts-host")) return;
 
       const style = document.createElement("style");
@@ -253,17 +256,17 @@ export function installViolentmonkeyApiShim(
 
       const host = document.createElement("section");
       host.id = "t3cn-managed-scripts-host";
-      host.setAttribute("aria-label", "本地托管脚本库");
+      host.setAttribute("aria-label", copy.label);
 
       const head = document.createElement("div");
       head.className = "t3cn-ms-head";
       const title = document.createElement("div");
       title.className = "t3cn-ms-title";
       const titleLabel = document.createElement("span");
-      titleLabel.textContent = "本地脚本库";
+      titleLabel.textContent = copy.title;
       const subLabel = document.createElement("span");
       subLabel.className = "t3cn-ms-sub";
-      subLabel.textContent = "来自 ~/.local/share/t3code-cn/browser-scripts";
+      subLabel.textContent = copy.source;
       title.append(titleLabel, subLabel);
 
       const actions = document.createElement("div");
@@ -271,11 +274,11 @@ export function installViolentmonkeyApiShim(
       const refreshBtn = document.createElement("button");
       refreshBtn.type = "button";
       refreshBtn.className = "t3cn-ms-btn";
-      refreshBtn.textContent = "刷新";
+      refreshBtn.textContent = copy.refresh;
       const toggleBtn = document.createElement("button");
       toggleBtn.type = "button";
       toggleBtn.className = "t3cn-ms-btn";
-      toggleBtn.textContent = "收起";
+      toggleBtn.textContent = copy.collapse;
       actions.append(refreshBtn, toggleBtn);
       head.append(title, actions);
 
@@ -287,7 +290,7 @@ export function installViolentmonkeyApiShim(
       toggleBtn.addEventListener("click", () => {
         collapsed = !collapsed;
         listEl.style.display = collapsed ? "none" : "grid";
-        toggleBtn.textContent = collapsed ? "展开" : "收起";
+        toggleBtn.textContent = collapsed ? copy.expand : copy.collapse;
       });
 
       const isScriptsTabActive = () => {
@@ -354,8 +357,7 @@ export function installViolentmonkeyApiShim(
           if (items.length === 0) {
             const empty = document.createElement("div");
             empty.className = "t3cn-ms-empty";
-            empty.textContent =
-              "本地目录暂无托管脚本（运行 node host/t3/userscripts/sync.mjs --apply 同步）。";
+            empty.textContent = copy.empty;
             listEl.appendChild(empty);
             return;
           }
@@ -391,8 +393,10 @@ export function installViolentmonkeyApiShim(
                 ? "t3cn-ms-badge t3cn-ms-badge-up"
                 : "t3cn-ms-badge t3cn-ms-badge-ok";
               badge.textContent = hasUpdate
-                ? `可更新（已装 ${installedVer ? `v${installedVer}` : "旧版"}）`
-                : "已安装";
+                ? installedVer
+                  ? copy.updateAvailable.replace("{version}", () => installedVer)
+                  : copy.updateAvailableUnknown
+                : copy.installed;
               nameLine.appendChild(badge);
             }
             meta.appendChild(nameLine);
@@ -410,7 +414,11 @@ export function installViolentmonkeyApiShim(
             btn.className =
               !isInstalled || hasUpdate ? "t3cn-ms-btn t3cn-ms-btn-primary" : "t3cn-ms-btn";
             btn.setAttribute("data-t3cn-install-script", item.id);
-            btn.textContent = !isInstalled ? "安装" : hasUpdate ? "更新" : "重装";
+            btn.textContent = !isInstalled
+              ? copy.install
+              : hasUpdate
+                ? copy.update
+                : copy.reinstall;
             btn.addEventListener("click", () => {
               void sendRuntimeMessage({
                 cmd: "ConfirmInstall",
@@ -425,7 +433,7 @@ export function installViolentmonkeyApiShim(
           listEl.replaceChildren();
           const err = document.createElement("div");
           err.className = "t3cn-ms-empty";
-          err.textContent = "无法读取本地脚本库，请点击刷新重试。";
+          err.textContent = copy.loadFailed;
           listEl.appendChild(err);
         }
       };
