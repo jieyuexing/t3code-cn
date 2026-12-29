@@ -10,7 +10,7 @@ import {
   canLeadThreadList,
   type ThreadListThreadRow,
   buildThreadListRowItems,
-  getThreadListOrderedSection,
+  getThreadListReorderSection,
   resolveOlderSettledScopes,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
@@ -959,7 +959,7 @@ function ChatsContent() {
           reorderableEnvironmentIds:
             section === "pinned" ? pinReorderEnvironmentIds : activeReorderEnvironmentIds,
           pendingOrder,
-          ordered: getThreadListOrderedSection({
+          ...getThreadListReorderSection({
             threads,
             section,
             pendingOrder,

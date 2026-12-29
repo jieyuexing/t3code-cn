@@ -2,7 +2,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
+import { getThreadListReorderSection } from "@t3tools/client-runtime/state/thread-list";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./thread-undo-notice";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
@@ -883,7 +883,7 @@ export function useThreadListActions(): {
       return false;
     }
     const now = new Date().toISOString();
-    const ordered = getThreadListOrderedSection({
+    const { ordered, pinnedFollowers } = getThreadListReorderSection({
       threads: shells,
       section,
       now,
@@ -892,6 +892,7 @@ export function useThreadListActions(): {
     const assignments = createThreadMovePlanner({
       allThreads: shells,
       ordered,
+      pinnedFollowers,
       section,
       reorderableEnvironmentIds: new Set(
         [...configs.keys()].filter((environmentId) => connectedEnvironmentIds.has(environmentId)),

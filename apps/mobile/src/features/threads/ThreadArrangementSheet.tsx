@@ -257,6 +257,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     const planner = (section: "pinned" | "active") =>
       createThreadMovePlanner({
         ordered: section === "pinned" ? sections.arrangeablePinned : sections.active,
+        pinnedFollowers: sections.followers,
         allThreads: threads,
         section,
         reorderableEnvironmentIds:

@@ -289,6 +289,7 @@ export function ThreadArrangementSheet() {
             : listEnvironments.activeReorderEnvironmentIds;
       return createThreadMovePlanner({
         ordered: section === "pinned" ? sections.arrangeablePinned : sections.active,
+        pinnedFollowers: sections.followers,
         allThreads: threads,
         section,
         reorderableEnvironmentIds: new Set(

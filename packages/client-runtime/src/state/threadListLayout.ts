@@ -433,14 +433,14 @@ let sortSectionsReusingLast:
   | ReturnType<typeof createMemoizedSectionThreadSorters<EnvironmentThreadShell>>
   | undefined;
 
-export function getThreadListOrderedSection(input: {
+export function getThreadListReorderSection(input: {
   readonly threads: readonly EnvironmentThreadShell[];
   readonly section: "pinned" | "active";
   readonly pendingOrder?: PendingThreadOrder | null;
   readonly now: string;
   readonly delegatedUnderParent?: ReadonlySet<string>;
   readonly queuedThreadKeys?: ReadonlySet<string>;
-}): EnvironmentThreadShell[] {
+}) {
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
   const visible = filterVisibleThreadListThreads(input.threads, {
     delegatedUnderParent: input.delegatedUnderParent,
@@ -458,7 +458,8 @@ export function getThreadListOrderedSection(input: {
   }
   // Unpinned members of a pinned group list under Pinned and hold no place of their own.
   const tree = threadGroupTree(input.threads);
-  placePinnedGroups([...pinned], active, tree);
+  const placed = [...pinned];
+  placePinnedGroups(placed, active, tree);
   const threads = input.section === "pinned" ? pinned : active;
   sortSectionsReusingLast ??= createMemoizedSectionThreadSorters<EnvironmentThreadShell>();
   const ordered =
@@ -474,7 +475,16 @@ export function getThreadListOrderedSection(input: {
     applyPendingThreadOrder(ordered, input.section, pending),
     input.section !== "pinned",
   );
-  return [...flatGroupLeadOrder(grouped, tree)];
+  return {
+    ordered: [...flatGroupLeadOrder(grouped, tree)],
+    pinnedFollowers: input.section === "pinned" ? placed.slice(pinned.length) : [],
+  };
+}
+
+export function getThreadListOrderedSection(
+  input: Parameters<typeof getThreadListReorderSection>[0],
+): EnvironmentThreadShell[] {
+  return getThreadListReorderSection(input).ordered;
 }
 
 export type ThreadListVariant = "card" | "slim" | "folder";

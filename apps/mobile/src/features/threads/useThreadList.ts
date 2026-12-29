@@ -13,6 +13,7 @@ import {
   buildThreadListItems,
   buildThreadListRowItems,
   getThreadListOrderedSection,
+  getThreadListReorderSection,
   resolveOlderSettledScopes,
   threadListInboxReturns,
   threadListLayoutTime,
@@ -208,7 +209,7 @@ export function useThreadList(input: {
   // Section order does not depend on reorder permissions, so host readiness updates skip re-sorting.
   const orderedReorderSections = useMemo(
     () => ({
-      pinned: getThreadListOrderedSection({
+      pinned: getThreadListReorderSection({
         threads,
         section: "pinned",
         pendingOrder: input.pendingOrder,
@@ -230,7 +231,10 @@ export function useThreadList(input: {
   const pinnedReorderMask =
     input.pendingOrder != null
       ? ""
-      : reorderableSectionMask(orderedReorderSections.pinned, input.pinReorderEnvironmentIds);
+      : reorderableSectionMask(
+          orderedReorderSections.pinned.ordered,
+          input.pinReorderEnvironmentIds,
+        );
   const activeReorderMask =
     input.pendingOrder != null || activeReorderDisabled
       ? ""
@@ -241,6 +245,7 @@ export function useThreadList(input: {
       section: "pinned" | "active",
       ordered: ReadonlyArray<LayoutInput["threads"][number]>,
       reorderMask: string,
+      pinnedFollowers?: ReadonlyArray<LayoutInput["threads"][number]>,
     ) =>
       ordered.length === 0
         ? []
@@ -250,9 +255,15 @@ export function useThreadList(input: {
             pendingOrder: input.pendingOrder,
             reorderableEnvironmentIds: reorderableEnvironmentIdsForMask(ordered, reorderMask),
             ordered,
+            ...(pinnedFollowers && { pinnedFollowers }),
           });
     return new Map([
-      ...sectionAvailability("pinned", orderedReorderSections.pinned, pinnedReorderMask),
+      ...sectionAvailability(
+        "pinned",
+        orderedReorderSections.pinned.ordered,
+        pinnedReorderMask,
+        orderedReorderSections.pinned.pinnedFollowers,
+      ),
       ...(activeReorderDisabled
         ? []
         : sectionAvailability("active", orderedReorderSections.active, activeReorderMask)),

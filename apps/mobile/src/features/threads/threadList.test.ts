@@ -47,6 +47,7 @@ import {
   buildThreadListItems,
   buildThreadListRowItems,
   getThreadListOrderedSection,
+  getThreadListReorderSection,
   layoutThreadListRowMenuActions,
   resolveThreadListRowStatus,
   resolveThreadListStatus,
@@ -2207,4 +2208,194 @@ it.each([
     return pinOrderKey === undefined ? row : { ...row, pinOrderKey };
   });
   expect(listed(order(saved))).toBe(test.expected);
+});
+
+describe("reordering pins alongside a visible group lead that follows its group", () => {
+  const parent = { id: "a", name: "A" };
+  const offline = EnvironmentId.make("offline");
+  const row = (
+    name: string,
+    pinOrderKey: string | null,
+    input: Partial<EnvironmentThreadShell> = {},
+  ) =>
+    makeThread({
+      id: ThreadId.make(name),
+      title: name,
+      modelSelection: makeRawThreadShell({}).modelSelection,
+      pinnedAt: pinOrderKey === null ? null : NOW,
+      pinOrderKey,
+      ...input,
+    });
+  const lead = row("a0", null, { group: parent, groupLeadId: parent.id });
+  const home = (threads: readonly EnvironmentThreadShell[]) => {
+    const { items, groupHeadings } = buildThreadListItems({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+    });
+    const groups = new Set(
+      groupHeadings
+        ?.filter(({ heading }) => heading.section === "pinned")
+        .map(({ heading }) => heading.group.id),
+    );
+    return items
+      .filter(
+        (item) =>
+          item.pinned ||
+          (item.variant === "card" && item.thread.group && groups.has(item.thread.group.id)),
+      )
+      .map(({ thread }) => thread);
+  };
+  const ids = (threads: readonly EnvironmentThreadShell[]) => threads.map((thread) => thread.id);
+  const key = (id: string) => `${environmentId}:${id}`;
+  const arrange = (
+    threads: readonly EnvironmentThreadShell[],
+    id: string,
+    direction: Parameters<ReturnType<typeof createThreadMovePlanner>>[1],
+  ) => {
+    const section = "pinned";
+    const order = getThreadListReorderSection({ threads, section, now: NOW });
+    expect(ids(order.pinnedFollowers).sort()).toEqual(
+      ids(home(threads).filter((row) => row.pinnedAt == null)).sort(),
+    );
+    const input = {
+      ...order,
+      allThreads: threads,
+      section,
+      reorderableEnvironmentIds: new Set([environmentId]),
+    } as const;
+    const plan = createThreadMovePlanner(input)(key(id), direction);
+    const availability = computeThreadMoveAvailability(input).get(key(id));
+    const writes = new Map(plan?.map(({ id, orderKey }) => [id, orderKey]));
+    const saved = threads.map((thread) => {
+      const pinOrderKey = writes.get(`${thread.environmentId}:${thread.id}`);
+      return pinOrderKey === undefined ? thread : { ...thread, pinOrderKey };
+    });
+    expect(writes.has(key("a0"))).toBe(false);
+    return { plan, availability, after: ids(home(saved)) };
+  };
+
+  it("uses the first pinned member's key to move the group before a loose pin", () => {
+    const threads = [
+      row("p0", "c"),
+      lead,
+      row("a1", "l", { group: parent }),
+      row("a2", "y", { group: parent }),
+    ];
+    expect(ids(home(threads))).toEqual(["p0", "a0", "a1", "a2"]);
+    const result = arrange(threads, "a2", { targetId: key("p0"), placement: "before" });
+    expect(result.plan?.map(({ id }) => id)).toEqual([key("a1")]);
+    expect(result.after).toEqual(["a0", "a1", "a2", "p0"]);
+    expect(arrange(threads, "a0", { targetId: key("p0"), placement: "before" }).plan).toBeNull();
+  });
+
+  it("keeps another group in place while reordering its own members", () => {
+    const group = { id: "b", name: "B" };
+    const threads = [
+      row("b1", "e", { group }),
+      row("b0", "m", { group }),
+      row("b2", "o", { group }),
+      row("p2", "f", { environmentId: offline }),
+      lead,
+      row("a1", "j", { group: parent }),
+      row("p0", "s"),
+      row("p1", "v", { environmentId: offline }),
+    ];
+    expect(ids(home(threads))).toEqual(["b1", "b0", "b2", "p2", "a0", "a1", "p0", "p1"]);
+    const down = arrange(threads, "b0", "down");
+    expect(down.availability?.canMoveDown).toBe(true);
+    expect(down.plan?.map(({ id }) => id)).toEqual([key("b0")]);
+    expect(down.after).toEqual(["b1", "b2", "b0", "p2", "a0", "a1", "p0", "p1"]);
+    const drag = arrange(threads, "b1", { targetId: key("b0"), placement: "after" });
+    expect(drag.after).toEqual(["b0", "b1", "b2", "p2", "a0", "a1", "p0", "p1"]);
+    expect(drag.plan?.map(({ id }) => id).sort()).toEqual([key("b0"), key("b1")]);
+  });
+
+  it.each([false, true])("keeps a parent ahead of its child (other visible lead: %s)", (other) => {
+    const threads = [
+      lead,
+      row("a1", "e", { group: parent }),
+      row("b0", "h", { group: { id: "b", name: "B", parents: [parent] } }),
+      ...(other ? [row("q0", "w", { group: { id: "q", name: "Q" }, groupLeadId: "q" })] : []),
+    ];
+    const before = ids(home(threads));
+    expect(before).toEqual(["a0", "a1", "b0", ...(other ? ["q0"] : [])]);
+    const up = arrange(threads, "b0", "up");
+    const down = arrange(threads, "a1", "down");
+    expect(up.availability?.canMoveUp).toBe(false);
+    expect(down.availability?.canMoveDown).toBe(false);
+    for (const result of [
+      up,
+      down,
+      arrange(threads, "b0", { targetId: key("a1"), placement: "before" }),
+      arrange(threads, "a1", { targetId: key("b0"), placement: "after" }),
+    ]) {
+      expect(result.plan).toBeNull();
+      expect(result.after).toEqual(before);
+    }
+  });
+
+  it("keeps a parent in place when only its descendants are individually pinned", () => {
+    const child = { id: "b", name: "B", parents: [parent] };
+    const threads = [
+      lead,
+      row("b0", "h", { group: child }),
+      row("b1", "m", { group: child }),
+      row("p0", "v"),
+    ];
+    expect(ids(home(threads))).toEqual(["a0", "b0", "b1", "p0"]);
+    const blocked = arrange(threads, "b0", "up");
+    expect(blocked.plan).toBeNull();
+    expect(blocked.availability?.canMoveUp).toBe(false);
+    const local = arrange(threads, "b1", "up");
+    expect(local.availability?.canMoveUp).toBe(true);
+    expect(local.plan?.map(({ id }) => id)).toEqual([key("b1")]);
+    expect(local.after).toEqual(["a0", "b1", "b0", "p0"]);
+  });
+
+  it("moves a keyless child block without writing either offline lead", () => {
+    const first = { id: "b", name: "B", parents: [parent] };
+    const second = { id: "z", name: "Z", parents: [parent] };
+    const threads = [
+      { ...lead, environmentId: offline },
+      row("b0", "i", { group: first }),
+      row("z0", null, { group: second, pinnedAt: NOW }),
+      row("z1", null, {
+        environmentId: offline,
+        group: second,
+        groupLeadId: second.id,
+        pinnedAt: NOW,
+        createdAt: "2026-05-01T00:00:00.000Z",
+      }),
+    ];
+    expect(ids(home(threads))).toEqual(["a0", "b0", "z1", "z0"]);
+    for (const direction of ["up", { targetId: key("b0"), placement: "before" }] as const) {
+      const result = arrange(threads, "z0", direction);
+      if (direction === "up") expect(result.availability?.canMoveUp).toBe(true);
+      expect(result.plan?.map(({ id }) => id)).toEqual([key("z0")]);
+      expect(result.after).toEqual(["a0", "z1", "z0", "b0"]);
+    }
+  });
+
+  it.each([
+    { groupLeadId: null },
+    { archivedAt: NOW },
+    { settledOverride: "settled" },
+    { snoozedAt: NOW, snoozedUntil: "2099-01-01T00:00:00.000Z" },
+    { group: { id: "elsewhere", name: "Elsewhere" }, groupLeadId: "elsewhere" },
+  ] satisfies Array<Partial<EnvironmentThreadShell>>)(
+    "allows child movement when the lead is cleared or outside the pinned display (%j)",
+    (override) => {
+      const threads = [
+        { ...lead, ...override },
+        row("a1", "e", { group: parent }),
+        row("b0", "h", { group: { id: "b", name: "B", parents: [parent] } }),
+      ];
+      const result = arrange(threads, "b0", "up");
+      expect(result.availability?.canMoveUp).toBe(true);
+      expect(result.plan?.map(({ id }) => id)).toEqual([key("b0")]);
+      expect(result.after).toEqual(["b0", "a1", ...(override.groupLeadId === null ? ["a0"] : [])]);
+    },
+  );
 });

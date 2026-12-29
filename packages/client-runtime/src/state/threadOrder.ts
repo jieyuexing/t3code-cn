@@ -226,28 +226,44 @@ function sortKeys(
     : new Map(rows.map((row) => [row, storedKey(row, section)]));
 }
 
-function createGroupLeadMovePlanner(input: {
+interface ThreadMovePlanInput {
   readonly ordered: readonly OrderRow[];
   readonly allThreads?: readonly OrderRow[];
-  readonly section: "pinned" | "active";
+  readonly pinnedFollowers?: readonly OrderRow[];
+  readonly section: PendingThreadOrder["section"];
   readonly reorderableEnvironmentIds: ReadonlySet<EnvironmentId>;
-}) {
+}
+
+function createGroupLeadMovePlanner(input: ThreadMovePlanInput) {
   const context = input.allThreads ?? input.ordered;
   const pinned = input.section === "pinned";
-  if (!(pinned ? context : input.ordered).some(isThreadGroupLead)) return null;
-  const orderedById = new Map(input.ordered.map((row) => [rowId(row), row]));
+  const followers = pinned ? (input.pinnedFollowers ?? []) : [];
+  const leads = [...input.ordered, ...followers].filter(isThreadGroupLead);
+  if (leads.length === 0) return null;
+  const following = new Set(followers.map(rowId));
   const tree = threadGroupTree(context);
-  const fixed = new Set(input.ordered.filter(isThreadGroupLead).map(rowId));
-  if (fixed.size === 0) return null;
+  const sortedPins = followers.length
+    ? sortPinnedThreadsByOrderKey([...input.ordered, ...followers])
+    : null;
+  const displayed = sortedPins
+    ? flatGroupLeadOrder(adjacentGroupMembers(sortedPins), tree)
+    : input.ordered;
+  const orderedById = new Map(displayed.map((row) => [rowId(row), row]));
+  const fixed = new Set(leads.map(rowId));
 
   const keys = new Map(context.map((row) => [rowId(row), storedKey(row, input.section)]));
   const effective = pinned
-    ? pinnedSortKeys(input.ordered)
+    ? pinnedSortKeys(displayed)
     : sortKeys(input.ordered, input.section, context);
   for (const [row, key] of effective) keys.set(rowId(row), key);
   const keylessPinRank =
     pinned && [...effective.values()].includes(null)
-      ? new Map(sortPinnedThreadsByOrderKey(input.ordered).map((row, index) => [rowId(row), index]))
+      ? new Map(
+          (sortedPins ?? sortPinnedThreadsByOrderKey(input.ordered)).map((row, index) => [
+            rowId(row),
+            index,
+          ]),
+        )
       : null;
   const compareMembers = (left: string, right: string) =>
     keylessPinRank
@@ -262,12 +278,18 @@ function createGroupLeadMovePlanner(input: {
     return l.id.localeCompare(r.id) || l.environmentId.localeCompare(r.environmentId);
   };
   const writable = new Set(
-    context.filter((row) => input.reorderableEnvironmentIds.has(row.environmentId)).map(rowId),
+    context
+      .filter(
+        (row) =>
+          input.reorderableEnvironmentIds.has(row.environmentId) && !following.has(rowId(row)),
+      )
+      .map(rowId),
   );
   const taken = new Set(keys.values());
   type Unit = {
     group: string | undefined;
     members: string[];
+    keyMembers: string[];
     position: number;
     firstOrdinary?: string;
     anchors: string[];
@@ -278,18 +300,27 @@ function createGroupLeadMovePlanner(input: {
   const direct = new Map<string, string[]>();
   const units: Unit[] = [];
   const indexInGroup = new Map<string, number>();
-  for (const row of input.ordered) {
+  for (const row of displayed) {
     const id = rowId(row);
     const group = row.group?.id;
     const unitKey = group === undefined ? `thread:${id}` : `group:${group}`;
     let unit = byUnit.get(unitKey);
     if (!unit) {
-      unit = { group, members: [], anchors: [], position: units.length, allWritable: true };
+      unit = {
+        group,
+        members: [],
+        keyMembers: [],
+        anchors: [],
+        position: units.length,
+        allWritable: true,
+      };
       units.push(unit);
       byUnit.set(unitKey, unit);
     }
     unit.members.push(id);
     unitByMember.set(id, unit);
+    if (following.has(id)) continue;
+    unit.keyMembers.push(id);
     if (!pinned || row.pinnedAt != null || group === undefined) {
       unit.anchors.push(id);
       unit.anchors.sort(compareMembers);
@@ -315,10 +346,15 @@ function createGroupLeadMovePlanner(input: {
   const sameLane = (left: Unit, right: Unit) =>
     pinned || (left.group === undefined) === (right.group === undefined);
   // 组主父组可以被其子组提前显示。排序单位仍是直属分组，回填校验覆盖这段显示依赖。
-  const visibleLeadGroups = new Set(
-    input.ordered.filter(isThreadGroupLead).map((row) => row.group!.id),
-  );
-  const placement = units.map((unit) => unitAnchor(unit));
+  const visibleLeadGroups = new Set(leads.map((row) => row.group!.id));
+  const placement = units.map((unit) => {
+    const anchor = unitAnchor(unit);
+    if (!sortedPins) return anchor;
+    return unit.members.reduce(
+      (first, id) => (first === null || compareMembers(id, first) < 0 ? id : first),
+      anchor,
+    );
+  });
   const latestParent = units.map(() => -1);
   const earliestChild = units.map(() => units.length);
   const dependencyEnds = units.map((_, index) => index);
@@ -327,7 +363,7 @@ function createGroupLeadMovePlanner(input: {
     for (const parent of tree.get(unit.group)?.parents ?? []) {
       const owner = byUnit.get(`group:${parent.id}`);
       if (!owner || !visibleLeadGroups.has(parent.id)) continue;
-      const child = unitAnchor(unit);
+      const child = placement[unit.position]!;
       const parentRow = placement[owner.position]!;
       if (child !== null && (parentRow === null || compareMembers(child, parentRow) < 0))
         placement[owner.position] = child;
@@ -463,12 +499,12 @@ function createGroupLeadMovePlanner(input: {
       : null);
   const placeWholeUnit = (unit: Unit, slot: number, probe: boolean) => {
     if (!unit.allWritable) return null;
-    if (unit.members.length === 1) return placeAt(unit.members, slot, unit, probe);
+    if (unit.keyMembers.length === 1) return placeAt(unit.keyMembers, slot, unit, probe);
     if (probe) {
       const bounds = keyBounds(edge(slot - 1, unit), edge(slot, unit));
       return bounds && tryBetween(bounds.lower, bounds.upper) !== null ? [] : null;
     }
-    return placeAt([...unit.members].sort(compareMembers), slot, unit, probe);
+    return placeAt([...unit.keyMembers].sort(compareMembers), slot, unit, probe);
   };
   const moveInGroup = (id: string, targetId: string, after: boolean) => {
     const group = orderedById.get(id)?.group?.id;
@@ -497,7 +533,8 @@ function createGroupLeadMovePlanner(input: {
         : null;
     const previousUnit = edge(unit.position - 1, unit);
     const before = siblingBefore ?? anchorBefore ?? previousUnit;
-    const heir = after && unitAnchor(unit) === id ? groupAnchor : null;
+    const leavesAnchor = after || (sortedPins !== null && siblingBefore !== null);
+    const heir = leavesAnchor && unitAnchor(unit) === id ? groupAnchor : null;
     if (heir === null) return bounded([id], before, siblingAfter);
     const inherited = keys.get(id);
     const lower = before === heir ? inherited : before === null ? null : keys.get(before);
@@ -577,7 +614,7 @@ function createGroupLeadMovePlanner(input: {
   const canWriteKey = (id: string) =>
     writable.has(id) && (!pinned || orderedById.get(id)?.pinnedAt != null);
   const groupsWithImplicitKeys = new Set(
-    input.ordered.flatMap((row) =>
+    displayed.flatMap((row) =>
       row.group && storedKey(row, input.section) === null ? [row.group.id] : [],
     ),
   );
@@ -588,10 +625,21 @@ function createGroupLeadMovePlanner(input: {
     rows.push(row);
     contextualRows.set(row.group.id, rows);
   }
+  const followsChildPlacement = (unit: Unit) => {
+    if (!sortedPins) return false;
+    const own = unitAnchor(unit);
+    const displayedAnchor = placement[unit.position];
+    return (
+      (own === null || keys.get(own) === null) &&
+      displayedAnchor != null &&
+      unitOf(displayedAnchor)?.position !== unit.position
+    );
+  };
   const anchorKeys = placement.map((id) => (id === null ? null : (keys.get(id) ?? null)));
   const tiedStart: number[] = [];
   const tiedEnd: number[] = [];
   const blocked = [0];
+  const blockedKeepingPromoted = [0];
   for (const unit of units) {
     const pos = unit.position;
     const previous = units[pos - 1];
@@ -600,7 +648,11 @@ function createGroupLeadMovePlanner(input: {
         ? tiedStart[pos - 1]!
         : pos,
     );
-    blocked.push(blocked[pos]! + Number(unit.members.some((id) => !canWriteKey(id))));
+    const unwritable = unit.keyMembers.some((id) => !canWriteKey(id));
+    blocked.push(blocked[pos]! + Number(unwritable));
+    blockedKeepingPromoted.push(
+      blockedKeepingPromoted[pos]! + Number(unwritable && !followsChildPlacement(unit)),
+    );
   }
   for (let pos = units.length - 1; pos >= 0; pos -= 1) {
     const next = units[pos + 1];
@@ -641,7 +693,13 @@ function createGroupLeadMovePlanner(input: {
         );
     return flatGroupLeadOrder(adjacentGroupMembers(ordered, !pinned), tree).map(rowId);
   };
-  const repairRange = (start: number, end: number, goal: () => readonly Unit[], probe: boolean) => {
+  const repairRange = (
+    start: number,
+    end: number,
+    goal: () => readonly Unit[],
+    probe: boolean,
+    keepPromoted = false,
+  ) => {
     const lane = units[start]!;
     // 只有边界无可插入的键才扩大范围。菜单用前缀计数判断可写性，无需为同键区间逐行生成写入。
     const left = boundary(start - 1, lane);
@@ -656,8 +714,9 @@ function createGroupLeadMovePlanner(input: {
           ? [prefix, suffix]
           : [suffix, prefix];
     }
+    const unavailable = keepPromoted ? blockedKeepingPromoted : blocked;
     for (const window of windows) {
-      if (blocked[window.end + 1] !== blocked[window.start]) continue;
+      if (unavailable[window.end + 1] !== unavailable[window.start]) continue;
       const lower = keyAt(boundary(window.start - 1, lane));
       const upper = keyAt(boundary(window.end + 1, lane));
       if (tryBetween(lower, upper) === null) continue;
@@ -668,13 +727,16 @@ function createGroupLeadMovePlanner(input: {
         ...units.slice(end + 1, window.end + 1),
       ];
       let previous = lower;
-      return ordered.flatMap((unit) =>
-        unit.members.map((id) => {
-          const orderKey = tryBetween(previous, upper)!;
-          previous = orderKey;
-          return { id, orderKey };
-        }),
-      );
+      return ordered.flatMap((unit) => {
+        if (keepPromoted && followsChildPlacement(unit)) return [];
+        return unit.members
+          .filter((id) => !following.has(id))
+          .map((id) => {
+            const orderKey = tryBetween(previous, upper)!;
+            previous = orderKey;
+            return { id, orderKey };
+          });
+      });
     }
     return null;
   };
@@ -717,7 +779,9 @@ function createGroupLeadMovePlanner(input: {
         return [
           {
             ...unit,
-            members: unit.members.map((row) => (fixed.has(row) ? row : peers[at++]!)),
+            members: unit.members.map((row) =>
+              fixed.has(row) || following.has(row) ? row : peers[at++]!,
+            ),
           },
         ];
       };
@@ -762,15 +826,22 @@ function createGroupLeadMovePlanner(input: {
       (left !== null && touchesDisplayDependency(left)) ||
       (right !== null && touchesDisplayDependency(right));
     const affected = units.slice(start, end + 1);
-    const needsProjection =
+    const checksDisplay =
       hasDisplayDependency ||
+      (sortedPins !== null && siblingTarget !== null && unitAnchor(unit) === id) ||
+      (followers.length > 0 &&
+        units
+          .slice(left ?? start, (right ?? end) + 1)
+          .some((item) => item.members.length !== item.keyMembers.length));
+    const needsProjection =
+      checksDisplay ||
       affected.some(
         (block) =>
           (block.group !== undefined && groupsWithImplicitKeys.has(block.group)) ||
           tiedStart[block.position] !== tiedEnd[block.position] ||
           keyAt(block.position) === null,
       );
-    if (probe && !hasDisplayDependency && repairRange(start, end, goal, true)) return [];
+    if (probe && !checksDisplay && repairRange(start, end, goal, true)) return [];
     const fast = planDirect(id, destination, probe && !needsProjection);
     if (fast && !needsProjection) return fast;
     const check = (candidate: ReturnType<typeof planDirect>) => {
@@ -797,7 +868,7 @@ function createGroupLeadMovePlanner(input: {
     if (valid) return valid;
 
     if (siblingTarget) {
-      const siblingOrder = goal()[0]!.members.filter((id) => !fixed.has(id));
+      const siblingOrder = goal()[0]!.members.filter((id) => !fixed.has(id) && !following.has(id));
       const placeSibling = (member: string) => {
         const at = siblingOrder.indexOf(member);
         const previous = siblingOrder[at - 1];
@@ -817,24 +888,67 @@ function createGroupLeadMovePlanner(input: {
         if (local) return local;
       }
     }
-    if (!hasDisplayDependency) return repairRange(start, end, goal, probe);
+    if (sortedPins !== null && siblingTarget === null) {
+      const desired = goal();
+      const moved = desired.indexOf(unit);
+      const positionAnchor = unitAnchor(unit);
+      const anchor =
+        positionAnchor !== null && keys.get(positionAnchor) === null && !canWriteKey(positionAnchor)
+          ? id
+          : positionAnchor;
+      if (anchor !== null && moved >= 0) {
+        const previous = desired[moved - 1];
+        const next = desired[moved + 1];
+        const lower = previous ? placement[previous.position]! : edge(start - 1, unit);
+        const boundary = next ? placement[next.position]! : edge(end + 1, unit);
+        const heir = unitAnchor(unit, anchor);
+        const upper =
+          heir !== null &&
+          storedKey(orderedById.get(heir)!, input.section) !== null &&
+          (boundary === null || compareMembers(heir, boundary) < 0)
+            ? heir
+            : boundary;
+        const local = check(bounded([anchor], lower, upper));
+        if (local) return local;
+        if (dependencyStart < start) {
+          const promoted = check(bounded([anchor], edge(dependencyStart - 1, unit), upper));
+          if (promoted) return promoted;
+        }
+        const successor = next ?? units[end + 1];
+        if (
+          lower !== null &&
+          upper !== null &&
+          successor &&
+          keys.get(lower) === keys.get(upper) &&
+          dependencyStarts[successor.position] === dependencyStarts[unit.position]
+        ) {
+          const afterTie = check(bounded([anchor], lower, unitAnchor(successor, upper)));
+          if (afterTie) return afterTie;
+        }
+      }
+    }
+    if (!checksDisplay) return repairRange(start, end, goal, probe);
     const repaired = check(repairRange(start, end, goal, false));
-    if (repaired || (start === dependencyStart && end === dependencyEnd)) return repaired;
+    if (repaired) return repaired;
     const expanded = () => [
       ...units.slice(dependencyStart, start),
       ...goal(),
       ...units.slice(end + 1, dependencyEnd + 1),
     ];
-    return check(repairRange(dependencyStart, dependencyEnd, expanded, false));
+    const enlarged =
+      start === dependencyStart && end === dependencyEnd
+        ? null
+        : check(repairRange(dependencyStart, dependencyEnd, expanded, false));
+    return (
+      enlarged ??
+      (sortedPins !== null && hasDisplayDependency
+        ? check(repairRange(dependencyStart, dependencyEnd, expanded, false, true))
+        : null)
+    );
   };
 }
 
-export function createThreadMovePlanner(input: {
-  readonly ordered: readonly OrderRow[];
-  readonly allThreads?: readonly OrderRow[];
-  readonly section: PendingThreadOrder["section"];
-  readonly reorderableEnvironmentIds: ReadonlySet<EnvironmentId>;
-}) {
+export function createThreadMovePlanner(input: ThreadMovePlanInput) {
   const groupLeadPlanner = createGroupLeadMovePlanner(input);
   if (groupLeadPlanner)
     return (id: string, direction: ThreadMoveDestination) => groupLeadPlanner(id, direction);
@@ -880,13 +994,9 @@ export interface ThreadMoveAvailability {
 }
 
 /** Compute per section; per-card planner probes make minute ticks quadratic. */
-export function computeThreadMoveAvailability(input: {
-  readonly ordered: readonly OrderRow[];
-  readonly allThreads?: readonly OrderRow[];
-  readonly section: PendingThreadOrder["section"];
-  readonly reorderableEnvironmentIds: ReadonlySet<EnvironmentId>;
-  readonly pendingOrder?: PendingThreadOrder | null;
-}): Map<string, ThreadMoveAvailability> {
+export function computeThreadMoveAvailability(
+  input: ThreadMovePlanInput & { readonly pendingOrder?: PendingThreadOrder | null },
+): Map<string, ThreadMoveAvailability> {
   const result = new Map<string, ThreadMoveAvailability>();
   if (input.pendingOrder != null) return result;
   const rows = input.ordered;
