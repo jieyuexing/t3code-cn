@@ -11,11 +11,13 @@ import {
   type RuntimeRequestId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { carriesCompanyData, COMPANY_MARKER_TAG } from "@t3tools/contracts/threadTags";
 import {
   isOrchestrationV2WorkActive,
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
   OrchestrationV2ProviderTurn,
+  type OrchestrationV2AppThread,
   type OrchestrationV2PlanArtifact,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
@@ -687,6 +689,23 @@ export const layer: Layer.Layer<
       return events;
     });
 
+    // 原生子会话的快照可能早于本轮加上的保护。仅在首次创建时核对持久记录。
+    const withParentCompanyMarker = Effect.fnUntraced(function* (child: OrchestrationV2AppThread) {
+      const { parentThreadId, relationshipToParent } = child.lineage;
+      if (relationshipToParent !== "subagent" || parentThreadId === null) return child;
+      if (carriesCompanyData(child.tags ?? [])) return child;
+      const parent = yield* projections.findThread(parentThreadId);
+      if (parent === null) return child;
+      if (!carriesCompanyData(parent.tags ?? [])) {
+        // 协调子会话可能先于根会话受保护而创建。按已存父记录核对根会话。
+        const { relationshipToParent, rootThreadId } = parent.lineage;
+        if (relationshipToParent !== "subagent" || rootThreadId === parent.id) return child;
+        const root = yield* projections.findThread(rootThreadId);
+        if (!carriesCompanyData(root?.tags ?? [])) return child;
+      }
+      return { ...child, tags: [...(child.tags ?? []), COMPANY_MARKER_TAG] };
+    });
+
     const normalize: (
       input: ProviderEventIngestInput,
       compareAtCommit?: boolean,
@@ -712,7 +731,7 @@ export const layer: Layer.Layer<
                   threadId: offered.id,
                   payload:
                     existing === null
-                      ? offered
+                      ? yield* withParentCompanyMarker(offered)
                       : {
                           ...existing,
                           title: offered.title,

@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestrationV2DomainEventJson,
+  type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2PlanArtifact,
@@ -20,6 +21,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { makeSubagentChildThread } from "@t3tools/provider-core/server/subagentProjection";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -247,5 +249,184 @@ describe("ProviderEventIngestor progress writes", () => {
           .pipe(Stream.runCollect);
         assert.deepEqual(replayed, stored);
       }).pipe(Effect.provide(layer)),
+  );
+});
+
+const driver = ProviderDriverKind.make("claudeAgent");
+
+const setParentTags = (tags: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const idAllocator = yield* IdAllocator.IdAllocatorV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const parent = yield* projections.getThread(threadId);
+    const now = yield* DateTime.now;
+    yield* eventSink.write({
+      events: [
+        {
+          id: yield* idAllocator.allocate.event({ threadId }),
+          type: "thread.tags-updated",
+          threadId,
+          occurredAt: now,
+          payload: { ...parent, tags, updatedAt: now },
+        },
+      ],
+    });
+  });
+
+/** The child an adapter builds from the parent snapshot it holds, however old. */
+const nativeChild = (parentThread: OrchestrationV2AppThread, id: string) =>
+  Effect.gen(function* () {
+    return makeSubagentChildThread({
+      parentThread,
+      childThreadId: ThreadId.make(id),
+      parentNodeId: NodeId.make(`node:${id}`),
+      activeProviderThreadId: null,
+      providerInstanceId: instanceId,
+      modelSelection: { instanceId, model: "test" },
+      title: id,
+      now: yield* DateTime.now,
+      createdBy: "agent",
+      creationSource: "provider",
+    });
+  });
+
+const announce = (appThread: OrchestrationV2AppThread, createOnly?: true) =>
+  Effect.gen(function* () {
+    const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+    return yield* ingestor.ingestNormalized({
+      providerSessionId: ProviderSessionId.make("provider-session:ingest-child"),
+      providerInstanceId: instanceId,
+      threadId,
+      event: {
+        type: "app_thread.created",
+        driver,
+        appThread,
+        ...(createOnly === undefined ? {} : { createOnly }),
+      },
+    });
+  });
+
+const storedTags = (id: ThreadId) =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    return (yield* projections.getThread(id)).tags ?? [];
+  });
+
+const turnStartSnapshot = Effect.gen(function* () {
+  yield* createThread;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  return yield* projections.getThread(threadId);
+});
+
+describe("ProviderEventIngestor native child protection", () => {
+  it.effect("protects a child and grandchild built from snapshots older than the marker", () =>
+    Effect.gen(function* () {
+      const snapshot = yield* turnStartSnapshot;
+      const child = yield* nativeChild(snapshot, "thread:child");
+      const grandchild = yield* nativeChild(child, "thread:grandchild");
+      yield* setParentTags(["cn:company"]);
+
+      yield* announce(child);
+      yield* announce(grandchild);
+
+      assert.deepEqual(yield* storedTags(child.id), ["cn:company"]);
+      assert.deepEqual(yield* storedTags(grandchild.id), ["cn:company"]);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("protects a new workflow member when only the root gained protection", () =>
+    Effect.gen(function* () {
+      const root = yield* turnStartSnapshot;
+      const coordinator = yield* nativeChild(root, "thread:coordinator");
+      yield* announce(coordinator);
+      const member = yield* nativeChild(coordinator, "thread:member");
+      yield* setParentTags(["cn:company", "cn:grouped:etech", "other"]);
+      yield* announce(member);
+      assert.deepEqual(yield* storedTags(member.id), ["cn:company"]);
+      assert.deepEqual(yield* storedTags(coordinator.id), []);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("adds only the marker for every historic company signal", () =>
+    Effect.gen(function* () {
+      const snapshot = yield* turnStartSnapshot;
+      yield* setParentTags(["mine"]);
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const before = yield* projections.getThread(threadId);
+      for (const [index, signal] of ["ETECH", "cn:auto:etech", "cn:auto-visible:etech"].entries()) {
+        const child = yield* nativeChild(before, `thread:legacy-${index}`);
+        yield* setParentTags([
+          "later",
+          signal,
+          "cn:grouped:etech",
+          "cn:research:abc",
+          "cn:auto:other",
+        ]);
+        // A workflow or nested child can be announced again only to the recovery path.
+        yield* announce(child, true);
+        assert.deepEqual(yield* storedTags(child.id), ["mine", "cn:company"]);
+      }
+      assert.deepEqual(snapshot.tags ?? [], []);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("keeps protection through repeated events from the stale snapshot", () =>
+    Effect.gen(function* () {
+      const snapshot = yield* turnStartSnapshot;
+      const child = yield* nativeChild(snapshot, "thread:repeat");
+      yield* setParentTags(["cn:company"]);
+      yield* announce(child);
+
+      assert.deepEqual(yield* announce(child), []);
+      assert.deepEqual(yield* announce(child, true), []);
+      yield* announce({ ...child, title: "renamed" });
+      assert.deepEqual(yield* storedTags(child.id), ["cn:company"]);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("decides at creation and leaves stored children alone", () =>
+    Effect.gen(function* () {
+      const snapshot = yield* turnStartSnapshot;
+      const child = yield* nativeChild(snapshot, "thread:earlier");
+      yield* announce(child);
+      yield* setParentTags(["cn:company"]);
+      yield* announce({ ...child, title: "renamed" });
+      assert.deepEqual(yield* storedTags(child.id), []);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("leaves other threads and children without a protected parent unchanged", () =>
+    Effect.gen(function* () {
+      const snapshot = yield* turnStartSnapshot;
+      const unprotected = yield* nativeChild(snapshot, "thread:unprotected");
+      yield* announce(unprotected);
+      assert.deepEqual(yield* storedTags(unprotected.id), []);
+
+      yield* setParentTags(["cn:company"]);
+      const orphan = yield* nativeChild(
+        { ...snapshot, id: ThreadId.make("thread:missing") },
+        "thread:orphan",
+      );
+      const native = yield* nativeChild(snapshot, "thread:other");
+      const fork = {
+        ...native,
+        id: ThreadId.make("thread:fork"),
+        lineage: { ...native.lineage, relationshipToParent: "fork" as const },
+      };
+      const root = {
+        ...snapshot,
+        id: ThreadId.make("thread:root"),
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: ThreadId.make("thread:root"),
+        },
+      };
+      for (const appThread of [orphan, fork, root]) {
+        yield* announce(appThread);
+        assert.deepEqual(yield* storedTags(appThread.id), []);
+      }
+    }).pipe(Effect.provide(layer)),
   );
 });
