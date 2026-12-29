@@ -1,7 +1,7 @@
 import { PREVIEW_WINDOW_HIDDEN_METHOD } from "@t3tools/contracts/previewAutomation";
 import type * as Electron from "electron";
 
-/** Electron 内部事件：网页调 alert、confirm、prompt 时弹原生框，弹出会把 T3 激活到系统前台。 */
+/** Electron 内部事件：网页调 alert、confirm 时弹原生框，弹出会把 T3 激活到系统前台。prompt 在 Electron 里直接抛错。 */
 const RUN_DIALOG = "-run-dialog";
 const CANCEL_DIALOGS = "-cancel-dialogs";
 
