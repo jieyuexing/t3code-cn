@@ -2047,8 +2047,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   }, [gt, props.canGroupThreads, props.canNestThreadGroups, props.threadGroups, thread.group]);
   const researchRole = useAtomValue(researchRolesAtom, (roles) => roles.get(rowIdentity));
   const locale = useLocale();
+  const resolveResearch = useMessages();
   const researchMenuItems = useMemo<MenuAction[]>(() => {
-    const copy = researchCopy(locale);
+    const copy = researchCopy(locale, resolveResearch);
     const items = researchMenu(thread, researchRole, copy);
     if (items.length === 0) return [];
     return [
@@ -2064,7 +2065,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         })),
       },
     ];
-  }, [locale, researchRole, thread]);
+  }, [locale, researchRole, resolveResearch, thread]);
   const canMarkUnread = canMarkThreadUnread(thread);
   const secondaryMetaItems = useMemo<MenuAction[]>(
     () => [

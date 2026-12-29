@@ -73,7 +73,7 @@ export interface ResearchSeed {
 export interface ResearchHost {
   readonly registry: Parameters<typeof runAtomCommand>[0];
   readonly commands: Pick<ThreadCommands, "createResearch" | "readResearchBrief" | "setTag">;
-  readonly copy: () => ResearchCopy;
+  readonly copy: () => ResearchCopy | Promise<ResearchCopy>;
   readonly messages: () => Messages | Promise<Messages>;
   readonly newId: () => string;
   readonly canOperate: (environmentId: EnvironmentThreadShell["environmentId"]) => boolean;
@@ -118,12 +118,15 @@ export function createResearchActions(host: ResearchHost) {
     if (failure && isAtomCommandInterrupted(failure)) return;
     const reason =
       failure && thrownErrorMessage(squashAtomCommandFailure(failure), await host.messages());
-    host.alert(title, [hint, reason].filter(Boolean).join("\n") || host.copy().unknownError);
+    host.alert(
+      title,
+      [hint, reason].filter(Boolean).join("\n") || (await host.copy()).unknownError,
+    );
   };
 
-  const permitted = (thread: Pick<Thread, "environmentId">, title: string) => {
+  const permitted = (thread: Pick<Thread, "environmentId">, title: string, copy: ResearchCopy) => {
     if (host.canOperate(thread.environmentId)) return true;
-    host.alert(title, host.copy().notPermitted);
+    host.alert(title, copy.notPermitted);
     return false;
   };
 
@@ -147,7 +150,7 @@ export function createResearchActions(host: ResearchHost) {
           readonly compose: (references: readonly string[]) => string;
         },
   ): Promise<boolean> => {
-    const copy = host.copy();
+    const copy = await host.copy();
     let draft: Awaited<ReturnType<ResearchHost["readDraft"]>>;
     try {
       draft = await host.readDraft(target);
@@ -175,11 +178,11 @@ export function createResearchActions(host: ResearchHost) {
     start: "inherit" | "brief" | "blank",
     seed?: ResearchSeed,
   ) => {
-    const copy = host.copy();
+    const copy = await host.copy();
     const mainRef = refOf(listed);
     const mainKey = keyOf(listed);
     if (creating.has(mainKey)) return seed && host.alert(copy.createFailed, seed.busy);
-    if (!permitted(listed, copy.createFailed)) return;
+    if (!permitted(listed, copy.createFailed, copy)) return;
     if (!visible(mainRef)) return host.alert(copy.createFailed, copy.listChanged);
     creating.add(mainKey);
     const stillHere = host.watchPage();
@@ -211,7 +214,7 @@ export function createResearchActions(host: ResearchHost) {
       if (!thread || !canHostResearch(thread, role, copy)) {
         return host.alert(copy.createFailed, copy.listChanged);
       }
-      if (!permitted(thread, copy.createFailed)) return;
+      if (!permitted(thread, copy.createFailed, copy)) return;
       const target: ThreadRef = { environmentId, threadId: ThreadId.make(host.newId()) };
       const runtimeMode = strictestRuntimeMode(thread.runtimeMode, picked);
       const input = {
@@ -293,7 +296,7 @@ export function createResearchActions(host: ResearchHost) {
         { reportFailure: false },
       );
       if (result._tag === "Failure") {
-        await fail(host.copy().linkFailed, result);
+        await fail((await host.copy()).linkFailed, result);
         return false;
       }
     }
@@ -302,7 +305,7 @@ export function createResearchActions(host: ResearchHost) {
 
   /** 只撤自己写的那一次。别的设备后来又改过的，保留它的结果并说明。 */
   const undo = async (changes: readonly LinkChange[]) => {
-    const copy = host.copy();
+    const copy = await host.copy();
     let changed = false;
     for (const { child, before, after } of changes) {
       const current = find(child);
@@ -311,7 +314,7 @@ export function createResearchActions(host: ResearchHost) {
         changed = true;
         continue;
       }
-      if (!permitted(current, copy.linkFailed)) return;
+      if (!permitted(current, copy.linkFailed, copy)) return;
       // 自己写的还没同步回来时，看到的仍是 `before`，照列表算会以为没有要改的。
       const synced = tag === after;
       const written = await write(
@@ -330,7 +333,7 @@ export function createResearchActions(host: ResearchHost) {
 
   /** 挂到 `main` 下；`null` 是解除关联。不能挂的会话跳过并说明原因。 */
   const link = async (children: readonly ThreadRef[], main: ThreadRef | null) => {
-    const copy = host.copy();
+    const copy = await host.copy();
     const done: LinkChange[] = [];
     const skipped: string[] = [];
     let title = "";
@@ -349,7 +352,7 @@ export function createResearchActions(host: ResearchHost) {
         changed = true;
         continue;
       }
-      if (!permitted(child, copy.linkFailed)) break;
+      if (!permitted(child, copy.linkFailed, copy)) break;
       const problem = target && researchLinkProblem(researchLinks(host.threads()), child, target);
       if (problem) {
         skipped.push(`${child.title}\n${copy.problems[problem]}`);
@@ -378,8 +381,8 @@ export function createResearchActions(host: ResearchHost) {
 
   /** 只汇总勾选过、写入那一刻仍列得出来且仍挂在主会话下的研究线。 */
   const summarize = async (mainRef: ThreadRef, picked: ReadonlySet<string>) => {
-    const copy = host.copy();
-    if (!permitted(mainRef, copy.draftFailed)) return;
+    const copy = await host.copy();
+    if (!permitted(mainRef, copy.draftFailed, copy)) return;
     const added = await appendToDraft(mainRef, () => {
       const main = visible(mainRef);
       if (!main) return copy.listChanged;
@@ -410,8 +413,8 @@ export function createResearchActions(host: ResearchHost) {
     host.notify(copy.summaryDrafted);
   };
 
-  const run = (action: ResearchAction, thread: Thread) => {
-    const copy = host.copy();
+  const run = async (action: ResearchAction, thread: Thread) => {
+    const copy = await host.copy();
     switch (action) {
       case "inherit":
       case "brief":
@@ -420,7 +423,8 @@ export function createResearchActions(host: ResearchHost) {
       case "add":
       case "attach":
       case "summary":
-        if (!permitted(thread, action === "summary" ? copy.draftFailed : copy.linkFailed)) return;
+        if (!permitted(thread, action === "summary" ? copy.draftFailed : copy.linkFailed, copy))
+          return;
         if (!visible(refOf(thread))) return host.alert(copy.linkFailed, copy.listChanged);
         return host.pick({ kind: action, threadRef: refOf(thread) });
       case "open-main": {

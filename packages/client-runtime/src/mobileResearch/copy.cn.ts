@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only copy, kept out of upstream catalogs so syncs never conflict */
+import { mSource, msg, part, plural, type M } from "gt-i18n";
 import type { ResearchLinkProblem } from "../state/researchThreads.cn.ts";
 
 export interface ResearchCopy {
@@ -65,64 +65,89 @@ const quote = (text: string) =>
     .map((line) => `> ${line}`)
     .join("\n");
 
-const EN: ResearchCopy = {
-  menu: "Child threads",
-  createInherit: "New with this thread's context",
-  createBrief: "New with a brief only",
-  createBlank: "New blank",
-  addExisting: "Add existing threads…",
-  attach: "Put under a main thread…",
-  summarize: "Summarize child threads…",
-  openMain: "Open main thread",
-  unlink: "Remove from main thread",
+const localizedCopy = (resolve: M): ResearchCopy => ({
+  menu: resolve(msg("Child threads")),
+  createInherit: resolve(msg("New with this thread's context")),
+  createBrief: resolve(msg("New with a brief only")),
+  createBlank: resolve(msg("New blank")),
+  addExisting: resolve(msg("Add existing threads…")),
+  attach: resolve(msg("Put under a main thread…")),
+  summarize: resolve(msg("Summarize child threads…")),
+  openMain: resolve(msg("Open main thread")),
+  unlink: resolve(msg("Remove from main thread")),
 
-  rowsLabel: (count) => `Child threads ${count}`,
-  rowsOf: (title) => `Child threads of ${title}`,
-  summarizeShort: "Summarize",
+  rowsLabel: (count) => resolve(msg`Child threads ${{ count }}`),
+  rowsOf: (title) => resolve(msg`Child threads of ${{ title }}`),
+  summarizeShort: resolve(msg({ context: "verb, summarize child threads" })`Summarize`),
 
-  createFailed: "Could not create the child thread",
-  nothingToInherit:
-    "This thread has no finished turn to inherit yet. Start blank, or try again when the turn ends.",
-  createdUnseen:
-    "Child thread created. Wait for its settings to sync before sending. Any requested brief was skipped.",
-  linkFailed: "Could not change the child thread link",
-  listChanged: "The thread list just changed. Choose again.",
-  unknownError: "An error occurred.",
-  notPermitted: "This connection cannot change threads.",
-  linkedTo: (title) => `Child thread of “${title}”`,
-  linkedCount: (count, title) => `${count} child threads of “${title}”`,
-  unlinked: "Removed from its main thread",
-  undo: "Undo",
+  createFailed: resolve(msg("Could not create the child thread")),
+  nothingToInherit: resolve(
+    msg(
+      "This thread has no finished turn to inherit yet. Start blank, or try again when the turn ends.",
+    ),
+  ),
+  createdUnseen: resolve(
+    msg(
+      "Child thread created. Wait for its settings to sync before sending. Any requested brief was skipped.",
+    ),
+  ),
+  linkFailed: resolve(msg("Could not change the child thread link")),
+  listChanged: resolve(msg("The thread list just changed. Choose again.")),
+  unknownError: resolve(msg("An error occurred.")),
+  notPermitted: resolve(
+    msg({
+      context: "child thread operation requires permission",
+    })`This connection cannot change threads.`,
+  ),
+  linkedTo: (title) => resolve(msg`Child thread of “${{ title }}”`),
+  linkedCount: (count, title) =>
+    resolve(
+      msg`${plural({ count }, { one: part`${{ count }} child thread of “${{ title }}”`, other: part`${{ count }} child threads of “${{ title }}”` })}`,
+    ),
+  unlinked: resolve(msg("Removed from its main thread")),
+  undo: resolve(msg("Undo")),
   problems: {
-    self: "A thread cannot be its own child thread.",
-    environment: "Both threads must be on the same machine.",
-    unavailable: "Archived threads, side chats, and subagents cannot be linked.",
-    "has-children": "This thread has child threads of its own. Remove them first.",
-    "main-is-child": "That thread is already a child thread. Pick its main thread instead.",
-    linked: "It is already there.",
+    self: resolve(msg("A thread cannot be its own child thread.")),
+    environment: resolve(msg("Both threads must be on the same machine.")),
+    unavailable: resolve(msg("Archived threads, side chats, and subagents cannot be linked.")),
+    "has-children": resolve(msg("This thread has child threads of its own. Remove them first.")),
+    "main-is-child": resolve(
+      msg("That thread is already a child thread. Pick its main thread instead."),
+    ),
+    linked: resolve(msg("It is already there.")),
   },
 
-  pickMainTitle: "Put under a main thread",
-  pickMainDescription: "Only the link changes. History and permissions stay as they are.",
-  pickChildrenTitle: "Add child threads",
-  pickChildrenDescription: (title) => `They will list under “${title}”.`,
-  search: "Search threads",
-  noMatches: "No threads can be linked here",
-  cancel: "Cancel",
-  link: "Link",
+  pickMainTitle: resolve(msg("Put under a main thread")),
+  pickMainDescription: resolve(
+    msg("Only the link changes. History and permissions stay as they are."),
+  ),
+  pickChildrenTitle: resolve(msg("Add child threads")),
+  pickChildrenDescription: (title) => resolve(msg`They will list under “${{ title }}”.`),
+  search: resolve(msg("Search threads")),
+  noMatches: resolve(msg("No threads can be linked here")),
+  cancel: resolve(msg("Cancel")),
+  link: resolve(msg({ context: "verb, link a child thread" })`Link`),
 
-  summaryTitle: "Summarize child threads",
-  summaryDescription:
-    "Adds a request and links to the chosen threads to this thread's draft. Nothing is sent until you send it.",
-  summaryEmpty: "No messages yet",
-  summaryRunning: "Still running, up to now",
-  summaryProtected: "Holds company data, and this thread is not marked for it",
-  summarySubmit: "Add to draft",
-  summaryDrafted: "Added to the draft. Review it, then send.",
-  draftFailed: "Could not add to the draft",
-  draftFull: "This draft already holds too many references. Remove some, then try again.",
-  draftProtected:
-    "A chosen thread holds company data, and this main thread is not marked for it. Nothing was added. Tag the main thread first, or leave that thread out.",
+  summaryTitle: resolve(msg("Summarize child threads")),
+  summaryDescription: resolve(
+    msg(
+      "Adds a request and links to the chosen threads to this thread's draft. Nothing is sent until you send it.",
+    ),
+  ),
+  summaryEmpty: resolve(msg("No messages yet")),
+  summaryRunning: resolve(msg("Still running, up to now")),
+  summaryProtected: resolve(msg("Holds company data, and this thread is not marked for it")),
+  summarySubmit: resolve(msg("Add to draft")),
+  summaryDrafted: resolve(msg("Added to the draft. Review it, then send.")),
+  draftFailed: resolve(msg("Could not add to the draft")),
+  draftFull: resolve(
+    msg("This draft already holds too many references. Remove some, then try again."),
+  ),
+  draftProtected: resolve(
+    msg(
+      "A chosen thread holds company data, and this main thread is not marked for it. Nothing was added. Tag the main thread first, or leave that thread out.",
+    ),
+  ),
 
   briefPrompt: ({ main, requests, answer }) =>
     [
@@ -143,8 +168,10 @@ const EN: ResearchCopy = {
       "Cover:\n- Agreements\n- Disagreements\n- Open questions",
       "Name the source thread for each point. If you could not read a thread, say so instead of guessing from its title.",
     ].join("\n\n"),
-};
+});
 
+// Nitro 的旧调用入口和中文提示词沿用原文。
+/* oxlint-disable t3code/no-untranslated-copy -- Nitro 旧调用与发给模型的中文提示词。 */
 const ZH: ResearchCopy = {
   menu: "子会话",
   createInherit: "新建：继承当前上下文",
@@ -224,5 +251,9 @@ const ZH: ResearchCopy = {
 };
 
 /** 两套移动界面共用，文案和网页端 `cn/researchThreads/copy.cn.ts` 一致。 */
-export const researchCopy = (locale: string | undefined): ResearchCopy =>
-  locale?.toLowerCase().startsWith("zh") ? ZH : EN;
+export function researchCopy(locale: string | undefined, resolve?: M): ResearchCopy {
+  const chinese = locale?.toLowerCase().startsWith("zh") ?? false;
+  if (resolve === undefined && chinese) return ZH;
+  const copy = localizedCopy(resolve ?? mSource);
+  return chinese ? { ...copy, briefPrompt: ZH.briefPrompt, summaryPrompt: ZH.summaryPrompt } : copy;
+}

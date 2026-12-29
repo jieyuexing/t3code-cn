@@ -6,7 +6,8 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type ScopedProjectRef, type ScopedThreadRef } from "@t3tools/contracts/environment";
-import { isQuoteComment } from "@t3tools/shared/composerQuote";
+import { formatQuoteForProvider, isQuoteComment } from "@t3tools/shared/composerQuote";
+import { GTProvider } from "gt-react";
 import { useRouter } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -14,10 +15,12 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { PreviewMoreMenu } from "~/browser/companion/MoreMenu.cn";
 import { CompanionPageContext } from "~/browser/companion/companionPageContext.cn";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
+import { WebQuoteCard } from "~/components/WebQuoteCard.cn";
 import { ToastProvider } from "~/components/ui/toast";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import "~/index.css";
+import quoteTranslations from "~/i18n/translations-cn/zh.json";
 import { render } from "../../../test/render";
 import { buildPageQuoteScript } from "./extractors/registry.cn";
 import type { QuoteTargetProjectInput, QuoteTargetShellInput } from "./quoteDelivery.cn";
@@ -441,4 +444,38 @@ describe("Browser quote UI & Chromium extractor", () => {
       useComposerDraftStore.getState().getComposerDraft(CURRENT_THREAD_REF)?.reviewComments,
     ).toHaveLength(1);
   });
+});
+
+describe("stored web quote source", () => {
+  it.each([
+    ["en", "Web selection"],
+    ["zh", "网页选区"],
+  ])(
+    "displays the source in %s and preserves the source sent to the model",
+    async (locale, expected) => {
+      const comment = {
+        sectionTitle: "Page",
+        filePath: "https://example.com/page",
+        rangeLabel: "网页选区",
+        diff: "Quote",
+      };
+      await using screen = await render(
+        <GTProvider
+          locale={locale}
+          translations={
+            locale === "zh"
+              ? { zh: { "23590c6c37c84e0c": quoteTranslations["23590c6c37c84e0c"] } }
+              : {}
+          }
+        >
+          <WebQuoteCard comment={comment} />
+          <WebQuoteCard comment={{ ...comment, rangeLabel: "网页提供的来源" }} />
+        </GTProvider>,
+        { locale: false },
+      );
+      await expect.element(screen.getByText(expected, { exact: true })).toBeVisible();
+      await expect.element(screen.getByText("网页提供的来源", { exact: true })).toBeVisible();
+      expect(formatQuoteForProvider(comment)).toContain("source: 网页选区");
+    },
+  );
 });

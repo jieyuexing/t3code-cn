@@ -1,3 +1,4 @@
+import { msg, part, plural, type Msg } from "gt-i18n";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 import type { RunId } from "@t3tools/contracts/baseSchemas";
 
@@ -25,9 +26,9 @@ export interface ComposerChoice {
   readonly source?: "rule" | "advisor";
   readonly kind?: PromptAdvisorKind;
   /** The advisor's caption for the button. */
-  readonly label?: string;
+  readonly label?: string | Msg;
   /** The advisor kind's tag shown before the caption. */
-  readonly badge?: string;
+  readonly badge?: string | Msg;
 }
 
 /** The buttons for one reply: 按推荐 then its options, or 按推荐 alone when the labels cannot be told apart or only 待你定 is there. */
@@ -41,36 +42,29 @@ export function composerChoices(reply: string): ReadonlyArray<ComposerChoice> {
 }
 
 const CJK = /[\u3040-\u30ff\u3400-\u9fff]/;
-const BADGES: Record<PromptAdvisorKind, { readonly zh: string; readonly en: string }> = {
-  challenge: { zh: "反问", en: "Challenge" },
-  next: { zh: "推进", en: "Next" },
-  angle: { zh: "换角度", en: "Angle" },
+const BADGES = {
+  challenge: msg({ context: "reply advisor action" })`Challenge`,
+  next: msg({ context: "reply advisor action" })`Next`,
+  angle: msg({ context: "reply advisor action" })`Angle`,
 };
 
+export const FOLLOW_RECOMMENDATION_LABEL = msg("Follow advice");
+
 function advisorChoice(item: PromptAdvisorItem): ComposerChoice {
-  const badges = BADGES[item.kind];
   return {
     source: "advisor",
     kind: item.kind,
-    badge: CJK.test(item.fill) ? badges.zh : badges.en,
+    badge: BADGES[item.kind],
     label: item.label,
     fill: item.fill,
     detail: "",
   };
 }
 
-const MERGE_COPY = {
-  zh: {
-    badge: "全部",
-    label: (count: number) => `合并 ${count} 条`,
-    header: "请逐条回应以下几点：",
-  },
-  en: {
-    badge: "All",
-    label: (count: number) => `Merge ${count}`,
-    header: "Please respond to each point:",
-  },
-} as const;
+const advisorHeader = (items: ReadonlyArray<{ readonly fill: string }>) =>
+  items.some((item) => CJK.test(item.fill))
+    ? "请逐条回应以下几点："
+    : "Please respond to each point:";
 
 /** Combine multiple advisor prompts into one numbered follow-up message. */
 function mergedAdvisorFill(
@@ -99,8 +93,7 @@ export function isOptionChoice(choice: ComposerChoice): boolean {
 export function formatAdvisorSelection(selected: ReadonlyArray<{ readonly fill: string }>): string {
   if (selected.length === 0) return "";
   if (selected.length === 1) return selected[0]!.fill;
-  const copy = selected.some((item) => CJK.test(item.fill)) ? MERGE_COPY.zh : MERGE_COPY.en;
-  return mergedAdvisorFill(selected, copy.header);
+  return mergedAdvisorFill(selected, advisorHeader(selected));
 }
 
 /** The composer text for the picked reply options: one `选 <label>：<text>` line each, in display order. */
@@ -126,12 +119,12 @@ export function mergeComposerChoices(
   if (advisorItems.length === 0) return rules;
   const advisors = advisorItems.map(advisorChoice);
   if (advisors.length < 2) return [...advisors, ...rules];
-  const copy = advisorItems.some((item) => CJK.test(item.fill)) ? MERGE_COPY.zh : MERGE_COPY.en;
+  const count = advisors.length;
   const merge: ComposerChoice = {
     source: "advisor",
-    badge: copy.badge,
-    label: copy.label(advisors.length),
-    fill: mergedAdvisorFill(advisorItems, copy.header),
+    badge: msg({ context: "select all advisor suggestions" })`All`,
+    label: msg`${plural({ count }, { one: part`Merge ${{ count }}`, other: part`Merge ${{ count }}` })}`,
+    fill: mergedAdvisorFill(advisorItems, advisorHeader(advisorItems)),
     detail: "",
   };
   return [merge, ...advisors, ...rules];

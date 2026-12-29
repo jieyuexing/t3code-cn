@@ -1,4 +1,4 @@
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { useEffect, useRef } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -6,6 +6,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
 import {
   FOLLOW_RECOMMENDATION,
+  FOLLOW_RECOMMENDATION_LABEL,
   isAdvisorItemChoice,
   isAdvisorMergeChoice,
   isOptionChoice,
@@ -41,6 +42,7 @@ export function ComposerChoiceStrip(props: {
     resetSelection,
   } = controller;
   const gt = useGT();
+  const resolve = useMessages();
   const stripRef = useRef<HTMLDivElement>(null);
   const firstChoice = choices[0];
   const ruleChoices = choices.filter((choice) => choice.source !== "advisor");
@@ -108,7 +110,9 @@ export function ComposerChoiceStrip(props: {
           const advisorIndex = advisorChoices.indexOf(choice);
           const pressed = selectedAdvisorIndices.includes(advisorIndex);
           return (
-            <Tooltip key={`advisor:${choice.kind ?? "item"}:${choice.label ?? ""}:${choice.fill}`}>
+            <Tooltip
+              key={`advisor:${choice.kind ?? "item"}:${resolve(choice.label) ?? ""}:${choice.fill}`}
+            >
               <TooltipTrigger
                 render={
                   <button
@@ -120,8 +124,8 @@ export function ComposerChoiceStrip(props: {
                   />
                 }
               >
-                <span className="shrink-0 text-muted-foreground">{choice.badge}</span>
-                <span className="min-w-0 truncate">{choice.label}</span>
+                <span className="shrink-0 text-muted-foreground">{resolve(choice.badge)}</span>
+                <span className="min-w-0 truncate">{resolve(choice.label)}</span>
               </TooltipTrigger>
               <TooltipPopup className="whitespace-pre-line">{choice.fill}</TooltipPopup>
             </Tooltip>
@@ -141,8 +145,8 @@ export function ComposerChoiceStrip(props: {
                   />
                 }
               >
-                <span className="shrink-0 text-muted-foreground">{choice.badge}</span>
-                <span className="min-w-0 truncate">{choice.label}</span>
+                <span className="shrink-0 text-muted-foreground">{resolve(choice.badge)}</span>
+                <span className="min-w-0 truncate">{resolve(choice.label)}</span>
               </TooltipTrigger>
               <TooltipPopup className="whitespace-pre-line">{choice.fill}</TooltipPopup>
             </Tooltip>
@@ -186,7 +190,7 @@ export function ComposerChoiceStrip(props: {
             onPointerDown={(event) => event.preventDefault()}
             onClick={() => onSend(choice.fill)}
           >
-            {choice.fill}
+            {resolve(FOLLOW_RECOMMENDATION_LABEL)}
           </Button>
         );
       })}

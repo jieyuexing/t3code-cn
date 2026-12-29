@@ -72,7 +72,7 @@ export function toggleResearch(mainKey: string) {
 export const researchActions = createResearchActions({
   registry: appAtomRegistry,
   commands: threadEnvironment,
-  copy: () => researchCopy(getLocale()),
+  copy: async () => researchCopy(getLocale(), await getMessages()),
   messages: () => getMessages(),
   newId: uuidv4,
   canOperate: (environmentId) =>

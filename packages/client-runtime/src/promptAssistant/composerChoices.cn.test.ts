@@ -1,3 +1,4 @@
+import { mSource } from "gt-i18n";
 import { RunId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 import {
@@ -12,7 +13,7 @@ import {
   isAdvisorItemChoice,
   isAdvisorMergeChoice,
   isOptionChoice,
-  mergeComposerChoices,
+  mergeComposerChoices as unresolvedComposerChoices,
   optionSelection,
   optionSelectionKey,
   toggledAdvisorIndices,
@@ -51,6 +52,13 @@ const advisor = (
   label,
   fill,
 });
+const mergeComposerChoices = (reply: string, items: ReadonlyArray<PromptAdvisorItem>) =>
+  unresolvedComposerChoices(reply, items).map((choice) => ({
+    ...choice,
+    ...(choice.badge === undefined ? {} : { badge: mSource(choice.badge) }),
+    ...(choice.label === undefined ? {} : { label: mSource(choice.label) }),
+  }));
+
 const LISTED = "**甲（推荐）**：快\n**乙**：稳";
 const view = (reply: string, items: ReadonlyArray<PromptAdvisorItem>) =>
   mergeComposerChoices(reply, items).map((choice) => [
@@ -74,18 +82,18 @@ describe("规则按钮与上下文顾问的融合", () => {
     expect(view(LISTED, items)).toEqual([
       [
         "advisor",
-        "全部",
+        "All",
         "请逐条回应以下几点：\n1. 先跑回归\n2. 有没有不拆分的做法？\n3. 两个方案都没说怎么回滚？",
       ],
-      ["advisor", "推进", "先跑回归"],
-      ["advisor", "换角度", "有没有不拆分的做法？"],
-      ["advisor", "反问", "两个方案都没说怎么回滚？"],
+      ["advisor", "Next", "先跑回归"],
+      ["advisor", "Angle", "有没有不拆分的做法？"],
+      ["advisor", "Challenge", "两个方案都没说怎么回滚？"],
       ["rule", undefined, "按推荐"],
       ["rule", undefined, "甲"],
       ["rule", undefined, "乙"],
     ]);
     expect(view(LISTED, [advisor("next", "验收", "先跑回归")])).toEqual([
-      ["advisor", "推进", "先跑回归"],
+      ["advisor", "Next", "先跑回归"],
       ["rule", undefined, "按推荐"],
       ["rule", undefined, "甲"],
       ["rule", undefined, "乙"],
@@ -94,7 +102,7 @@ describe("规则按钮与上下文顾问的融合", () => {
 
   it("只有「按推荐」时，顾问整组同样排在「按推荐」左侧", () => {
     expect(view("## 待你定\n1. 合并吗？", [advisor("challenge", "盲点", "CI 绿了吗？")])).toEqual([
-      ["advisor", "反问", "CI 绿了吗？"],
+      ["advisor", "Challenge", "CI 绿了吗？"],
       ["rule", undefined, "按推荐"],
     ]);
     expect(
@@ -103,14 +111,14 @@ describe("规则按钮与上下文顾问的融合", () => {
         advisor("angle", "收窄", "能不能拆成两步？"),
       ]),
     ).toEqual([
-      ["advisor", "全部", "请逐条回应以下几点：\n1. CI 绿了吗？\n2. 能不能拆成两步？"],
-      ["advisor", "反问", "CI 绿了吗？"],
-      ["advisor", "换角度", "能不能拆成两步？"],
+      ["advisor", "All", "请逐条回应以下几点：\n1. CI 绿了吗？\n2. 能不能拆成两步？"],
+      ["advisor", "Challenge", "CI 绿了吗？"],
+      ["advisor", "Angle", "能不能拆成两步？"],
       ["rule", undefined, "按推荐"],
     ]);
   });
 
-  it("规则为空：顾问的 1–3 枚全部展示，徽标按 kind，英文 fill 用英文徽标；2 枚以上最前面放合并按钮", () => {
+  it("规则为空：顾问的 1–3 枚全部展示，徽标按 kind，徽标跟随界面语言；2 枚以上最前面放合并按钮", () => {
     expect(
       view("改完了，测试通过。", [
         advisor("challenge", "盲点", "回归测试覆盖了吗？"),
@@ -120,12 +128,12 @@ describe("规则按钮与上下文顾问的融合", () => {
     ).toEqual([
       [
         "advisor",
-        "全部",
+        "All",
         "请逐条回应以下几点：\n1. 回归测试覆盖了吗？\n2. 跑一遍完整测试\n3. 只改登录页会怎样？",
       ],
-      ["advisor", "反问", "回归测试覆盖了吗？"],
-      ["advisor", "推进", "跑一遍完整测试"],
-      ["advisor", "换角度", "只改登录页会怎样？"],
+      ["advisor", "Challenge", "回归测试覆盖了吗？"],
+      ["advisor", "Next", "跑一遍完整测试"],
+      ["advisor", "Angle", "只改登录页会怎样？"],
     ]);
     expect(
       view("Done.", [
@@ -139,7 +147,7 @@ describe("规则按钮与上下文顾问的融合", () => {
     );
   });
 
-  it("合并按钮：0 或 1 枚顾问不出，2 或 3 枚顾问时放在最前面（有或没有回复选项均一致），按建议语言输出中英文并正确拼装", () => {
+  it("合并按钮：0 或 1 枚顾问不出，2 或 3 枚顾问时放在最前面（有或没有回复选项均一致），以界面语言显示按钮，并按建议语言拼装正文", () => {
     expect(mergeComposerChoices("改完了。", [])).toEqual([]);
     expect(mergeComposerChoices("改完了。", [advisor("next", "验收", "跑测试")])).toHaveLength(1);
 
@@ -150,8 +158,8 @@ describe("规则按钮与上下文顾问的融合", () => {
     expect(two).toHaveLength(3);
     expect(two[0]).toEqual({
       source: "advisor",
-      badge: "全部",
-      label: "合并 2 条",
+      badge: "All",
+      label: "Merge 2",
       fill: "请逐条回应以下几点：\n1. 回归覆盖了吗？\n2. 跑一遍完整测试",
       detail: "",
     });
@@ -164,8 +172,8 @@ describe("规则按钮与上下文顾问的融合", () => {
     expect(three).toHaveLength(4);
     expect(three[0]).toEqual({
       source: "advisor",
-      badge: "全部",
-      label: "合并 3 条",
+      badge: "All",
+      label: "Merge 3",
       fill: "请逐条回应以下几点：\n1. 问题一\n2. 问题二\n3. 问题三",
       detail: "",
     });
@@ -195,8 +203,8 @@ describe("规则按钮与上下文顾问的融合", () => {
     ]);
     expect(mixed[0]).toEqual({
       source: "advisor",
-      badge: "全部",
-      label: "合并 2 条",
+      badge: "All",
+      label: "Merge 2",
       fill: "请逐条回应以下几点：\n1. Did the regression suite cover this?\n2. 跑一遍完整测试",
       detail: "",
     });
@@ -208,8 +216,8 @@ describe("规则按钮与上下文顾问的融合", () => {
     expect(withOptions).toHaveLength(6);
     expect(withOptions[0]).toEqual({
       source: "advisor",
-      badge: "全部",
-      label: "合并 2 条",
+      badge: "All",
+      label: "Merge 2",
       fill: "请逐条回应以下几点：\n1. 漏了回滚？\n2. 能不能先灰度？",
       detail: "",
     });
@@ -220,7 +228,7 @@ describe("规则按钮与上下文顾问的融合", () => {
       advisor("angle", "收窄", "能不能拆成两步？"),
     ]);
     expect(withPendingOnly).toHaveLength(4);
-    expect(withPendingOnly[0]?.label).toBe("合并 2 条");
+    expect(withPendingOnly[0]?.label).toBe("Merge 2");
     expect(withPendingOnly.at(-1)?.fill).toBe("按推荐");
   });
 

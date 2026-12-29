@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { useLocale } from "gt-react-native";
+import { useLocale, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, type TextInputInstance, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -83,7 +83,7 @@ function ResearchNotice() {
 }
 
 function ResearchSheet({ request }: { readonly request: ResearchRequest }) {
-  const copy = researchCopy(useLocale());
+  const copy = researchCopy(useLocale(), useMessages());
   const insets = useSafeAreaInsets();
   const searchRef = useRef<TextInputInstance | null>(null);
   const threads = useAtomValue(environmentThreadShells.threadShellsAtom);

@@ -453,8 +453,9 @@ describe("a main thread hidden while its menu, sheet or a command was open", () 
     state.hide("main");
     const roles = researchRoles([main, child], [child]);
     expect(researchMenu(main, roles.get(keyOf(main)), copy)).toEqual([]);
-    for (const action of ["add", "attach", "summary"] as const) state.actions.run(action, main);
-    state.actions.run("open-main", child);
+    for (const action of ["add", "attach", "summary"] as const)
+      await state.actions.run(action, main);
+    await state.actions.run("open-main", child);
     for (const start of ["inherit", "brief", "blank"] as const) {
       await state.actions.create(main, start);
     }

@@ -82,7 +82,7 @@ export function ThreadHeader(props: {
   const menu = thread && threadTitleActions(thread, now);
   const snoozeKey = thread && menu?.snooze ? `${environmentId}:${thread.id}` : null;
   if (customFor !== null && customFor !== snoozeKey) setCustomFor(null);
-  const research = researchCopy(useLocale());
+  const research = researchCopy(useLocale(), m);
   const researchRole = useAtomValue(researchRolesAtom, (roles) =>
     thread ? roles.get(keyOf(thread)) : undefined,
   );

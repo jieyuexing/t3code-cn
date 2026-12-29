@@ -6,6 +6,7 @@ import {
   composerChoicesVisible,
   EMPTY_ADVISOR_SELECTION,
   FOLLOW_RECOMMENDATION,
+  FOLLOW_RECOMMENDATION_LABEL,
   isAdvisorItemChoice,
   isAdvisorMergeChoice,
   isOptionChoice,
@@ -27,7 +28,7 @@ import type { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Atom from "effect/reactivity/Atom";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useState, useSyncExternalStore } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
@@ -110,6 +111,7 @@ function ComposerChoicesStrip(
 ) {
   const { environmentId, threadRef, runId, prompt } = props;
   const gt = useGT();
+  const resolve = useMessages();
   const suggestion = useEnvironmentQuery(
     orchestrationEnvironment.v2.promptSuggestion({
       environmentId,
@@ -188,6 +190,11 @@ function ComposerChoicesStrip(
         {choices.map((choice) => {
           const advisor = choice.source === "advisor";
           const toggle = advisor || isOptionChoice(choice);
+          const fillLabel =
+            choice.fill === FOLLOW_RECOMMENDATION
+              ? resolve(FOLLOW_RECOMMENDATION_LABEL)
+              : choice.fill;
+          const advisorLabel = resolve(choice.label);
           const picked = isOptionChoice(choice)
             ? activeOptions.includes(optionChoices.indexOf(choice))
             : isAdvisorItemChoice(choice)
@@ -202,7 +209,7 @@ function ComposerChoicesStrip(
               onPress={() => press(choice)}
               onLongPress={() =>
                 Dialog.alert(
-                  advisor ? (choice.label ?? "") : choice.fill,
+                  advisor ? (advisorLabel ?? "") : fillLabel,
                   choice.detail || choice.fill,
                 )
               }
@@ -221,7 +228,7 @@ function ComposerChoicesStrip(
                   advisor ? "text-foreground-muted" : "font-t3-medium text-foreground",
                 )}
               >
-                {advisor ? choice.badge : choice.fill}
+                {advisor ? resolve(choice.badge) : fillLabel}
               </Text>
               <Text
                 numberOfLines={1}
@@ -230,7 +237,7 @@ function ComposerChoicesStrip(
                   advisor ? "text-foreground" : "text-foreground-muted",
                 )}
               >
-                {advisor ? choice.label : choice.detail}
+                {advisor ? advisorLabel : choice.detail}
               </Text>
             </Pressable>
           );

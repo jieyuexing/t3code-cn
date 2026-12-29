@@ -220,7 +220,7 @@ export function BrowserAiSheet(props: {
   const drafts = useAtomValue(composerDraftsAtom);
   const queued = useAtomValue(threadOutboxManager.queuedMessagesByThreadKeyAtom);
   const threads = recentThreads(allThreads);
-  const research = researchCopy(useLocale());
+  const research = researchCopy(useLocale(), m);
   const roles = useAtomValue(researchRolesAtom);
   const permissions = useAtomValue(threadRowPermissionsAtom);
   const childHosts = new Set(

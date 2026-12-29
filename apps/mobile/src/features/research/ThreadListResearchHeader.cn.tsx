@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useLocale } from "gt-react-native";
+import { useLocale, useMessages } from "gt-react-native";
 import { memo } from "react";
 import { Pressable, View } from "react-native";
 
@@ -30,7 +30,7 @@ export const ThreadListResearchHeader = memo(
     readonly pane: "screen" | "sidebar";
   }) {
     const { row } = props;
-    const copy = researchCopy(useLocale());
+    const copy = researchCopy(useLocale(), useMessages());
     const canOperate = useAtomValue(
       threadRowPermissionsAtom,
       (permissions) => permissions.get(row.main.environmentId)?.canOperateThread === true,

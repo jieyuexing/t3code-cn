@@ -79,7 +79,7 @@ async function openThread(
 
 it("点「按推荐」直接发出这三个字，输入框保持为空", async () => {
   await using view = await openThread("choices-follow", LISTED);
-  await view.strip.getByRole("button", { name: "按推荐", exact: true }).click();
+  await view.strip.getByRole("button", { name: "Follow advice", exact: true }).click();
   await vi.waitFor(() => expect(view.sent()).toHaveLength(1));
   expect(JSON.stringify(view.sent()[0])).toContain("按推荐");
   expect(view.editor.element().textContent).toBe("");
@@ -163,8 +163,8 @@ it("普通回复：顾问的建议显示成虚线按钮，点了只填入不发�
       ["next", "跑完整测试", "跑一遍完整测试并贴结果"],
     ),
   );
-  await expect.element(view.strip.getByRole("button", { name: /反问/ })).toBeVisible();
-  await expect.element(view.strip.getByRole("button", { name: /推进/ })).toBeVisible();
+  await expect.element(view.strip.getByRole("button", { name: /Challenge/ })).toBeVisible();
+  await expect.element(view.strip.getByRole("button", { name: /Next/ })).toBeVisible();
   await view.strip.getByRole("button", { name: /回归没验证/ }).click();
   await expect.element(view.editor).toHaveTextContent("你确认过回归测试覆盖了这次改动吗？");
   expect(view.sent()).toHaveLength(0);
@@ -184,14 +184,14 @@ it("有规则按钮时顾问整组（含前置合并按钮）排在左侧，「�
     (button) => button.textContent?.trim() ?? "",
   );
   expect(buttons).toHaveLength(6);
-  expect(buttons[0]).toMatch(/全部.*合并 2 条/);
-  expect(buttons[1]).toMatch(/推进.*验收/);
-  expect(buttons[2]).toMatch(/反问.*漏了回滚/);
-  expect(buttons[3]).toBe("按推荐");
+  expect(buttons[0]).toMatch(/All.*Merge 2/);
+  expect(buttons[1]).toMatch(/Next.*验收/);
+  expect(buttons[2]).toMatch(/Challenge.*漏了回滚/);
+  expect(buttons[3]).toBe("Follow advice");
   expect(buttons[4]).toMatch(/^甲/);
   expect(buttons[5]).toMatch(/^乙/);
 
-  await view.strip.getByRole("button", { name: "按推荐", exact: true }).click();
+  await view.strip.getByRole("button", { name: "Follow advice", exact: true }).click();
   await vi.waitFor(() => expect(view.sent()).toHaveLength(1));
   expect(JSON.stringify(view.sent()[0])).toContain("按推荐");
 });
@@ -266,7 +266,7 @@ it("普通回复有 2 枚以上顾问建议时显示合并按钮，点后填入�
       ["next", "跑完整测试", "跑一遍完整测试并贴结果"],
     ),
   );
-  const mergeButton = view.strip.getByRole("button", { name: /全部\s*合并 2 条/ });
+  const mergeButton = view.strip.getByRole("button", { name: /All\s*Merge 2/ });
   await expect.element(mergeButton).toBeVisible();
   await mergeButton.click();
   await expect
@@ -368,7 +368,7 @@ it("全部按钮支持全选与全不选切换", async () => {
   );
   const first = view.strip.getByRole("button", { name: /回归没验证/ });
   const second = view.strip.getByRole("button", { name: /跑完整测试/ });
-  const mergeButton = view.strip.getByRole("button", { name: /全部\s*合并 2 条/ });
+  const mergeButton = view.strip.getByRole("button", { name: /All\s*Merge 2/ });
 
   // 只选 1 枚时再点「全部」：全选所有顾问按钮。
   await first.click();
@@ -427,7 +427,7 @@ it("没有回复选项且有 2 枚以上顾问时，Tab 触发前置合并按钮
       ["next", "跑完整测试", "跑一遍完整测试"],
     ),
   );
-  const mergeButton = view.strip.getByRole("button", { name: /全部\s*合并 2 条/ });
+  const mergeButton = view.strip.getByRole("button", { name: /All\s*Merge 2/ });
   const first = view.strip.getByRole("button", { name: /回归没验证/ });
   const second = view.strip.getByRole("button", { name: /跑完整测试/ });
 
@@ -461,7 +461,7 @@ it("同时存在顾问按钮与「按推荐」时，Tab 填入「按推荐」且
       ["next", "跑完整测试", "跑一遍完整测试"],
     ),
   );
-  await expect.element(view.strip.getByRole("button", { name: /全部\s*合并 2 条/ })).toBeVisible();
+  await expect.element(view.strip.getByRole("button", { name: /All\s*Merge 2/ })).toBeVisible();
   await userEvent.click(view.editor);
   await userEvent.keyboard("{Tab}");
   await expect.element(view.editor).toHaveTextContent("按推荐");
@@ -477,7 +477,7 @@ it("同时存在顾问按钮与标号选项时，Tab 等同点第一个回复选
       ["next", "跑完整测试", "跑一遍完整测试"],
     ),
   );
-  await expect.element(view.strip.getByRole("button", { name: /全部\s*合并 2 条/ })).toBeVisible();
+  await expect.element(view.strip.getByRole("button", { name: /All\s*Merge 2/ })).toBeVisible();
   await userEvent.click(view.editor);
   await userEvent.keyboard("{Tab}");
   expect(view.editor.element().textContent).toBe("选 甲：（推荐）只改检查");
@@ -493,7 +493,7 @@ it("规则按钮与顾问按钮共存时，先点顾问再点选项会整段替�
     LISTED,
     advisorPayload(["challenge", "漏了回滚", "两个方案都没说怎么回滚？"]),
   );
-  const challenge = view.strip.getByRole("button", { name: /反问/ });
+  const challenge = view.strip.getByRole("button", { name: /Challenge/ });
   await challenge.click();
   await expect.element(challenge).toHaveAttribute("aria-pressed", "true");
   await expect.element(view.editor).toHaveTextContent("两个方案都没说怎么回滚？");
@@ -506,7 +506,7 @@ it("规则按钮与顾问按钮共存时，先点顾问再点选项会整段替�
   await expect.element(option).toHaveAttribute("aria-pressed", "true");
   expect(view.sent()).toHaveLength(0);
 
-  await view.strip.getByRole("button", { name: "按推荐", exact: true }).click();
+  await view.strip.getByRole("button", { name: "Follow advice", exact: true }).click();
   await vi.waitFor(() => expect(view.sent()).toHaveLength(1));
   expect(JSON.stringify(view.sent()[0])).toContain("按推荐");
 });
