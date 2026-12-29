@@ -88,28 +88,30 @@ fork 自有：
 
 ## 公开版不带个人预设
 
-- **范围**：Yuezhan 安卓包不带维护者自己的标签预设和自动打标规则、总工作区分组规则、专用工具的提示匹配与脚本标识。标签功能本身保留；默认版、iOS、开发版的预设与界面行为不变。
+- **范围**：Yuezhan 安卓包不带维护者自己的学习面板工具提示匹配和脚本标识；默认版、iOS、开发版不变。
 - **做法**：这些值集中在 `apps/mobile/src/lib/ownerPresets.cn.ts`，品牌版安卓由 `metro-yuezhan.cn.cjs` 换成同目录的 `ownerPresets.public.cn.ts`。映射只认相对路径导入；新增个人数据放进这两个文件，不要散在功能代码里。
 - **公开版的行为差异**：
-  - 客户端不再凭标题推断标签；服务端已打的、已保存的、自定义的标签和服务端下发的规则照常。
-  - 建议标签只预置「紧急」，另加现有的和服务端的。
-  - 受保护标签名不内置。手机改标签前向**会话所在的电脑**取规则（靠“只有标签名、没有标题和项目条件”的规则认出受保护标签），不用列表上合并显示的规则，也不用别的电脑的规则做摘标保护；失败会换新凭证再取一次。
-  - 取不到规则（断网、超时、服务端出错或认证失败）时：添加照常；已带 `cn:company` 的会话照常摘；没带的会话摘任何标签都不执行，提示重试（分不出哪个受保护）。
-  - 会话带 `cn:auto-visible:<标签名>` 时（服务端只给受保护标签写），同名标签不靠规则也按受保护处理（不分大小写的精确匹配）：显示「自动」，摘除记撤标，点选或直接输入同名转为手动。
-  - 没有这条标记时，取到空规则按普通标签处理。上游版和更早的电脑端没有规则接口（404，或网页兜底返回 HTML），按空规则处理：它们从没写过后台标记，普通摘标照常。
   - 学习面板的工具故障提示写「查词工具」。
   - 配音脚本只认上游公开脚本的精确名称 `kiss-translator`，同前缀的其他脚本（含分支版本）在公开版不接配音。
-- **保留的通用项**：`cn:company` 协议标记、KISS 字幕标签、GitHub 下载地址。
+- **保留的通用项**：KISS 字幕标签、GitHub 下载地址。
 - **服务端兜底**：`apps/server/src/orchestration-v2/companyTagGuard.cn.ts` 在 `thread.tag.set` 写入时，添加可见受保护标签、或移除一个实际存在的受保护可见标签（不分大小写），同一次更新补 `cn:company`；普通标签和显式移除 `cn:company` 不受影响。`Orchestrator.ts` 接线是一行导入和该分支一行调用。不新增协议，不迁移旧数据。
-- **旧版电脑端的边界**：有规则接口但配置里没写受保护规则的旧版返回空规则，手机对没带 `cn:auto-visible:` 标记的会话认不出受保护标签，服务端也没有兜底，摘标不会补 `cn:company`；升级电脑端后消除。
 - **数据**：不迁移、不删除任何本机存储或服务端数据。
 - **不覆盖**：只管打进安卓包的内容，源码仓里仍有这些预设。
 - **复验**：
-  - 在 `apps/mobile` 运行 `vp test run src/lib/brand.cn.test.ts src/features/home/tags src/features/xPanel`；映射丢失或公开版行为变化会失败。
+  - 在 `apps/mobile` 运行 `vp test run src/lib/brand.cn.test.ts src/features/xPanel src/features/threads/threadRowCompanyProtection.cn.test.tsx`；映射丢失或公开版行为变化会失败。
   - 在 `apps/server` 运行 `vp test run src/orchestration-v2/autoTagReactor.cn.test.ts`，覆盖服务端兜底。
   - 出包后解包，按 `ownerPresets.cn.ts` 里的字面量逐项搜 `assets/index.android.bundle`，应为 0。它是 Hermes 字节码，含中文的字符串按 UTF-16LE 存放，要按 UTF-8 和 UTF-16LE 两种编码搜。先拿旧包确认搜得出，再认新包的 0。
 - **撤回**：删掉 `metro-yuezhan.cn.cjs` 里 `ownerPresets` 那一条映射，同步调整 `brand.cn.test.ts` 的断言，重出包。
-- **单独撤回服务端兜底**：`Orchestrator.ts` 的 `thread.tag.set` 换回单纯增删，删掉 `companyTagGuard.cn.ts` 和它的用例，常量放回 `autoTagReactor.cn.ts`；手机端保护仍在，已补的 `cn:company` 保留。
+- **单独撤回服务端兜底**：`Orchestrator.ts` 的 `thread.tag.set` 换回单纯增删，删掉 `companyTagGuard.cn.ts` 和它的用例，常量放回 `autoTagReactor.cn.ts`；手机端只读盾牌不受影响，已补的 `cn:company` 保留。
+
+## 会话分类标签与公司资料保护
+
+- **手机没有会话分类标签功能**（`apps/mobile` 和 `apps/mobile-nitro`）：不显示标签、不打标、不按标题推断、没有标签过滤条，长按菜单没有管理入口。过滤条连同它在本机记下的「长按排除」一并停用。
+- **隐私过滤照旧**：「录屏时隐藏带标签的会话」（网页设置）读会话上已保存的标签，`apps/mobile` 的主列表、搜索、归档和子会话弹窗都按它隐藏。`apps/mobile-nitro` 只有子会话的候选、挂载提示按它排除，主列表和归档没有接这项设置。
+- **只读盾牌**：`@t3tools/contracts/threadTags` 的 `carriesCompanyData` 认到会话上保存的标记（含旧 `ETECH` 和自动组合）时，列表行、会话页、归档、子会话弹窗和子智能体列表的子行在标题旁显示小盾牌，跨机只读页显示在头部；点开说明「公司资料保护已启用」、模型与设备派发受限；读屏可从行操作或多选提示里听到。只看那条会话自己的持久标记，不看分组、标题、项目或父会话，读不到标记就不画；它不是开关，手机不改这个标记。普通会话不占位。
+- **多选时**：点盾牌只弹说明，点别处只切换勾选。`apps/mobile-nitro` 的受保护行为此改成整行按压目标（和普通行打开会话同一套嵌套），行内其他按钮不接触摸，读屏的勾选按钮收到左侧勾选框一带。
+- **没画盾牌的地方**：子智能体列表的工作流成员和待交付项、时间线里的子智能体卡片、排列会话、分组编辑、命令面板。
+- **复验**：在 `apps/mobile` 运行 `vp test run src/state/threadTagPrivacy.cn.test.tsx src/features/threads/threadRowCompanyProtection.cn.test.tsx src/features/research/researchHostCompanyProtection.cn.test.tsx src/components/ui/TreeRow.cn.test.tsx`；在 `apps/mobile-nitro` 运行 `vp test run src/features/thread/companyProtection.cn.test.ts src/features/thread/companyShieldSurfaces.cn.test.ts src/features/home/threadRowSelectionShield.cn.test.ts src/state/researchVisibility.cn.test.ts`。
 
 ## 原生配置
 

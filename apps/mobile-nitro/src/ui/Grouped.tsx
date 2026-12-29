@@ -140,6 +140,10 @@ export function GroupedSection(props: {
   );
 }
 
+const TITLE_LINE_LAYOUT = { flexDirection: "row", alignItems: "center", gap: 4 } as const;
+const GROWING_TITLE_LINE_LAYOUT = { ...TITLE_LINE_LAYOUT, flex: 1 } as const;
+const SHRINKING_TITLE_LAYOUT = { flexShrink: 1 } as const;
+
 export const GroupedRow = memo(function GroupedRow(props: {
   readonly icon?: string;
   readonly iconColor?: ColorValue;
@@ -151,6 +155,8 @@ export const GroupedRow = memo(function GroupedRow(props: {
   readonly chevron?: boolean;
   readonly tint?: ColorValue;
   readonly accessory?: ReactNode;
+  /** fork: drawn right after the title, which truncates first. Sidebar rows omit it. */
+  readonly titleAccessory?: ReactNode;
   /** Highlights the row when selected in an expanded split sidebar. */
   readonly selected?: boolean;
   /** Dims the row and ignores presses. */
@@ -174,25 +180,57 @@ export const GroupedRow = memo(function GroupedRow(props: {
         />
       )}
       {props.subtitle === undefined ? (
-        <Text
-          fontSize={size("body")}
-          color={tint ?? theme.foreground}
-          numberOfLines={1}
-          iosRenderer="core-text"
-          layout={FLEX_ONE_LAYOUT}
-        >
-          {props.title}
-        </Text>
-      ) : (
-        <View layout={TITLE_COLUMN_LAYOUT}>
+        props.titleAccessory === undefined ? (
           <Text
             fontSize={size("body")}
             color={tint ?? theme.foreground}
             numberOfLines={1}
             iosRenderer="core-text"
+            layout={FLEX_ONE_LAYOUT}
           >
             {props.title}
           </Text>
+        ) : (
+          <View layout={GROWING_TITLE_LINE_LAYOUT}>
+            <View layout={SHRINKING_TITLE_LAYOUT}>
+              <Text
+                fontSize={size("body")}
+                color={tint ?? theme.foreground}
+                numberOfLines={1}
+                iosRenderer="core-text"
+              >
+                {props.title}
+              </Text>
+            </View>
+            {props.titleAccessory}
+          </View>
+        )
+      ) : (
+        <View layout={TITLE_COLUMN_LAYOUT}>
+          {props.titleAccessory === undefined ? (
+            <Text
+              fontSize={size("body")}
+              color={tint ?? theme.foreground}
+              numberOfLines={1}
+              iosRenderer="core-text"
+            >
+              {props.title}
+            </Text>
+          ) : (
+            <View layout={TITLE_LINE_LAYOUT}>
+              <View layout={SHRINKING_TITLE_LAYOUT}>
+                <Text
+                  fontSize={size("body")}
+                  color={tint ?? theme.foreground}
+                  numberOfLines={1}
+                  iosRenderer="core-text"
+                >
+                  {props.title}
+                </Text>
+              </View>
+              {props.titleAccessory}
+            </View>
+          )}
           <Text
             fontSize={size("footnote")}
             color={theme.muted}

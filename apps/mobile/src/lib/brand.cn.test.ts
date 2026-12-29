@@ -173,7 +173,6 @@ describe("Yuezhan 独立品牌的构建配置", () => {
 
     // 每个引用方都要换到公开预设，漏一处就会把自用规则打进包。
     for (const importer of [
-      "src/features/home/tags/threadTags.cn.ts",
       "src/features/xPanel/dubBridge.cn.ts",
       "src/features/xPanel/studyLogic.cn.ts",
     ]) {

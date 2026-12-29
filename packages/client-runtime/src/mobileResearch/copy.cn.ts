@@ -145,7 +145,7 @@ const localizedCopy = (resolve: M): ResearchCopy => ({
   ),
   draftProtected: resolve(
     msg(
-      "A chosen thread holds company data, and this main thread is not marked for it. Nothing was added. Tag the main thread first, or leave that thread out.",
+      "A chosen thread holds company data, and this main thread is not marked for it. Nothing was added. Leave that thread out.",
     ),
   ),
 
@@ -227,7 +227,7 @@ const ZH: ResearchCopy = {
   draftFailed: "没能加到草稿",
   draftFull: "草稿里的引用已经太多，删掉一些再试。",
   draftProtected:
-    "选中的子会话带公司资料，而这个主会话没有公司标记，所以什么都没加。请先给主会话加上公司标签，或不选那个子会话。",
+    "选中的子会话带公司资料，而这个主会话没有公司标记，所以什么都没加。请不要选那个子会话。",
 
   briefPrompt: ({ main, requests, answer }) =>
     [

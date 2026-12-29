@@ -19,7 +19,7 @@ export { TREE_TEXT_INSET, TreeBranch } from "./TreeRow.shared";
  * action. Its 44pt box is a real layout box, so a touch anywhere in it never reaches the row.
  */
 export function TreeRow(props: TreeRowProps) {
-  const { onPress, stop, onDelete } = props;
+  const { onPress, stop, onDelete, titleAccessory } = props;
   const body = (
     <TreeRowBody
       {...props}
@@ -43,11 +43,13 @@ export function TreeRow(props: TreeRowProps) {
       ...(onPress ? [{ name: "activate" }] : []),
       ...(stop && !stop.disabled ? [{ name: "stop", label: stop.accessibilityLabel }] : []),
       ...(onDelete ? [{ name: "delete", label: onDelete.label }] : []),
+      ...(titleAccessory ? [{ name: "accessory", label: titleAccessory.accessibilityLabel }] : []),
     ],
     onAccessibilityAction: (event: AccessibilityActionEvent) => {
       if (event.nativeEvent.actionName === "activate") onPress?.();
       if (event.nativeEvent.actionName === "stop" && stop && !stop.disabled) stop.onPress();
       if (event.nativeEvent.actionName === "delete") onDelete?.onPress();
+      if (event.nativeEvent.actionName === "accessory") titleAccessory?.onPress();
     },
   };
   if (!onPress) return <View {...accessibility}>{body}</View>;

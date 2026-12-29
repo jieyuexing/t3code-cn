@@ -75,6 +75,7 @@ import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
 import { ThreadAgentDeliveries, useThreadAgentDeliveries } from "./ThreadAgentDeliveries.cn.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup.tsx";
+import { CompanyProtectionBadge, companyProtectionNote } from "./CompanyProtection.cn.tsx";
 import { useSubagentStop } from "./useSubagentStop.ts";
 
 type Subagent = OrchestrationV2Subagent;
@@ -379,6 +380,8 @@ function AgentRowBody(props: {
         ? { environmentId, threadId: row.childThreadId }
         : null;
   const presentation = resolveSubagentRowPresentation(displaySubagent, target !== null, m);
+  // fork: only the child's own stored marker. A row without a child shell here stays unmarked.
+  const protection = companyProtectionNote(childShell === null ? null : { source: childShell }, m);
 
   return (
     <TreeRow
@@ -387,6 +390,11 @@ function AgentRowBody(props: {
       stem={props.stem}
       leading={<SubagentStatusDot tone={presentation.tone} />}
       title={presentation.title}
+      titleAccessory={
+        protection === null ? null : (
+          <CompanyProtectionBadge note={protection} color={theme.tertiary} />
+        )
+      }
       meta={
         <>
           <MetaText medium color={toneColor(theme, presentation.tone)}>

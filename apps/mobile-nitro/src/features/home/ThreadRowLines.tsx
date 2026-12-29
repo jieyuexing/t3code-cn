@@ -19,6 +19,10 @@ import type { ReactNode } from "react";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
+import {
+  CompanyProtectedTitle,
+  type CompanyProtectionNote,
+} from "../thread/CompanyProtection.cn.tsx";
 import { m as mNow, useMessages, type MessageResolver } from "../../i18n/messages.ts";
 import type { LeadTitleWeight } from "../../state/preferences.logic.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -278,6 +282,8 @@ export interface ThreadRowItemContent {
   readonly tone?: { readonly foreground: string; readonly tertiary: string; readonly time: string };
   readonly environmentId: EnvironmentId;
   readonly title: string;
+  /** Set for a thread carrying company data; the title gets the shield beside it. */
+  readonly companyProtection?: CompanyProtectionNote | null;
   readonly role?: ThreadRowRole;
   /** The group lead's weight for the app font; semibold when absent. */
   readonly leadWeight?: LeadTitleWeight | undefined;
@@ -367,20 +373,29 @@ export function renderThreadRowToken(
 
   switch (token.id) {
     case "title": {
+      const protect = (title: ReactNode) => (
+        <CompanyProtectedTitle
+          note={content.companyProtection ?? null}
+          color={tertiary}
+          lineHeight={TITLE_ROLES[role].lineHeight}
+        >
+          {title}
+        </CompanyProtectedTitle>
+      );
       const parts = searchTitleParts(content.title, content.searchQuery);
       if (parts !== null) {
-        return (
+        return protect(
           <HighlightedTitle
             parts={parts}
             role={role}
             leadWeight={content.leadWeight}
             color={content.titleColor ?? foreground}
             style={content.titleDimmed || fade ? FADE_STYLE : undefined}
-          />
+          />,
         );
       }
       const title = TITLE_ROLES[role];
-      return (
+      return protect(
         <Text
           fontSize={title.fontSize}
           lineHeight={title.lineHeight}
@@ -392,7 +407,7 @@ export function renderThreadRowToken(
           style={content.titleDimmed || fade ? FADE_STYLE : undefined}
         >
           {content.title}
-        </Text>
+        </Text>,
       );
     }
     case "projectIcon":

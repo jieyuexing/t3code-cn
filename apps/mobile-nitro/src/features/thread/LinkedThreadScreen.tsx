@@ -31,6 +31,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { Markdown } from "../markdown/Markdown.tsx";
 import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
+import { companyProtectionNote, showCompanyProtectionNote } from "./CompanyProtection.cn.tsx";
 
 /** One feed entry, reading rows only: what needs the thread's environment is left out. */
 function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
@@ -166,12 +167,34 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
           locale,
         });
   const working = projection !== null && isLinkedThreadWorking(projection);
+  // fork: the marker stored on the thread as its owner sent it; nothing is inferred before that.
+  const protection = companyProtectionNote(
+    projection === null ? null : { source: projection.thread },
+    m,
+  );
+  const protectionItems =
+    protection === null
+      ? []
+      : [{ id: "company-protection", title: protection.title, systemImage: "checkmark.shield" }];
+  const showProtection = (id: string) => {
+    if (id !== "company-protection" || protection === null) return false;
+    showCompanyProtectionNote(protection);
+    return true;
+  };
   const showHistoryError =
     view !== null && view.thread.historyCursor !== null && view.history.failed;
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-      {inspector === undefined ? null : (
+      {inspector === undefined ? (
+        protection === null ? null : (
+          <NavigationBar
+            // The route's own title stays, centered as a sheet draws it.
+            itemStyle="standard"
+            actions={{ items: protectionItems, onSelect: showProtection }}
+          />
+        )
+      ) : (
         <NavigationBar
           title={{
             text: params.title ?? m(msg`Thread on ${{ label: params.label }}`),
@@ -179,6 +202,7 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
           }}
           actions={{
             items: [
+              ...protectionItems,
               ...(inspector.onBackToAgents === undefined
                 ? []
                 : [
@@ -195,6 +219,7 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
               },
             ],
             onSelect: (id) => {
+              if (showProtection(id)) return;
               if (id === "back-to-agents") inspector.onBackToAgents?.();
               else inspector.onMaximize();
             },

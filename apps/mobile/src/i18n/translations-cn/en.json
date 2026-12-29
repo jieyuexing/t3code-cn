@@ -398,36 +398,6 @@
   "4ff4a797ba41bcf3": "mail",
   "ab1b8713bab6e04d": "phone",
   "a332c7c797383e4e": "messaging",
-  "83272dc8934f2ce8": "Clear tag filter",
-  "b2321976abece619": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["Reset (", ["count"], " excluded)"]
-      }
-    ]
-  ],
-  "cc61c0e08d01bcfe": "All",
-  "069634c4403401e8": "Tap to filter by this tag, or press and hold to exclude it",
-  "a9c744b211a180ea": "Tags",
-  "5a1b0dfd88be1057": "Couldn’t update tags. Try again later.",
-  "a8e97754b619352e": "Couldn’t read the computer’s tag rules. The tag is still in place to preserve its protection. Check the connection and try again.",
-  "a308c931410d1437": "This tag already exists",
-  "f39803a59ab5d87e": "Manage thread tags",
-  "a6400c2ac246d3dd": "Enter a new tag name…",
-  "c1fdf153780cfba3": ["Remove tag ", ["tag"]],
-  "46cd31a7cd068bbd": ["+ Restore #", ["tag"]],
-  "2c5c798252f91fdc": "Add",
-  "33a91ddae6b3d121": "Current tags (tap to remove)",
-  "439560705826a50f": "No tags",
-  "a4f43ec3d6dbdef6": "Auto",
-  "9b4c1dc923fc495c": "Suggested tags (tap to toggle)",
-  "2c0950ff5d00e881": "Removed automatic tags (tap to restore)",
-  "b41635f4659da0e2": "Tag can’t be empty",
-  "133fb3dd191ab712": "Tags must be on one line and can’t contain control characters",
-  "9165437145fd579d": "Tags can’t be longer than 64 characters",
-  "9ed70a9f3030d37e": "The prefix cn: is reserved",
   "2e26d75032930a20": "Saving…",
   "bf60f16a47a457d7": "the lookup tool",
   "6b183ef84ea52415": "Open",
@@ -485,7 +455,6 @@
   "b243e4fef5ddfb95": "Added to the draft. Review it, then send.",
   "8426cda57978f29e": "Could not add to the draft",
   "37a10cccfd4166bc": "This draft already holds too many references. Remove some, then try again.",
-  "d80ce0d5b75577b6": "A chosen thread holds company data, and this main thread is not marked for it. Nothing was added. Tag the main thread first, or leave that thread out.",
   "4b0b3a6662b11950": "Challenge",
   "5686a34ea9e6cc4d": "Follow advice",
   "23590c6c37c84e0c": "Web selection",
@@ -527,5 +496,8 @@
   "72023955b0aa186d": "Check for a newer version",
   "428c8fdbb525bcf9": "Group lead",
   "523fa75e428cd401": "Clear group lead",
-  "d9a3c27a64416707": "Set as group lead"
+  "d9a3c27a64416707": "Set as group lead",
+  "843720ff56201f08": "Company data protection is on",
+  "e4f21964f1b164c9": "Dispatching this thread to models and devices is restricted.",
+  "733796524d3c6a7d": "A chosen thread holds company data, and this main thread is not marked for it. Nothing was added. Leave that thread out."
 }

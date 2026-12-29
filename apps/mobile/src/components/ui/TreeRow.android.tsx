@@ -1,5 +1,11 @@
 import { useState } from "react";
-import { type LayoutChangeEvent, Pressable, useWindowDimensions, View } from "react-native";
+import {
+  type AccessibilityActionEvent,
+  type LayoutChangeEvent,
+  Pressable,
+  useWindowDimensions,
+  View,
+} from "react-native";
 
 import { cn } from "../../lib/cn";
 import { SymbolView } from "./AppSymbol";
@@ -25,7 +31,15 @@ export { TREE_TEXT_INSET, TreeBranch } from "./TreeRow.shared";
  * sibling over that slot so TalkBack gets its own focus stop without nesting Pressables.
  */
 export function TreeRow(props: TreeRowProps) {
-  const { onPress, stop, onDelete } = props;
+  const { onPress, stop, onDelete, titleAccessory } = props;
+  const rowActions = [
+    ...(onDelete ? [{ name: "delete", label: onDelete.label }] : []),
+    ...(titleAccessory ? [{ name: "accessory", label: titleAccessory.accessibilityLabel }] : []),
+  ];
+  const runRowAction = (event: AccessibilityActionEvent) => {
+    if (event.nativeEvent.actionName === "delete") onDelete?.onPress();
+    if (event.nativeEvent.actionName === "accessory") titleAccessory?.onPress();
+  };
   const { buttonSize } = useAndroidControlSizing();
   const { fontScale } = useWindowDimensions();
   const [headerBandHeight, setHeaderBandHeight] = useState<number | null>(null);
@@ -57,10 +71,8 @@ export function TreeRow(props: TreeRowProps) {
       accessibilityLabel={props.accessibilityLabel}
       accessibilityHint={props.accessibilityHint}
       accessibilityState={props.accessibilityState}
-      accessibilityActions={onDelete ? [{ name: "delete", label: onDelete.label }] : undefined}
-      onAccessibilityAction={(event) => {
-        if (event.nativeEvent.actionName === "delete") onDelete?.onPress();
-      }}
+      accessibilityActions={rowActions.length > 0 ? rowActions : undefined}
+      onAccessibilityAction={runRowAction}
       onPress={onPress}
       className="active:opacity-70"
     >
@@ -71,6 +83,8 @@ export function TreeRow(props: TreeRowProps) {
       accessible
       accessibilityLabel={props.accessibilityLabel}
       accessibilityHint={props.accessibilityHint}
+      accessibilityActions={rowActions.length > 0 ? rowActions : undefined}
+      onAccessibilityAction={runRowAction}
     >
       {body}
     </View>

@@ -1,12 +1,8 @@
 import { msg } from "gt-react-native";
 import type { OwnerPresets } from "./ownerPresets.cn";
 
-// Yuezhan 公开安卓包用的预设：不内置任何分类规则或私有工具名，只留通用行为。
+// Yuezhan 公开安卓包用的预设：不内置任何私有工具名，只留通用行为。
 export const ownerPresets: OwnerPresets = {
-  protectedTag: null,
-  suggestedTags: ["紧急"],
-  autoTagRules: [],
-  rootProjectPattern: null,
   // 中文词语相接时去掉标记旁的空格，英文句子保留原来的词间空格。
   studyText: (text, resolve) =>
     text

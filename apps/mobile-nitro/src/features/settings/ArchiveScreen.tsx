@@ -48,6 +48,7 @@ import { chooseOption, confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 import { Note, SETTINGS_SECTION_GAP, SettingsPage } from "./controls.tsx";
+import { CompanyProtectionBadge, companyProtectionNote } from "../thread/CompanyProtection.cn.tsx";
 
 const orchestration = createOrchestrationEnvironmentAtoms(connectionAtomRuntime, {
   shellState: environmentShell.stateValueAtom,
@@ -239,11 +240,19 @@ function ArchivedThreadRow(props: {
     Boolean(part),
   );
   const key = `${thread.environmentId}:${thread.id}`;
+  const companyProtection = companyProtectionNote(thread, m);
   const row = (
     <GroupedRow
       icon="archivebox.fill"
       iconColor={theme.iconMuted}
       title={thread.title}
+      {...(companyProtection === null
+        ? {}
+        : {
+            titleAccessory: (
+              <CompanyProtectionBadge note={companyProtection} color={theme.iconMuted} />
+            ),
+          })}
       {...(subtitle.length === 0 ? {} : { subtitle: subtitle.join(" · ") })}
       detail={formatCompactRelativeTime(thread.archivedAt ?? thread.updatedAt, m, props.nowMs)}
       onPress={() => void openThreadActions(thread)}

@@ -42,6 +42,8 @@ export interface TreeRowProps {
   /** Centered on the title's first line, such as a status dot. */
   readonly leading: ReactNode;
   readonly title: string;
+  /** fork: a mark right after the title with its own press, such as the company shield. */
+  readonly titleAccessory?: ReactNode;
   /** The second line: short segments such as status, elapsed time and model. */
   readonly meta?: ReactNode;
   /** Below the title and meta lines, outside the band the controls center on. */
@@ -76,6 +78,9 @@ const MARK_LAYOUT = {
   justifyContent: "center",
 } as const;
 const TEXT_LAYOUT = { flex: 1, gap: 2 } as const;
+const TITLE_ROW_LAYOUT = { flexDirection: "row", alignItems: "flex-start", gap: 4 } as const;
+const TITLE_SHRINK_LAYOUT = { flexShrink: 1 } as const;
+const TITLE_ACCESSORY_LAYOUT = { height: TITLE_LINE, justifyContent: "center" } as const;
 const META_LAYOUT = { flexDirection: "row", alignItems: "center", gap: 6 } as const;
 const FOOTER_LAYOUT = { marginTop: 4, paddingLeft: MARK + MARK_GAP } as const;
 const DISCLOSURE_HIT_LAYOUT = { alignSelf: "stretch", justifyContent: "center" } as const;
@@ -114,13 +119,23 @@ export function TreeRow(props: TreeRowProps) {
   const { level, onPress, stop, branch, stem, onDelete } = props;
   const indent = indentOf(level);
   const step = indent - indentOf(level - 1);
+  const title = (
+    <Text fontSize={14} fontWeight="medium" lineHeight={TITLE_LINE} color={theme.foreground}>
+      {props.title}
+    </Text>
+  );
   const lead = (
     <View layout={LEAD_LAYOUT}>
       <View layout={MARK_LAYOUT}>{props.leading}</View>
       <View layout={TEXT_LAYOUT}>
-        <Text fontSize={14} fontWeight="medium" lineHeight={TITLE_LINE} color={theme.foreground}>
-          {props.title}
-        </Text>
+        {props.titleAccessory == null ? (
+          title
+        ) : (
+          <View layout={TITLE_ROW_LAYOUT}>
+            <View layout={TITLE_SHRINK_LAYOUT}>{title}</View>
+            <View layout={TITLE_ACCESSORY_LAYOUT}>{props.titleAccessory}</View>
+          </View>
+        )}
         {props.meta == null ? null : <View layout={META_LAYOUT}>{props.meta}</View>}
       </View>
     </View>

@@ -49,6 +49,7 @@ import type { LinkedThreadRouteParams } from "./linkedThreadRoute";
 import { ReadOnlyComposerBar } from "./ReadOnlyComposerBar";
 import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./thread-inspector-header";
 import { CommandOutputNotice } from "./thread-command-output";
+import { useCompanyProtectionNote } from "./CompanyProtection.cn";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 function ActivityRow(props: {
@@ -293,6 +294,10 @@ export function LinkedThreadView(props: {
   const appActive = useSyncExternalStore(subscribeAppState, appIsActive);
   const { view, error, retry } = useLinkedThreadView(target, focused && appActive);
   const projection = view?.thread.projection ?? null;
+  // fork: the marker stored on the thread as its owner sent it; nothing is inferred before that.
+  const companyProtection = useCompanyProtectionNote(
+    projection === null ? null : { source: projection.thread },
+  );
   const label = target.label;
   const failure = error === null ? null : linkedThreadFailure(error, { via, label }, m);
   const [feedCache] = useState(() => createThreadFeedCache());
@@ -456,6 +461,7 @@ export function LinkedThreadView(props: {
       <ThreadInspectorHeader
         {...presentation}
         title={projection?.thread.title || target.title || gt`Thread on ${{ label }}`}
+        companyProtection={companyProtection}
       />
       <ScreenContent>
         <ScrollView

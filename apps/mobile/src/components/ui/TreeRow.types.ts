@@ -13,12 +13,21 @@ export interface TreeRowDelete {
   readonly onPress: () => void;
 }
 
+/** fork: a mark right after the title, such as the company shield. */
+export interface TreeRowTitleAccessory {
+  readonly element: ReactNode;
+  /** The row is read as one element, so the mark's press is offered as a row action. */
+  readonly accessibilityLabel: string;
+  readonly onPress: () => void;
+}
+
 export interface TreeRowProps {
   /** Depth in the tree. Each level indents one step; steps past the fourth are narrower. */
   readonly level: number;
   /** Centered on the title's first line, such as a status dot. */
   readonly leading: ReactNode;
   readonly title: string;
+  readonly titleAccessory?: TreeRowTitleAccessory | null;
   /** The second line: short segments such as status, elapsed time and model. */
   readonly meta?: ReactNode;
   /** Below the title and meta lines, outside the band the controls center on. */

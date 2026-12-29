@@ -26,6 +26,11 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
+import {
+  companyProtectionAccessibility,
+  CompanyProtectedTitle,
+  useCompanyProtectionNote,
+} from "../threads/CompanyProtection.cn";
 import { RelativeTime } from "../../components/RelativeTime";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useServerConfigs } from "../../state/entities";
@@ -191,6 +196,7 @@ function ArchivedThreadRow(props: {
   const { width: windowWidth } = useWindowDimensions();
   const gt = useGT();
   const cardColor = useUniwindTheme()["--color-grouped-card"];
+  const companyProtection = useCompanyProtectionNote(props.thread);
   const canOperateThread = useEnvironmentScope(
     props.thread.environmentId,
     AuthOrchestrationOperateScope,
@@ -201,7 +207,7 @@ function ArchivedThreadRow(props: {
   const rowContent = (swipeAccessibility?: ThreadSwipeAccessibility) => (
     <View
       accessible={swipeAccessibility !== undefined}
-      {...swipeAccessibility}
+      {...companyProtectionAccessibility(companyProtection, swipeAccessibility)}
       className={`flex-row items-center gap-3 bg-grouped-card px-4 py-3 ${props.isLast ? "" : "border-b border-separator"}`}
     >
       <View className="h-[34px] w-[34px] items-center justify-center rounded-[11px] bg-subtle">
@@ -215,12 +221,16 @@ function ArchivedThreadRow(props: {
 
       <View className="min-w-0 flex-1 gap-1">
         <View className="flex-row items-center gap-2">
-          <Text
-            className="min-w-0 flex-1 text-base font-t3-bold leading-snug text-foreground"
-            numberOfLines={1}
-          >
-            {props.thread.title}
-          </Text>
+          <View className="min-w-0 flex-1">
+            <CompanyProtectedTitle note={companyProtection} tintColorClassName="accent-icon-subtle">
+              <Text
+                className="text-base font-t3-bold leading-snug text-foreground"
+                numberOfLines={1}
+              >
+                {props.thread.title}
+              </Text>
+            </CompanyProtectedTitle>
+          </View>
           <Text className="min-w-[30px] text-right text-xs tabular-nums text-foreground-tertiary">
             <RelativeTime timestamp={props.thread.archivedAt ?? props.thread.updatedAt} />
           </Text>

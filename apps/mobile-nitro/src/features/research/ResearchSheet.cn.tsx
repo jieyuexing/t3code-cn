@@ -11,7 +11,7 @@ import {
   researchSheet,
   type ResearchSheetRow,
 } from "@t3tools/client-runtime/mobile-research/threads";
-import { useLocale } from "../../i18n/messages.ts";
+import { useLocale, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { researchListedAtom } from "../../state/researchVisibility.cn.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
@@ -21,12 +21,14 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { companyProtectionNote, CompanyProtectedTitle } from "../thread/CompanyProtection.cn.tsx";
 import { researchActions } from "./nitroResearch.cn";
 
 /** 关联已有会话、挂到主会话、选择研究线汇总，共用这一个弹窗。 */
 export function ResearchSheet() {
   const theme = useTheme();
   const copy = researchCopy(useLocale());
+  const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { kind, environmentId, threadId } = useRoute().params as DetailRoutes["ResearchThreads"];
   const threadRef = { environmentId, threadId };
@@ -107,14 +109,20 @@ export function ResearchSheet() {
               }}
             >
               <View layout={{ flex: 1, gap: 4 }}>
-                <Text
-                  fontSize={15}
-                  fontWeight="medium"
-                  color={row.disabled ? theme.muted : theme.foreground}
-                  numberOfLines={2}
+                <CompanyProtectedTitle
+                  note={companyProtectionNote(row.thread, m)}
+                  color={theme.iconMuted}
+                  lineHeight={20}
                 >
-                  {row.thread.title}
-                </Text>
+                  <Text
+                    fontSize={15}
+                    fontWeight="medium"
+                    color={row.disabled ? theme.muted : theme.foreground}
+                    numberOfLines={2}
+                  >
+                    {row.thread.title}
+                  </Text>
+                </CompanyProtectedTitle>
                 {row.note === null ? null : (
                   <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
                     {row.note}

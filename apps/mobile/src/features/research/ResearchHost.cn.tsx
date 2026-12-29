@@ -16,6 +16,11 @@ import { cn } from "../../lib/cn";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentThreadShells } from "../../state/threads";
 import {
+  companyProtectionAccessibility,
+  CompanyProtectedTitle,
+  useCompanyProtectionNotes,
+} from "../threads/CompanyProtection.cn";
+import {
   dismissResearchNotice,
   researchActions,
   researchNoticeAtom,
@@ -90,6 +95,7 @@ function ResearchSheet({ request }: { readonly request: ResearchRequest }) {
   const listed = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState(() => initialResearchPicks(request, threads, listed));
+  const protectionOf = useCompanyProtectionNotes();
   const sheet = researchSheet({ request, threads, listed, query, picked, copy });
   const gone = sheet === null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 别的设备可以在弹窗开着时隐藏或归档来源会话；请求存在全局，不清掉的话会话恢复时弹窗会带着旧勾选自己冒出来
@@ -159,49 +165,60 @@ function ResearchSheet({ request }: { readonly request: ResearchRequest }) {
           </Text>
         ) : (
           <ListSection separated>
-            {sheet.rows.map((row) => (
-              <Pressable
-                key={row.key}
-                accessibilityRole={kind === "attach" ? "button" : "checkbox"}
-                accessibilityLabel={[row.thread.title, row.note].filter(Boolean).join(", ")}
-                accessibilityState={
-                  kind === "attach"
-                    ? { disabled: row.disabled }
-                    : { checked: row.checked, disabled: row.disabled }
-                }
-                className="min-h-12 flex-row items-center gap-3 px-4 py-3 active:opacity-70"
-                disabled={row.disabled}
-                onPress={() => choose(row)}
-              >
-                <View className="min-w-0 flex-1 gap-0.5">
-                  <Text
-                    className={cn("text-base", row.disabled && "text-foreground-muted")}
-                    numberOfLines={2}
-                  >
-                    {row.thread.title}
-                  </Text>
-                  {row.note ? (
-                    <Text className="text-sm text-foreground-muted">{row.note}</Text>
-                  ) : null}
-                </View>
-                {kind === "attach" ? null : (
-                  <View
-                    className={cn(
-                      "size-5 items-center justify-center rounded-full",
-                      row.checked ? "bg-primary" : "border border-input-border",
-                    )}
-                  >
-                    {row.checked ? (
-                      <SymbolView
-                        name="checkmark"
-                        size={13}
-                        tintColorClassName="accent-primary-foreground"
-                      />
+            {sheet.rows.map((row) => {
+              const protection = protectionOf(row.thread);
+              return (
+                <Pressable
+                  key={row.key}
+                  accessibilityRole={kind === "attach" ? "button" : "checkbox"}
+                  accessibilityLabel={[row.thread.title, protection?.title, row.note]
+                    .filter(Boolean)
+                    .join(", ")}
+                  {...companyProtectionAccessibility(protection)}
+                  accessibilityState={
+                    kind === "attach"
+                      ? { disabled: row.disabled }
+                      : { checked: row.checked, disabled: row.disabled }
+                  }
+                  className="min-h-12 flex-row items-center gap-3 px-4 py-3 active:opacity-70"
+                  disabled={row.disabled}
+                  onPress={() => choose(row)}
+                >
+                  <View className="min-w-0 flex-1 gap-0.5">
+                    <CompanyProtectedTitle
+                      note={protection}
+                      tintColorClassName="accent-icon-subtle"
+                    >
+                      <Text
+                        className={cn("text-base", row.disabled && "text-foreground-muted")}
+                        numberOfLines={2}
+                      >
+                        {row.thread.title}
+                      </Text>
+                    </CompanyProtectedTitle>
+                    {row.note ? (
+                      <Text className="text-sm text-foreground-muted">{row.note}</Text>
                     ) : null}
                   </View>
-                )}
-              </Pressable>
-            ))}
+                  {kind === "attach" ? null : (
+                    <View
+                      className={cn(
+                        "size-5 items-center justify-center rounded-full",
+                        row.checked ? "bg-primary" : "border border-input-border",
+                      )}
+                    >
+                      {row.checked ? (
+                        <SymbolView
+                          name="checkmark"
+                          size={13}
+                          tintColorClassName="accent-primary-foreground"
+                        />
+                      ) : null}
+                    </View>
+                  )}
+                </Pressable>
+              );
+            })}
           </ListSection>
         )}
       </ScrollView>

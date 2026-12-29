@@ -139,7 +139,6 @@ import {
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
 import { ThreadListFilters } from "./ThreadListFilters";
-import { MobileTagFilterBar, useMobileThreadTagFilter } from "./tags/MobileTagFilterBar.cn";
 import { deriveHomeEmptyState } from "./home-empty-state";
 import type { OpenThread } from "./HostPressurePill";
 import { ThreadUndoNotice } from "./ThreadUndoNotice";
@@ -492,8 +491,6 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleWorkingShelf,
     toggleProjectFolder,
   } = useThreadListShelfPreferences();
-  const now = useThreadListNow(props.threads);
-  const tagFilter = useMobileThreadTagFilter(props, searchProjectTitleByKey, now);
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
   const listedThreadGroups = readListedThreadGroups(props.threads);
   const {
@@ -505,11 +502,12 @@ export function HomeScreen(props: HomeScreenProps) {
   } = useThreadListProjectFolders({
     enabled: boringSidebarEnabled,
     projectScopes,
-    threads: tagFilter.filteredThreads,
+    threads: props.threads,
     filterScope: scopedProjectGroup,
     collapsedKeys: collapsedProjectFolderKeys,
     selectedThreadKey,
   });
+  const now = useThreadListNow(props.threads);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const {
     providersByEnvironmentId,
@@ -560,7 +558,7 @@ export function HomeScreen(props: HomeScreenProps) {
     olderSettledShelf,
     olderSettledFailed,
   } = useThreadList({
-    threads: tagFilter.filteredThreads,
+    threads: props.threads,
     pendingTasks: props.pendingTasks,
     environmentId: props.selectedEnvironmentId,
     projectRefs: scopedProjectGroup === null ? null : scopedProjectGroup.projectRefs,
@@ -1091,7 +1089,6 @@ export function HomeScreen(props: HomeScreenProps) {
           }
         />
       ) : null}
-      <MobileTagFilterBar filter={tagFilter} />
     </>
   );
 
@@ -1138,7 +1135,6 @@ export function HomeScreen(props: HomeScreenProps) {
     return (
       <View className={containerClassName}>
         <ScreenContent surface="screen">
-          {tagFilter.hasActiveFilter ? listHeader : null}
           <View className="flex-1">
             <View
               className="flex-1 items-center justify-center px-4"

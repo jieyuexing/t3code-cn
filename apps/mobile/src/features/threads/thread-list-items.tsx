@@ -141,10 +141,11 @@ import { useSwipeRowDormant } from "../home/swipe-row-activation";
 import { ThreadSwipeable, type ThreadSwipeAccessibility } from "../home/thread-swipe-actions";
 import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regeneration-menu";
 import {
-  MOBILE_MANAGE_TAGS_MENU_ID,
-  mobileManageTagsMenuAction,
-  openMobileTagEditor,
-} from "../home/tags/MobileThreadTagsSheet.cn";
+  CompanyProtectedTitle,
+  showCompanyProtectionNote,
+  useCompanyProtectionNote,
+  type CompanyProtectionNote,
+} from "./CompanyProtection.cn";
 import { useCanMoveThreadWorkspace } from "./useThreadWorkspace";
 import { researchActions, researchRolesAtom } from "../research/mobileResearch.cn";
 import { researchCopy } from "@t3tools/client-runtime/mobile-research/copy";
@@ -1827,6 +1828,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const { snoozeWakeLabelText } = props;
   const liveHostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
   const hostPressure = props.preview ? null : liveHostPressure;
+  const companyProtection = useCompanyProtectionNote(thread);
   const firstIssue = thread.issues?.[0];
   const issueCount = thread.issues?.length ?? 0;
   const issueBadgeLabel =
@@ -1863,10 +1865,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     },
     m,
   );
-  const rowAccessibilityLabel =
-    hostPressure === null
-      ? baseAccessibilityLabel
-      : `${baseAccessibilityLabel}, ${hostPressure.title}`;
+  const rowAccessibilityLabel = [
+    baseAccessibilityLabel,
+    companyProtection?.title,
+    hostPressure?.title,
+  ]
+    .filter(Boolean)
+    .join(", ");
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
@@ -1894,8 +1899,18 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         ? [{ name: "dismissWoke", label: gt`Dismiss Woke notification` }]
         : []),
       ...(hostPressure ? [{ name: "hostPressure", label: hostPressure.title }] : []),
+      ...(companyProtection ? [{ name: "companyProtection", label: companyProtection.title }] : []),
     ],
-    [gt, hostPressure, issueBadgeLabel, pendingSync, prBadgeLabel, props.preview, showsWoke],
+    [
+      companyProtection,
+      gt,
+      hostPressure,
+      issueBadgeLabel,
+      pendingSync,
+      prBadgeLabel,
+      props.preview,
+      showsWoke,
+    ],
   );
 
   const handleDelete = useCallback(() => onDeleteThread(thread), [onDeleteThread, thread]);
@@ -2165,7 +2180,6 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const canMarkUnread = canMarkThreadUnread(thread);
   const secondaryMetaItems = useMemo<MenuAction[]>(
     () => [
-      mobileManageTagsMenuAction(m),
       ...(canMarkUnread
         ? [{ id: "mark-unread", title: gt`Mark unread`, image: "envelope.badge" }]
         : []),
@@ -2389,7 +2403,6 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "move-down") handleMoveDown();
       if (nativeEvent.event === "archive") handleArchive();
       if (nativeEvent.event === "rename") handleRename();
-      if (nativeEvent.event === MOBILE_MANAGE_TAGS_MENU_ID) openMobileTagEditor(thread);
       if (nativeEvent.event === "regenerate-title") handleRegenerateTitle();
       if (nativeEvent.event === "turn-into-project") void turnThreadIntoProject(thread);
       if (nativeEvent.event === "mark-unread") {
@@ -2603,6 +2616,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const rowItemContent: ThreadRowItemContent = {
     environmentId: thread.environmentId,
     title: thread.title,
+    companyProtection,
     reserveProjectIcon: props.outline !== undefined,
     titleClassName: cn(
       rowRole.titleClassName,
@@ -2843,8 +2857,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         ? [{ name: "dismissWoke", label: gt`Dismiss Woke notification` }]
         : []),
       ...(hostPressure ? [{ name: "hostPressure", label: hostPressure.title }] : []),
+      ...(companyProtection ? [{ name: "companyProtection", label: companyProtection.title }] : []),
     ],
     [
+      companyProtection,
       gt,
       hostPressure,
       inFolder,
@@ -2856,7 +2872,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     ],
   );
 
-  const selectionHint = multiSelected ? gt`Deselects this thread.` : gt`Selects this thread.`;
+  // Selection rows offer no custom actions, so the hint carries the protection note.
+  const selectionHint = [
+    multiSelected ? gt`Deselects this thread.` : gt`Selects this thread.`,
+    companyProtection?.detail,
+  ]
+    .filter(Boolean)
+    .join(" ");
   const rowBackgroundClassName = rowAppearance.className;
   const groupEndStyle =
     grouped && props.groupEnd && props.showTrailingDivider ? GROUP_END_STYLE : undefined;
@@ -2903,6 +2925,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
       if (event.nativeEvent.actionName === "hostPressure" && hostPressure) {
         showThreadHostPressureNote(hostPressure);
+      }
+      if (event.nativeEvent.actionName === "companyProtection" && companyProtection) {
+        showCompanyProtectionNote(companyProtection);
       }
       swipe?.onAccessibilityAction(event);
     },
@@ -2997,17 +3022,23 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             </>
           )}
           <View className="min-w-0 flex-1">
-            <Text
-              className={cn(
-                rowRole.titleClassName,
-                role === "member" && inFolder && !recede && "font-t3-medium",
-                inFolder || selected ? titleColor : rowAppearance.mutedForegroundClassName,
-                (isRegeneratingTitle || (inFolder && fadeCard)) && "opacity-55",
-              )}
-              numberOfLines={1}
+            <CompanyProtectedTitle
+              note={companyProtection}
+              tintColorClassName={rowItemContent.tone.icon}
+              lineHeight={metrics.titleLineHeight}
             >
-              {thread.title}
-            </Text>
+              <Text
+                className={cn(
+                  rowRole.titleClassName,
+                  role === "member" && inFolder && !recede && "font-t3-medium",
+                  inFolder || selected ? titleColor : rowAppearance.mutedForegroundClassName,
+                  (isRegeneratingTitle || (inFolder && fadeCard)) && "opacity-55",
+                )}
+                numberOfLines={1}
+              >
+                {thread.title}
+              </Text>
+            </CompanyProtectedTitle>
             {!inFolder && providerNameLabel ? (
               <Text
                 className={cn(
@@ -3198,6 +3229,8 @@ export function useThreadRowMetrics(titleRole: "body" | "footnote" | "label" = "
 export interface ThreadRowItemContent {
   readonly environmentId: EnvironmentId;
   readonly title: string;
+  /** Set for a thread carrying company data; the title gets the shield beside it. */
+  readonly companyProtection?: CompanyProtectionNote | null;
   readonly titleClassName: string;
   /** A group row keeps the icon's column while its project loads, so titles stay aligned. */
   readonly reserveProjectIcon?: boolean;
@@ -3281,13 +3314,19 @@ export function threadRowItemNode(
   switch (token.id) {
     case "title":
       return (
-        <Text
-          className={content.titleClassName}
-          numberOfLines={token.form === "truncate" ? 1 : 2}
-          onTextLayout={metrics.onTitleTextLayout}
+        <CompanyProtectedTitle
+          note={content.companyProtection ?? null}
+          tintColorClassName={tone.icon}
+          lineHeight={metrics.titleLineHeight}
         >
-          {content.title}
-        </Text>
+          <Text
+            className={content.titleClassName}
+            numberOfLines={token.form === "truncate" ? 1 : 2}
+            onTextLayout={metrics.onTitleTextLayout}
+          >
+            {content.title}
+          </Text>
+        </CompanyProtectedTitle>
       );
     case "projectIcon":
       if (!project && content.reserveProjectIcon) {

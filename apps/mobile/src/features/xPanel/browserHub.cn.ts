@@ -13,7 +13,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentSession } from "../../state/session";
 import { useWorkspaceEnvironments } from "../../state/workspace";
 
-// 电脑上的 fork 路由（apps/server/src/http/*.cn.ts）；认证与 autoTagRules.cn.ts 同一套票据加 401 重取。
+// 电脑上的 fork 路由（apps/server/src/http/*.cn.ts）；认证用同一套票据，401 时换新票据重取一次。
 const HUB_BASE_PATH = "/api/cn";
 
 const accessAtom = Atom.family((environmentId: EnvironmentId) =>

@@ -184,9 +184,20 @@ export function TreeRowBody(
       <View className="min-w-0 flex-1" style={{ marginLeft: MARK_GAP }}>
         <View className="flex-row items-start gap-2" onLayout={props.onHeaderBandLayout}>
           <View className="min-w-0 flex-1 gap-0.5">
-            <AppText textRole="footnote" className={TITLE_CLASS}>
-              {props.title}
-            </AppText>
+            {props.titleAccessory ? (
+              <View className="flex-row items-start gap-1">
+                <View className="shrink">
+                  <AppText textRole="footnote" className={TITLE_CLASS}>
+                    {props.title}
+                  </AppText>
+                </View>
+                {props.titleAccessory.element}
+              </View>
+            ) : (
+              <AppText textRole="footnote" className={TITLE_CLASS}>
+                {props.title}
+              </AppText>
+            )}
             {props.meta ? (
               <View
                 className={cn(

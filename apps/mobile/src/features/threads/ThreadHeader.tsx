@@ -31,6 +31,7 @@ import {
   RESEARCH_MENU_IMAGE,
   researchMenu,
 } from "@t3tools/client-runtime/mobile-research/threads";
+import { showCompanyProtectionNote, useCompanyProtectionNote } from "./CompanyProtection.cn";
 import { setThreadGroupLead } from "./threadGroupActions";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { useThreadListNow } from "./use-thread-list-now";
@@ -169,6 +170,15 @@ export function ThreadHeader(props: {
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = [];
+  const companyProtection = useCompanyProtectionNote(props.thread);
+  if (companyProtection) {
+    actions.push({
+      accessibilityLabel: companyProtection.title,
+      icon: "checkmark.shield",
+      separateBackground: false,
+      onPress: () => showCompanyProtectionNote(companyProtection),
+    });
+  }
   if (props.hasThreadCwd) {
     actions.push({
       accessibilityLabel: filesVisible ? gt`Close files` : gt`Open files`,

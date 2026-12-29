@@ -196,6 +196,7 @@ import {
   showThreadHostPressureNote,
   useThreadHostPressureNote,
 } from "./ThreadHostPressureIcon.tsx";
+import { showCompanyProtectionNote, useCompanyProtectionNote } from "./CompanyProtection.cn.tsx";
 import { PendingMergeBackRow } from "./ThreadHandoffRow.tsx";
 import {
   ThreadLifecycleRow,
@@ -606,6 +607,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     shell.archivedAt === null &&
     threadCanChangeProject(shell);
   const hostPressure = useThreadHostPressureNote(environmentId, threadId);
+  const companyProtection = useCompanyProtectionNote(shell);
 
   const { cwd } = useThreadWorkspace(threadRef);
   const activeInspectorMode: ThreadInspectorMode = (() => {
@@ -1130,6 +1132,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   // apps/mobile shows these beside its floating working control; here they are header buttons.
   const headerActions = [
+    ...(companyProtection === null
+      ? []
+      : [
+          {
+            id: "company-protection",
+            title: companyProtection.title,
+            systemImage: "checkmark.shield",
+          },
+        ]),
     ...(inspectorPreview?.onBackToAgents === undefined
       ? []
       : [
@@ -1418,6 +1429,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                       inspectorPreview?.onBackToAgents?.();
                     } else if (id === "maximize") {
                       inspectorPreview?.onMaximize();
+                    } else if (id === "company-protection" && companyProtection !== null) {
+                      showCompanyProtectionNote(companyProtection);
                     } else if (id === "host-pressure" && hostPressure !== null) {
                       showThreadHostPressureNote(hostPressure);
                     } else if (id === "devices") {

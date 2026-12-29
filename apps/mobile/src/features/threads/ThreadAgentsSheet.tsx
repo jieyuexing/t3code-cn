@@ -38,6 +38,11 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { SheetPane } from "../../components/ui/SheetPane";
 import { AppText as Text } from "../../components/ui/AppText";
 import { TreeBranch, TreeRow } from "../../components/ui/TreeRow";
+import {
+  CompanyProtectionShield,
+  showCompanyProtectionNote,
+  useCompanyProtectionNote,
+} from "./CompanyProtection.cn";
 import type { TreeRowProps, TreeRowStop } from "../../components/ui/TreeRow.types";
 import { cn } from "../../lib/cn";
 import { LIST_SECTION_RADIUS } from "../../components/ui/ListSection";
@@ -633,6 +638,8 @@ function AgentRowBody(props: {
   const gt = useGT();
   const messages = useMessages();
   const { childShell } = row;
+  // fork: only the child's own stored marker. A row without a child shell here stays unmarked.
+  const protection = useCompanyProtectionNote(childShell === null ? null : { source: childShell });
   const displaySubagent =
     row.subagent ??
     (row.childShell !== null
@@ -671,6 +678,17 @@ function AgentRowBody(props: {
       trunkLines={props.trunkLines}
       leading={<SubagentStatusDot tone={presentation.tone} placement="sheet" halo />}
       title={presentation.title}
+      titleAccessory={
+        protection === null
+          ? null
+          : {
+              element: (
+                <CompanyProtectionShield note={protection} tintColorClassName="accent-icon-muted" />
+              ),
+              accessibilityLabel: protection.title,
+              onPress: () => showCompanyProtectionNote(protection),
+            }
+      }
       meta={
         <>
           <Text

@@ -98,7 +98,7 @@ import { environmentThreadShells, warmThread } from "../../state/threads.ts";
 import { type MenuEntry, ContextMenu } from "../../ui/ContextMenu.tsx";
 import { Icon, preloadIcons } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
-import { Pressable } from "../../ui/Pressable.tsx";
+import { PassivePresses, Pressable } from "../../ui/Pressable.tsx";
 import { type SwipeActionSpec, SwipeActions } from "../../ui/SwipeActions.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
@@ -109,6 +109,7 @@ import {
   type ThreadHostPressureNote,
   useThreadHostPressureNote,
 } from "../thread/ThreadHostPressureIcon.tsx";
+import { companyProtectionNote, CompanyProtectedTitle } from "../thread/CompanyProtection.cn.tsx";
 import { readResearchMenu, researchActions } from "../research/nitroResearch.cn";
 import * as Actions from "./threadListActions.ts";
 import {
@@ -593,6 +594,7 @@ function preloadRowIcons(theme: Theme, tone: ThreadRowTone) {
     { name: "alarm.fill", size: 13, color: tone.status ?? theme.working },
     { name: "alarm", size: 12, color: tone.status === null ? theme.working : tone.muted },
     { name: "exclamationmark.triangle", size: 11, color: attention },
+    { name: "checkmark.shield", size: 13, color: tone.tertiary },
     { name: "tray.and.arrow.up", size: 12, color: tone.muted },
     { name: "pin", size: 11, color: tone.muted },
     ...[theme.muted, theme.online, theme.closed, theme.merged].map((color) => ({
@@ -897,6 +899,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         tone,
         environmentId: thread.environmentId,
         title: thread.title,
+        companyProtection: companyProtectionNote(thread, m),
         role: threadRowRole(thread, props.mounted === true),
         leadWeight: props.leadWeight,
         reserveProjectIcon: outline !== undefined,
@@ -1089,6 +1092,7 @@ function defaultThreadCard(
   const project = context.project;
   const tone = props.tone ?? themeRowStyles(theme).screenTone;
   const error = threadCardError(thread, card.status, theme, tone);
+  const companyProtection = companyProtectionNote(thread, m);
   return (
     <>
       <View layout={layouts.topRow}>
@@ -1110,35 +1114,45 @@ function defaultThreadCard(
             )}
           </View>
         )}
-        {cardTitleParts === null ? (
-          <Text
-            fontSize={title.fontSize}
-            lineHeight={title.lineHeight}
-            fontWeight={titleWeight(role, card.recede, props.leadWeight)}
-            color={card.muteTitle ? tone.muted : tone.foreground}
-            numberOfLines={2}
-            layout={layouts.title}
-            style={
-              card.fade || thread.titleRegeneration != null ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE
-            }
-          >
-            {thread.title}
-          </Text>
-        ) : (
-          <View layout={FLEX_ONE_LAYOUT}>
-            <HighlightedTitle
-              role={role}
-              leadWeight={props.leadWeight}
-              parts={cardTitleParts}
+        <CompanyProtectedTitle
+          note={companyProtection}
+          color={tone.tertiary}
+          lineHeight={title.lineHeight}
+          grow
+        >
+          {cardTitleParts === null ? (
+            <Text
+              fontSize={title.fontSize}
+              lineHeight={title.lineHeight}
+              fontWeight={titleWeight(role, card.recede, props.leadWeight)}
               color={card.muteTitle ? tone.muted : tone.foreground}
+              numberOfLines={2}
+              // Beside the shield the title sizes to its text; the wrapper takes the row's share.
+              layout={companyProtection === null ? layouts.title : (title.textLayout ?? {})}
               style={
                 card.fade || thread.titleRegeneration != null
                   ? OPACITY_DIM_STYLE
                   : OPACITY_FULL_STYLE
               }
-            />
-          </View>
-        )}
+            >
+              {thread.title}
+            </Text>
+          ) : (
+            <View {...(companyProtection === null ? { layout: FLEX_ONE_LAYOUT } : {})}>
+              <HighlightedTitle
+                role={role}
+                leadWeight={props.leadWeight}
+                parts={cardTitleParts}
+                color={card.muteTitle ? tone.muted : tone.foreground}
+                style={
+                  card.fade || thread.titleRegeneration != null
+                    ? OPACITY_DIM_STYLE
+                    : OPACITY_FULL_STYLE
+                }
+              />
+            </View>
+          )}
+        </CompanyProtectedTitle>
         <View layout={title.trailingLayout}>
           {props.hasQueuedMessages ? (
             <Icon name="tray.and.arrow.up" size={12} color={tone.muted} opacity={fadeOpacity} />
@@ -1896,31 +1910,37 @@ function ThreadListRowView(props: ThreadRowData) {
           </>
         )}
         <View layout={FLEX_ONE_LAYOUT}>
-          {folderTitleParts === null ? (
-            <Text
-              fontSize={slimTitle.fontSize}
-              lineHeight={slimTitle.lineHeight}
-              fontWeight={titleWeight(role, !inFolder || folderCard?.recede === true, leadWeight)}
-              color={
-                tone.status ?? (inFolder && !folderCard?.muteTitle ? tone.foreground : tone.muted)
-              }
-              numberOfLines={1}
-              iosRenderer="core-text"
-              style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
-            >
-              {thread.title}
-            </Text>
-          ) : (
-            <HighlightedTitle
-              role={role}
-              leadWeight={leadWeight}
-              parts={folderTitleParts}
-              color={
-                tone.status ?? (inFolder && !folderCard?.muteTitle ? tone.foreground : tone.muted)
-              }
-              style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
-            />
-          )}
+          <CompanyProtectedTitle
+            note={companyProtectionNote(thread, m)}
+            color={tone.tertiary}
+            lineHeight={slimTitle.lineHeight}
+          >
+            {folderTitleParts === null ? (
+              <Text
+                fontSize={slimTitle.fontSize}
+                lineHeight={slimTitle.lineHeight}
+                fontWeight={titleWeight(role, !inFolder || folderCard?.recede === true, leadWeight)}
+                color={
+                  tone.status ?? (inFolder && !folderCard?.muteTitle ? tone.foreground : tone.muted)
+                }
+                numberOfLines={1}
+                iosRenderer="core-text"
+                style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
+              >
+                {thread.title}
+              </Text>
+            ) : (
+              <HighlightedTitle
+                role={role}
+                leadWeight={leadWeight}
+                parts={folderTitleParts}
+                color={
+                  tone.status ?? (inFolder && !folderCard?.muteTitle ? tone.foreground : tone.muted)
+                }
+                style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
+              />
+            )}
+          </CompanyProtectedTitle>
           {context.searchMatch === undefined ? null : (
             <SearchMatchExcerpt
               match={context.searchMatch}
@@ -2057,19 +2077,40 @@ function ThreadListRowView(props: ThreadRowData) {
     </>
   );
   if (selectionMode) {
+    // fork: the row's own name carries the protection note beside its selected state.
+    const protection = companyProtectionNote(thread, m);
+    const selectableTitle =
+      protection === null
+        ? spokenTitle
+        : [spokenTitle, protection.title, protection.detail].join(" · ");
+    const toggle = () => context.onToggleMultiSelect(thread);
+    const selectButton = (
+      <MenuOverlay
+        items={[]}
+        onSelect={() => {}}
+        onPress={toggle}
+        // fork: a full overlay would take the shield's touch. The button stays for screen
+        // readers, at the edge that holds the checkbox.
+        leadingOnly={protection !== null}
+        accessibilityTitle={
+          multiSelected
+            ? m(msg`${{ title: selectableTitle }} (selected)`)
+            : m(msg`${{ title: selectableTitle }} (not selected)`)
+        }
+      />
+    );
     return spaced(
       <View style={background} {...(sidebarPane ? { layout: SIDEBAR_ROW_LAYOUT } : {})}>
-        <View isUserInteractionEnabled={false}>{rowContent}</View>
-        <MenuOverlay
-          items={[]}
-          onSelect={() => {}}
-          onPress={() => context.onToggleMultiSelect(thread)}
-          accessibilityTitle={
-            multiSelected
-              ? m(msg`${{ title: spokenTitle }} (selected)`)
-              : m(msg`${{ title: spokenTitle }} (not selected)`)
-          }
-        />
+        {protection === null ? (
+          <View isUserInteractionEnabled={false}>{rowContent}</View>
+        ) : (
+          // fork: the row toggles like a normal row opens, so the shield, the innermost press,
+          // keeps its own touch; every other button in the row gives its touch to the row.
+          <Pressable onPress={toggle}>
+            <PassivePresses>{rowContent}</PassivePresses>
+          </Pressable>
+        )}
+        {selectButton}
       </View>,
     );
   }

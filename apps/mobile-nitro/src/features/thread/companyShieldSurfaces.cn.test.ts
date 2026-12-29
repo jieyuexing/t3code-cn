@@ -1,0 +1,245 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- fork(cn): the real agents screen, tree row, linked-thread screen and shield render; only native modules and app state are stood in.
+// fork: 子智能体子行和跨机只读页的盾牌。只看该行子会话、或对端发来的会话上存的标记。
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { previewThreads } from "@t3tools/client-runtime/thread-row-preview-threads";
+import { createElement } from "react";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+/** 假 atom：`{ v }` 就是读到的值。 */
+const spies = vi.hoisted(() => ({
+  alert: vi.fn(),
+  replace: vi.fn(),
+  push: vi.fn(),
+  descendants: { v: [] as unknown[] },
+  parent: { v: null as unknown },
+  linked: { v: null as unknown },
+}));
+
+vi.mock("nitro-ui-renderer", () => ({
+  View: "View",
+  Text: "Text",
+  Image: "Image",
+  registerView: (name: string) => name,
+  viewPropsSetters: {},
+  GestureRecognizerState: { Began: 1, Ended: 2, Cancelled: 3, Failed: 4 },
+  TapGestureRecognizer: class {
+    readonly kind = "tap";
+    isEnabled = true;
+    onTap?: () => void;
+  },
+  LongPressGestureRecognizer: class {
+    readonly kind = "longPress";
+    isEnabled = true;
+    minimumPressDuration = 0;
+    onLongPress?: () => void;
+  },
+}));
+vi.mock("app-t3uikit", () => ({ ContextMenuView: vi.fn() }));
+vi.mock("nitro-ui-core", () => ({ Platform: { OS: "ios" } }));
+vi.mock("nitro-ui-navigation", () => ({
+  useNavigation: () => ({ push: spies.push, replace: spies.replace }),
+  useRoute: () => ({
+    params: {
+      environmentId: "env-1",
+      viaEnvironmentId: "env-1",
+      threadId: "parent",
+      label: "Studio",
+    },
+  }),
+}));
+vi.mock("@effect/atom-react", async () => {
+  const { AtomRegistry } = await import("effect/reactivity");
+  const registry = AtomRegistry.make();
+  return {
+    useAtomValue: (atom: any, select?: (value: unknown) => unknown) => {
+      const value = "v" in atom ? atom.v : registry.get(atom);
+      return select ? select(value) : value;
+    },
+    useAtomMount: () => {},
+    useAtomRefresh: () => () => {},
+  };
+});
+vi.mock("../../ui/theme.ts", () => {
+  const theme = new Proxy({}, { get: () => "#000000" });
+  return { useTheme: () => theme };
+});
+vi.mock("../../ui/Icon.tsx", () => ({ Icon: "Icon" }));
+vi.mock("../../ui/uikit.ts", () => ({ alert: spies.alert }));
+vi.mock("../../ui/NavigationBar.tsx", () => ({ NavigationBar: "NavigationBar" }));
+vi.mock("../../ui/ScrollPage.tsx", () => ({
+  ScrollPage: (props: { children?: unknown }) => props.children,
+}));
+vi.mock("../../ui/GlassSurface.tsx", () => ({ GlassSurface: "GlassSurface" }));
+vi.mock("../../ui/Button.tsx", () => ({ Button: "Button" }));
+vi.mock("../../ui/ActivityIndicator.tsx", () => ({ ActivityIndicator: "ActivityIndicator" }));
+vi.mock("../../ui/bottomInsets.ts", () => ({ useFloatingBottom: () => 0 }));
+vi.mock("../../ui/safeArea.ts", () => ({ useSafeArea: () => ({ left: 0, right: 0 }) }));
+vi.mock("../markdown/Markdown.tsx", () => ({ Markdown: () => null }));
+vi.mock("../../i18n/messages.ts", async () => {
+  const { m } = await import("gt-i18n");
+  return { m, useMessages: () => m, useLocale: () => "en" };
+});
+vi.mock("../../navigation/splitView.ts", () => ({ useInspectorPane: () => null }));
+vi.mock("../../state/environments.ts", () => ({
+  environmentPresentations: {
+    presentationsAtom: { v: new Map() },
+    presentationAtom: () => ({ v: undefined }),
+  },
+}));
+vi.mock("../../state/peerLinks.ts", () => ({
+  peerLinkEnvironment: {
+    names: () => ({ v: null }),
+    threadView: () => ({ v: { _tag: "Initial" } }),
+    lastThreadView: () => spies.linked,
+  },
+}));
+vi.mock("../../state/server.ts", () => ({
+  serverEnvironment: { configValueAtom: () => ({ v: null }) },
+}));
+vi.mock("../../state/threads.ts", () => ({
+  environmentProjects: { projectsAtom: { v: [] } },
+  environmentThreadDetails: { subagentsSourceAtom: () => ({ v: null }) },
+  environmentThreadShells: {
+    descendantSubagentsAtom: () => spies.descendants,
+    quietThreadShellAtom: () => spies.parent,
+  },
+  threadFamilies: { familyAtom: () => ({ v: null }), mountAtom: () => ({ v: null }) },
+}));
+vi.mock("@t3tools/client-runtime/state/threads", () => ({ threadFamilyRead: () => "settled" }));
+vi.mock("../home/threadListActions.ts", () => ({ confirmDeleteThread: vi.fn() }));
+vi.mock("./QueueSheet.tsx", () => ({ QueuedPill: () => null }));
+vi.mock("./SubagentMeta.tsx", () => ({
+  buildSubagentProviderLookup: () => ({}),
+  MetaElapsed: () => null,
+  MetaSeparator: () => null,
+  MetaText: () => null,
+  SubagentMetadataSegments: () => null,
+  SubagentStatusDot: () => null,
+  toneColor: () => "#000000",
+}));
+vi.mock("./ThreadAgentDeliveries.cn.tsx", () => ({
+  ThreadAgentDeliveries: () => null,
+  useThreadAgentDeliveries: () => ({ entries: [] }),
+}));
+vi.mock("./threadInspectorContext.ts", () => ({ useThreadInspectorPreviewOpener: () => null }));
+vi.mock("./ThreadWorkflowGroup.tsx", () => ({ ThreadWorkflowGroup: () => null }));
+vi.mock("./useSubagentStop.ts", () => ({ useSubagentStop: () => null }));
+
+import { type Host, nodes, render, textOf, touch } from "../../testing/nitroTree.cn.ts";
+import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
+import { ThreadAgentsScreen } from "./ThreadAgentsScreen.tsx";
+
+const PROTECTED = "Company data protection is on";
+const [sample] = previewThreads({
+  environmentId: EnvironmentId.make("env-1"),
+  providerInstanceId: ProviderInstanceId.make("codex"),
+  now: Date.parse("2026-12-29T12:00:00.000Z"),
+  random: null,
+});
+const source = sample!.thread.source;
+
+const child = (id: string, title: string, tags: ReadonlyArray<string>) => ({
+  ...source,
+  id,
+  title,
+  tags,
+  archivedAt: null,
+  deletedAt: null,
+  lineage: { ...source.lineage, parentThreadId: "parent", relationshipToParent: "subagent" },
+});
+
+const shields = (root: Host) =>
+  nodes(root).filter((node) => node.props.name === "checkmark.shield");
+const titleNode = (root: Host, title: string) =>
+  nodes(root).findLast((node) => node.type === "Text" && textOf(node) === title)!;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  spies.linked.v = null;
+});
+
+describe("子智能体子行", () => {
+  const screen = () => render(createElement(ThreadAgentsScreen));
+
+  it("只按子会话自己的标记画盾牌，点它不打开子会话", () => {
+    spies.parent.v = { source: { ...source, id: "parent", tags: ["cn:company"] } };
+    spies.descendants.v = [
+      child("protected", "Protected child", ["cn:company"]),
+      child("ordinary", "Ordinary child", []),
+    ];
+    const root = screen();
+    // 父会话受保护不传给普通子会话。
+    expect(shields(root)).toHaveLength(1);
+    touch(shields(root)[0]!);
+    expect(spies.alert).toHaveBeenCalledExactlyOnceWith(
+      PROTECTED,
+      "Dispatching this thread to models and devices is restricted.",
+    );
+    expect(spies.replace).not.toHaveBeenCalled();
+    for (const title of ["Protected child", "Ordinary child"]) {
+      vi.clearAllMocks();
+      touch(titleNode(root, title));
+      expect(spies.replace).toHaveBeenCalledOnce();
+      expect(spies.alert).not.toHaveBeenCalled();
+    }
+  });
+
+  it("没有受保护的子会话就没有盾牌", () => {
+    spies.descendants.v = [child("ordinary", "Ordinary child", [])];
+    expect(shields(screen())).toHaveLength(0);
+  });
+});
+
+describe("跨机只读页", () => {
+  const view = (tags: ReadonlyArray<string> | undefined) => ({
+    error: null,
+    history: { loading: false, failed: false },
+    loadEarlier: () => {},
+    thread: {
+      historyCursor: null,
+      projection: {
+        thread: { ...source, tags },
+        visibleTurnItems: [],
+        attempts: [],
+        nodes: [],
+        runs: [],
+        subagents: [],
+        providerTurns: [],
+        providerSessions: [],
+        providerThreads: [],
+        runtimeRequests: [],
+        messages: [],
+        plans: [],
+        checkpoints: [],
+        checkpointScopes: [],
+        contextHandoffs: [],
+        contextTransfers: [],
+      },
+    },
+  });
+  const bar = () => {
+    const root = render(createElement(LinkedThreadScreen));
+    return nodes(root).find((node) => node.type === "NavigationBar");
+  };
+
+  it("对端会话带标记时，头部有保护项", () => {
+    spies.linked.v = view(["cn:company"]);
+    const actions = bar()!.props.actions as {
+      items: Array<{ id: string; title: string }>;
+      onSelect: (id: string) => void;
+    };
+    expect(actions.items.map((item) => item.title)).toEqual([PROTECTED]);
+    actions.onSelect(actions.items[0]!.id);
+    expect(spies.alert).toHaveBeenCalledOnce();
+  });
+
+  it.each([[undefined], [[]], [["紧急"]]])("标记是 %j 时不画头部", (tags) => {
+    spies.linked.v = view(tags);
+    expect(bar()).toBeUndefined();
+  });
+
+  it("还没读到对端会话时不猜", () => {
+    expect(bar()).toBeUndefined();
+  });
+});
