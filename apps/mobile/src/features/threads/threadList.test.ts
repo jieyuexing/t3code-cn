@@ -2050,3 +2050,161 @@ describe("moving threads around a fixed group lead", () => {
     ).toBe(test.after);
   });
 });
+
+describe.each(["active", "pinned"] as const)("moving directly listed groups in %s", (section) => {
+  describe.each(["a0", "q0", "none"] as const)("with group lead %s", (lead) => {
+    it.each([
+      { move: "b1", direction: "up", changed: "b1", after: "a0 z0 b1 b0 q0" },
+      { move: "b0", direction: "up", changed: "b0", after: "a0 b0 b1 z0 q0" },
+      { move: "z0", direction: "down", changed: "b0", after: "a0 b0 b1 z0 q0" },
+      {
+        move: "b0",
+        direction: { targetId: `${environmentId}:z0`, placement: "before", section },
+        changed: "b0",
+        after: "a0 b0 b1 z0 q0",
+      },
+    ] as const)("$move $direction", ({ move, direction, changed, after }) => {
+      const pinned = section === "pinned";
+      const parent = { id: "a", name: "A" };
+      const writeKey = (orderKey: string) =>
+        pinned
+          ? { pinnedAt: NOW, pinOrderKey: orderKey }
+          : { activeOrderKey: orderKey, activeOrderAt: NOW };
+      const threads = (
+        [
+          ["a0", "a", "e"],
+          ["z0", "z", "h"],
+          ["b0", "b", "m"],
+          ["b1", "b", "w"],
+          ["q0", "q", "y"],
+        ] as const
+      ).map(([id, group, orderKey]) =>
+        makeThread({
+          id: ThreadId.make(id),
+          title: id,
+          group: {
+            id: group,
+            name: group.toUpperCase(),
+            ...(group === "z" || group === "b" ? { parents: [parent] } : {}),
+          },
+          ...(id === lead ? { groupLeadId: group } : {}),
+          ...writeKey(orderKey),
+        }),
+      );
+      const inspect = (rows: typeof threads) =>
+        getThreadListOrderedSection({ threads: rows, section, now: NOW });
+      const input = {
+        ordered: inspect(threads),
+        allThreads: threads,
+        section,
+        reorderableEnvironmentIds: new Set([environmentId]),
+      };
+      expect(input.ordered.map((row) => row.id).join(" ")).toBe("a0 z0 b0 b1 q0");
+      const id = `${environmentId}:${move}`;
+      const plan = createThreadMovePlanner(input)(id, direction);
+      if (typeof direction === "string") {
+        const menu = computeThreadMoveAvailability(input).get(id);
+        expect(direction === "up" ? menu?.canMoveUp : menu?.canMoveDown).toBe(true);
+      }
+      expect(plan?.map(({ id }) => id)).toEqual([`${environmentId}:${changed}`]);
+      const keys = new Map(plan?.map(({ id, orderKey }) => [id, orderKey]));
+      const saved = threads.map((row) => {
+        const orderKey = keys.get(`${row.environmentId}:${row.id}`);
+        return orderKey === undefined ? row : { ...row, ...writeKey(orderKey) };
+      });
+      expect(
+        inspect(saved)
+          .map((row) => row.id)
+          .join(" "),
+      ).toBe(after);
+    });
+  });
+});
+
+it.each([
+  {
+    label: "a lead parent stays ahead of its child",
+    move: "z0",
+    direction: "up",
+    expected: "a0 z0 p0 b0",
+    writes: [],
+  },
+  {
+    label: "a promoted parent keeps its position when a child moves below a loose pin",
+    move: "z0",
+    direction: "down",
+    expected: "a0 p0 z0 b0",
+    writes: ["p0", "z0"],
+  },
+  {
+    label: "moving a sibling block preserves an offline child and a keyless member",
+    move: "b0",
+    direction: "up",
+    expected: "a0 b0 b1 z0 p0",
+    writes: ["b0"],
+    legacy: true,
+  },
+] as const)("$label", (test) => {
+  const parent = { id: "a", name: "A" };
+  const offline = EnvironmentId.make("offline");
+  const legacy = "legacy" in test;
+  const specs = legacy
+    ? ([
+        ["a0", "a", "e"],
+        ["z0", "z", "h"],
+        ["b0", "b", "m"],
+        ["b1", "b", null],
+        ["p0", null, "y"],
+      ] as const)
+    : ([
+        ["a0", "a", "o"],
+        ["z0", "z", "h"],
+        ["p0", null, "i"],
+        ["b0", "b", "v"],
+      ] as const);
+  const threads = specs.map(([id, group, pinOrderKey], index) =>
+    makeThread({
+      id: ThreadId.make(id),
+      title: id,
+      createdAt: `2026-05-0${index + 1}T00:00:00.000Z`,
+      environmentId: legacy && id === "z0" ? offline : environmentId,
+      ...(group === null
+        ? {}
+        : {
+            group: {
+              id: group,
+              name: group.toUpperCase(),
+              ...(group === "a" ? {} : { parents: [parent] }),
+            },
+          }),
+      ...(id === "a0" ? { groupLeadId: parent.id } : {}),
+      pinnedAt: NOW,
+      pinOrderKey,
+    }),
+  );
+  const order = (rows: typeof threads) =>
+    getThreadListOrderedSection({ threads: rows, section: "pinned", now: NOW });
+  const id = `${environmentId}:${test.move}`;
+  const input = {
+    ordered: order(threads),
+    allThreads: threads,
+    section: "pinned" as const,
+    reorderableEnvironmentIds: new Set([environmentId]),
+  };
+  const writes = createThreadMovePlanner(input)(id, test.direction);
+  const available = computeThreadMoveAvailability(input).get(id);
+  const listed = (rows: typeof threads) => rows.map((row) => row.id).join(" ");
+  expect(listed(input.ordered)).toBe(legacy ? "a0 z0 b0 b1 p0" : "a0 z0 p0 b0");
+  expect(test.direction === "up" ? available?.canMoveUp : available?.canMoveDown).toBe(
+    test.writes.length > 0,
+  );
+  expect(writes?.map(({ id }) => id) ?? []).toEqual(
+    test.writes.map((threadId) => `${environmentId}:${threadId}`),
+  );
+  const keys = new Map(writes?.map(({ id, orderKey }) => [id, orderKey]));
+  const saved = threads.map((row) => {
+    const pinOrderKey = keys.get(`${row.environmentId}:${row.id}`);
+    return pinOrderKey === undefined ? row : { ...row, pinOrderKey };
+  });
+  expect(listed(order(saved))).toBe(test.expected);
+});
