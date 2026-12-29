@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import {
   scopedProjectKey,
   scopeProjectRef,
@@ -78,7 +79,7 @@ describe("quote delivery & target grouping", () => {
     const store = useComposerDraftStore.getState();
     const unopenedRef = scopeThreadRef(ENV_ID, ThreadId.make("thread-unopened"));
 
-    const inserted = deliverQuoteToThread(unopenedRef, SAMPLE_QUOTE);
+    const inserted = deliverQuoteToThread(unopenedRef, SAMPLE_QUOTE, mSource);
     expect(isQuoteComment(inserted)).toBe(true);
     expect(inserted.sectionId.startsWith("quote:")).toBe(true);
     expect(inserted.filePath).toBe("https://x.com/alice/status/123456");
@@ -98,7 +99,7 @@ describe("quote delivery & target grouping", () => {
     });
     const draftThreadRef = scopeThreadRef(ENV_ID, draftThreadId);
 
-    const draftInserted = deliverQuoteToThread(draftThreadRef, SAMPLE_QUOTE, { draftId });
+    const draftInserted = deliverQuoteToThread(draftThreadRef, SAMPLE_QUOTE, mSource, { draftId });
     expect(isQuoteComment(draftInserted)).toBe(true);
     expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.reviewComments).toHaveLength(
       1,
@@ -157,6 +158,7 @@ describe("quote delivery & target grouping", () => {
     ];
 
     const groups = buildQuoteTargetGroups({
+      resolve: mSource,
       shells,
       projects,
       currentThreadRef: currentRef,
@@ -169,6 +171,7 @@ describe("quote delivery & target grouping", () => {
     ]);
 
     const filteredByProject = buildQuoteTargetGroups({
+      resolve: mSource,
       shells,
       projects,
       currentThreadRef: currentRef,

@@ -1,3 +1,5 @@
+import type { M } from "gt-react";
+import { msg } from "gt-react";
 import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -264,16 +266,24 @@ export function browserBookmarksUrl(access: {
     : `${access.httpBase}/browser/bookmarks`;
 }
 
-export function bookmarksFailureMessage(status: number, serverError?: string | null): string {
-  if (status === 401) return "会话已过期，请重新连接后重试。";
-  if (status === 403) return "当前会话没有操作浏览器书签的权限。";
-  if (status === 404) return "当前环境的服务端暂不支持统一浏览器书签接口，请先更新服务端。";
+export function bookmarksFailureMessage(
+  status: number,
+  resolve: M,
+  serverError?: string | null,
+): string {
+  if (status === 401)
+    return resolve(
+      msg({ context: "browser bookmarks" })`Session expired. Reconnect and try again.`,
+    );
+  if (status === 403) return resolve(msg("This session cannot manage browser bookmarks."));
+  if (status === 404)
+    return resolve(msg("Update the server to use the shared browser bookmarks API."));
   if (status === 400) {
     return serverError && serverError.trim().length > 0
-      ? `书签参数无效：${serverError.trim()}`
-      : "书签格式无效，请检查标题与网址。";
+      ? resolve(msg`Invalid bookmark: ${{ detail: serverError.trim() }}`)
+      : resolve(msg("Invalid bookmark. Check its title and URL."));
   }
   return serverError && serverError.trim().length > 0
     ? serverError.trim()
-    : `请求失败（${status}）。`;
+    : resolve(msg`Request failed (${{ status }}).`);
 }

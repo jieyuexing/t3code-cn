@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { useGT, T } from "gt-react";
 import { parseUrl } from "@t3tools/shared/url";
 import { Bookmark, Pencil, Pin, PinOff, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useState, type ComponentProps } from "react";
@@ -26,6 +26,7 @@ type UpstreamEmptyStateProps = ComponentProps<typeof UpstreamPreviewEmptyState> 
 };
 
 export function PreviewEmptyState(props: UpstreamEmptyStateProps) {
+  const gt = useGT();
   const { threadRef, environmentId, configuredUrls, recentEntries, onOpenUrl } = props;
   const items = useBrowserBookmarksStore((state) => state.items);
   const loaded = useBrowserBookmarksStore((state) => state.loaded);
@@ -70,7 +71,7 @@ export function PreviewEmptyState(props: UpstreamEmptyStateProps) {
       }).catch((cause: unknown) => {
         toastManager.add({
           type: "error",
-          title: `无法打开 ${bookmark.title}`,
+          title: gt`Could not open ${{ title: bookmark.title }}`,
           description: cause instanceof Error ? cause.message : undefined,
         });
       });
@@ -82,11 +83,13 @@ export function PreviewEmptyState(props: UpstreamEmptyStateProps) {
   return (
     <div className="scrollbar-gutter-both flex h-full min-h-0 overflow-y-auto px-5 py-8">
       <div className="mx-auto flex w-full max-w-xl flex-col gap-6">
-        <section className="flex flex-col gap-3" aria-label="书签">
+        <section className="flex flex-col gap-3" aria-label={gt`Bookmarks`}>
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
               <Bookmark className="size-4 shrink-0" />
-              <h2 className="font-medium">书签</h2>
+              <h2 className="font-medium">
+                <T>Bookmarks</T>
+              </h2>
             </div>
             <Button
               type="button"
@@ -95,13 +98,16 @@ export function PreviewEmptyState(props: UpstreamEmptyStateProps) {
               onClick={() => setDialog({ mode: "add" })}
             >
               <Plus />
-              添加书签
+              <T>Add bookmark</T>
             </Button>
           </div>
 
           {degraded ? (
             <p className="rounded-lg border border-warning/30 bg-warning-surface px-3 py-2 text-xs text-muted-foreground">
-              书签文件格式异常，当前显示默认书签；保存更改将覆盖原文件。
+              <T>
+                The bookmark file is invalid. Default bookmarks are shown. Saving will overwrite the
+                file.
+              </T>
             </p>
           ) : null}
 
@@ -116,7 +122,7 @@ export function PreviewEmptyState(props: UpstreamEmptyStateProps) {
                 onClick={() => void reload(environmentId)}
               >
                 <RefreshCw className={cn(loading && "animate-spin")} />
-                重试
+                <T>Retry</T>
               </Button>
             </div>
           ) : items.length > 0 ? (
@@ -145,7 +151,7 @@ export function PreviewEmptyState(props: UpstreamEmptyStateProps) {
                           <BookmarkProfileTag profileId={bookmark.profileId} />
                           {pinned ? (
                             <Pin
-                              aria-label="已固定到侧栏"
+                              aria-label={gt`Pinned to sidebar`}
                               className="size-3 shrink-0 text-primary"
                             />
                           ) : null}
@@ -163,13 +169,13 @@ export function PreviewEmptyState(props: UpstreamEmptyStateProps) {
                             variant="ghost-muted"
                             aria-label={
                               pinned
-                                ? `取消固定 ${bookmark.title}`
-                                : `固定 ${bookmark.title} 到侧栏`
+                                ? gt`Unpin ${{ title: bookmark.title }}`
+                                : gt`Pin ${{ title: bookmark.title }} to sidebar`
                             }
                             onClick={() => void togglePinBookmark(bookmark.id, environmentId)}
                           />
                         }
-                        label={pinned ? "取消固定到侧栏" : "固定到侧栏"}
+                        label={pinned ? gt`Unpin from sidebar` : gt`Pin to sidebar`}
                       >
                         {pinned ? <PinOff /> : <Pin />}
                       </SharedTooltipTrigger>
@@ -179,11 +185,11 @@ export function PreviewEmptyState(props: UpstreamEmptyStateProps) {
                             type="button"
                             size="icon-xs"
                             variant="ghost-muted"
-                            aria-label={`编辑 ${bookmark.title}`}
+                            aria-label={gt`Edit ${{ title: bookmark.title }}`}
                             onClick={() => setDialog({ mode: "edit", bookmark })}
                           />
                         }
-                        label="编辑"
+                        label={gt({ context: "verb, edit a bookmark" })`Edit`}
                       >
                         <Pencil />
                       </SharedTooltipTrigger>
@@ -193,11 +199,11 @@ export function PreviewEmptyState(props: UpstreamEmptyStateProps) {
                             type="button"
                             size="icon-xs"
                             variant="ghost-destructive"
-                            aria-label={`删除 ${bookmark.title}`}
+                            aria-label={gt`Delete ${{ title: bookmark.title }}`}
                             onClick={() => void removeBookmark(bookmark.id, environmentId)}
                           />
                         }
-                        label="删除"
+                        label={gt({ context: "verb, delete a bookmark" })`Delete`}
                       >
                         <Trash2 />
                       </SharedTooltipTrigger>
@@ -208,7 +214,7 @@ export function PreviewEmptyState(props: UpstreamEmptyStateProps) {
             </div>
           ) : loaded ? (
             <div className="rounded-xl border border-dashed border-border/70 px-4 py-6 text-center text-xs text-muted-foreground">
-              暂无书签，点击右上角「添加书签」或在浏览网页时点击地址栏星标收藏。
+              <T>No bookmarks yet. Click “Add bookmark” or use the star in the address bar.</T>
             </div>
           ) : null}
         </section>

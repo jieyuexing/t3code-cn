@@ -1,3 +1,4 @@
+import { msg } from "gt-react";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -5,8 +6,8 @@ export type HakenStatus = "ok" | "haken_missing" | "haken_outdated";
 
 /** The AI menu note for a haken that cannot serve lookups, or null when it can (or is unknown). */
 export function hakenStatusNote(status: HakenStatus | null): string | null {
-  if (status === "haken_missing") return "本机未装 haken";
-  if (status === "haken_outdated") return "haken 版本过旧，请更新";
+  if (status === "haken_missing") return msg("haken is not installed");
+  if (status === "haken_outdated") return msg("Update haken to a newer version");
   return null;
 }
 

@@ -1,17 +1,17 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { msg } from "gt-react";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 export const BROWSER_TOOLBAR_ITEMS = [
-  { id: "annotate", label: "标注元素" },
-  { id: "capture", label: "截图 / 录屏" },
-  { id: "pip", label: "画中画" },
-  { id: "new-tab", label: "新建网页标签" },
-  { id: "bookmarks", label: "书签" },
-  { id: "star", label: "收藏此页" },
-  { id: "ai", label: "AI 菜单" },
-  { id: "extensions", label: "油猴扩展" },
-  { id: "companion", label: "伴随侧栏" },
+  { id: "annotate", label: msg("Annotate") },
+  { id: "capture", label: msg("Screenshot / recording") },
+  { id: "pip", label: msg("Picture-in-picture") },
+  { id: "new-tab", label: msg("New browser tab") },
+  { id: "bookmarks", label: msg("Bookmarks") },
+  { id: "star", label: msg("Bookmark this page") },
+  { id: "ai", label: msg("AI menu") },
+  { id: "extensions", label: msg("Userscripts") },
+  { id: "companion", label: msg("Companion sidebar") },
 ] as const;
 
 export type BrowserToolbarItemId = (typeof BROWSER_TOOLBAR_ITEMS)[number]["id"];

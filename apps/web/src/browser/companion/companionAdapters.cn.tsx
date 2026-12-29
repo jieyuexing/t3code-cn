@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only browser companion UI */
+import { T } from "gt-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import {
@@ -30,5 +30,9 @@ export function CompanionTargetView(props: CompanionAdapterProps<CompanionTarget
   if (target.kind === "direct-feed") {
     return <directFeedCompanionAdapter.Render {...props} target={target} />;
   }
-  return <p className="p-3 text-sm text-muted-foreground">此类型的侧栏暂不支持。</p>;
+  return (
+    <p className="p-3 text-sm text-muted-foreground">
+      <T>This sidebar type is unsupported.</T>
+    </p>
+  );
 }

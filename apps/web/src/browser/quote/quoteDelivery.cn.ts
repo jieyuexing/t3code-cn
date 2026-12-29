@@ -1,3 +1,5 @@
+import type { M } from "gt-react";
+import { msg } from "gt-react";
 import {
   scopeProjectRef,
   scopedProjectKey,
@@ -20,16 +22,16 @@ import type { ReviewCommentContext } from "~/reviewCommentContext";
 
 import type { ExtractedPageQuote, PageQuoteKind } from "./types.cn";
 
-export function formatQuoteKindLabel(kind: PageQuoteKind): string {
+export function formatQuoteKindLabel(kind: PageQuoteKind, resolve: M): string {
   switch (kind) {
     case "selection":
-      return "网页选区";
+      return resolve(msg("Web selection"));
     case "x-post":
-      return "X 帖子";
+      return resolve(msg("X post"));
     case "article":
-      return "网页正文";
+      return resolve(msg("Page text"));
     case "fallback":
-      return "仅链接";
+      return resolve(msg("Link only"));
   }
 }
 
@@ -49,6 +51,7 @@ function toComposerQuote(quote: ExtractedPageQuote): ComposerQuote {
 export function deliverQuoteToThread(
   threadRef: ScopedThreadRef,
   quote: ExtractedPageQuote,
+  resolve: M,
   options?: { readonly draftId?: DraftId | undefined },
 ): ReviewCommentContext {
   const store = useComposerDraftStore.getState();
@@ -66,13 +69,13 @@ export function deliverQuoteToThread(
     null;
 
   if (!inserted || !isQuoteComment(inserted)) {
-    throw new Error("未能将网页引文写入目标会话草稿。");
+    throw new Error(resolve(msg("Could not add the web quote to the target draft.")));
   }
 
   if (options?.draftId !== undefined) {
     const draftCheck = afterStore.getComposerDraft(options.draftId);
     if (!draftCheck?.reviewComments.some((entry) => entry.id === inserted.id)) {
-      throw new Error("新建会话草稿未接收到网页引文。");
+      throw new Error(resolve(msg("The new draft did not receive the web quote.")));
     }
   }
 
@@ -146,6 +149,7 @@ function compareTargetThreads(
 /** 按侧栏口径将可选会话分为活跃（置顶与最近优先）和已处理/稍后处理两组，并按标题或项目名过滤。 */
 export function buildQuoteTargetGroups(input: {
   readonly shells: ReadonlyArray<QuoteTargetShellInput>;
+  readonly resolve: M;
   readonly projects: ReadonlyArray<QuoteTargetProjectInput>;
   readonly currentThreadRef?: ScopedThreadRef | null | undefined;
   readonly query?: string | undefined;
@@ -154,6 +158,7 @@ export function buildQuoteTargetGroups(input: {
   readonly active: ReadonlyArray<QuoteTargetThread>;
   readonly deferred: ReadonlyArray<QuoteTargetThread>;
 } {
+  const { resolve } = input;
   const now = input.now ?? new Date().toISOString();
   const normalizedQuery = input.query?.trim().toLowerCase() ?? "";
   const projectNames = new Map<string, string>();
@@ -180,8 +185,8 @@ export function buildQuoteTargetGroups(input: {
 
     const projectName =
       projectNames.get(scopedProjectKey(scopeProjectRef(shell.environmentId, shell.projectId))) ??
-      "未命名项目";
-    const title = shell.title.trim() || "未命名会话";
+      resolve(msg("Untitled project"));
+    const title = shell.title.trim() || resolve(msg("Untitled thread"));
 
     if (
       normalizedQuery.length > 0 &&

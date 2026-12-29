@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only browser companion UI */
+import { T } from "gt-react";
 import { JIRA_TARGET } from "~/cn/jira/jiraTarget";
 import { JiraFeedPanel } from "~/cn/jira/JiraFeedPanel";
 
@@ -13,13 +13,18 @@ import type {
 export function getAvailableDirectFeedTargets(
   hasIssues: boolean,
 ): ReadonlyArray<AvailableCompanionTarget> {
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- 产品名。
   return hasIssues ? [{ target: JIRA_TARGET, label: "Jira" }] : [];
 }
 
 function DirectFeedCompanion(props: CompanionAdapterProps<DirectFeedTarget>) {
   if (!props.visible) return null;
   if (props.target.feedId !== JIRA_TARGET.feedId) {
-    return <p className="p-3 text-sm text-muted-foreground">此类型的侧栏暂不支持。</p>;
+    return (
+      <p className="p-3 text-sm text-muted-foreground">
+        <T>This sidebar type is unsupported.</T>
+      </p>
+    );
   }
   return (
     <JiraFeedPanel

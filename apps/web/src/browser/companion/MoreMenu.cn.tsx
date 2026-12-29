@@ -1,3 +1,4 @@
+import { T } from "gt-react";
 import { use, type ComponentProps } from "react";
 
 import { PreviewMoreMenu as UpstreamPreviewMoreMenu } from "~/components/preview/PreviewMoreMenu";
@@ -65,8 +66,7 @@ export function PreviewMoreMenu(props: ComponentProps<typeof UpstreamPreviewMore
                 data-browser-toolbar-customize-trigger
                 onClick={() => setCustomizeOpen(true)}
               >
-                {/* oxlint-disable-next-line t3code/no-untranslated-copy -- fork-only UI copy */}
-                自定义工具栏…
+                <T>Customize toolbar…</T>
               </MenuItem>
             </>
           }

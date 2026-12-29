@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { useGT } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_BROWSER_PROFILE_ID,
@@ -73,6 +73,7 @@ export function BrowserExtensionsMenu(props: {
   readonly threadRef: ScopedThreadRef;
   readonly tabId: string | null | undefined;
 }) {
+  const gt = useGT();
   const { threadRef, tabId } = props;
   const previewState = useThreadPreviewState(threadRef);
   const snapshot = tabId ? (previewState.sessions[tabId] ?? null) : null;
@@ -105,7 +106,7 @@ export function BrowserExtensionsMenu(props: {
       targetUrl = refreshed?.extensionsCn?.dashboardUrl ?? null;
     }
     if (!targetUrl) {
-      toastManager.add({ type: "error", title: "Violentmonkey 扩展尚未就绪" });
+      toastManager.add({ type: "error", title: gt`Violentmonkey is still loading` });
       return;
     }
 
@@ -129,7 +130,7 @@ export function BrowserExtensionsMenu(props: {
       runtime: "desktop",
     });
     if (opened._tag === "Failure") {
-      toastManager.add({ type: "error", title: "无法打开 Violentmonkey 仪表盘" });
+      toastManager.add({ type: "error", title: gt`Could not open the Violentmonkey dashboard` });
       return;
     }
     const openedTabId = opened.value.tabId;
@@ -143,8 +144,8 @@ export function BrowserExtensionsMenu(props: {
   };
 
   const label = menuState.isIncognito
-    ? "油猴扩展（无痕模式不支持）"
-    : "打开 Violentmonkey 仪表盘与本地脚本库";
+    ? gt`Userscripts (unavailable in incognito)`
+    : gt`Open the Violentmonkey dashboard and local script library`;
 
   return (
     <SharedTooltipTrigger

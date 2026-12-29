@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only browser companion UI */
+import { T, useGT } from "gt-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useEffect, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
@@ -39,6 +39,7 @@ export function BrowserCompanionShell(props: {
   /** The page, told whether it may show itself: a sidebar that takes the whole panel hides it. */
   readonly children: (pageVisible: boolean) => ReactNode;
 }) {
+  const gt = useGT();
   const { threadRef, visible, children } = props;
   const workspaceRoot = useThreadWorkspaceRoot(threadRef);
   const page = useCompanionPage(threadRef, props.tabId);
@@ -135,9 +136,13 @@ export function BrowserCompanionShell(props: {
     if (target === null || choosing) {
       return (
         <div className="flex size-full flex-col gap-1 overflow-y-auto p-3 text-sm">
-          <p className="text-muted-foreground">选择要叠加的侧栏</p>
+          <p className="text-muted-foreground">
+            <T>Choose a sidebar to overlay</T>
+          </p>
           {available.length === 0 ? (
-            <p className="text-xs text-muted-foreground">当前暂无可用的伴随侧栏面板。</p>
+            <p className="text-xs text-muted-foreground">
+              <T>No companion sidebar panels are available.</T>
+            </p>
           ) : (
             available.map((entry) => (
               <Button
@@ -188,7 +193,7 @@ export function BrowserCompanionShell(props: {
             <div
               role="separator"
               aria-orientation="vertical"
-              aria-label="调整伴随侧栏宽度"
+              aria-label={gt`Resize companion sidebar`}
               className="w-1 shrink-0 cursor-col-resize touch-none select-none bg-border/40 hover:bg-border"
               onPointerDown={startResize}
             />

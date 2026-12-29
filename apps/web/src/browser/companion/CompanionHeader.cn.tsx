@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only browser companion UI */
+import { useMessages, type M, msg, T, useGT } from "gt-react";
 import { ArrowLeft, Bookmark, BookmarkCheck, ChevronDown, Maximize2, Rows2, X } from "lucide-react";
 
 import { Button } from "~/components/ui/button";
@@ -23,14 +23,17 @@ import {
 } from "./types.cn";
 
 function targetLabel(
+  resolve: M,
   target: CompanionTarget | null,
   available: ReadonlyArray<AvailableCompanionTarget>,
 ) {
-  if (target === null) return "选择侧栏";
+  if (target === null) return resolve(msg("Choose sidebar"));
   const key = companionTargetKey(target);
   const match = available.find((candidate) => companionTargetKey(candidate.target) === key);
   if (match) return match.label;
-  return target.kind === "plugin-view" ? (target.title ?? target.viewId) : "未知侧栏";
+  return target.kind === "plugin-view"
+    ? (target.title ?? target.viewId)
+    : resolve(msg("Unknown sidebar"));
 }
 
 function IconAction(props: {
@@ -73,6 +76,8 @@ export function CompanionHeader(props: {
   readonly onBackToPage: () => void;
   readonly onClose: () => void;
 }) {
+  const gt = useGT();
+  const resolve = useMessages();
   const pattern = deriveDefaultPattern(props.url);
   return (
     <div
@@ -83,14 +88,18 @@ export function CompanionHeader(props: {
         <MenuTrigger
           render={<Button variant="ghost" size="xs" type="button" className="min-w-0 max-w-48" />}
         >
-          <span className="truncate">{targetLabel(props.target, props.available)}</span>
+          <span className="truncate">{targetLabel(resolve, props.target, props.available)}</span>
           <ChevronDown />
         </MenuTrigger>
         <MenuPopup align="start">
           <MenuGroup>
-            <MenuGroupLabel>叠加的侧栏</MenuGroupLabel>
+            <MenuGroupLabel>
+              <T>Overlay sidebar</T>
+            </MenuGroupLabel>
             {props.available.length === 0 ? (
-              <MenuItem disabled>暂无可用的侧栏面板</MenuItem>
+              <MenuItem disabled>
+                <T>No sidebar panels available</T>
+              </MenuItem>
             ) : (
               props.available.map((entry) => (
                 <MenuItem
@@ -106,10 +115,12 @@ export function CompanionHeader(props: {
             <>
               <MenuSeparator />
               <MenuGroup>
-                <MenuGroupLabel>已记住的页面</MenuGroupLabel>
+                <MenuGroupLabel>
+                  <T>Remembered pages</T>
+                </MenuGroupLabel>
                 {props.rules.map((rule) => (
                   <MenuItem key={rule.id} onClick={() => props.onForget(rule.id)}>
-                    <span className="truncate">取消记住：{rule.title}</span>
+                    <span className="truncate">{gt`Forget: ${{ title: rule.title }}`}</span>
                   </MenuItem>
                 ))}
               </MenuGroup>
@@ -120,14 +131,14 @@ export function CompanionHeader(props: {
       <div className="flex shrink-0 items-center gap-0.5">
         {props.matchedRule ? (
           <IconAction
-            label="已记住此页，点击取消"
+            label={gt`Page remembered. Click to forget.`}
             onClick={() => props.onForget(props.matchedRule!.id)}
           >
             <BookmarkCheck />
           </IconAction>
         ) : (
           <IconAction
-            label="记住此页：下次打开自动展开此侧栏"
+            label={gt`Remember this page and open its sidebar automatically`}
             disabled={pattern === "" || props.target === null}
             onClick={() => props.onRemember(pattern)}
           >
@@ -136,7 +147,7 @@ export function CompanionHeader(props: {
         )}
         {props.narrow ? (
           <IconAction
-            label={props.narrowMode === "swap" ? "改为上下分屏" : "改为整页切换"}
+            label={props.narrowMode === "swap" ? gt`Switch to split view` : gt`Switch to full view`}
             onClick={() => props.onNarrowMode(props.narrowMode === "swap" ? "split" : "swap")}
           >
             {props.narrowMode === "swap" ? <Rows2 /> : <Maximize2 />}
@@ -145,10 +156,10 @@ export function CompanionHeader(props: {
         {props.narrow && props.narrowMode === "swap" ? (
           <Button variant="outline" size="xs" type="button" onClick={props.onBackToPage}>
             <ArrowLeft />
-            返回网页
+            <T>Back to page</T>
           </Button>
         ) : null}
-        <IconAction label="关闭伴随侧栏" onClick={props.onClose}>
+        <IconAction label={gt`Close companion sidebar`} onClick={props.onClose}>
           <X />
         </IconAction>
       </div>

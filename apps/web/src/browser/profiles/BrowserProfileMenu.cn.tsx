@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { useMessages, useGT, T } from "gt-react";
 import {
   DEFAULT_BROWSER_PROFILE_ID,
   INCOGNITO_BROWSER_PROFILE_ID,
@@ -55,6 +55,8 @@ export function BrowserProfileMenu(props: {
   /** Tabs a server streams ignore this desktop's privacy settings. */
   readonly desktopRendered: boolean;
 }) {
+  const resolve = useMessages();
+  const gt = useGT();
   const { threadRef, snapshot, pageUrl } = props;
   const { profiles, profileId: defaultProfileId } = useBrowserDefaults();
   const privacySettings = useClientSettings((settings) => settings.browserPrivacyCn);
@@ -63,7 +65,7 @@ export function BrowserProfileMenu(props: {
   const closePreview = useAtomCommand(previewEnvironment.close, { reportFailure: false });
 
   const profileId = snapshot?.profileId ?? DEFAULT_BROWSER_PROFILE_ID;
-  const label = browserProfileLabel(profiles, profileId);
+  const label = browserProfileLabel(profiles, profileId, resolve);
   const privacy = resolveBrowserProfilePrivacy(privacySettings, profileId);
   const strict = props.desktopRendered && privacy.level === "strict";
   const hostname = pageHostname(pageUrl);
@@ -82,17 +84,21 @@ export function BrowserProfileMenu(props: {
       profileId: targetProfileId,
       ...(replace ? { replace: { closePreview } } : {}),
     });
-    if (!opened) toastManager.add({ type: "error", title: "无法用该账号打开此页" });
+    if (!opened)
+      toastManager.add({ type: "error", title: gt`Could not open this page with that account` });
   };
 
   const openInNewAccount = async (replace: boolean) => {
     const bookmark = findBookmarkForSite(bookmarks, pageUrl);
     const profile = await createBrowserAccount(accountBaseName(pageUrl, bookmark?.title ?? null));
     if (!profile) {
-      toastManager.add({ type: "error", title: "账号数量已达上限，请先在设置里删除不用的账号" });
+      toastManager.add({
+        type: "error",
+        title: gt`Account limit reached. Remove unused accounts in settings.`,
+      });
       return;
     }
-    toastManager.add({ type: "success", title: `已新建「${profile.name}」` });
+    toastManager.add({ type: "success", title: gt`Created “${{ name: profile.name }}”` });
     await open(profile.id, replace);
   };
 
@@ -101,13 +107,15 @@ export function BrowserProfileMenu(props: {
       {otherProfiles.map((profile) => (
         <MenuItem key={profile.id} onClick={() => void open(profile.id, replace)}>
           <span className="min-w-0 truncate">
-            {browserProfileLabel(profiles, profile.id)}
-            {profile.id === INCOGNITO_BROWSER_PROFILE_ID ? "（所有无痕标签共用）" : ""}
+            {browserProfileLabel(profiles, profile.id, resolve)}
+            {profile.id === INCOGNITO_BROWSER_PROFILE_ID ? gt`(shared by all incognito tabs)` : ""}
           </span>
         </MenuItem>
       ))}
       <MenuSeparator />
-      <MenuItem onClick={() => void openInNewAccount(replace)}>新建账号并打开</MenuItem>
+      <MenuItem onClick={() => void openInNewAccount(replace)}>
+        <T>Create account and open</T>
+      </MenuItem>
     </>
   );
 
@@ -132,7 +140,7 @@ export function BrowserProfileMenu(props: {
           variant="ghost"
           size="icon-xs"
           type="button"
-          aria-label={`账号：${label}`}
+          aria-label={gt`Account: ${{ label }}`}
           data-browser-profile-pill
         />
       }
@@ -145,7 +153,11 @@ export function BrowserProfileMenu(props: {
     <Menu>
       <SharedTooltipTrigger
         render={<span className="inline-flex shrink-0" />}
-        label={incognito ? `无痕：${INCOGNITO_SHARED_NOTE}` : `账号：${label}`}
+        label={
+          incognito
+            ? gt`Incognito: ${{ note: resolve(INCOGNITO_SHARED_NOTE) }}`
+            : gt`Account: ${{ label }}`
+        }
       >
         {trigger}
       </SharedTooltipTrigger>
@@ -155,23 +167,29 @@ export function BrowserProfileMenu(props: {
             {label}
             {props.desktopRendered
               ? privacy.level === "strict"
-                ? " · 严格隐私"
-                : " · 标准隐私"
+                ? gt` · Strict privacy`
+                : gt` · Standard privacy`
               : ""}
           </MenuGroupLabel>
           {incognito ? (
-            <p className="px-2 pb-1.5 text-xs text-muted-foreground">{INCOGNITO_SHARED_NOTE}</p>
+            <p className="px-2 pb-1.5 text-xs text-muted-foreground">
+              {resolve(INCOGNITO_SHARED_NOTE)}
+            </p>
           ) : null}
         </MenuGroup>
         {canSwitch ? (
           <>
             <MenuSeparator />
             <MenuSub>
-              <MenuSubTrigger>用另一个账号打开此页</MenuSubTrigger>
+              <MenuSubTrigger>
+                <T>Open with another account</T>
+              </MenuSubTrigger>
               <MenuSubPopup>{profileItems(false)}</MenuSubPopup>
             </MenuSub>
             <MenuSub>
-              <MenuSubTrigger>换账号重开（替换此标签）</MenuSubTrigger>
+              <MenuSubTrigger>
+                <T>Reopen with another account (replace tab)</T>
+              </MenuSubTrigger>
               <MenuSubPopup>{profileItems(true)}</MenuSubPopup>
             </MenuSub>
           </>
@@ -188,10 +206,10 @@ export function BrowserProfileMenu(props: {
               }
             >
               <ShieldCheckIcon />
-              <span className="min-w-0 truncate">在 {hostname} 允许第三方 Cookie</span>
+              <span className="min-w-0 truncate">{gt`Allow third-party cookies on ${{ hostname }}`}</span>
             </MenuCheckboxItem>
             <p className="px-2 pb-1.5 text-xs text-muted-foreground">
-              页面登录或验证坏了时勾上，刷新后生效。
+              <T>Enable if sign-in or verification breaks, then reload.</T>
             </p>
           </>
         ) : null}

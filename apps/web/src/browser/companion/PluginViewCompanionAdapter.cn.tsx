@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only browser companion UI */
+import { useGT, T } from "gt-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { Button } from "~/components/ui/button";
@@ -18,13 +18,14 @@ export function getAvailablePluginViewTargets(
 }
 
 function PluginViewCompanion(props: CompanionAdapterProps<PluginViewTarget>) {
+  const gt = useGT();
   const { target, onChangeTarget } = props;
   return (
     <div className="flex size-full flex-col items-start justify-center gap-3 px-4 text-sm text-muted-foreground">
-      <p>{`「${target.title ?? target.viewId}」不可用（插件视图宿主已移除）。`}</p>
+      <p>{gt`“${{ title: target.title ?? target.viewId }}” is unavailable because its view host was removed.`}</p>
       <div className="flex gap-2">
         <Button size="sm" variant="ghost" onClick={onChangeTarget}>
-          更换面板
+          <T>Change panel</T>
         </Button>
       </div>
     </div>

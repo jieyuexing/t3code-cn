@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { PanelRightClose, PanelRightOpen } from "lucide-react";
 import { use } from "react";
@@ -13,6 +14,7 @@ export function BrowserCompanionToggle(props: {
   readonly threadRef: ScopedThreadRef;
   readonly tabId: string | null | undefined;
 }) {
+  const gt = useGT();
   const shellContext = use(CompanionPageContext);
   const page = useCompanionPage(props.threadRef, props.tabId);
   const tab = useCompanionStore((state) => (page.tabKey ? state.tabs[page.tabKey] : undefined));
@@ -23,10 +25,10 @@ export function BrowserCompanionToggle(props: {
   const view = resolveCompanionView(tab, rules, page.url);
   const actualOpen = shellContext?.open ?? view.open;
   const label = actualOpen
-    ? "收起伴随侧栏"
+    ? gt`Collapse companion sidebar`
     : view.rule
-      ? "展开伴随侧栏（此页有匹配的侧栏）"
-      : "展开伴随侧栏";
+      ? gt`Open companion sidebar (matching panel)`
+      : gt`Open companion sidebar`;
   return (
     <SharedTooltipTrigger
       render={

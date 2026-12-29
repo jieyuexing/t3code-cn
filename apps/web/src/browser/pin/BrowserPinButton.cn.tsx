@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { Pin } from "lucide-react";
 
@@ -20,6 +21,7 @@ export function BrowserPinButton(props: {
   readonly threadRef: ScopedThreadRef;
   readonly tabId: string | null | undefined;
 }) {
+  const gt = useGT();
   const ownerWindow = useOwnerWindow();
   const desktopSupported = isPreviewSupportedInRuntime();
   const prefersPlanSidebarSheet = useRightPanelSheetLayout();
@@ -39,13 +41,13 @@ export function BrowserPinButton(props: {
   const disabled = !pinned && (narrowSheet || !props.tabId);
   const label = pinned
     ? narrowSheet
-      ? "取消固定到窗口（窄屏下已暂停）"
-      : "取消固定到窗口"
+      ? gt`Unpin from window (paused in narrow view)`
+      : gt`Unpin from window`
     : narrowSheet
-      ? "窄屏抽屉下暂不可固定，加宽窗口后可用"
+      ? gt`Pinning is unavailable in the narrow drawer. Widen the window to pin.`
       : !props.tabId
-        ? "打开网页标签后可固定"
-        : "固定到窗口（切换会话时保持显示）";
+        ? gt`Open a browser tab to pin it`
+        : gt`Pin to window (keep visible across threads)`;
 
   const handleClick = () => {
     if (!disabled) toggle(hostRef);

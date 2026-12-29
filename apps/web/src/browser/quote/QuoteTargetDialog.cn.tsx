@@ -1,4 +1,5 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { useMessages, T, useGT } from "gt-react";
+import { webQuoteSourceText } from "~/components/WebQuoteCard.cn";
 import {
   scopedProjectKey,
   scopeProjectRef,
@@ -7,7 +8,6 @@ import {
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useRouter } from "@tanstack/react-router";
-import { useMessages } from "gt-react";
 import { ChevronDown, ChevronRight, Plus, Search } from "lucide-react";
 import { useId, useState } from "react";
 
@@ -43,7 +43,7 @@ import {
   deliverQuoteToThread,
   type QuoteTargetThread,
 } from "./quoteDelivery.cn";
-import type { ExtractedPageQuote } from "./types.cn";
+import { pageQuoteNotice, type ExtractedPageQuote } from "./types.cn";
 
 function ThreadRowButton(props: {
   readonly item: QuoteTargetThread;
@@ -75,11 +75,11 @@ function ThreadRowButton(props: {
           <span className="truncate text-sm font-medium text-foreground">{item.title}</span>
           {item.deferredReason === "snoozed" ? (
             <Badge variant="outline" className="shrink-0">
-              稍后处理
+              <T>Later</T>
             </Badge>
           ) : item.deferredReason === "settled" ? (
             <Badge variant="outline" className="shrink-0">
-              已处理
+              <T>Handled</T>
             </Badge>
           ) : null}
         </div>
@@ -97,6 +97,8 @@ export function QuoteTargetDialog(props: {
   readonly currentThreadRef: ScopedThreadRef;
   readonly onClose: () => void;
 }) {
+  const gt = useGT();
+  const resolve = useMessages();
   const { quote, currentThreadRef } = props;
   const router = useRouter();
   const searchId = useId();
@@ -144,6 +146,7 @@ export function QuoteTargetDialog(props: {
     ) ?? null;
 
   const groups = buildQuoteTargetGroups({
+    resolve,
     shells,
     projects: liveProjects,
     currentThreadRef,
@@ -163,22 +166,22 @@ export function QuoteTargetDialog(props: {
 
   const handleSelectThread = (target: QuoteTargetThread) => {
     try {
-      deliverQuoteToThread(target.threadRef, quote);
+      deliverQuoteToThread(target.threadRef, quote, resolve);
       props.onClose();
       if (switchAfterDeliver) {
         navigateToThread(target.threadRef);
         toastManager.add({
           type: "success",
-          title: "已引用并切到目标会话",
+          title: gt`Quoted and switched to the target thread`,
           description: target.title,
         });
       } else {
         toastManager.add({
           type: "success",
-          title: `已引用到「${target.title}」`,
+          title: gt`Quoted in “${{ title: target.title }}”`,
           description: quote.title,
           actionProps: {
-            children: "前往该会话",
+            children: gt`Go to thread`,
             onClick: () => navigateToThread(target.threadRef),
           },
         });
@@ -186,7 +189,7 @@ export function QuoteTargetDialog(props: {
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: "引文投递失败",
+        title: gt`Could not deliver quote`,
         description: error instanceof Error ? error.message : String(error),
       });
     }
@@ -202,7 +205,7 @@ export function QuoteTargetDialog(props: {
         setCreating(false);
         toastManager.add({
           type: "error",
-          title: "未能创建新会话草稿",
+          title: gt`Could not create a new thread draft`,
         });
         return;
       }
@@ -210,19 +213,19 @@ export function QuoteTargetDialog(props: {
       const targetRef = session
         ? scopeThreadRef(session.environmentId, session.threadId)
         : scopeThreadRef(projectRef.environmentId, created.threadId);
-      deliverQuoteToThread(targetRef, quote, { draftId: created.draftId });
+      deliverQuoteToThread(targetRef, quote, resolve, { draftId: created.draftId });
       setCreating(false);
       props.onClose();
       toastManager.add({
         type: "success",
-        title: "已引用到新会话草稿",
+        title: gt`Quoted in a new thread draft`,
         description: quote.title,
       });
     } catch (error) {
       setCreating(false);
       toastManager.add({
         type: "error",
-        title: "新建会话并引用失败",
+        title: gt`Could not create a thread and quote the page`,
         description: error instanceof Error ? error.message : String(error),
       });
     }
@@ -232,7 +235,9 @@ export function QuoteTargetDialog(props: {
     <Dialog open onOpenChange={(open) => (open ? undefined : props.onClose())}>
       <DialogPopup className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>发送网页引文到会话</DialogTitle>
+          <DialogTitle>
+            <T>Send web quote to a thread</T>
+          </DialogTitle>
         </DialogHeader>
         <DialogPanel>
           <div className="space-y-3">
@@ -241,8 +246,10 @@ export function QuoteTargetDialog(props: {
               className="rounded-lg border border-border/70 bg-muted/35 p-3 text-xs"
             >
               <div className="mb-1 flex flex-wrap items-center gap-1.5">
-                <Badge variant="secondary">{quote.source}</Badge>
-                {quote.notice ? <Badge variant="outline">{quote.notice}</Badge> : null}
+                <Badge variant="secondary">{webQuoteSourceText(quote.source, resolve)}</Badge>
+                {quote.notice ? (
+                  <Badge variant="outline">{pageQuoteNotice(quote.notice, resolve)}</Badge>
+                ) : null}
               </div>
               <p className="truncate font-medium text-sm text-foreground">{quote.title}</p>
               <p className="truncate text-muted-foreground">{quote.url}</p>
@@ -256,8 +263,8 @@ export function QuoteTargetDialog(props: {
                 <Search aria-hidden className="size-4 shrink-0 text-muted-foreground" />
                 <Input
                   id={searchId}
-                  aria-label="搜索目标会话"
-                  placeholder="按标题或项目名过滤…"
+                  aria-label={gt`Search target threads`}
+                  placeholder={gt`Filter by thread or project name…`}
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                   autoFocus
@@ -269,14 +276,17 @@ export function QuoteTargetDialog(props: {
                   value={selectedProjectKey}
                   onValueChange={(value) => value && setPickedProjectKey(value)}
                 >
-                  <SelectTrigger aria-label="新建会话所属项目" className="max-w-36 shrink-0">
+                  <SelectTrigger
+                    aria-label={gt`Project for new thread`}
+                    className="max-w-36 shrink-0"
+                  >
                     <SelectValue>
                       {(value: string | null) =>
                         liveProjects.find(
                           (project) =>
                             scopedProjectKey(scopeProjectRef(project.environmentId, project.id)) ===
                             value,
-                        )?.title ?? "选择项目"
+                        )?.title ?? gt`Select project`
                       }
                     </SelectValue>
                   </SelectTrigger>
@@ -303,7 +313,7 @@ export function QuoteTargetDialog(props: {
                 onClick={() => void handleCreateNewThread()}
               >
                 <Plus className="size-3.5" />
-                新建会话
+                <T>New thread</T>
               </Button>
             </div>
 
@@ -311,8 +321,8 @@ export function QuoteTargetDialog(props: {
               {!hasAnyThreads ? (
                 <p className="py-6 text-center text-xs text-muted-foreground">
                   {hasQuery
-                    ? "没有匹配的已有会话，可点击「新建会话」创建草稿并引用。"
-                    : "暂无其他已有会话，可点击「新建会话」创建草稿并引用。"}
+                    ? gt`No matching threads. Click “New thread” to create a draft with this quote.`
+                    : gt`No other threads. Click “New thread” to create a draft with this quote.`}
                 </p>
               ) : null}
 
@@ -341,7 +351,7 @@ export function QuoteTargetDialog(props: {
                     ) : (
                       <ChevronRight className="size-3.5 shrink-0" />
                     )}
-                    <span>已处理 / 稍后处理（{groups.deferred.length}）</span>
+                    <span>{gt`Handled / Later (${{ count: groups.deferred.length }})`}</span>
                   </button>
                   {deferredExpanded ? (
                     <div className="mt-0.5 space-y-0.5">
@@ -367,11 +377,13 @@ export function QuoteTargetDialog(props: {
               onCheckedChange={(checked) => setSwitchAfterDeliver(checked === true)}
             />
             <Label htmlFor={switchId} className="cursor-pointer">
-              <span className="text-xs text-muted-foreground">投递后切到目标会话</span>
+              <span className="text-xs text-muted-foreground">
+                <T>Switch to target thread after sending</T>
+              </span>
             </Label>
           </div>
           <Button type="button" variant="outline" onClick={props.onClose}>
-            取消
+            <T>Cancel</T>
           </Button>
         </DialogFooter>
       </DialogPopup>

@@ -1,4 +1,5 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { part, plural, useMessages, useGT, T } from "gt-react";
+import { pageQuoteNotice } from "./types.cn";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   BookOpenText,
@@ -77,6 +78,8 @@ export function BrowserQuoteMenu(props: {
   readonly threadRef: ScopedThreadRef;
   readonly tabId: string | null | undefined;
 }) {
+  const gt = useGT();
+  const resolve = useMessages();
   const composerRef = useBrowserComposerRef(props.threadRef);
   const page = useCompanionPage(props.threadRef, props.tabId);
   const previewState = useThreadPreviewState(props.threadRef);
@@ -87,7 +90,7 @@ export function BrowserQuoteMenu(props: {
   const normalizedUrl = normalizeQuotePageUrl(page.url);
   const study = useBrowserStudyStore();
   const studyHost = studyPageHost(page.url);
-  const hakenNote = hakenStatusNote(study.hakenStatus);
+  const hakenNote = resolve(hakenStatusNote(study.hakenStatus));
 
   const extractTab = (tabId: string | null, url: string, title: string | null) =>
     readPreviewPageQuote({
@@ -116,10 +119,14 @@ export function BrowserQuoteMenu(props: {
 
   const deliver = (quote: ExtractedPageQuote) => {
     try {
-      deliverQuoteToThread(composerRef, quote);
+      deliverQuoteToThread(composerRef, quote, resolve);
       return true;
     } catch (error) {
-      toastManager.add({ type: "error", title: "写入输入框失败", description: errorText(error) });
+      toastManager.add({
+        type: "error",
+        title: gt`Could not write to the composer`,
+        description: errorText(error),
+      });
       return false;
     }
   };
@@ -128,7 +135,7 @@ export function BrowserQuoteMenu(props: {
     const extracted = await extractCurrentPage();
     if (!extracted) return;
     if (preset?.needsSelection && extracted.kind !== "selection") {
-      toastManager.add({ type: "info", title: "先在网页里划选要解释的文字" });
+      toastManager.add({ type: "info", title: gt`Select the text to explain on the page first` });
       return;
     }
     if (!deliver(extracted)) return;
@@ -137,10 +144,14 @@ export function BrowserQuoteMenu(props: {
       const current = store.getComposerDraft(composerRef)?.prompt ?? "";
       store.setPrompt(composerRef, appendPromptText(current, preset.prompt));
     }
-    const kindLabel = formatQuoteKindLabel(extracted.kind);
+    const kindLabel = formatQuoteKindLabel(extracted.kind, resolve);
     toChat(
-      preset ? `已写入「${preset.label}」，确认后再发送` : `已引用到输入框（${kindLabel}）`,
-      extracted.notice ? `${extracted.title} · ${extracted.notice}` : extracted.title,
+      preset
+        ? gt`Added “${{ preset: resolve(preset.label) }}” to the draft. Review before sending.`
+        : gt`Added to the draft (${{ kindLabel }})`,
+      extracted.notice
+        ? `${extracted.title} · ${pageQuoteNotice(extracted.notice, resolve)}`
+        : extracted.title,
     );
   };
 
@@ -149,8 +160,10 @@ export function BrowserQuoteMenu(props: {
     if (!extracted || !deliver(extracted)) return;
     toastManager.add({
       type: "success",
-      title: `已引用到当前会话（${formatQuoteKindLabel(extracted.kind)}）`,
-      description: extracted.notice ? `${extracted.title} · ${extracted.notice}` : extracted.title,
+      title: gt`Quoted in this thread (${{ kind: formatQuoteKindLabel(extracted.kind, resolve) }})`,
+      description: extracted.notice
+        ? `${extracted.title} · ${pageQuoteNotice(extracted.notice, resolve)}`
+        : extracted.title,
     });
   };
 
@@ -177,9 +190,9 @@ export function BrowserQuoteMenu(props: {
     const delivered = quotes.filter((quote) => quote !== null && deliver(quote)).length;
     if (delivered > 0) {
       toChat(
-        `已引用 ${delivered} 个标签到输入框`,
+        gt`${plural({ count: delivered }, { one: part`Quoted ${{ count: delivered }} tab in the draft`, other: part`Quoted ${{ count: delivered }} tabs in the draft` })}`,
         tabs.length === QUOTE_ALL_TABS_LIMIT
-          ? `最多引用 ${QUOTE_ALL_TABS_LIMIT} 个标签`
+          ? gt`Quote limit: ${{ limit: QUOTE_ALL_TABS_LIMIT }} tabs`
           : undefined,
       );
     }
@@ -189,7 +202,7 @@ export function BrowserQuoteMenu(props: {
     if (page.tabId === null) return;
     const runtimeTabId = previewRuntimeTabId(props.threadRef, previewState.serverEpoch, page.tabId);
     if (!requestBrowserCompose(runtimeTabId)) {
-      toastManager.add({ type: "info", title: "网页还没加载好，稍后再试" });
+      toastManager.add({ type: "info", title: gt`The page is still loading. Try again shortly.` });
     }
   };
 
@@ -199,7 +212,7 @@ export function BrowserQuoteMenu(props: {
   };
 
   if (normalizedUrl === null) {
-    const disabledLabel = "打开网页后可用 AI";
+    const disabledLabel = gt`Open a page to use AI`;
     return (
       <SharedTooltipTrigger render={<span className="inline-flex" />} label={disabledLabel}>
         <Button
@@ -233,13 +246,13 @@ export function BrowserQuoteMenu(props: {
                   size="compact"
                   type="button"
                   disabled={extracting}
-                  aria-label="AI：把网页交给会话"
+                  aria-label={gt`AI: share page with a thread`}
                   data-browser-quote-trigger
                 />
               }
             />
           }
-          label="AI：把网页交给会话"
+          label={gt`AI: share page with a thread`}
         >
           <Bot />
           AI
@@ -249,7 +262,9 @@ export function BrowserQuoteMenu(props: {
             <>
               <MenuItem data-browser-ai-ask onClick={() => void handleAsk(null)}>
                 <MessageSquareText />
-                <span>问 AI（聊天并排）</span>
+                <span>
+                  <T>Ask AI (split view)</T>
+                </span>
               </MenuItem>
               {BROWSER_AI_PRESETS.map((preset) => (
                 <MenuItem
@@ -258,23 +273,27 @@ export function BrowserQuoteMenu(props: {
                   onClick={() => void handleAsk(preset)}
                 >
                   {PRESET_ICONS[preset.id]}
-                  <span>{preset.label}</span>
+                  <span>{resolve(preset.label)}</span>
                 </MenuItem>
               ))}
               <MenuSeparator />
               <MenuItem data-browser-quote-current onClick={() => void handleQuoteCurrent()}>
                 <StickyNote />
-                <span>引用到当前会话</span>
+                <span>
+                  <T>Quote in this thread</T>
+                </span>
               </MenuItem>
               <MenuItem data-browser-quote-all onClick={() => void handleQuoteAllTabs()}>
                 <Layers />
-                <span>引用当前浏览器全部标签（最多 {QUOTE_ALL_TABS_LIMIT} 个）</span>
+                <span>{gt`Quote all browser tabs (up to ${{ limit: QUOTE_ALL_TABS_LIMIT }})`}</span>
               </MenuItem>
             </>
           ) : null}
           <MenuItem data-browser-quote-other onClick={() => void handleOpenOtherDialog()}>
             <Send />
-            <span>发送到其他会话…</span>
+            <span>
+              <T>Send to another thread…</T>
+            </span>
           </MenuItem>
           <MenuSeparator />
           <MenuItem
@@ -283,7 +302,9 @@ export function BrowserQuoteMenu(props: {
             onClick={handleCompose}
           >
             <PenLine />
-            <span>中转英／改地道（⌥E）</span>
+            <span>
+              <T>To English / polish (⌥E)</T>
+            </span>
           </MenuItem>
           <MenuCheckboxItem
             data-browser-study-toggle
@@ -293,7 +314,9 @@ export function BrowserQuoteMenu(props: {
           >
             <span className="inline-flex items-center gap-2">
               <BookOpenText className="size-4" />
-              {hakenNote === null ? "划词学英语" : `划词学英语（${hakenNote}）`}
+              {hakenNote === null
+                ? gt`Learn English from selections`
+                : gt`Learn English from selections (${{ hakenNote }})`}
             </span>
           </MenuCheckboxItem>
           {studyHost !== null ? (
@@ -305,7 +328,7 @@ export function BrowserQuoteMenu(props: {
             >
               <span className="inline-flex min-w-0 items-center gap-2">
                 <VolumeX className="size-4" />
-                <span className="truncate">此网站不弹（{studyHost}）</span>
+                <span className="truncate">{gt`Disable on this site (${{ studyHost }})`}</span>
               </span>
             </MenuCheckboxItem>
           ) : null}

@@ -20,7 +20,7 @@ const subtitleSources = new Map([
   ["仅视频链接（未读取到字幕）", msg("Video link only (no subtitles)")],
 ]);
 
-function sourceText(source: string, resolve: M): string {
+export function webQuoteSourceText(source: string, resolve: M): string {
   const fixed = quoteSources.get(source);
   if (fixed !== undefined) return resolve(fixed);
   const author = /^网页正文 · (.+)$/u.exec(source)?.[1];
@@ -55,7 +55,7 @@ export function WebQuoteCard({
 }) {
   const resolve = useMessages();
   const quote = webQuoteDisplay(comment);
-  const source = sourceText(quote.source, resolve);
+  const source = webQuoteSourceText(quote.source, resolve);
   const body = comment.diff.trim();
   const showBody = body.length > 0 && body !== quote.url;
   const titleIsUrl = quote.url !== null && quote.title === quote.url;

@@ -1,4 +1,5 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- fork(cn): written before upstream banned mocks (#53201); not in its legacy allowlist.
+import { GTProvider } from "gt-react";
 import {
   BUILT_IN_BROWSER_PROFILES,
   DEFAULT_BROWSER_PROFILE_ID,
@@ -19,9 +20,11 @@ import { SidebarProvider } from "~/components/ui/sidebar";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { ToastProvider } from "~/components/ui/toast";
 import "~/index.css";
+import bookmarkTranslations from "~/i18n/translations-cn/zh.json";
 import { render } from "../../../test/render";
 import { CompanionPageContext } from "../companion/companionPageContext.cn";
 import { PreviewMoreMenu } from "../companion/MoreMenu.cn";
+import { BookmarkDialog } from "./BookmarkDialog.cn";
 import { PreviewEmptyState } from "./BookmarksEmptyState.cn";
 import type { BrowserBookmark } from "./bookmarkLogic.cn";
 import { useBrowserBookmarksStore } from "./bookmarksStore.cn";
@@ -245,8 +248,8 @@ describe("Bookmarks jump page, star button, and sidebar browser entry", () => {
       </ToastProvider>,
     );
 
-    await expect.element(page.getByRole("heading", { name: "书签" })).toBeVisible();
-    await expect.element(page.getByText(/书签文件格式异常/)).toBeVisible();
+    await expect.element(page.getByRole("heading", { name: "Bookmarks" })).toBeVisible();
+    await expect.element(page.getByText(/The bookmark file is invalid/)).toBeVisible();
     expect(screen.container.textContent).not.toContain("No preview yet");
 
     // Default-profile bookmark opens directly in place via onOpenUrl.
@@ -266,16 +269,16 @@ describe("Bookmarks jump page, star button, and sidebar browser entry", () => {
     );
 
     // Add a new bookmark via dialog.
-    await userEvent.click(page.getByRole("button", { name: "添加书签" }));
-    await userEvent.fill(page.getByLabelText("标题"), "GitHub");
-    await userEvent.fill(page.getByLabelText("网址"), "https://github.com");
-    await userEvent.click(page.getByRole("button", { name: "添加" }));
+    await userEvent.click(page.getByRole("button", { name: "Add bookmark" }));
+    await userEvent.fill(page.getByLabelText("Title"), "GitHub");
+    await userEvent.fill(page.getByLabelText("URL"), "https://github.com");
+    await userEvent.click(page.getByRole("button", { name: "Add" }));
 
     await expect.element(page.getByText("GitHub")).toBeVisible();
     expect(mocks.saveBrowserBookmarks).toHaveBeenCalled();
 
     // Delete the added bookmark.
-    await userEvent.click(page.getByRole("button", { name: "删除 GitHub" }));
+    await userEvent.click(page.getByRole("button", { name: "Delete GitHub" }));
     await expect.element(page.getByText("GitHub")).not.toBeInTheDocument();
   });
 
@@ -310,7 +313,7 @@ describe("Bookmarks jump page, star button, and sidebar browser entry", () => {
       </ToastProvider>,
     );
 
-    const disabledStar = page.getByRole("button", { name: "打开网页后可收藏" });
+    const disabledStar = page.getByRole("button", { name: "Open a page to bookmark it" });
     await expect.element(disabledStar).toBeDisabled();
 
     mocks.tabIdle = false;
@@ -340,16 +343,16 @@ describe("Bookmarks jump page, star button, and sidebar browser entry", () => {
       </ToastProvider>,
     );
 
-    const starButton = page.getByRole("button", { name: "收藏此页" });
+    const starButton = page.getByRole("button", { name: "Bookmark this page" });
     await expect.element(starButton).toBeEnabled();
     await userEvent.click(starButton);
 
-    await expect.element(page.getByRole("button", { name: "取消收藏" })).toBeVisible();
-    await expect.element(page.getByText("已加入书签")).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Remove bookmark" })).toBeVisible();
+    await expect.element(page.getByText("Bookmark added")).toBeVisible();
 
-    await userEvent.click(page.getByRole("button", { name: "取消收藏" }));
-    await expect.element(page.getByRole("button", { name: "收藏此页" })).toBeVisible();
-    await expect.element(page.getByText("已取消收藏")).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Remove bookmark" }));
+    await expect.element(page.getByRole("button", { name: "Bookmark this page" })).toBeVisible();
+    await expect.element(page.getByText("Bookmark removed")).toBeVisible();
   });
 
   it("sidebar browser entry maximizes the thread's browser and a second click restores it", async () => {
@@ -366,7 +369,7 @@ describe("Bookmarks jump page, star button, and sidebar browser entry", () => {
     );
 
     // One fixed entry; pinned bookmarks no longer get their own buttons.
-    const entry = page.getByRole("button", { name: "浏览器（右键打开固定书签）" });
+    const entry = page.getByRole("button", { name: "Browser (right-click for pinned bookmarks)" });
     await expect.element(entry).toBeVisible();
     expect(screen.container.querySelectorAll("button")).toHaveLength(1);
 
@@ -382,7 +385,7 @@ describe("Bookmarks jump page, star button, and sidebar browser entry", () => {
       "preview",
     );
 
-    const exit = page.getByRole("button", { name: "退出浏览器形态（还原为左聊天、右网页）" });
+    const exit = page.getByRole("button", { name: "Exit full browser view (restore split view)" });
     await expect.element(exit).toHaveAttribute("aria-pressed", "true");
     await userEvent.click(exit);
     const restored = selectThreadRightPanelState(
@@ -424,7 +427,9 @@ describe("Bookmarks jump page, star button, and sidebar browser entry", () => {
       { router: "/pull-requests" },
     );
 
-    await userEvent.click(page.getByRole("button", { name: "浏览器（右键打开固定书签）" }));
+    await userEvent.click(
+      page.getByRole("button", { name: "Browser (right-click for pinned bookmarks)" }),
+    );
     await vi.waitFor(() =>
       expect(mocks.addBrowserSurface).toHaveBeenCalledWith(
         expect.objectContaining({ threadRef: recent }),
@@ -438,8 +443,30 @@ describe("Bookmarks jump page, star button, and sidebar browser entry", () => {
     // That thread is gone and nothing else has tabs: with no project there is nowhere to open.
     mocks.recentShellLive = false;
     mocks.activeSessions = {};
-    await userEvent.click(page.getByRole("button", { name: "浏览器（右键打开固定书签）" }));
-    await expect.element(page.getByText("还没有可用的项目")).toBeVisible();
+    await userEvent.click(
+      page.getByRole("button", { name: "Browser (right-click for pinned bookmarks)" }),
+    );
+    await expect.element(page.getByText("No projects available")).toBeVisible();
     expect(mocks.addBrowserSurface).toHaveBeenCalledTimes(1);
   });
+});
+
+it.each([
+  ["en", "Add bookmark"],
+  ["zh", "添加书签"],
+])("uses the bookmark dialog language for %s", async (locale, title) => {
+  await using _screen = await render(
+    <GTProvider
+      locale={locale}
+      translations={
+        locale === "zh"
+          ? { zh: { "5c3164b0af815754": bookmarkTranslations["5c3164b0af815754"] } }
+          : {}
+      }
+    >
+      <BookmarkDialog bookmark={null} onClose={() => {}} onSubmit={async () => true} />
+    </GTProvider>,
+    { locale: false },
+  );
+  await expect.element(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
 });

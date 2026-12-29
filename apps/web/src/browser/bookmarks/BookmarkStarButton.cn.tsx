@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { useGT } from "gt-react";
 import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
 import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { Star } from "lucide-react";
@@ -19,6 +19,7 @@ export function BookmarkStarButton(props: {
   readonly threadRef: ScopedThreadRef;
   readonly tabId: string | null | undefined;
 }) {
+  const gt = useGT();
   const page = useCompanionPage(props.threadRef, props.tabId);
   const items = useBrowserBookmarksStore((state) => state.items);
   const ensureLoaded = useBrowserBookmarksStore((state) => state.ensureLoaded);
@@ -36,7 +37,12 @@ export function BookmarkStarButton(props: {
   const existing =
     normalizedUrl === null ? null : findBookmarkForUrl(items, normalizedUrl, profile);
   const bookmarked = existing !== null;
-  const label = normalizedUrl === null ? "打开网页后可收藏" : bookmarked ? "取消收藏" : "收藏此页";
+  const label =
+    normalizedUrl === null
+      ? gt`Open a page to bookmark it`
+      : bookmarked
+        ? gt`Remove bookmark`
+        : gt`Bookmark this page`;
 
   const handleToggle = () => {
     if (normalizedUrl === null) return;
@@ -49,7 +55,7 @@ export function BookmarkStarButton(props: {
       if (!result.ok) return;
       toastManager.add({
         type: "success",
-        title: result.bookmarked ? "已加入书签" : "已取消收藏",
+        title: result.bookmarked ? gt`Bookmark added` : gt`Bookmark removed`,
         description: result.title,
       });
     });

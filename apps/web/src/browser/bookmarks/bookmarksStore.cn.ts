@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { getMessages, msg } from "gt-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { create } from "zustand";
 
@@ -188,6 +188,7 @@ function commitBookmarksMutation(
   useBrowserBookmarksStore.setState({ items: optimistic, saving: true });
 
   const task = writeQueue.then(async () => {
+    const resolve = await getMessages();
     const targetEnvironmentId =
       resolveBookmarksEnvironmentId(preferredEnvironmentId) ??
       useBrowserBookmarksStore.getState().environmentId;
@@ -200,8 +201,8 @@ function commitBookmarksMutation(
       }));
       toastManager.add({
         type: "error",
-        title: "保存书签失败",
-        description: "当前没有可用的已连接环境。",
+        title: resolve(msg("Could not save bookmarks")),
+        description: resolve(msg("No connected environment is available.")),
       });
       return false;
     }
@@ -217,7 +218,7 @@ function commitBookmarksMutation(
       }));
       toastManager.add({
         type: "error",
-        title: "保存书签失败",
+        title: resolve(msg("Could not save bookmarks")),
         description: outcome.message,
       });
       return false;

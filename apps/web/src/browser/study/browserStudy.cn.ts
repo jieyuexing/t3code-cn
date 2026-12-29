@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { getMessages, msg, type M } from "gt-react";
 import {
   type DeviceHubAccess,
   resolveDeviceHubAccess,
@@ -56,11 +56,11 @@ function readStudyAccess(environmentId: EnvironmentId, refresh: boolean) {
   );
 }
 
-const NOT_CONNECTED: StudyOutcome = {
+const notConnected = (resolve: M): StudyOutcome => ({
   status: "error",
   code: "server_unreachable",
-  message: "本机服务端未连接",
-};
+  message: resolve(msg("Local server is disconnected")),
+});
 
 /** Study always asks this machine's own server: haken lives here, and page text stays local. */
 async function callStudy(
@@ -91,12 +91,12 @@ async function callStudy(
   return null;
 }
 
-const asOutcome = (json: unknown): StudyOutcome => {
-  if (typeof json !== "object" || json === null) return NOT_CONNECTED;
+const asOutcome = (json: unknown, resolve: M): StudyOutcome => {
+  if (typeof json !== "object" || json === null) return notConnected(resolve);
   const status = (json as { status?: unknown }).status;
   return status === "ok" || status === "error" || status === "skipped"
     ? (json as StudyOutcome)
-    : NOT_CONNECTED;
+    : notConnected(resolve);
 };
 
 export async function refreshHakenStatus(): Promise<void> {
@@ -169,7 +169,7 @@ async function answerStudyRequest(
             note: request.note,
             pageUrl: page.url,
           };
-  const outcome = asOutcome(await callStudy(request.op, body));
+  const outcome = asOutcome(await callStudy(request.op, body), await getMessages());
   if (
     outcome.status === "error" &&
     (outcome.code === "haken_missing" || outcome.code === "haken_outdated")

@@ -77,9 +77,9 @@ describe("YoutubeFallbackBanner", () => {
     );
 
     expect(openExternal).not.toHaveBeenCalled();
-    await expect.element(screen.getByText(/YouTube 要求登录验证/)).toBeVisible();
+    await expect.element(screen.getByText(/YouTube requires sign-in/)).toBeVisible();
 
-    const openBtn = screen.getByRole("button", { name: "在系统浏览器打开" });
+    const openBtn = screen.getByRole("button", { name: "Open in browser" });
     await expect.element(openBtn).toBeVisible();
     await userEvent.click(openBtn);
 
@@ -87,8 +87,8 @@ describe("YoutubeFallbackBanner", () => {
     expect(openExternal).toHaveBeenCalledWith("https://www.youtube.com/watch?v=4muxFVZ4XfM&t=403s");
 
     // Dismissing hides the notice while staying on the T3 page.
-    await userEvent.click(screen.getByRole("button", { name: "关闭提示" }));
-    await expect.element(screen.getByText(/YouTube 要求登录验证/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss notice" }));
+    await expect.element(screen.getByText(/YouTube requires sign-in/)).not.toBeInTheDocument();
   });
 
   it("uses remembered public YouTube URL on Google login block and never sends Google auth links", async () => {
@@ -107,9 +107,9 @@ describe("YoutubeFallbackBanner", () => {
       <TestPreviewShell url={googleAuthUrl} onOpenExternal={openExternal} />,
     );
 
-    await expect.element(screen.getByText(/Google 拒绝了这次内嵌登录/)).toBeVisible();
+    await expect.element(screen.getByText(/Google blocked embedded sign-in/)).toBeVisible();
 
-    await userEvent.click(screen.getByRole("button", { name: "在系统浏览器打开视频" }));
+    await userEvent.click(screen.getByRole("button", { name: "Open video in browser" }));
 
     expect(openExternal).toHaveBeenCalledOnce();
     expect(openExternal).toHaveBeenCalledWith("https://www.youtube.com/watch?v=4muxFVZ4XfM&t=403s");
@@ -130,10 +130,10 @@ describe("YoutubeFallbackBanner", () => {
     );
 
     await expect
-      .element(screen.getByText(/Google 拒绝了这次内嵌登录。请在系统浏览器中登录/))
+      .element(screen.getByText(/Google blocked embedded sign-in. Sign in through your browser/))
       .toBeVisible();
     await expect
-      .element(screen.getByRole("button", { name: /在系统浏览器打开/ }))
+      .element(screen.getByRole("button", { name: /Open in browser/ }))
       .not.toBeInTheDocument();
     await expect
       .element(screen.getByRole("button", { name: "Open in system browser" }))
@@ -150,7 +150,7 @@ describe("YoutubeFallbackBanner", () => {
     );
 
     await expect
-      .element(screen.getByRole("button", { name: /在系统浏览器打开/ }))
+      .element(screen.getByRole("button", { name: /Open in browser/ }))
       .not.toBeInTheDocument();
   });
 });

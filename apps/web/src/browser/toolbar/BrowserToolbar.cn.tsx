@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { useMessages, msg, T, useGT } from "gt-react";
 import {
   ArrowDown,
   ArrowUp,
@@ -38,15 +38,15 @@ const ITEM_META: Record<
   BrowserToolbarItemId,
   { readonly label: string; readonly icon: ReactNode }
 > = {
-  annotate: { label: "标注元素", icon: <MousePointerClick className="size-3.5" /> },
-  capture: { label: "截图 / 录屏", icon: <Camera className="size-3.5" /> },
-  pip: { label: "画中画", icon: <PictureInPicture2 className="size-3.5" /> },
-  "new-tab": { label: "新建网页标签", icon: <Plus className="size-3.5" /> },
-  bookmarks: { label: "书签", icon: <Bookmark className="size-3.5" /> },
-  star: { label: "收藏此页", icon: <Star className="size-3.5" /> },
-  ai: { label: "AI 菜单", icon: <Bot className="size-3.5" /> },
-  extensions: { label: "油猴扩展", icon: <Puzzle className="size-3.5" /> },
-  companion: { label: "伴随侧栏", icon: <PanelRightOpen className="size-3.5" /> },
+  annotate: { label: msg("Annotate"), icon: <MousePointerClick className="size-3.5" /> },
+  capture: { label: msg("Screenshot / recording"), icon: <Camera className="size-3.5" /> },
+  pip: { label: msg("Picture-in-picture"), icon: <PictureInPicture2 className="size-3.5" /> },
+  "new-tab": { label: msg("New browser tab"), icon: <Plus className="size-3.5" /> },
+  bookmarks: { label: msg("Bookmarks"), icon: <Bookmark className="size-3.5" /> },
+  star: { label: msg("Bookmark this page"), icon: <Star className="size-3.5" /> },
+  ai: { label: msg("AI menu"), icon: <Bot className="size-3.5" /> },
+  extensions: { label: msg("Userscripts"), icon: <Puzzle className="size-3.5" /> },
+  companion: { label: msg("Companion sidebar"), icon: <PanelRightOpen className="size-3.5" /> },
 };
 
 /** Wraps one customizable browser toolbar item, applying user visibility and CSS flex order. */
@@ -93,6 +93,8 @@ export function useBrowserToolbarControl() {
 }
 
 export function BrowserToolbarCustomizeDialog() {
+  const gt = useGT();
+  const resolve = useMessages();
   const open = useBrowserToolbarStore((state) => state.customizeOpen);
   const setOpen = useBrowserToolbarStore((state) => state.setCustomizeOpen);
   const order = useBrowserToolbarStore((state) => state.order);
@@ -110,11 +112,16 @@ export function BrowserToolbarCustomizeDialog() {
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogPopup className="max-w-sm">
         <DialogHeader>
-          <DialogTitle>自定义浏览器工具栏</DialogTitle>
+          <DialogTitle>
+            <T>Customize browser toolbar</T>
+          </DialogTitle>
         </DialogHeader>
         <DialogPanel>
           <p className="mb-3 text-xs text-muted-foreground">
-            拖拽或用上下箭头调整按钮顺序，用开关隐藏或显示不需要的图标。右键工具栏图标区也可随时打开此面板。
+            <T>
+              Drag or use the arrows to reorder buttons. Toggle each icon’s visibility. Right-click
+              the toolbar icons to reopen this panel.
+            </T>
           </p>
           <div className="space-y-1" data-browser-toolbar-customize-list>
             {order.map((id, index) => {
@@ -169,7 +176,7 @@ export function BrowserToolbarCustomizeDialog() {
                       !visible && "text-muted-foreground line-through",
                     )}
                   >
-                    {meta.label}
+                    {resolve(meta.label)}
                   </span>
                   <div className="flex shrink-0 items-center gap-0.5">
                     <Button
@@ -177,7 +184,7 @@ export function BrowserToolbarCustomizeDialog() {
                       variant="ghost"
                       size="icon-xs"
                       disabled={index === 0}
-                      aria-label={`上移 ${meta.label}`}
+                      aria-label={gt`Move ${{ label: resolve(meta.label) }} up`}
                       onClick={() => moveItem(id, -1)}
                     >
                       <ArrowUp />
@@ -187,7 +194,7 @@ export function BrowserToolbarCustomizeDialog() {
                       variant="ghost"
                       size="icon-xs"
                       disabled={index === order.length - 1}
-                      aria-label={`下移 ${meta.label}`}
+                      aria-label={gt`Move ${{ label: resolve(meta.label) }} down`}
                       onClick={() => moveItem(id, 1)}
                     >
                       <ArrowDown />
@@ -195,7 +202,9 @@ export function BrowserToolbarCustomizeDialog() {
                   </div>
                   <Switch
                     checked={visible}
-                    aria-label={`显示 ${meta.label}`}
+                    aria-label={gt({
+                      context: "show a browser toolbar button",
+                    })`Show ${{ label: resolve(meta.label) }}`}
                     onCheckedChange={() => toggleVisible(id)}
                   />
                 </div>
@@ -206,10 +215,10 @@ export function BrowserToolbarCustomizeDialog() {
         <DialogFooter variant="bare" className="items-center sm:justify-between">
           <Button type="button" variant="ghost" size="sm" onClick={reset}>
             <RotateCcw className="size-3.5" />
-            恢复默认
+            <T>Restore defaults</T>
           </Button>
           <Button type="button" variant="outline" size="sm" onClick={() => setOpen(false)}>
-            完成
+            <T>Done</T>
           </Button>
         </DialogFooter>
       </DialogPopup>

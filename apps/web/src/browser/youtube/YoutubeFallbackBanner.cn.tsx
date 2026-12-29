@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { useGT } from "gt-react";
 import { ExternalLink, ShieldAlert, X } from "lucide-react";
 
 import { Button } from "~/components/ui/button";
@@ -24,6 +24,7 @@ export function YoutubeFallbackBanner({
   openUrl,
   onOpenInBrowser,
 }: YoutubeFallbackBannerProps) {
+  const gt = useGT();
   const entry = useYoutubeFallbackStore((state) =>
     runtimeTabId ? state.byTabId[runtimeTabId] : undefined,
   );
@@ -35,13 +36,15 @@ export function YoutubeFallbackBanner({
   const canOpenPublicVideo = openUrl !== null;
   const message =
     blocked.kind === "playback-blocked"
-      ? "YouTube 要求登录验证。可以在系统浏览器里继续看。"
+      ? gt`YouTube requires sign-in. Open the video in your browser to continue.`
       : canOpenPublicVideo
-        ? "Google 拒绝了这次内嵌登录。可以在系统浏览器里打开原视频。"
-        : "Google 拒绝了这次内嵌登录。请在系统浏览器中登录。";
+        ? gt`Google blocked embedded sign-in. Open the original video in your browser.`
+        : gt`Google blocked embedded sign-in. Sign in through your browser.`;
 
   const actionLabel =
-    blocked.kind === "playback-blocked" ? "在系统浏览器打开" : "在系统浏览器打开视频";
+    blocked.kind === "playback-blocked"
+      ? gt({ context: "open in the system browser" })`Open in browser`
+      : gt`Open video in browser`;
 
   return (
     <div
@@ -69,7 +72,7 @@ export function YoutubeFallbackBanner({
         size="icon-xs"
         variant="ghost"
         onClick={() => dismissBlocked(runtimeTabId)}
-        aria-label="关闭提示"
+        aria-label={gt`Dismiss notice`}
         className="shrink-0"
       >
         <X className="size-3.5" />

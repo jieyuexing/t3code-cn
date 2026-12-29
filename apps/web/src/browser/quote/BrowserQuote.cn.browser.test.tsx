@@ -302,7 +302,9 @@ describe("Browser quote UI & Chromium extractor", () => {
     mocks.tabIdle = true;
     await using screen = await renderMoreMenu();
 
-    await expect.element(page.getByRole("button", { name: "打开网页后可用 AI" })).toBeDisabled();
+    await expect
+      .element(page.getByRole("button", { name: "Open a page to use AI" }))
+      .toBeDisabled();
 
     mocks.tabIdle = false;
     const runtimeTabId = previewRuntimeTabId(CURRENT_THREAD_REF, null, "tab-1");
@@ -336,10 +338,10 @@ describe("Browser quote UI & Chromium extractor", () => {
       </ToastProvider>,
     );
 
-    await userEvent.click(page.getByRole("button", { name: "AI：把网页交给会话" }));
-    await userEvent.click(page.getByText("引用到当前会话"));
+    await userEvent.click(page.getByRole("button", { name: "AI: share page with a thread" }));
+    await userEvent.click(page.getByText("Quote in this thread"));
 
-    await expect.element(page.getByText("已引用到当前会话（X 帖子）")).toBeVisible();
+    await expect.element(page.getByText("Quoted in this thread (X post)")).toBeVisible();
     expect(mocks.executeJavaScript).toHaveBeenCalledTimes(1);
 
     const draft = useComposerDraftStore.getState().getComposerDraft(CURRENT_THREAD_REF);
@@ -355,25 +357,29 @@ describe("Browser quote UI & Chromium extractor", () => {
     await using screen = await renderMoreMenu();
 
     // 1. 打开跨线程投递弹窗
-    await userEvent.click(page.getByRole("button", { name: "AI：把网页交给会话" }));
-    await userEvent.click(page.getByText("发送到其他会话…"));
+    await userEvent.click(page.getByRole("button", { name: "AI: share page with a thread" }));
+    await userEvent.click(page.getByText("Send to another thread…"));
 
-    await expect.element(page.getByRole("heading", { name: "发送网页引文到会话" })).toBeVisible();
+    await expect
+      .element(page.getByRole("heading", { name: "Send web quote to a thread" }))
+      .toBeVisible();
     await expect.element(page.getByText("Chromium test tweet body")).toBeVisible();
 
     // 默认折叠已处理/稍后处理
     await expect.element(page.getByText("Settled Legacy Thread")).not.toBeInTheDocument();
-    await userEvent.click(page.getByRole("button", { name: /已处理 \/ 稍后处理（2）/ }));
+    await userEvent.click(page.getByRole("button", { name: /Handled \/ Later \(2\)/ }));
     await expect.element(page.getByText("Settled Legacy Thread")).toBeVisible();
     await expect.element(page.getByText("Snoozed Followup")).toBeVisible();
 
     // 搜索过滤（按项目名）
-    await userEvent.fill(page.getByLabelText("搜索目标会话"), "Docs Hub");
+    await userEvent.fill(page.getByLabelText("Search target threads"), "Docs Hub");
     await expect.element(page.getByText("Active Docs Review")).toBeVisible();
     expect(page.getByText("Active Alpha Thread").elements()).toHaveLength(0);
 
     // 取消勾选「投递后切到目标会话」，投递后保留在当前页并显示「前往该会话」按钮
-    await userEvent.click(page.getByRole("checkbox", { name: "投递后切到目标会话" }));
+    await userEvent.click(
+      page.getByRole("checkbox", { name: "Switch to target thread after sending" }),
+    );
     await userEvent.click(page.getByText("Active Docs Review"));
 
     const otherRef = scopeThreadRef(ENV_ID, ACTIVE_THREAD_2);
@@ -382,16 +388,18 @@ describe("Browser quote UI & Chromium extractor", () => {
     expect(isQuoteComment(otherDraft!.reviewComments[0]!)).toBe(true);
     expect(screen.router?.state.location.pathname).toBe("/");
 
-    await expect.element(page.getByRole("button", { name: "前往该会话" })).toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "前往该会话" }));
+    await expect.element(page.getByRole("button", { name: "Go to thread" })).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Go to thread" }));
     expect(screen.router?.state.location.pathname).toBe(`/${ENV_ID}/${ACTIVE_THREAD_2}`);
 
     // 2. 默认勾选「投递后切到目标会话」时，选中已有会话后立即跳转并弹出成功提示
-    await userEvent.click(page.getByRole("button", { name: "AI：把网页交给会话" }));
-    await userEvent.click(page.getByText("发送到其他会话…"));
-    await expect.element(page.getByRole("checkbox", { name: "投递后切到目标会话" })).toBeChecked();
+    await userEvent.click(page.getByRole("button", { name: "AI: share page with a thread" }));
+    await userEvent.click(page.getByText("Send to another thread…"));
+    await expect
+      .element(page.getByRole("checkbox", { name: "Switch to target thread after sending" }))
+      .toBeChecked();
     await userEvent.click(page.getByText("Active Alpha Thread"));
-    await expect.element(page.getByText("已引用并切到目标会话")).toBeVisible();
+    await expect.element(page.getByText("Quoted and switched to the target thread")).toBeVisible();
     expect(screen.router?.state.location.pathname).toBe(`/${ENV_ID}/${ACTIVE_THREAD_1}`);
     const alphaDraft = useComposerDraftStore
       .getState()
@@ -400,11 +408,11 @@ describe("Browser quote UI & Chromium extractor", () => {
     expect(isQuoteComment(alphaDraft!.reviewComments[0]!)).toBe(true);
 
     // 3. 再打开一次弹窗，点击「新建会话」写入草稿并跳转到新草稿页
-    await userEvent.click(page.getByRole("button", { name: "AI：把网页交给会话" }));
-    await userEvent.click(page.getByText("发送到其他会话…"));
-    await userEvent.click(page.getByRole("button", { name: "新建会话" }));
+    await userEvent.click(page.getByRole("button", { name: "AI: share page with a thread" }));
+    await userEvent.click(page.getByText("Send to another thread…"));
+    await userEvent.click(page.getByRole("button", { name: "New thread" }));
 
-    await expect.element(page.getByText("已引用到新会话草稿")).toBeVisible();
+    await expect.element(page.getByText("Quoted in a new thread draft")).toBeVisible();
     expect(screen.router?.state.location.pathname).toBe("/draft/draft-quote-1");
     const newDraft = useComposerDraftStore
       .getState()
@@ -422,10 +430,12 @@ describe("Browser quote UI & Chromium extractor", () => {
     useComposerDraftStore.getState().setPrompt(CURRENT_THREAD_REF, "我自己写的话");
     await using _screen = await renderMoreMenu();
 
-    await userEvent.click(page.getByRole("button", { name: "AI：把网页交给会话" }));
-    await userEvent.click(page.getByText("总结此页"));
+    await userEvent.click(page.getByRole("button", { name: "AI: share page with a thread" }));
+    await userEvent.click(page.getByText("Summarize page"));
 
-    await expect.element(page.getByText("已写入「总结此页」，确认后再发送")).toBeVisible();
+    await expect
+      .element(page.getByText("Added “Summarize page” to the draft. Review before sending."))
+      .toBeVisible();
     const draft = useComposerDraftStore.getState().getComposerDraft(CURRENT_THREAD_REF);
     expect(draft?.reviewComments).toHaveLength(1);
     expect(isQuoteComment(draft!.reviewComments[0]!)).toBe(true);
@@ -437,9 +447,11 @@ describe("Browser quote UI & Chromium extractor", () => {
     expect(Object.values(panel).some((state) => state.maximized === true)).toBe(false);
 
     // 解释选区 needs a selection; a whole-post extract is refused, not silently swapped in.
-    await userEvent.click(page.getByRole("button", { name: "AI：把网页交给会话" }));
-    await userEvent.click(page.getByText("解释选区"));
-    await expect.element(page.getByText("先在网页里划选要解释的文字")).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "AI: share page with a thread" }));
+    await userEvent.click(page.getByText("Explain selection"));
+    await expect
+      .element(page.getByText("Select the text to explain on the page first"))
+      .toBeVisible();
     expect(
       useComposerDraftStore.getState().getComposerDraft(CURRENT_THREAD_REF)?.reviewComments,
     ).toHaveLength(1);

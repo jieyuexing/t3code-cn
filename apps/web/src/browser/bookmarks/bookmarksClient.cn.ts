@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { getMessages, msg } from "gt-react";
 import {
   type DeviceHubAccess,
   resolveDeviceHubAccess,
@@ -6,18 +6,13 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
 import { connectionAtomRuntime } from "~/connection/runtime";
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
 import { environmentSession } from "~/state/session";
 
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
 import {
   bookmarksFailureMessage,
   BROWSER_BOOKMARKS_HUB_BASE_PATH,
@@ -67,10 +62,14 @@ async function callBookmarksEndpoint(
     | { readonly method: "PUT"; readonly items: ReadonlyArray<BrowserBookmark> },
   signal?: AbortSignal,
 ): Promise<BrowserBookmarksOutcome> {
+  const resolve = await getMessages();
   for (const renew of [false, true]) {
     const access = await readBookmarksAccess(environmentId, renew);
     if (access === null) {
-      return { ok: false, message: "尚未连接到环境，请稍后再试。" };
+      return {
+        ok: false,
+        message: resolve(msg("Not connected to the environment yet. Try again shortly.")),
+      };
     }
     const response = await fetch(browserBookmarksUrl(access), {
       method: request.method,
@@ -88,24 +87,34 @@ async function callBookmarksEndpoint(
     });
 
     if (response === null) {
-      return { ok: false, message: "无法连接到服务端，请检查网络后重试。" };
+      return {
+        ok: false,
+        message: resolve(
+          msg({
+            context: "browser bookmarks",
+          })`Could not reach the server. Check your network and try again.`,
+        ),
+      };
     }
     if (response.status === 401 && !renew) continue;
 
     const json = (await response.json().catch(() => null)) as { readonly error?: unknown } | null;
     if (!response.ok) {
       const serverError = typeof json?.error === "string" ? json.error : null;
-      return { ok: false, message: bookmarksFailureMessage(response.status, serverError) };
+      return { ok: false, message: bookmarksFailureMessage(response.status, resolve, serverError) };
     }
 
     const payload = parseBrowserBookmarksPayload(json);
     if (payload === null) {
-      return { ok: false, message: "服务端返回的书签格式无法识别。" };
+      return {
+        ok: false,
+        message: resolve(msg("The server returned an unrecognized bookmark format.")),
+      };
     }
     return { ok: true, payload };
   }
 
-  return { ok: false, message: bookmarksFailureMessage(401) };
+  return { ok: false, message: bookmarksFailureMessage(401, resolve) };
 }
 
 export const fetchBrowserBookmarks = (

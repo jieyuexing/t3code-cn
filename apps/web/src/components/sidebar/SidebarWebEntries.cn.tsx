@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { useGT } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useRouter } from "@tanstack/react-router";
@@ -62,6 +62,7 @@ function BrowserEntry(props: {
   readonly remote: boolean;
   readonly onOpen: () => void;
 }) {
+  const gt = useGT();
   const router = useRouter();
   const pinnedSourceRef = usePinnedBrowserStore((state) => state.sourceThreadRef);
   const active = useRightPanelStore((store) => {
@@ -108,12 +109,16 @@ function BrowserEntry(props: {
   };
 
   if (props.remote) {
-    const reason = "这个会话的浏览器在它的服务器上运行，浏览器形态只用本机浏览器";
+    const reason = gt`This thread’s browser runs on its server. Full browser view uses the local browser`;
     // A disabled button gets no tooltip, so the reason hangs on a wrapper.
     return (
       <SidebarMenuItem className="shrink-0">
         <SharedTooltipTrigger render={<span className="inline-flex" />} label={reason}>
-          <SidebarMenuButton aria-label="浏览器" disabled size="icon">
+          <SidebarMenuButton
+            aria-label={gt({ context: "browser sidebar entry" })`Browser`}
+            disabled
+            size="icon"
+          >
             <GlobeIcon />
           </SidebarMenuButton>
         </SharedTooltipTrigger>
@@ -121,10 +126,10 @@ function BrowserEntry(props: {
     );
   }
   const label = active
-    ? "退出浏览器形态（还原为左聊天、右网页）"
+    ? gt`Exit full browser view (restore split view)`
     : pinned.length > 0
-      ? "浏览器（右键打开固定书签）"
-      : "浏览器";
+      ? gt`Browser (right-click for pinned bookmarks)`
+      : gt({ context: "browser sidebar entry" })`Browser`;
   return (
     <SidebarMenuItem className="shrink-0">
       <SharedTooltipTrigger

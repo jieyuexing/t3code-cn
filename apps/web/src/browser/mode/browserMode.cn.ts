@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { getMessages, msg } from "gt-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
@@ -166,16 +166,24 @@ function navigateToTarget(router: AnyRouter, target: ThreadRouteTarget) {
 function browserModeBlockedReason(environmentId: EnvironmentId): string | null {
   const isPrimary = environmentId === appAtomRegistry.get(primaryEnvironmentIdAtom);
   if (!isPrimary && previewRuntimeFor(environmentId) !== undefined) {
-    return "这个会话的浏览器在它的服务器上运行，浏览器形态只用本机浏览器。";
+    return msg(
+      "This thread’s browser runs on its server. Full browser view uses the local browser.",
+    );
   }
   if (!readEnvironmentScope(environmentId, AuthPreviewOperateScope)) {
-    return "当前连接没有操作浏览器的权限。";
+    return msg("This connection cannot control the browser.");
   }
   return null;
 }
 
-const notify = (title: string, description?: string) =>
-  toastManager.add({ type: "info", title, ...(description ? { description } : {}) });
+async function notify(title: string, description?: string) {
+  const resolve = await getMessages();
+  toastManager.add({
+    type: "info",
+    title: resolve(title),
+    ...(description ? { description: resolve(description) } : {}),
+  });
+}
 
 /** Opens the thread's browser (a bookmark's tab when given) and maximizes the panel onto it. */
 async function showBrowser(
@@ -199,14 +207,15 @@ async function showBrowser(
   // A closed panel opens straight into maximized; an open one switches after the tab exists.
   const wasOpen = selectThreadRightPanelState(panels.byThreadKey, hostRef).isOpen;
   if (!wasOpen) maximizeForBrowserMode(hostRef);
-  const failed = (description?: string) => {
+  const failed = async (description?: string) => {
+    const resolve = await getMessages();
     const store = useRightPanelStore.getState();
     if (!selectThreadRightPanelState(store.byThreadKey, hostRef).isOpen) {
       store.setMaximized(hostRef, false);
     }
     toastManager.add({
       type: "error",
-      title: "无法打开浏览器",
+      title: resolve(msg("Could not open browser")),
       ...(description ? { description } : {}),
     });
   };
@@ -220,13 +229,13 @@ async function showBrowser(
         openPreview,
       });
     } catch (error) {
-      failed(error instanceof Error ? error.message : undefined);
+      await failed(error instanceof Error ? error.message : undefined);
       return;
     }
   } else {
     const result = await addBrowserSurface({ threadRef: ref, openPreview });
     if (result._tag === "Failure") {
-      if (!isAtomCommandInterrupted(result)) failed();
+      if (!isAtomCommandInterrupted(result)) await failed();
       else if (!wasOpen) useRightPanelStore.getState().setMaximized(hostRef, false);
       return;
     }
@@ -243,7 +252,10 @@ export async function toggleBrowserMode(
   options: { readonly bookmark?: BrowserBookmark } = {},
 ): Promise<void> {
   if (!isPreviewSupportedInRuntime()) {
-    notify("浏览器形态只在桌面版可用", "网页端和手机端的浏览器在服务器上运行，不提供整页浏览器。");
+    await notify(
+      msg("Full browser view is available on desktop only"),
+      msg("Web and mobile use a browser on the server and lack full browser view."),
+    );
     return;
   }
   const routeTarget = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
@@ -252,7 +264,7 @@ export async function toggleBrowserMode(
   if (pinnedRef !== null) {
     const blocked = browserModeBlockedReason(pinnedRef.environmentId);
     if (blocked !== null) {
-      notify("这里不能用浏览器形态", blocked);
+      await notify(msg("Full browser view is unavailable here"), blocked);
       return;
     }
     const panels = useRightPanelStore.getState();
@@ -277,7 +289,7 @@ export async function toggleBrowserMode(
 
   const blockedNotice = (environmentId: EnvironmentId) => {
     const blocked = browserModeBlockedReason(environmentId);
-    if (blocked !== null) notify("这里不能用浏览器形态", blocked);
+    if (blocked !== null) void notify(msg("Full browser view is unavailable here"), blocked);
     return blocked !== null;
   };
 
@@ -294,7 +306,10 @@ export async function toggleBrowserMode(
     } else {
       const projectRef = defaultProjectRef();
       if (projectRef === null) {
-        notify("还没有可用的项目", "先添加一个项目，再打开浏览器。");
+        await notify(
+          msg("No projects available"),
+          msg("Add a project before opening the browser."),
+        );
         return;
       }
       if (blockedNotice(projectRef.environmentId)) return;
@@ -305,7 +320,7 @@ export async function toggleBrowserMode(
   }
   const ref = refOfTarget(target);
   if (ref === null) {
-    notify("找不到要打开浏览器的会话");
+    await notify(msg("No thread found for opening the browser"));
     return;
   }
   if (blockedNotice(ref.environmentId)) return;

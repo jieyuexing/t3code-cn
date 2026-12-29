@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only preset copy, outside upstream catalogs */
+import { msg } from "gt-react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import type { ThreadRightPanelState } from "~/rightPanelStore";
@@ -50,25 +50,25 @@ export interface BrowserAiPreset {
 export const BROWSER_AI_PRESETS: ReadonlyArray<BrowserAiPreset> = [
   {
     id: "summarize",
-    label: "总结此页",
+    label: msg("Summarize page"),
     prompt: "请用中文总结上面引用的网页：先一句话结论，再列 3–5 条要点。",
     needsSelection: false,
   },
   {
     id: "translate",
-    label: "翻译成中文",
+    label: msg("Translate to Chinese"),
     prompt: "请把上面引用的网页内容翻译成通顺的简体中文，保留原有段落和列表结构。",
     needsSelection: false,
   },
   {
     id: "explain",
-    label: "解释选区",
+    label: msg("Explain selection"),
     prompt: "请用中文解释上面引用的这段文字：它在说什么、涉及哪些概念、有什么需要注意的地方。",
     needsSelection: true,
   },
   {
     id: "todos",
-    label: "提炼要点与待办",
+    label: msg("Extract key points and to-dos"),
     prompt: "请从上面引用的网页里提炼关键要点，并列出可执行的待办（每条写清谁、做什么）。",
     needsSelection: false,
   },

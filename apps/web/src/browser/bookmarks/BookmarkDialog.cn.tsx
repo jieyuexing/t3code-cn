@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { useGT, T } from "gt-react";
 import { useId, useState } from "react";
 
 import { useBrowserDefaults } from "~/browser/browserDefaults";
@@ -45,6 +45,7 @@ export function BookmarkDialog(props: {
   readonly onClose: () => void;
   readonly onSubmit: (value: BookmarkFormValue) => Promise<boolean>;
 }) {
+  const gt = useGT();
   const { bookmark } = props;
   const formId = useId();
   const defaults = useBrowserDefaults();
@@ -88,7 +89,7 @@ export function BookmarkDialog(props: {
     <Dialog open onOpenChange={(open) => (open ? undefined : props.onClose())}>
       <DialogPopup className="max-w-md">
         <DialogHeader>
-          <DialogTitle>{bookmark === null ? "添加书签" : "编辑书签"}</DialogTitle>
+          <DialogTitle>{bookmark === null ? gt`Add bookmark` : gt`Edit bookmark`}</DialogTitle>
         </DialogHeader>
         <DialogPanel>
           <form
@@ -100,19 +101,21 @@ export function BookmarkDialog(props: {
             }}
           >
             <div className="grid gap-1.5">
-              <Label htmlFor={`${formId}-title`}>标题</Label>
+              <Label htmlFor={`${formId}-title`}>
+                <T>Title</T>
+              </Label>
               <Input
                 id={`${formId}-title`}
                 value={title}
                 maxLength={MAX_BOOKMARK_TITLE_CHARS}
-                placeholder="例如：GitHub"
+                placeholder={gt`e.g. GitHub`}
                 onChange={(event) => setTitle(event.target.value)}
                 autoFocus
               />
             </div>
 
             <div className="grid gap-1.5">
-              <Label htmlFor={`${formId}-url`}>网址</Label>
+              <Label htmlFor={`${formId}-url`}>{gt({ context: "bookmark form field" })`URL`}</Label>
               <Input
                 id={`${formId}-url`}
                 placeholder="https://example.com"
@@ -125,29 +128,33 @@ export function BookmarkDialog(props: {
               />
               {invalidUrl ? (
                 <p className="text-destructive-foreground text-xs">
-                  请输入有效的 http:// 或 https:// 网址。
+                  <T>Enter a valid http:// or https:// URL.</T>
                 </p>
               ) : null}
             </div>
 
             <div className="grid gap-1.5">
-              <Label>浏览器配置</Label>
+              <Label>
+                <T>Browser profile</T>
+              </Label>
               <Select value={profileId} onValueChange={(value) => value && setProfileId(value)}>
-                <SelectTrigger aria-label="浏览器配置">
+                <SelectTrigger aria-label={gt`Browser profile`}>
                   <SelectValue>
                     {(value: string | null) => {
                       if (value === null || value === FOLLOW_DEFAULT_PROFILE_VALUE) {
                         const defaultName =
                           defaults.profiles.find((p) => p.id === defaults.profileId)?.name ??
                           defaults.profileId;
-                        return `跟随默认（${defaultName}）`;
+                        return gt`Use default (${{ defaultName }})`;
                       }
                       return profileChoices.find((profile) => profile.id === value)?.name ?? value;
                     }}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
-                  <SelectItem value={FOLLOW_DEFAULT_PROFILE_VALUE}>跟随默认</SelectItem>
+                  <SelectItem value={FOLLOW_DEFAULT_PROFILE_VALUE}>
+                    <T>Use default</T>
+                  </SelectItem>
                   {profileChoices.map((profile) => (
                     <SelectItem key={profile.id} value={profile.id}>
                       {profile.name}
@@ -158,10 +165,12 @@ export function BookmarkDialog(props: {
             </div>
 
             <div className="grid gap-1.5">
-              <Label htmlFor={`${formId}-hosts`}>匹配域名（可选）</Label>
+              <Label htmlFor={`${formId}-hosts`}>
+                <T>Match domains (optional)</T>
+              </Label>
               <Input
                 id={`${formId}-hosts`}
-                placeholder="留空自动从网址提取，多个用逗号分隔"
+                placeholder={gt`Leave blank to use the URL. Separate domains with commas.`}
                 value={hostsText}
                 aria-invalid={invalidHosts || undefined}
                 onChange={(event) => {
@@ -171,16 +180,20 @@ export function BookmarkDialog(props: {
               />
               {invalidHosts ? (
                 <p className="text-destructive-foreground text-xs">
-                  请输入有效域名（例如 x.com, twitter.com），不要带协议或路径。
+                  <T>Enter valid domains (e.g. x.com, twitter.com) without protocols or paths.</T>
                 </p>
               ) : null}
             </div>
 
             <div className="flex items-center justify-between gap-3 pt-1">
               <div className="flex flex-col">
-                <Label htmlFor={`${formId}-pin`}>固定到侧栏</Label>
+                <Label htmlFor={`${formId}-pin`}>
+                  <T>Pin to sidebar</T>
+                </Label>
                 <span className="text-xs text-muted-foreground">
-                  在桌面端左下角显示快捷入口并复用已有同域标签
+                  <T>
+                    Show a shortcut in the desktop sidebar and reuse an open tab for the same site.
+                  </T>
                 </span>
               </div>
               <Switch
@@ -193,14 +206,14 @@ export function BookmarkDialog(props: {
         </DialogPanel>
         <DialogFooter variant="bare">
           <Button variant="outline" onClick={props.onClose} disabled={props.busy}>
-            取消
+            <T>Cancel</T>
           </Button>
           <Button
             type="submit"
             form={formId}
             disabled={props.busy || title.trim() === "" || url.trim() === ""}
           >
-            {bookmark === null ? "添加" : "保存"}
+            {bookmark === null ? gt`Add` : gt`Save`}
           </Button>
         </DialogFooter>
       </DialogPopup>

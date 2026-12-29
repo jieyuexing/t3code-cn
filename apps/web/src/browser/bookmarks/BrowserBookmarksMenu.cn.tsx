@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
+import { useGT, T } from "gt-react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { BookmarkIcon, PlusIcon } from "lucide-react";
 import { useEffect } from "react";
@@ -28,6 +28,7 @@ import { useBrowserBookmarksStore } from "./bookmarksStore.cn";
  * tab or opens one, so X and the rest stay a click away while a page is showing.
  */
 export function BrowserBookmarksMenu(props: { readonly threadRef: ScopedThreadRef }) {
+  const gt = useGT();
   const { threadRef } = props;
   const items = useBrowserBookmarksStore((state) => state.items);
   const ensureLoaded = useBrowserBookmarksStore((state) => state.ensureLoaded);
@@ -41,7 +42,7 @@ export function BrowserBookmarksMenu(props: { readonly threadRef: ScopedThreadRe
   const failed = (description?: string) =>
     toastManager.add({
       type: "error",
-      title: "无法打开网页",
+      title: gt`Could not open page`,
       ...(description ? { description } : {}),
     });
 
@@ -81,12 +82,12 @@ export function BrowserBookmarksMenu(props: { readonly threadRef: ScopedThreadRe
               variant="ghost"
               size="icon-xs"
               type="button"
-              aria-label="新建网页标签"
+              aria-label={gt`New browser tab`}
               data-browser-new-tab
               onClick={openNewTab}
             />
           }
-          label="新建网页标签"
+          label={gt`New browser tab`}
         >
           <PlusIcon />
         </SharedTooltipTrigger>
@@ -101,18 +102,22 @@ export function BrowserBookmarksMenu(props: { readonly threadRef: ScopedThreadRe
                     variant="ghost"
                     size="icon-xs"
                     type="button"
-                    aria-label="书签"
+                    aria-label={gt`Bookmarks`}
                     data-browser-bookmarks-trigger
                   />
                 }
               />
             }
-            label="书签"
+            label={gt`Bookmarks`}
           >
             <BookmarkIcon />
           </SharedTooltipTrigger>
           <MenuPopup align="end" sideOffset={6}>
-            {items.length === 0 ? <MenuItem disabled>还没有书签，可在新标签页添加</MenuItem> : null}
+            {items.length === 0 ? (
+              <MenuItem disabled>
+                <T>No bookmarks. Add one from a new tab.</T>
+              </MenuItem>
+            ) : null}
             {items.map((bookmark) => (
               <MenuItem
                 key={bookmark.id}

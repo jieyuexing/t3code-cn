@@ -122,8 +122,8 @@ it("puts the sidebar beside the page on a wide panel, and the page stays visible
     container: sizedContainer(1000),
     router: false,
   });
-  await screen.getByRole("button", { name: "展开伴随侧栏" }).click();
-  await expect.element(screen.getByText("选择要叠加的侧栏")).toBeVisible();
+  await screen.getByRole("button", { name: "Open companion sidebar" }).click();
+  await expect.element(screen.getByText("Choose a sidebar to overlay")).toBeVisible();
 
   const web = box("[data-companion-page]");
   const side = box("[data-companion-sidebar]");
@@ -140,9 +140,9 @@ it("puts the sidebar beside the page on a wide panel, and the page stays visible
 it("hides the page and offers the way back on a narrow panel in swap mode", async () => {
   resetFixture();
   await using screen = await render(<Harness />, { container: sizedContainer(600), router: false });
-  await screen.getByRole("button", { name: "展开伴随侧栏" }).click();
+  await screen.getByRole("button", { name: "Open companion sidebar" }).click();
 
-  await expect.element(screen.getByRole("button", { name: "返回网页" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Back to page" })).toBeVisible();
   expect(
     document.querySelector("[data-companion-layout]")?.getAttribute("data-companion-layout"),
   ).toBe("swap");
@@ -150,7 +150,7 @@ it("hides the page and offers the way back on a narrow panel in swap mode", asyn
   expect(box("[data-companion-page]").width).toBe(0);
   expect(Math.round(box("[data-companion-sidebar]").width)).toBe(600);
 
-  await screen.getByRole("button", { name: "返回网页" }).click();
+  await screen.getByRole("button", { name: "Back to page" }).click();
   expect(document.querySelector("[data-companion-sidebar]")).toBeNull();
   expect(document.querySelector("[data-testid=page]")?.getAttribute("data-visible")).toBe("true");
   expect(box("[data-companion-page]").width).toBeGreaterThan(500);
@@ -160,7 +160,7 @@ it("stacks the page above the sidebar on a narrow panel in split mode", async ()
   resetFixture();
   useCompanionStore.getState().setNarrowMode("split");
   await using screen = await render(<Harness />, { container: sizedContainer(600), router: false });
-  await screen.getByRole("button", { name: "展开伴随侧栏" }).click();
+  await screen.getByRole("button", { name: "Open companion sidebar" }).click();
 
   expect(
     document.querySelector("[data-companion-layout]")?.getAttribute("data-companion-layout"),
@@ -172,16 +172,16 @@ it("stacks the page above the sidebar on a narrow panel in split mode", async ()
   expect(side.height).toBeGreaterThan(100);
   expect(side.top).toBeGreaterThanOrEqual(web.bottom - 1);
   expect(Math.round(side.width)).toBe(600);
-  expect(screen.container.querySelector("[aria-label=返回网页]")).toBeNull();
+  expect(screen.container.querySelector('[aria-label="Back to page"]')).toBeNull();
 });
 
 it("switches a narrow panel between swap and split from the sidebar's header", async () => {
   resetFixture();
   await using screen = await render(<Harness />, { container: sizedContainer(600), router: false });
-  await screen.getByRole("button", { name: "展开伴随侧栏" }).click();
-  await screen.getByRole("button", { name: "改为上下分屏" }).click();
+  await screen.getByRole("button", { name: "Open companion sidebar" }).click();
+  await screen.getByRole("button", { name: "Switch to split view" }).click();
   expect(useCompanionStore.getState().narrowMode).toBe("split");
-  await expect.element(screen.getByRole("button", { name: "改为整页切换" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Switch to full view" })).toBeVisible();
   expect(document.querySelector("[data-testid=page]")?.getAttribute("data-visible")).toBe("true");
 });
 
@@ -217,9 +217,11 @@ it("stays closed after the user closed it on the same rule, and opens for the ne
     container: sizedContainer(1000),
     router: false,
   });
-  await expect.element(screen.getByRole("button", { name: "关闭伴随侧栏" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Close companion sidebar" }))
+    .toBeVisible();
 
-  await screen.getByRole("button", { name: "关闭伴随侧栏" }).click();
+  await screen.getByRole("button", { name: "Close companion sidebar" }).click();
   expect(document.querySelector("[data-companion-sidebar]")).toBeNull();
   fixture.url = "https://example.com/tracker/2";
   await screen.rerender(<Harness revision={2} />);
@@ -240,7 +242,7 @@ it("marks a page that has a matching sidebar while it is closed", async () => {
   expect(document.querySelector("[data-companion-sidebar]")).toBeNull();
   expect(document.querySelector("[data-companion-match-dot]")).not.toBeNull();
 
-  await screen.getByRole("button", { name: "展开伴随侧栏（此页有匹配的侧栏）" }).click();
+  await screen.getByRole("button", { name: "Open companion sidebar (matching panel)" }).click();
   expect(document.querySelector("[data-companion-sidebar]")).not.toBeNull();
   expect(document.querySelector("[data-companion-match-dot]")).toBeNull();
 });
@@ -251,11 +253,13 @@ it("remembers the page with its sidebar and forgets it again without closing the
     container: sizedContainer(1000),
     router: false,
   });
-  await screen.getByRole("button", { name: "展开伴随侧栏" }).click();
+  await screen.getByRole("button", { name: "Open companion sidebar" }).click();
   await screen.getByRole("button", { name: "Tracker feed" }).click();
   await expect.element(screen.getByTestId("direct-feed-view")).toBeVisible();
 
-  await screen.getByRole("button", { name: "记住此页：下次打开自动展开此侧栏" }).click();
+  await screen
+    .getByRole("button", { name: "Remember this page and open its sidebar automatically" })
+    .click();
   expect(useCompanionStore.getState().rules).toMatchObject([
     {
       title: "Tracker",
@@ -265,7 +269,7 @@ it("remembers the page with its sidebar and forgets it again without closing the
     },
   ]);
 
-  await screen.getByRole("button", { name: "已记住此页，点击取消" }).click();
+  await screen.getByRole("button", { name: "Page remembered. Click to forget." }).click();
   expect(useCompanionStore.getState().rules).toEqual([]);
   expect(document.querySelector("[data-companion-sidebar]")).not.toBeNull();
   expect(useCompanionStore.getState().tabs[tabKey]?.open).toBe(true);
@@ -278,9 +282,9 @@ it("lists saved rules in the panel menu and deletes one", async () => {
     container: sizedContainer(1000),
     router: false,
   });
-  await screen.getByRole("button", { name: "展开伴随侧栏（此页有匹配的侧栏）" }).click();
+  await screen.getByRole("button", { name: "Open companion sidebar (matching panel)" }).click();
   await screen.getByRole("button", { name: "Tracker feed" }).click();
-  await page.getByRole("menuitem", { name: "取消记住：Tracker" }).click();
+  await page.getByRole("menuitem", { name: "Forget: Tracker" }).click();
   expect(useCompanionStore.getState().rules).toEqual([]);
 });
 
@@ -293,12 +297,14 @@ it("shows an unavailable notice for legacy plugin-view rules and lets the user c
     router: false,
   });
   await expect
-    .element(screen.getByText("「Tracker panel」不可用（插件视图宿主已移除）。"))
+    .element(screen.getByText("“Tracker panel” is unavailable because its view host was removed."))
     .toBeVisible();
   expect(screen.container.querySelector("iframe")).toBeNull();
 
-  await screen.getByRole("button", { name: "更换面板" }).click();
-  await expect.element(screen.getByText("当前暂无可用的伴随侧栏面板。")).toBeVisible();
+  await screen.getByRole("button", { name: "Change panel" }).click();
+  await expect
+    .element(screen.getByText("No companion sidebar panels are available."))
+    .toBeVisible();
 });
 
 it("does not steal a narrow swap panel on auto-open, lighting the toggle dot until clicked", async () => {
@@ -307,14 +313,14 @@ it("does not steal a narrow swap panel on auto-open, lighting the toggle dot unt
   await using screen = await render(<Harness />, { container: sizedContainer(600), router: false });
 
   await expect
-    .element(screen.getByRole("button", { name: "展开伴随侧栏（此页有匹配的侧栏）" }))
+    .element(screen.getByRole("button", { name: "Open companion sidebar (matching panel)" }))
     .toBeVisible();
   expect(document.querySelector("[data-companion-sidebar]")).toBeNull();
   expect(document.querySelector("[data-testid=page]")?.getAttribute("data-visible")).toBe("true");
   expect(document.querySelector("[data-companion-match-dot]")).not.toBeNull();
 
-  await screen.getByRole("button", { name: "展开伴随侧栏（此页有匹配的侧栏）" }).click();
-  await expect.element(screen.getByRole("button", { name: "返回网页" })).toBeVisible();
+  await screen.getByRole("button", { name: "Open companion sidebar (matching panel)" }).click();
+  await expect.element(screen.getByRole("button", { name: "Back to page" })).toBeVisible();
   expect(document.querySelector("[data-testid=page]")?.getAttribute("data-visible")).toBe("false");
 });
 

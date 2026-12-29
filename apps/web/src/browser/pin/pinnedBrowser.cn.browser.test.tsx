@@ -23,8 +23,9 @@ import { usePinnedBrowserHost } from "./usePinnedBrowserHost.cn";
 const env = EnvironmentId.make("pin-test");
 const owner = scopeThreadRef(env, ThreadId.make("owner"));
 const other = scopeThreadRef(env, ThreadId.make("other"));
-const pinButton = () => page.getByRole("button", { name: "固定到窗口（切换会话时保持显示）" });
-const unpinButton = () => page.getByRole("button", { name: "取消固定到窗口" });
+const pinButton = () =>
+  page.getByRole("button", { name: "Pin to window (keep visible across threads)" });
+const unpinButton = () => page.getByRole("button", { name: "Unpin from window" });
 
 function Panel({ current }: { readonly current: ScopedThreadRef }) {
   const host = usePinnedBrowserHost({
@@ -139,8 +140,8 @@ it("quotes the pinned page and appends the preset to the visible chat only", asy
       </ToastProvider>
     </AppAtomRegistryProvider>,
   );
-  await userEvent.click(page.getByRole("button", { name: "AI：把网页交给会话" }));
-  await userEvent.click(page.getByText("总结此页"));
+  await userEvent.click(page.getByRole("button", { name: "AI: share page with a thread" }));
+  await userEvent.click(page.getByText("Summarize page"));
   const draft = (ref: ScopedThreadRef) => useComposerDraftStore.getState().getComposerDraft(ref);
   await vi.waitFor(() => expect(draft(other)?.prompt).toContain("请用中文总结"));
   expect(draft(other)?.reviewComments).toHaveLength(1);

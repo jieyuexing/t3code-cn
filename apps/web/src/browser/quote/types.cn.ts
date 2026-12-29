@@ -1,3 +1,4 @@
+import { msg, type M } from "gt-react";
 import { QUOTE_TITLE_MAX_CHARS } from "@t3tools/shared/composerQuote";
 
 export const PAGE_QUOTE_MAX_TEXT_CHARS = 8000;
@@ -133,4 +134,21 @@ export function finalizeExtractedPageQuote(
     fallback: raw.fallback === true,
     ...(uniqueNotices.length > 0 ? { notice: uniqueNotices.join(" · ") } : {}),
   };
+}
+
+const quoteNotices = new Map([
+  [
+    "未定位到单条帖子，请点进帖子详情页或先划选文字",
+    msg("Could not find a single post. Open the post or select text first."),
+  ],
+  [PAGE_QUOTE_TRUNCATED_NOTICE, msg("Page text truncated")],
+  [PAGE_QUOTE_FALLBACK_NOTICE, msg("Could not read page text. Quoted the link only.")],
+  ["未检测到网页正文，已回退为仅引用链接", msg("No page text found. Quoted the link only.")],
+]);
+
+export function pageQuoteNotice(notice: string, resolve: M): string {
+  return notice
+    .split(" · ")
+    .map((part) => resolve(quoteNotices.get(part) ?? part))
+    .join(" · ");
 }

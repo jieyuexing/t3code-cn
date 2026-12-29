@@ -233,7 +233,7 @@ describe("useBrowserBookmarksStore", () => {
     expect(mocks.toastAdd).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "error",
-        title: "保存书签失败",
+        title: "Could not save bookmarks",
         description: "保存失败（400）",
       }),
     );
