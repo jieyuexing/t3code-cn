@@ -23,20 +23,27 @@ const hostWindowOf = (webContents: Electron.WebContents) =>
 const isOnScreen = (window: Electron.BrowserWindow | null) =>
   !window || window.isDestroyed() || (window.isVisible() && !window.isMinimized());
 
+const isFocused = (window: Electron.BrowserWindow | null) =>
+  window !== null && !window.isDestroyed() && window.isFocused();
+
 const quietPages = new WeakMap<Electron.WebContents, Watching>();
 const isQuiet = ({ shown, agentActing }: Watching) => !shown() || agentActing();
 
-/** 网页弹小窗时用的窗口选项：没人在看或 Agent 正在操作时创建时不激活，免得抢走系统焦点。 */
+/**
+ * 网页弹小窗时用的窗口选项。标签显示着、回合也结束了，用户仍可能在用别的程序，
+ * 所以只有 T3 窗口真的拿着焦点、标签也轮到用户时才照常激活，其余先不显示，创建后再不激活地显示。
+ */
 export const quietPopupOptions = (
   opener: Electron.WebContents,
 ): Electron.BrowserWindowConstructorOptions => {
   const watching = quietPages.get(opener);
-  return watching && isQuiet(watching) ? { show: false } : {};
+  if (!watching) return {};
+  return isQuiet(watching) || !isFocused(hostWindowOf(opener)) ? { show: false } : {};
 };
 
 /**
  * 没人在看或 Agent 正在操作的标签先不弹原生框，轮到用户时还没人回应再补弹。T3 窗口最小化或隐藏也算没人在看。
- * 小窗分不清是谁打开的，可能是用户的登录窗，所以一律不激活地显示，从不藏起或关掉。
+ * 小窗分不清是谁打开的，可能是用户的登录窗，所以从不藏起或关掉，要不要激活见 `quietPopupOptions`。
  */
 export const keepPopupsQuiet = (webContents: Electron.WebContents, tab: Watching) => {
   const hostWindow = hostWindowOf(webContents);

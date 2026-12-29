@@ -11,11 +11,12 @@ const makePage = (state: { shown: boolean; agentActing: boolean }) => {
   const events = new NodeEvents.EventEmitter();
   const native = vi.fn();
   events.on(RUN_DIALOG, native);
-  const windowState = { visible: true, minimized: false };
+  const windowState = { visible: true, minimized: false, focused: true };
   const window = Object.assign(new NodeEvents.EventEmitter(), {
     isDestroyed: () => false,
     isVisible: () => windowState.visible,
     isMinimized: () => windowState.minimized,
+    isFocused: () => windowState.focused,
   });
   const page = Object.assign(events, {
     isDestroyed: () => false,
@@ -124,6 +125,14 @@ it.each([
 
 it("用户自己浏览时弹出的小窗照常打开", () => {
   expect(quietPopupOptions(makePage({ shown: true, agentActing: false }).page)).toEqual({});
+});
+
+it("标签显示着、回合也结束了，但用户在用别的程序：小窗不激活", () => {
+  const page = makePage({ shown: true, agentActing: false });
+  page.windowState.focused = false;
+  expect(quietPopupOptions(page.page)).toEqual({ show: false });
+  Object.assign(page.page.hostWebContents!, { getOwnerBrowserWindow: () => null });
+  expect(quietPopupOptions(page.page)).toEqual({ show: false });
 });
 
 it.each([
