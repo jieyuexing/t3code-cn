@@ -647,6 +647,7 @@ export interface ThreadManagementServiceShape {
     readonly projectId: ProjectId;
     readonly threadId: ThreadId;
     readonly runId: RunId;
+    readonly groupLeadActorThreadId?: ThreadId | null;
   }) => Effect.Effect<void, ThreadManagementFailure>;
   /** Settles or archives a thread; from its own running agent, only once the turn ends. */
   readonly closeThread: (input: {
@@ -654,6 +655,7 @@ export interface ThreadManagementServiceShape {
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
     readonly byOwnAgent: boolean;
+    readonly groupLeadActorThreadId?: ThreadId | null;
   }) => Effect.Effect<
     | { readonly sequence: number }
     | { readonly settlesWhenTurnEnds: true }
@@ -2181,6 +2183,9 @@ const make = Effect.gen(function* () {
           expectedLatestRunId: latest.id,
           requestedAt,
           requestedSequence,
+          ...(input.groupLeadActorThreadId === undefined
+            ? {}
+            : { groupLeadActorThreadId: input.groupLeadActorThreadId }),
         })
         .pipe(
           Effect.as(true),
@@ -2235,6 +2240,9 @@ const make = Effect.gen(function* () {
         projectId: shell.projectId,
         threadId: shell.id,
         runId: shell.activeRunId,
+        ...(input.groupLeadActorThreadId === undefined
+          ? {}
+          : { groupLeadActorThreadId: input.groupLeadActorThreadId }),
       }).pipe(
         Effect.ignoreCause({ log: true }),
         FiberMap.run(pendingCloses, `${input.action}:${shell.id}`),
@@ -2247,6 +2255,9 @@ const make = Effect.gen(function* () {
       type: `thread.${input.action}`,
       commandId: input.commandId,
       threadId: input.threadId,
+      ...(input.action === "archive" && input.groupLeadActorThreadId !== undefined
+        ? { groupLeadActorThreadId: input.groupLeadActorThreadId }
+        : {}),
     });
     return { sequence: result.sequence };
   });

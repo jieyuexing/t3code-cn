@@ -682,6 +682,7 @@ export interface OrchestratorV2Shape {
     readonly expectedLatestRunId: RunId;
     readonly requestedAt: DateTime.Utc;
     readonly requestedSequence: number;
+    readonly groupLeadActorThreadId?: ThreadId | null;
   }) => Effect.Effect<"applied" | "superseded", OrchestratorV2Error>;
   readonly searchThreadStream: (
     input: OrchestrationV2SearchThreadInput,
@@ -6016,6 +6017,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
     }
+    const isGroupLead = thread.groupLeadId != null && thread.groupLeadId === thread.group?.id;
+    let changesGroupLead = command.type === "thread.archive" && isGroupLead;
     let previousGroupLead: OrchestrationV2AppThread | null = null;
     if (command.type === "thread.group.set") {
       // Older clients drop the icon, so their membership check reads only id and name.
@@ -6114,26 +6117,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             previousGroupLead = yield* findThread(previous.threadId);
           }
         }
-        if (command.groupLeadActorThreadId !== undefined) {
-          const actor =
-            command.groupLeadActorThreadId === null
-              ? null
-              : yield* findThread(command.groupLeadActorThreadId);
-          if (
-            !carriesCompanyData(actor?.tags ?? []) &&
-            (carriesCompanyData(thread.tags ?? []) ||
-              carriesCompanyData(previousGroupLead?.tags ?? []))
-          ) {
-            return yield* new OrchestratorDispatchError({
-              commandId: command.commandId,
-              commandType: command.type,
-              cause: "A personal caller cannot change company group leadership.",
-            });
-          }
-        }
-        if (command.groupLead === (thread.groupLeadId === thread.group.id)) return;
-      } else if (sameThreadGroup(storedThreadGroup(command.group, thread.group), thread.group))
-        return;
+        if (command.groupLead === isGroupLead) return;
+        changesGroupLead = true;
+      } else {
+        if (sameThreadGroup(storedThreadGroup(command.group, thread.group), thread.group)) return;
+        changesGroupLead = isGroupLead && command.group?.id !== thread.group?.id;
+      }
+    }
+    if (
+      changesGroupLead &&
+      (command.type === "thread.group.set" || command.type === "thread.archive") &&
+      command.groupLeadActorThreadId !== undefined &&
+      (carriesCompanyData(thread.tags ?? []) || carriesCompanyData(previousGroupLead?.tags ?? []))
+    ) {
+      const actor =
+        command.groupLeadActorThreadId === null
+          ? null
+          : yield* findThread(command.groupLeadActorThreadId);
+      if (actor?.deletedAt !== null || !carriesCompanyData(actor.tags ?? [])) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "A personal caller cannot change company group leadership.",
+        });
+      }
     }
     if (
       command.type === "thread.metadata.update" &&
@@ -21358,7 +21365,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.type === "thread.group.set") {
       return yield* groupNesting.withPermit(
         Effect.gen(function* () {
-          const actorId = command.groupLeadActorThreadId;
           let priorLeadId: ThreadId | undefined;
           if (command.groupLead === true && command.group !== null) {
             const groupId = command.group.id;
@@ -21369,13 +21375,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (member) => member.group.id === groupId && member.groupLeadId === groupId,
             )?.threadId;
           }
-          const withPrevious =
-            priorLeadId !== undefined && priorLeadId !== command.threadId
-              ? threadDispatch.withLock(priorLeadId, dispatch)
-              : dispatch;
-          return yield* actorId != null && actorId !== command.threadId && actorId !== priorLeadId
-            ? threadDispatch.withLock(actorId, withPrevious)
-            : withPrevious;
+          return yield* priorLeadId !== undefined && priorLeadId !== command.threadId
+            ? threadDispatch.withLock(priorLeadId, dispatch)
+            : dispatch;
         }),
       );
     }
@@ -22472,6 +22474,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             type: "thread.archive",
             commandId: input.commandId,
             threadId: input.threadId,
+            ...(input.groupLeadActorThreadId === undefined
+              ? {}
+              : { groupLeadActorThreadId: input.groupLeadActorThreadId }),
           });
           return "applied" as const;
         }),

@@ -3846,6 +3846,8 @@ export const OrchestrationV2Command = Schema.Union([
     type: Schema.Literal("thread.archive"),
     commandId: CommandId,
     threadId: ThreadId,
+    /** 工具调用须传本地会话 ID 或 null，用户直接操作省略。 */
+    groupLeadActorThreadId: Schema.optional(Schema.NullOr(ThreadId)),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.guest-share.close"),
@@ -3944,6 +3946,7 @@ export const OrchestrationV2Command = Schema.Union([
     expectedGroup: Schema.optional(Schema.NullOr(ThreadGroup)),
     /** 只更改当前直属分组的主会话身份。 */
     groupLead: Schema.optional(Schema.Boolean),
+    /** 工具调用须传本地会话 ID 或 null，用户直接操作省略。 */
     groupLeadActorThreadId: Schema.optional(Schema.NullOr(ThreadId)),
     expectedGroupLeadThreadId: Schema.optional(Schema.NullOr(ThreadId)),
     /** fork: Rejected once no other unarchived thread on this machine is in this group. */

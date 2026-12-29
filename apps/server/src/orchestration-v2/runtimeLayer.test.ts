@@ -3573,6 +3573,20 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         (yield* orchestrator.getThreadProjection(replacement)).thread.groupLeadId,
         group.id,
       );
+      const protectedMove = yield* orchestrator
+        .dispatch({
+          type: "thread.group.set",
+          commandId: CommandId.make("lifecycle-move-protected-lead"),
+          threadId: replacement,
+          group: movedGroup,
+          groupLeadActorThreadId: null,
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(protectedMove, Orchestrator.OrchestratorDispatchError);
+      assert.include(String(protectedMove.cause), "company group leadership");
+      const currentLead = (yield* orchestrator.getThreadProjection(replacement)).thread;
+      assert.equal(currentLead.group?.id, group.id);
+      assert.equal(currentLead.groupLeadId, group.id);
       const departure = {
         handoffId: "group-lead-handoff",
         environmentId: EnvironmentId.make("group-lead-destination"),
@@ -4157,6 +4171,117 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           admitted ? [original.id] : [],
         );
       }),
+  );
+
+  it.effect("serializes a side chat appointing its parent with a concurrent archive", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      yield* settings.updateSettings({ threadGroupsEnabled: true });
+      const parent = ThreadId.make("lead-lock-parent");
+      const side = ThreadId.make("lead-lock-side");
+      const other = ThreadId.make("lead-lock-other");
+      for (const threadId of [parent, other]) {
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`create:${threadId}`),
+          threadId,
+          projectId: ProjectId.make("lead-lock-project"),
+          title: threadId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+      }
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("create:lead-lock-side"),
+        sourceThreadId: parent,
+        targetThreadId: side,
+        sourcePoint: { type: "latest_stable" },
+        sideChat: true,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const group = { id: "lead-lock", name: "Group" };
+      yield* orchestrator.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make("lead-lock-join"),
+        threadId: parent,
+        group,
+      });
+
+      const archiveHeld = yield* Deferred.make<void>();
+      const releaseArchive = yield* Deferred.make<void>();
+      const firstAppointmentLock = yield* Deferred.make<ThreadId>();
+      const { withLock } = executor;
+      let archiving = true;
+      const observe: ThreadCommandExecutor.ThreadCommandExecutor["Service"]["withLock"] = (
+        key,
+        effect,
+      ) =>
+        Effect.suspend(() => {
+          if (archiving && key === parent) {
+            archiving = false;
+            return withLock(
+              key,
+              Deferred.succeed(archiveHeld, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseArchive)),
+                Effect.andThen(effect),
+              ),
+            );
+          }
+          return Deferred.succeed(firstAppointmentLock, key).pipe(
+            Effect.flatMap((first) =>
+              first && key === side ? Effect.interrupt : withLock(key, effect),
+            ),
+          );
+        });
+      const spy = vi.spyOn(executor, "withLock").mockImplementation(observe);
+      yield* Effect.gen(function* () {
+        const archive = yield* orchestrator
+          .dispatch({
+            type: "thread.archive",
+            commandId: CommandId.make("lead-lock-archive"),
+            threadId: parent,
+          })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(archiveHeld);
+        const appointment = yield* orchestrator
+          .dispatch({
+            type: "thread.group.set",
+            commandId: CommandId.make("lead-lock-appoint"),
+            threadId: parent,
+            group,
+            groupLead: true,
+            groupLeadActorThreadId: side,
+          })
+          .pipe(Effect.result, Effect.forkChild({ startImmediately: true }));
+        const firstLock = yield* Deferred.await(firstAppointmentLock);
+        yield* Deferred.succeed(releaseArchive, undefined);
+        yield* Fiber.join(archive);
+        const result = yield* Fiber.await(appointment);
+        assert.equal(firstLock, parent);
+        assert.equal(result._tag, "Success");
+        if (result._tag === "Success") assert.equal(result.value._tag, "Failure");
+        assert.isNotNull((yield* orchestrator.getThreadProjection(side)).thread.archivedAt);
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(releaseArchive, undefined)),
+        Effect.ensuring(Effect.sync(() => spy.mockRestore())),
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make("lead-lock-other-group"),
+        threadId: other,
+        group: { id: "other", name: "Other" },
+      });
+      assert.equal((yield* orchestrator.getThreadProjection(other)).thread.group?.id, "other");
+    }),
   );
 
   it.effect.each(["settle", "archive"] as const)(

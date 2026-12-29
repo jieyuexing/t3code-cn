@@ -37,6 +37,8 @@ import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
 import * as TestClock from "effect/testing/TestClock";
 
+import { vi } from "vite-plus/test";
+
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -53,6 +55,7 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ThreadForkService from "../orchestration-v2/ThreadForkService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
@@ -480,6 +483,122 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
     }),
   );
 
+  it.effect("inherits a linked launch's group for members and group leads", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const forwarding = yield* PeerForwarding.PeerForwarding;
+      const caller = ThreadId.make("thread:linked-group-caller");
+      let remote = ThreadId.make("thread:linked-group-new");
+      const environmentId = EnvironmentId.make("environment:linked-stub");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:linked-group-caller"),
+        threadId: caller,
+        projectId,
+        title: "Remote group caller",
+        modelSelection: { instanceId, model: "gpt-5" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("start:linked-group-caller"),
+        threadId: caller,
+        messageId: MessageId.make("message:linked-group-caller"),
+        text: "Launch an independent worker.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const scope: McpInvocationContext.McpInvocationScope = {
+        ...laptop,
+        requestNamespace: "session:linked-group-caller",
+        thread: { threadId: caller, providerSessionId: "session", providerInstanceId: instanceId },
+        client: undefined,
+        threadGroups: true,
+      };
+      const calls = vi.spyOn(forwarding, "call").mockImplementation((_scope, tool) =>
+        Effect.succeed(
+          tool.name === "t3_thread_launch"
+            ? {
+                threadId: remote,
+                projectId,
+                runId: null,
+                status: null,
+                modelSelection: { instanceId, model: "gpt-5" },
+              }
+            : { sequence: 1 },
+        ),
+      );
+      const storesSubgroups = vi
+        .spyOn(forwarding, "storesSubgroups")
+        .mockReturnValue(Effect.succeed(false));
+      yield* Effect.gen(function* () {
+        const top = { id: "top", name: "Top" };
+        const sub = { id: "sub", name: "Sub", parents: [top] };
+        for (const group of [top, sub]) {
+          yield* orchestrator.dispatch({
+            type: "thread.group.set",
+            commandId: CommandId.make(`join:${group.id}`),
+            threadId: caller,
+            group,
+          });
+          for (const lead of [false, true]) {
+            if (lead) {
+              yield* orchestrator.dispatch({
+                type: "thread.group.set",
+                commandId: CommandId.make(`lead:${group.id}`),
+                threadId: caller,
+                group,
+                groupLead: true,
+              });
+            }
+            remote = ThreadId.make(`thread:linked-group-new:${group.id}:${lead}`);
+            calls.mockClear();
+            const result = yield* call(scope, "t3_thread_launch", {
+              environmentId,
+              projectId,
+              title: "Launch in existing group",
+            });
+            assert.isFalse(result.isError === true, JSON.stringify(result.content));
+            assert.deepEqual(
+              calls.mock.calls.map(([, tool]) => tool.name),
+              ["t3_thread_launch", "t3_thread_group"],
+              `${group.id} lead=${lead}`,
+            );
+            assert.deepEqual(calls.mock.calls[1]?.[3], {
+              group: { id: group.id, name: group.name },
+              action: "group",
+              threadId: remote,
+            });
+          }
+        }
+        calls.mockClear();
+        assert.isTrue(
+          (yield* call(scope, "t3_thread_launch", {
+            environmentId,
+            projectId,
+            title: "Linked manual association",
+            associateWithCaller: true,
+          })).isError,
+        );
+        assert.lengthOf(calls.mock.calls, 0);
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            calls.mockRestore();
+            storesSubgroups.mockRestore();
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect("thread groups reach agents only while the Labs setting is on", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -640,12 +759,10 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.equal(((yield* listed(agent(true))) as { groupLead?: boolean }).groupLead, true);
       const company = yield* launch(agent(true), "Company group member");
       yield* setTag(company, "cn:company", true);
-      for (const action of ["set_lead", "clear_lead"]) {
-        assert.include(
-          failureOf(yield* groupCall(action, { threadId: company }))?.message ?? "",
-          "company group leadership",
-        );
-      }
+      assert.include(
+        failureOf(yield* groupCall("set_lead", { threadId: company }))?.message ?? "",
+        "company group leadership",
+      );
       const setLeadAsUser = (threadId: ThreadId) =>
         orchestrator.dispatch({
           type: "thread.group.set",
@@ -655,11 +772,62 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
           groupLead: true,
         });
       yield* setLeadAsUser(company);
+      for (const scope of [agent(true), { ...claudeCode, threadGroups: true }]) {
+        for (const [tool, action] of [
+          ["t3_thread_group", "ungroup"],
+          ["t3_thread_organize", "archive"],
+        ] as const) {
+          assert.include(
+            failureOf(yield* call(scope, tool, { action, threadId: company }))?.message ?? "",
+            "company group leadership",
+          );
+          const saved = yield* projections.getThreadShell(company);
+          assert.deepEqual(saved?.group, group);
+          assert.equal(saved?.groupLeadId, group?.id);
+          assert.isNull(saved?.archivedAt);
+        }
+      }
       assert.include(
         failureOf(yield* groupCall("set_lead"))?.message ?? "",
-        "replace a company group lead",
+        "company group leadership",
+      );
+      assert.include(
+        failureOf(yield* groupCall("clear_lead", { threadId: company }))?.message ?? "",
+        "company group leadership",
       );
       assert.equal((yield* projections.getThreadShell(company))?.groupLeadId, group?.id);
+      const linkedScope = { ...trusted, threadGroups: true };
+      const linkedCompany = yield* launch(linkedScope, "Linked company group lead");
+      const linkedGroup = { id: "linked-company", name: "Linked company" };
+      yield* setGroup(linkedCompany, linkedGroup);
+      yield* setTag(linkedCompany, "cn:company", true);
+      yield* orchestrator.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make(`groups-test:${commands++}`),
+        threadId: linkedCompany,
+        group: linkedGroup,
+        groupLead: true,
+      });
+      for (const [tool, action] of [
+        ["t3_thread_group", "ungroup"],
+        ["t3_thread_organize", "archive"],
+      ] as const) {
+        assert.include(
+          failureOf(yield* call(linkedScope, tool, { action, threadId: linkedCompany }))?.message ??
+            "",
+          "company group leadership",
+        );
+        const saved = yield* projections.getThreadShell(linkedCompany);
+        assert.deepEqual(saved?.group, linkedGroup);
+        assert.equal(saved?.groupLeadId, linkedGroup.id);
+        assert.isNull(saved?.archivedAt);
+      }
+      yield* orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make(`groups-test:${commands++}`),
+        threadId: linkedCompany,
+      });
+      assert.isNull((yield* projections.getThreadShell(linkedCompany))?.groupLeadId);
       yield* orchestrator.dispatch({
         type: "message.dispatch",
         createdBy: "user",
@@ -676,9 +844,14 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
         requestNamespace: "session:company-group-lead",
         thread: { ...agent(true).thread!, threadId: company },
       };
+      structured(yield* call(companyScope, "t3_thread_group", { action: "clear_lead" }));
+      structured(yield* call(companyScope, "t3_thread_group", { action: "set_lead" }));
       const companyChild = yield* launch(companyScope, "Company group lead launch");
       assert.deepEqual(yield* groupOf(companyChild), group);
       assert.include((yield* projections.getThreadShell(companyChild))?.tags ?? [], "cn:company");
+      structured(yield* call(companyScope, "t3_thread_group", { action: "ungroup" }));
+      assert.isNull((yield* projections.getThreadShell(company))?.groupLeadId);
+      assert.isNull(yield* groupOf(company));
       yield* setLeadAsUser(parent);
       const parentAssociation = researchTagFor(first);
       yield* setTag(parent, parentAssociation, true);

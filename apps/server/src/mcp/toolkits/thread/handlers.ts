@@ -757,11 +757,23 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       const byOwnAgent = caller?.id === projection.thread.id;
       if (input.action === "settle" || (input.action === "archive" && byOwnAgent)) {
         return yield* threads
-          .closeThread({ ...common, action: input.action, byOwnAgent })
+          .closeThread({
+            ...common,
+            action: input.action,
+            byOwnAgent,
+            groupLeadActorThreadId: caller?.id ?? null,
+          })
           .pipe(Effect.mapError(dispatchFailure));
       }
       let command: OrchestrationV2Command;
       switch (input.action) {
+        case "archive":
+          command = {
+            ...common,
+            type: "thread.archive",
+            groupLeadActorThreadId: caller?.id ?? null,
+          };
+          break;
         case "snooze":
           command = {
             ...common,
@@ -811,8 +823,12 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             )
               return yield* groupLeadOperation(input);
             yield* threadGroupsOn;
-            const { threads, projection } = yield* readThread(input.threadId);
-            const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
+            const { threads, projection, caller } = yield* readThread(input.threadId);
+            const common = {
+              commandId: yield* newCommandId(),
+              threadId: projection.thread.id,
+              groupLeadActorThreadId: caller?.id ?? null,
+            };
             const current = projection.thread.group ?? null;
             if (input.action === "group" && !input.group) {
               return yield* new OrchestratorMcpFailure({
@@ -831,12 +847,6 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               if (current === null)
                 return yield* groupOperationError("The thread is not in a group.");
               const context = yield* readCaller();
-              const company = carriesCompanyData(context.caller?.tags ?? []);
-              if (!company && carriesCompanyData(projection.thread.tags ?? [])) {
-                return yield* groupOperationError(
-                  "A personal caller cannot change company group leadership.",
-                );
-              }
               let expectedGroupLeadThreadId: ThreadId | null = null;
               if (input.action === "set_lead") {
                 const { threads: shells } = yield* threads
@@ -846,11 +856,6 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                   (shell) => shell.group?.id === current.id && isThreadGroupLead(shell),
                 );
                 if (previous !== undefined) {
-                  if (!company && carriesCompanyData(previous.tags ?? [])) {
-                    return yield* groupOperationError(
-                      "A personal caller cannot replace a company group lead.",
-                    );
-                  }
                   yield* assertSameLink(context, previous);
                   yield* assertTargetWithinLimits(context.limits, previous, context.scope.client);
                   expectedGroupLeadThreadId = previous.id;
@@ -863,7 +868,6 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                   group: current,
                   expectedGroup: current,
                   groupLead: input.action === "set_lead",
-                  groupLeadActorThreadId: context.caller?.id ?? null,
                   ...(input.action === "set_lead" ? { expectedGroupLeadThreadId } : {}),
                 })
                 .pipe(Effect.mapError(dispatchFailure));

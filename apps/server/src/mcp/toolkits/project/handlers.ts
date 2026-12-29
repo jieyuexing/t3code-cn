@@ -777,10 +777,9 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             runId: launched.runId,
             link: launched.link ?? null,
           });
-        // A group lead only manages local members. A task or a workflow step belongs to its run.
+        // 远端普通新建沿用分组，委派和工作流会话随所属运行。
         if (
           caller === undefined ||
-          isThreadGroupLead(caller) ||
           Option.isNone(forwarding) ||
           input.delegatedFrom !== undefined ||
           input.workflowRun !== undefined
