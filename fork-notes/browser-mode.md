@@ -189,6 +189,7 @@
   - 收到后台时，网页、桌面和两个手机端收起浮窗，面板里顺带登记的标签也撤掉。用户自己在面板里打开的不收。
 - **后台弹窗不抢焦点**：
   - 对话框：只有 T3 窗口拿着焦点、标签显示着、Agent 又没在操作时，网页的 `alert` / `confirm` 才弹系统框，其余先扣着，Agent 从 `preview_status` 看到并回答。三样都满足时还没人答，补弹一次。窗口只是还原或重新显示、但用户还在别的程序里，不补弹。用户点了 Agent 正在操作的网页就算接手，扣着的框随即弹出。
+    - Agent 应答对话框不等「模拟焦点」切换。Chromium 在网页自己的线程上回应这个切换，没答的对话框正占着这条线程，等它就是两边互等，`preview_dialog` 会等满 15 秒报超时。会撞上的有两种：回合结束、这个标签 5 到 10 秒没有操作后，T3 关掉模拟焦点；Agent 没操作过的网页自己弹框。别的命令照旧等焦点，所以对话框没答时其他操作仍会排队。
     - 在 T3 里连着弹两个框照常弹。焦点是按 `focus`、`blur` 事件记的，不只看 `isFocused()`：macOS 收起上一个框时键盘焦点可能还没回来，之后又不再有 `focus` 事件，只看 `isFocused()` 第二个框会一直不弹（依据 Electron 44.13.3 源码，没有真机实测）。
     - 标签刚接上时可能还找不到 T3 窗口，所以每次要用时再找，找到了就按它真实的焦点来。轮到用户时还是找不到，就等不到焦点，只能直接弹，免得网页一直停着；这种情况下用户在别的程序里也会弹。
     - 代价：用户在别的程序里时看不到网页有框在等，回到 T3 才弹。
@@ -216,26 +217,26 @@
 
 ### 上游挂载点
 
-| 文件                                                           | 改动                                                                                                   | 增删     |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------- |
-| `packages/contracts/src/previewAutomation.ts`                  | `mode`、`display`、`isolated`、`displayReason`、`coordinateSpace`、`screenshotNote`                    | +52/-1   |
-| `apps/server/src/preview/ServerBrowser.ts`                     | 打开时核对运行方式与配置、无头隔离、收到后台；说明为什么没到前台；桌面按键前等首帧；坐标换算；检查截图 | +109/-9  |
-| `apps/server/src/preview/ServerBrowserPage.ts`                 | 导出测量与缩图，测量多返回文档、缩放和滚动位置；截不到帧时仍返回文字                                   | +24/-12  |
-| `apps/server/src/preview/Manager.ts`                           | `open` 接受 `headless`；新增 `conceal`                                                                 | +32      |
-| `apps/server/src/mcp/McpHttpServer.ts`                         | 有说明时允许没有图；存盘结果带说明                                                                     | +7/-1    |
-| `apps/server/src/mcp/PreviewAutomationBroker.ts`               | `wantedDisplay`，把想要的前后台带到导航之后                                                            | +2       |
-| `apps/server/src/mcp/toolkits/preview/handlers.ts`             | `display` 换算成 `open`；带上 `wantedDisplay`；别的动作带 `coordinateSpace` 时拒绝                     | +20/-15  |
-| `apps/server/src/mcp/toolkits/preview/tools.ts`                | `save` 的说明：丢图时没有路径                                                                          | +2/-1    |
-| `apps/desktop/src/preview/DesktopBrowserHost.ts`               | 按标签挂 `keepPopupsQuiet`，回合结束、重连、用户接手时补弹；回答 T3 窗口是否隐藏                       | +16/-1   |
-| `apps/desktop/src/preview/Manager.ts`                          | 小窗选项并入 `quietPopupOptions`                                                                       | +5/-1    |
-| `apps/web/src/components/preview/agentOpenedPreviews.ts`       | 收到后台时收起浮窗和它留下的面板标签                                                                   | +27      |
-| `apps/mobile`、`apps/mobile-nitro` 的 `ThreadBrowserFloat.tsx` | 后台标签不显示浮窗                                                                                     | 各 +1/-1 |
+| 文件                                                           | 改动                                                                                                     | 增删     |
+| -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | -------- |
+| `packages/contracts/src/previewAutomation.ts`                  | `mode`、`display`、`isolated`、`displayReason`、`coordinateSpace`、`screenshotNote`                      | +52/-1   |
+| `apps/server/src/preview/ServerBrowser.ts`                     | 打开时核对运行方式与配置、无头隔离、收到后台；说明为什么没到前台；桌面按键前等首帧；坐标换算；检查截图   | +109/-9  |
+| `apps/server/src/preview/ServerBrowserPage.ts`                 | 导出测量与缩图，测量多返回文档、缩放和滚动位置；截不到帧时仍返回文字                                     | +24/-12  |
+| `apps/server/src/preview/Manager.ts`                           | `open` 接受 `headless`；新增 `conceal`                                                                   | +32      |
+| `apps/server/src/mcp/McpHttpServer.ts`                         | 有说明时允许没有图；存盘结果带说明                                                                       | +7/-1    |
+| `apps/server/src/mcp/PreviewAutomationBroker.ts`               | `wantedDisplay`，把想要的前后台带到导航之后                                                              | +2       |
+| `apps/server/src/mcp/toolkits/preview/handlers.ts`             | `display` 换算成 `open`；带上 `wantedDisplay`；别的动作带 `coordinateSpace` 时拒绝                       | +20/-15  |
+| `apps/server/src/mcp/toolkits/preview/tools.ts`                | `save` 的说明：丢图时没有路径                                                                            | +2/-1    |
+| `apps/desktop/src/preview/DesktopBrowserHost.ts`               | 按标签挂 `keepPopupsQuiet`，回合结束、重连、用户接手时补弹；回答 T3 窗口是否隐藏；应答对话框不等焦点切换 | +20/-2   |
+| `apps/desktop/src/preview/Manager.ts`                          | 小窗选项并入 `quietPopupOptions`                                                                         | +5/-1    |
+| `apps/web/src/components/preview/agentOpenedPreviews.ts`       | 收到后台时收起浮窗和它留下的面板标签                                                                     | +27      |
+| `apps/mobile`、`apps/mobile-nitro` 的 `ThreadBrowserFloat.tsx` | 后台标签不显示浮窗                                                                                       | 各 +1/-1 |
 
 逻辑在 `apps/server/src/preview/Preview{Modes,Still}.cn.ts` 和 `apps/desktop/src/preview/BackgroundPopups.cn.ts`。同名的上游测试文件里各加了对应用例。
 
 ### 撤回与同步上游
 
-- **撤回**：功能、测试和文档分在 30 个提交里，只撤文档那个不会撤掉功能。连续的一段，从新到旧整段撤：`git revert <首个>^..<末个>`，首个是「后台标签的弹窗不抢焦点，轮到用户时再补弹」，末个是最后改本节的「文档：晚找到的 T3 窗口和小窗自己的对话框」。先后有依赖，不要从中间单挑。只想退回「小窗自己的对话框照 Electron 原样弹、晚找到的 T3 窗口不管」，就撤「后来才找到 T3 窗口时也看真实焦点，登录小窗自己的对话框等小窗拿到焦点再弹」。想再退回「对话框不看焦点」，接着撤「用户在用别的程序时，网页的对话框不再弹出来，等 T3 拿到焦点再补弹」；要连小窗的焦点判断也退掉，再撤「用户在用别的程序时，网页弹出的小窗不再把 T3 拉到前台」，先后不能反。手工撤就删上面的 `.cn.ts` 和同名测试，挂载点各文件取首个提交的父版本，`agentContextBudget.cn.json` 改回那时的数。
+- **撤回**：功能、测试和文档分在 32 个提交里，只撤文档那个不会撤掉功能。连续的一段，从新到旧整段撤：`git revert <首个>^..<末个>`，首个是「后台标签的弹窗不抢焦点，轮到用户时再补弹」，末个是最后改本节的「文档：应答对话框不等焦点切换」。先后有依赖，不要从中间单挑，只有「网页停在对话框上时，Agent 的应答不再等焦点切换」可以单独撤，撤了会回到应答超时。只想退回「小窗自己的对话框照 Electron 原样弹、晚找到的 T3 窗口不管」，就撤「后来才找到 T3 窗口时也看真实焦点，登录小窗自己的对话框等小窗拿到焦点再弹」。想再退回「对话框不看焦点」，接着撤「用户在用别的程序时，网页的对话框不再弹出来，等 T3 拿到焦点再补弹」；要连小窗的焦点判断也退掉，再撤「用户在用别的程序时，网页弹出的小窗不再把 T3 拉到前台」，先后不能反。手工撤就删上面的 `.cn.ts` 和同名测试，挂载点各文件取首个提交的父版本，`agentContextBudget.cn.json` 改回那时的数。
 - **同步上游**：冲突取上游再按表重接。`ServerBrowser.ts` 的 `setUpTab` 在连上桌面之后有两件事要同时保住：上游的 `deadline?.start()` 和 `answered`（桌面页面卡住 15 秒就放弃），本功能的 `tabModes.assertHeadlessAllowed`（要求有头就不降级）；两边各有测试，用例名含 `stuck desktop page`、`falling back to headless`。上游改了桌面弹窗（Electron 内部事件 `-run-dialog`）或升级 Electron 后，先在 `apps/desktop` 跑 `vp test run src/preview/BackgroundPopups.cn.test.ts`，再在真机上让后台标签弹一次 `alert`，看 T3 会不会跳到前台。
 - **回归测试**：`apps/server` 跑 `vp test run src/preview src/mcp/McpHttpServer.test.ts src/mcp/toolkits/preview src/provider/AgentContextBudget.test.ts`，`apps/desktop` 跑 `vp test run src/preview`，`apps/web` 跑 `vp test run src/components/preview`。
 - **小窗抢焦点的复现**（12-29 解锁实测出现过一次）：在 T3 里显示一个桌面标签，页面的按钮先 `alert`，答完 700 毫秒后 `window.open` 一个带尺寸的小窗。Agent 点按钮，别回答，结束回合，用户切到别的程序，再让对话框被答掉。修前 T3 会跳到前台；修后应当是小窗出现、前台不变，真机还没复测。现在 T3 没有焦点时对话框不会再弹，所以要让 Agent 先答掉对话框，结束回合，再由网页开小窗。
@@ -243,6 +244,7 @@
 ### 未覆盖与局限
 
 - 对话框等 T3 拿到焦点才补弹，规则有单元测试，真机还没复测。以前那版（窗口还原或显示就补弹）12-29 实测最小化和隐藏都补弹一次；锁屏期间隐藏后再显示，两次都没有补弹，原因没有确认，也没测过解锁后会不会补。
+- 应答对话框的超时，12-29 真机 3 条失败（隐藏或最小化后结束回合，下一回合再答），修前修后只在真 Chromium 无头页面加真的 `DesktopBrowserHost` 上对照过，桌面窗口里还没复测。这段等焦点的代码上游就有，`03e473428c5` 的主线一样，应当也会超时，没有在主线上实跑。
 - 真的系统框会不会把 T3 带到前台没有测过：实测脚本用替身记录 T3 有没有去弹，不弹出真框。现在没有焦点就不会去弹，剩下的风险是弹出的瞬间用户刚好切走。
 - 小窗自己的对话框等小窗拿到焦点再弹，规则有单元测试，依据是 Electron 44.13.3 源码（每个网页的 `alert` / `confirm` 都从自己的 `-run-dialog` 事件走，框挂在自己所在的窗口上）。真机没测：改之前没焦点的小窗弹框会不会把 T3 带到前台，改之后点一下小窗会不会当场弹出。
 - 文件选择、HTTP 登录、网页权限这些系统窗口不归这套规则管。
