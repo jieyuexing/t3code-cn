@@ -76,9 +76,9 @@ export function ThreadDetailsMachineTable({
     <section
       aria-label={gt`Machine load`}
       data-thread-details-compact-rows
-      className="@container px-2.5 pt-0.5 pb-px"
+      className="@container pt-0.5 pb-px"
     >
-      <div className="grid grid-cols-[minmax(0,86px)_minmax(26px,0.65fr)_minmax(41px,1fr)_minmax(41px,1fr)_12px] gap-x-1 @min-[240px]:gap-x-2">
+      <div className="grid grid-cols-[minmax(0,90px)_minmax(26px,0.65fr)_minmax(41px,1fr)_minmax(41px,1fr)_12px] gap-x-1 ps-4.75 pe-0.5 @min-[260px]:gap-x-2 @min-[260px]:pe-1.5">
         <div
           data-machine-load-header
           className="col-span-full grid h-[14px] grid-cols-subgrid items-center text-3xs/[14px] text-muted-foreground"
@@ -170,6 +170,14 @@ function MachineLoadRow({
   const offline = gt`Not connected`;
   const reason = connected ? blocked : offline;
   const actionable = !current && reason === null;
+  const readings = connected
+    ? [
+        cpu === null ? null : gt`CPU: ${{ usage: `${cpu}%` }}`,
+        memory === null ? null : gt`Memory: ${{ available: formatBytes(memory) }} available`,
+        disk === null ? null : gt`Disk: ${{ free: formatBytes(disk.freeBytes) }} free`,
+      ].filter((reading) => reading !== null)
+    : [];
+  const description = [reason, ...readings].filter((part) => part !== null).join(". ");
   const rowClass = cn(
     "group/machine col-span-full grid h-6 grid-cols-subgrid items-center rounded-md text-start text-xs outline-none",
     !current && reason !== null && "text-muted-foreground/70",
@@ -178,10 +186,10 @@ function MachineLoadRow({
   );
   const contents = (
     <>
-      <span className="flex min-w-0 items-center gap-1 @min-[240px]:gap-1.5">
+      <span className="flex min-w-0 items-center gap-1 @min-[260px]:gap-1.5">
         <EnvironmentMachineIcon
           kind={kind}
-          className="size-3 shrink-0 text-muted-foreground @min-[240px]:size-3.5"
+          className="size-3 shrink-0 text-muted-foreground @min-[260px]:size-3.5"
           aria-hidden
         />
         <span dir="auto" className="truncate font-medium">
@@ -262,7 +270,7 @@ function MachineLoadRow({
       className={rowClass}
       data-machine-load-row
       aria-disabled={reason === null ? undefined : true}
-      aria-description={reason ?? undefined}
+      aria-description={description || undefined}
       aria-haspopup={actionable ? "dialog" : undefined}
       aria-label={reason === null ? gt`Continue on ${{ machine: machine.label }}` : machine.label}
       onClick={

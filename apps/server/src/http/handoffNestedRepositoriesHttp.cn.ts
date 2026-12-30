@@ -28,7 +28,7 @@ export const handoffNestedRepositoriesRouteLayer = Layer.unwrap(
       if (cwd === undefined) return refuse(404, "Thread workspace not found.");
       const result = yield* repositories.scan(cwd);
       if (result === null) return refuse(503, "Could not check nested repositories.");
-      return HttpServerResponse.jsonUnsafe({ repositories: result }, { headers: NO_STORE });
+      return HttpServerResponse.jsonUnsafe(result, { headers: NO_STORE });
     });
     return HttpRouter.add(
       "GET",

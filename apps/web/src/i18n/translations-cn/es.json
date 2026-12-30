@@ -1620,5 +1620,12 @@
     ["unknown", "plural", { "one": "one repository", "other": [["unknown"], " repositories"] }],
     "."
   ],
-  "0a85a3dc91639f89": [["remaining"], " more"]
+  "0a85a3dc91639f89": [["remaining"], " more"],
+  "d5f29f70560764f9": ["CPU: ", ["usage"]],
+  "062c60c606167c83": ["Memory: ", ["available"], " available"],
+  "6f23b554e70c59c2": ["Disk: ", ["free"], " free"],
+  "2c59815ccbd03147": "Could not authorize the nested repository check.",
+  "8d170934df0701a4": "Checking nested repositories…",
+  "629e07a185e8c794": "The nested repository check did not finish.",
+  "3212d45b79b56878": [["machine"], " is not linked to the machine hosting this thread."]
 }

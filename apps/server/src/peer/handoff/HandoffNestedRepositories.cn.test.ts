@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -48,6 +49,9 @@ const setUpstream = (cwd: string) =>
     yield* git(cwd, "config", "branch.main.merge", "refs/heads/main");
   });
 
+const gitLayer = ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer));
+const scanLayer = HandoffNestedRepositories.layer.pipe(Layer.provideMerge(gitLayer));
+
 it.live("发现第三层忽略仓，保留本地 Git 状态与无法确认的结果", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -64,6 +68,7 @@ it.live("发现第三层忽略仓，保留本地 Git 状态与无法确认的结
       "no-upstream",
       "broken",
       "ignored-cache",
+      "code",
     ];
     yield* fs.writeFileString(
       path.join(root, ".gitignore"),
@@ -84,21 +89,125 @@ it.live("发现第三层忽略仓，保留本地 Git 状态与无法确认的结
     yield* fs.makeDirectory(path.join(root, "broken", ".git"), { recursive: true });
     yield* fs.makeDirectory(path.join(root, "ignored-cache"), { recursive: true });
 
+    yield* createRepository(path.join(root, "code/skills/pages"));
+    yield* setUpstream(path.join(root, "code/skills/pages"));
+    yield* createRepository(path.join(root, "code/.local/hidden"));
+    yield* createRepository(path.join(root, "code/node_modules/hidden"));
+    yield* createRepository(path.join(root, "code/skills/pages/inner"));
+    yield* createRepository(path.join(root, "code/a/b/c/d"));
+    if ((yield* HostProcess.Platform) !== "win32") {
+      yield* fs.symlink(path.join(root, "code/skills/pages"), path.join(root, "code/alias"));
+    }
     const service = yield* HandoffNestedRepositories.HandoffNestedRepositories;
-    expect(yield* service.scan(root)).toEqual([
-      { path: "ahead", name: "ahead", uncommitted: false, unpushed: true },
-      { path: "broken", name: "broken", uncommitted: null, unpushed: null },
-      { path: "host/t3/clean", name: "clean", uncommitted: false, unpushed: false },
-      { path: "host/t3/dirty", name: "dirty", uncommitted: true, unpushed: false },
-      { path: "no-upstream", name: "no-upstream", uncommitted: false, unpushed: null },
-    ]);
-    expect(yield* service.scan(empty)).toEqual([]);
-  }).pipe(
-    Effect.provide(
-      HandoffNestedRepositories.layer.pipe(
-        Layer.provideMerge(ProcessRunner.layer),
-        Layer.provideMerge(NodeServices.layer),
-      ),
-    ),
-  ),
+    expect(yield* service.scan(root)).toEqual({
+      incomplete: false,
+      repositories: [
+        { path: "ahead", name: "ahead", uncommitted: false, unpushed: true },
+        { path: "broken", name: "broken", uncommitted: null, unpushed: null },
+        { path: "code/skills/pages", name: "pages", uncommitted: true, unpushed: false },
+        { path: "host/t3/clean", name: "clean", uncommitted: false, unpushed: false },
+        { path: "host/t3/dirty", name: "dirty", uncommitted: true, unpushed: false },
+        { path: "no-upstream", name: "no-upstream", uncommitted: false, unpushed: null },
+      ],
+    });
+    expect(yield* service.scan(empty)).toEqual({ repositories: [], incomplete: false });
+  }).pipe(Effect.provide(scanLayer)),
+);
+
+it.live("非 Git 会话目录返回空结果", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "handoff-plain-" });
+    const service = yield* HandoffNestedRepositories.HandoffNestedRepositories;
+    expect(yield* service.scan(dir)).toEqual({ repositories: [], incomplete: false });
+    yield* createRepository(dir);
+    const child = path.join(dir, "plain");
+    yield* fs.makeDirectory(child);
+    expect(yield* service.scan(child)).toEqual({ repositories: [], incomplete: false });
+  }).pipe(Effect.provide(scanLayer)),
+);
+
+it.live("保留 Git 对不同属主的拒绝", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "handoff-owner-" });
+    const dir = path.join(root, "other-owner");
+    yield* createRepository(root);
+    yield* fs.writeFileString(path.join(root, ".gitignore"), "/other-owner/\n");
+    yield* createRepository(dir);
+    const runner = yield* ProcessRunner.ProcessRunner;
+    const fixtureRunner = Layer.succeed(ProcessRunner.ProcessRunner, {
+      ...runner,
+      run: (input) =>
+        input.args.includes("status")
+          ? runner.run({
+              ...input,
+              args: ["-c", "safe.directory=", ...input.args],
+              env: { ...input.env, GIT_TEST_ASSUME_DIFFERENT_OWNER: "1" },
+            })
+          : runner.run(input),
+    });
+    const result = yield* HandoffNestedRepositories.HandoffNestedRepositories.use((service) =>
+      service.scan(root),
+    ).pipe(Effect.provide(HandoffNestedRepositories.layer.pipe(Layer.provide(fixtureRunner))));
+    expect(result).toEqual({
+      repositories: [
+        { path: "other-owner", name: "other-owner", uncommitted: null, unpushed: null },
+      ],
+      incomplete: false,
+    });
+  }).pipe(Effect.provide(gitLayer)),
+);
+
+it.live("8 秒内返回已完成的状态，未完成状态保持未知", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "handoff-time-limit-" });
+    yield* createRepository(root);
+    const names = ["fast", "slow1", "slow2", "slow3", "slow4", "slow5", "slow6"];
+    yield* fs.writeFileString(
+      path.join(root, ".gitignore"),
+      names.map((name) => `/${name}/\n`).join(""),
+    );
+    for (const name of names) {
+      const dir = path.join(root, name);
+      // 仅在 Git 状态读取处控制时间，目录发现仍运行在真实文件系统。
+      yield* createRepository(dir);
+    }
+    const runner = yield* ProcessRunner.ProcessRunner;
+    const successfulCommand = yield* runner.run({ command: "git", args: ["--version"] });
+    const fixtureRunner = Layer.succeed(ProcessRunner.ProcessRunner, {
+      ...runner,
+      run: (input) => {
+        if (!input.args.includes("status")) return runner.run(input);
+        if (input.cwd?.endsWith("fast")) {
+          return Effect.succeed({
+            ...successfulCommand,
+            stdout: "# branch.oid abc\n# branch.ab +1 -0\n",
+          });
+        }
+        return Effect.never;
+      },
+    });
+    const finished = yield* HandoffNestedRepositories.HandoffNestedRepositories.use((service) =>
+      service.scan(root),
+    ).pipe(
+      Effect.provide(HandoffNestedRepositories.layer.pipe(Layer.provide(fixtureRunner))),
+      Effect.timeoutOption("9 seconds"),
+    );
+    expect(finished._tag).toBe("Some");
+    if (finished._tag !== "Some") return;
+    expect(finished.value).toEqual({
+      repositories: names.map((name) => ({
+        path: name,
+        name,
+        uncommitted: name === "fast" ? false : null,
+        unpushed: name === "fast" ? true : null,
+      })),
+      incomplete: true,
+    });
+  }).pipe(Effect.provide(gitLayer)),
 );

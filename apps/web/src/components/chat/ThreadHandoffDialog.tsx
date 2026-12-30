@@ -11,7 +11,7 @@ import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
 import { useOwnerWindow } from "~/lib/ownerWindow";
-import { useEnvironmentMachines } from "~/state/environments";
+import { useEnvironmentMachines, useEnvironments } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
 import { threadHandoffDialog, threadHandoffEnvironment } from "~/state/threadHandoff";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -61,6 +61,7 @@ function ThreadHandoffDialog({
   const gt = useGT();
   const view = useOwnerWindow();
   const machines = useEnvironmentMachines();
+  const { environments } = useEnvironments();
   const targets = useEnvironmentQuery(
     threadHandoffEnvironment.options({
       environmentId: threadRef.environmentId,
@@ -70,6 +71,25 @@ function ThreadHandoffDialog({
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
   const options = targets.data?.options ?? [];
+  const unlinked =
+    initialTarget !== undefined &&
+    targets.data !== null &&
+    !options.some((option) => option.environmentId === initialTarget)
+      ? (environments.find((environment) => environment.environmentId === initialTarget)?.label ??
+        initialTarget)
+      : null;
+  const settingsLink = (
+    <Link
+      to="/settings/connections"
+      className="whitespace-nowrap underline"
+      onClick={() => {
+        if (view !== window) void window.desktopBridge?.revealWindow();
+        onClose();
+      }}
+    >
+      {gt`Link one in Settings`}
+    </Link>
+  );
   const chosen =
     picked === null && initialTarget !== undefined
       ? defaultHandoffTarget(
@@ -131,6 +151,12 @@ function ThreadHandoffDialog({
         </DialogHeader>
         <DialogPanel>
           <HandoffNestedRepositories threadRef={threadRef} />
+          {unlinked === null ? null : (
+            <p className="text-muted-foreground text-sm">
+              {gt`${{ machine: unlinked }} is not linked to the machine hosting this thread.`}{" "}
+              {settingsLink}
+            </p>
+          )}
           {targets.data === null && targets.error === null ? (
             <p className="flex items-center gap-2 text-muted-foreground text-sm">
               <Spinner size="sm" />
@@ -141,19 +167,11 @@ function ThreadHandoffDialog({
               {targets.error}
             </p>
           ) : options.length === 0 ? (
-            <p className="text-muted-foreground text-sm">
-              {gt`This machine has no linked machines.`}{" "}
-              <Link
-                to="/settings/connections"
-                className="underline"
-                onClick={() => {
-                  if (view !== window) void window.desktopBridge?.revealWindow();
-                  onClose();
-                }}
-              >
-                {gt`Link one in Settings`}
-              </Link>
-            </p>
+            unlinked === null ? (
+              <p className="text-muted-foreground text-sm">
+                {gt`This machine has no linked machines.`} {settingsLink}
+              </p>
+            ) : null
           ) : (
             <RadioGroup
               aria-label={gt`Machine to continue on`}
