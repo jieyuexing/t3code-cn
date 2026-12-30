@@ -935,6 +935,7 @@ describe("cross-account failover (usage_limit & turn_boundary)", () => {
   const makeFailoverProviders = (
     codexWeeklyUsedPercent = 100,
     opusWeeklyUsedPercent = 85,
+    neonWeeklyUsedPercent = 20,
   ): Array<ServerProvider> => [
     makeProvider("codex", "codex", [
       {
@@ -980,7 +981,7 @@ describe("cross-account failover (usage_limit & turn_boundary)", () => {
       {
         id: "gemini-weekly",
         label: "Gemini Weekly",
-        usedPercent: 20,
+        usedPercent: neonWeeklyUsedPercent,
         resetsAt: hoursLater(96),
         windowDurationMins: 10080,
       },
@@ -1271,46 +1272,140 @@ describe("cross-account failover (usage_limit & turn_boundary)", () => {
       planUsageLimitFailoverCn({ ...input, resetAt: hoursLater(120) }),
   ];
 
-  it.effect("Astra outside lead cannot use other slots on exhaustion", () =>
+  const makeAllT1FailoverPolicy = () => {
+    const policy = makeFailoverPolicy();
+    const { lead } = policy.slots;
+    const [astra, opus, neon] = lead.candidates;
+    const review = {
+      balanceMode: "pace-first",
+      candidates: [
+        { ...astra!, id: "astra-review", priority: 2 },
+        { ...neon!, id: "neon-review", priority: 2 },
+        { ...opus!, id: "opus-review", priority: 2 },
+        { ...opus!, id: "sonnet-review", model: "claude-sonnet-5-5" },
+        { ...opus!, id: "haiku-review", model: "claude-haiku-5-5" },
+        { ...neon!, id: "hydrogen-review", model: "gemini-4-hydrogen" },
+      ],
+    };
+    return {
+      ...policy,
+      taskToSlot: { ...policy.taskToSlot, slice: "review" },
+      slots: {
+        ...policy.slots,
+        lead: { ...lead, candidates: [opus!, { ...neon!, priority: 3 }] },
+        review,
+      },
+    };
+  };
+
+  it.effect("main failover uses Astra when Neon is low and gives healthy Neon precedence", () =>
     Effect.gen(function* () {
-      const policy = makeFailoverPolicy();
-      const { lead } = policy.slots;
-      const [astra, opus, neon] = lead.candidates;
-      const review = {
-        balanceMode: "pace-first",
-        candidates: [
-          { ...astra!, id: "astra-review" },
-          { ...opus!, id: "sonnet-review", model: "claude-sonnet-5-5" },
-          { ...neon!, id: "hydrogen-review", model: "gemini-4-hydrogen" },
-        ],
-      };
-      const policyWithoutAstraInLead = {
-        ...policy,
-        slots: { ...policy.slots, lead: { ...lead, candidates: [opus!, neon!] }, review },
-      };
+      const stateDir = setupBridgeDir({ policy: makeAllT1FailoverPolicy() });
       const input = {
+        stateDir,
         nowMs: NOW,
-        thread: makeThread("codex", "gpt-6.3-astra"),
+        thread: makeThread("claudeAgent", "claude-opus-5-5"),
         messageText: "继续",
-        providers: makeFailoverProviders(),
         projects: personalProjects,
       };
       for (const plan of planners) {
-        const stateDir = setupBridgeDir({ policy: policyWithoutAstraInLead });
-        expect((yield* plan({ ...input, stateDir }))?.modelSelection.model).toBe("gemini-4-neon");
+        const neonLow = yield* plan({ ...input, providers: makeFailoverProviders(10, 100, 99) });
+        expect(neonLow?.modelSelection.model).toBe("gpt-6.3-astra");
 
-        const noLeadAlternative = setupBridgeDir({
-          policy: {
-            ...policyWithoutAstraInLead,
-            slots: {
-              ...policyWithoutAstraInLead.slots,
-              lead: { ...lead, candidates: [] },
-            },
-          },
+        const neonHealthy = yield* plan({ ...input, providers: makeFailoverProviders(10, 100) });
+        expect(neonHealthy?.modelSelection.model).toBe("gemini-4-neon");
+
+        const allExhausted = yield* plan({
+          ...input,
+          providers: makeFailoverProviders(100, 100, 100),
         });
-        expect(yield* plan({ ...input, stateDir: noLeadAlternative })).toBeNull();
+        expect(allExhausted).toBeNull();
+
+        const providersWithoutKnownQuota = makeFailoverProviders(10, 100, 99).map((provider) =>
+          provider.instanceId === "codex" ? makeProvider("codex", "codex", []) : provider,
+        );
+        expect(yield* plan({ ...input, providers: providersWithoutKnownQuota })).toBeNull();
+      }
+
+      const policy = makeAllT1FailoverPolicy();
+      for (const disable of ["instance", "candidate"] as const) {
+        const disabledDir = setupBridgeDir({
+          policy:
+            disable === "instance"
+              ? {
+                  ...policy,
+                  instances: {
+                    ...policy.instances,
+                    codex: { ...policy.instances.codex, enabled: false },
+                  },
+                }
+              : {
+                  ...policy,
+                  slots: {
+                    ...policy.slots,
+                    review: {
+                      ...policy.slots.review,
+                      candidates: policy.slots.review.candidates.map((candidate) =>
+                        candidate.instanceId === "codex"
+                          ? { ...candidate, enabled: false }
+                          : candidate,
+                      ),
+                    },
+                  },
+                },
+        });
+        expect(
+          yield* planTurnBoundaryFailoverCn({
+            ...input,
+            stateDir: disabledDir,
+            providers: makeFailoverProviders(10, 100, 99),
+          }),
+        ).toBeNull();
       }
     }),
+  );
+
+  it.effect(
+    "Astra exhaustion stays in T1 and the cached policy still balances Astra delegation",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = setupBridgeDir({ policy: makeAllT1FailoverPolicy() });
+        const providers = makeFailoverProviders(100, 100);
+        const thread = makeThread("codex", "gpt-6.3-astra");
+        const delegated = {
+          stateDir,
+          nowMs: NOW,
+          target: {
+            providerInstanceId: thread.modelSelection.instanceId,
+            model: thread.modelSelection.model,
+          },
+          taskText: "继续",
+          tier: "T1",
+          providers,
+        };
+        const before = yield* balanceDelegatedTarget(delegated);
+        expect(before?.model).toBe("gemini-4-neon");
+
+        for (const plan of planners) {
+          const result = yield* plan({
+            ...delegated,
+            thread,
+            messageText: "继续",
+            projects: personalProjects,
+          });
+          expect(result?.modelSelection.model).toBe("gemini-4-neon");
+          expect(
+            yield* plan({
+              ...delegated,
+              thread,
+              messageText: "继续",
+              projects: personalProjects,
+              providers: makeFailoverProviders(100, 100, 99),
+            }),
+          ).toBeNull();
+        }
+        expect(yield* balanceDelegatedTarget(delegated)).toEqual(before);
+      }),
   );
 
   it.effect("main thread failover requires the exact lead model tier on both sides", () =>

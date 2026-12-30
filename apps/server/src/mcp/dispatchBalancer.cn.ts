@@ -62,6 +62,7 @@ interface BalancerBridgeConfig {
 }
 
 interface FailoverCandidate {
+  readonly id?: string;
   readonly instanceId: string;
   readonly model: string;
   readonly enabled?: boolean;
@@ -1030,18 +1031,36 @@ function mainFailoverPolicy({
   }
   if (exhaustedUntil <= nowMs) return null;
 
-  const candidates = lead.candidates.filter((candidate) => {
+  const seen = new Set<string>();
+  const canSubstitute = (candidate: FailoverCandidate) => {
     const selection = {
       instanceId: ProviderInstanceId.make(candidate.instanceId),
       model: candidate.model,
     };
-    if (tierOf(tierPolicy, selection) !== tier) return false;
+    const key = JSON.stringify([candidate.instanceId, candidate.model]);
+    if (seen.has(key) || tierOf(tierPolicy, selection) !== tier) return false;
+    seen.add(key);
     if (isCurrent(candidate)) return true;
     const quota = quotaOf(candidate);
-    return quota.freshness === "fresh" && quota.applicableWindows.length > 0;
+    return (
+      quota.freshness === "fresh" &&
+      quota.applicableWindows.length > 0 &&
+      (quota.quotaState === "available" || quota.quotaState === "conserve")
+    );
+  };
+  const leadCandidates = lead.candidates.filter(canSubstitute);
+  const otherCandidates = Object.entries(normalized.slots)
+    .flatMap(([name, slot]) => (name === "lead" ? [] : (slot?.candidates ?? [])))
+    .filter(canSubstitute)
+    // 候选 id 只在原槽位内唯一，合并后用位置区分来自不同槽位的同名 id。
+    .map((candidate, index) => ({ ...candidate, id: `${candidate.id}:${index}` }));
+  const policyWithCandidates = (candidates: ReadonlyArray<FailoverCandidate>) => ({
+    ...normalized,
+    slots: { ...normalized.slots, lead: { ...lead, candidates } },
   });
   return {
-    policy: { ...normalized, slots: { ...normalized.slots, lead: { ...lead, candidates } } },
+    policy: policyWithCandidates(leadCandidates),
+    fallbackPolicy: otherCandidates.length > 0 ? policyWithCandidates(otherCandidates) : null,
     resetAt: DateTime.formatIso(DateTime.makeUnsafe(exhaustedUntil)),
   };
 }
@@ -1165,7 +1184,7 @@ const planFailoverCore = Effect.fn("cn.dispatchBalancer.planFailover")(function*
   const activeCounts = yield* collectActiveInstanceCounts(input.threadManagement, nowMs);
   const currentOptions = optionListToRecord(input.thread.modelSelection.options);
 
-  const result = mod.failoverTarget({
+  const request: Parameters<NonNullable<ModelpaceModule["failoverTarget"]>>[0] = {
     snapshot,
     policy: failoverPolicy,
     scoresSummary,
@@ -1182,7 +1201,13 @@ const planFailoverCore = Effect.fn("cn.dispatchBalancer.planFailover")(function*
       ? { slot: "lead", trigger: "usage_limit", resetAt: mainPolicy.resetAt }
       : { trigger: "provider_failure", excludedInstanceIds: Array.from(excludedIds) }),
     pinned: pinnedByText,
-  });
+  };
+  const leadResult = mod.failoverTarget(request);
+  // 先保留原 lead 的选号顺序和参数，再用其他槽位的同档候选补位。
+  const result =
+    !leadResult.changed && mainPolicy?.fallbackPolicy
+      ? mod.failoverTarget({ ...request, policy: mainPolicy.fallbackPolicy })
+      : leadResult;
 
   if (
     !result.changed ||
