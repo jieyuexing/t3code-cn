@@ -74,6 +74,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopHakenBridge } from "@t3tools/contracts/hakenDesktop.cn";
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
@@ -143,7 +144,7 @@ async function openWorkspace(
   threadIds: ReadonlyArray<string>,
   saved: Array<BrowserBookmark>,
   /** Headless tabs stream from the server instead of being drawn by this desktop. */
-  { headless = false, holding = false } = {},
+  { headless = false, holding = false, serverBrowser = true } = {},
 ) {
   await page.viewport(1500, 900);
   await using stack = new AsyncDisposableStack();
@@ -166,7 +167,7 @@ async function openWorkspace(
         ...threadWithHistory(id, 1),
         ...(index === 0 ? { issues: [linked] } : {}),
       })),
-      { acceptCommands: true, serverBrowser: true },
+      { acceptCommands: true, serverBrowser },
     ),
   );
   let bookmarks = saved;
@@ -289,6 +290,95 @@ const appButton = async (label: string) => {
   await vi.waitFor(() => expect(document.querySelector(selector)).not.toBeNull());
   return page.elementLocator(document.querySelector(selector)!);
 };
+
+function enableHaken({ desktopPreview = true } = {}) {
+  const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  const bridge = window.desktopBridge!;
+  const haken: DesktopHakenBridge = {
+    getMeetingStatus: async () => ({ ok: true, active: false }),
+    listMeetings: async () => ({ ok: true, items: [], limit: 20, offset: 0, hasMore: false }),
+    getMeeting: async () => ({ ok: false, code: "not_found", message: "none" }),
+    translate: async () => ({ ok: false, code: "study_no_result", message: "none" }),
+    openNative: async () => ({ ok: false, code: "open_failed", message: "failed" }),
+  };
+  window.desktopBridge = Object.assign(Object.create(bridge) as typeof bridge, {
+    haken,
+    preview: desktopPreview ? bridge.preview : undefined,
+  });
+  return {
+    [Symbol.dispose]: () => {
+      window.desktopBridge = bridge;
+      platform.mockRestore();
+    },
+  };
+}
+
+it("keeps Meetings after sortable apps and opens it from More apps", async () => {
+  using _haken = enableHaken();
+  const workspace = await openWorkspace(
+    ["meetings-a"],
+    [
+      site("a", "Mail", "https://mail.example.test/"),
+      site("b", "Docs", "https://docs.example.test/"),
+    ],
+  );
+  await using _app = workspace.app;
+  await vi.waitFor(() => expect(railApps()).toEqual(["Mail", "Docs", "Jira", "Meetings"]));
+  expect(page.getByRole("button", { name: "Meetings", exact: true }).elements()).toHaveLength(1);
+  await userEvent.dragAndDrop(await appButton("Jira"), await appButton("Docs"), { steps: 8 });
+  await vi.waitFor(() => expect(railApps()).toEqual(["Mail", "Jira", "Docs", "Meetings"]));
+  await userEvent.dragAndDrop(await appButton("Docs"), await appButton("Mail"), { steps: 8 });
+  await vi.waitFor(() => expect(railApps()).toEqual(["Docs", "Mail", "Jira", "Meetings"]));
+  expect(workspace.bookmarks().map((bookmark) => bookmark.id)).toEqual(["b", "a"]);
+
+  await page.viewport(1500, 460);
+  const more = page.getByRole("button", { name: "More apps" });
+  await expect.element(more).toBeVisible();
+  expect(railApps()).not.toContain("Meetings");
+  await userEvent.click(more);
+  await userEvent.click(page.getByRole("button", { name: "Meetings", exact: true }));
+  await expect.element(page.getByRole("heading", { name: "Meetings", level: 1 })).toBeVisible();
+  expect(workspace.router.state.location.pathname).toBe("/meetings");
+  expect(workspace.opened).toEqual([]);
+});
+
+it("remembers the Meetings pin and opens it without a browser or loaded bookmarks", async () => {
+  using _haken = enableHaken({ desktopPreview: false });
+  const storageKey = "t3code-cn:web-apps:v1";
+  const store = useWebAppStore;
+  const reloadFromStorage = async (stored: string) => {
+    store.getState().resetForTest();
+    localStorage.setItem(storageKey, stored);
+    await store.persist.rehydrate();
+  };
+  await reloadFromStorage(JSON.stringify({ state: { jiraPinned: true }, version: 1 }));
+  const workspace = await openWorkspace(["meetings-no-browser"], [], {
+    serverBrowser: false,
+    holding: true,
+  });
+  await using _app = workspace.app;
+  const meetings = page.getByRole("button", { name: "Meetings", exact: true });
+  const add = page.getByRole("button", { name: "Add apps" });
+  await expect.element(await appButton("Jira")).toHaveAttribute("aria-disabled", "true");
+  const pinned = await appButton("Meetings");
+  await expect.element(pinned).not.toHaveAttribute("aria-disabled");
+  await userEvent.click(pinned, { button: "right" });
+  await userEvent.click(page.getByRole("menuitem", { name: "Unpin" }));
+  await expect.element(meetings).not.toBeInTheDocument();
+  await reloadFromStorage(localStorage.getItem(storageKey)!);
+
+  await userEvent.click(add);
+  const pin = page.getByRole("checkbox", { name: "Meetings" });
+  await expect.element(pin).not.toBeChecked();
+  await userEvent.click(pin);
+  await reloadFromStorage(localStorage.getItem(storageKey)!);
+  await expect.element(pin).toBeChecked();
+  await userEvent.keyboard("{Escape}");
+  await userEvent.click(await appButton("Meetings"));
+  await expect.element(page.getByRole("heading", { name: "Meetings", level: 1 })).toBeVisible();
+  expect(workspace.router.state.location.pathname).toBe("/meetings");
+  expect(workspace.opened).toEqual([]);
+});
 
 it("shows each web app in its own browser tab and returns to it as it was left", async () => {
   const workspace = await openWorkspace(
@@ -413,6 +503,7 @@ it("adds, unpins and reorders web apps from the rail", async () => {
 
   await userEvent.click(page.getByRole("button", { name: "Add apps" }));
   await expect.element(page.getByRole("checkbox", { name: "Jira" })).toBeVisible();
+  expect(page.getByRole("checkbox", { name: "Meetings" }).elements()).toHaveLength(0);
   await userEvent.click(page.getByRole("checkbox", { name: "Jira" }));
   await vi.waitFor(() => expect(railApps()).not.toContain("Jira"));
   await userEvent.click(page.getByRole("checkbox", { name: "Jira" }));

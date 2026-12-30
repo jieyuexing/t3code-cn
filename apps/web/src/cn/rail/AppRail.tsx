@@ -14,13 +14,15 @@ import { CSS } from "@dnd-kit/utilities";
 import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useRouter } from "@tanstack/react-router";
-import { PanelBottomIcon, PanelRightIcon, PlusIcon, SquareMenuIcon } from "lucide-react";
+import { useGT } from "gt-react";
+import { MicIcon, PanelBottomIcon, PanelRightIcon, PlusIcon, SquareMenuIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { toggleBrowserMode } from "~/browser/mode/browserMode.cn";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
 import { isBrowserModeActive } from "~/browser/mode/browserMode.logic.cn";
 import { usePinnedBrowserStore } from "~/browser/pin/pinnedBrowserStore.cn";
+import { isHakenDesktopSupported } from "~/cn/haken/hakenDesktop.logic";
 import type { PanelLayoutControlsProps } from "~/components/chat/PanelLayoutControls";
 import { PopoverTrigger } from "~/components/ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
@@ -57,6 +59,7 @@ import {
 import { useRailConfig } from "./useRailConfig";
 import { useWebApps, webAppLabel, type WebApps } from "./useWebApps.cn";
 import { useWebAppAccounts, WebAppIcon } from "./WebAppIcon.cn";
+import { useWebAppStore } from "./webAppStore.cn";
 import type { WebApp } from "./webApps.logic.cn";
 
 export interface RailBuiltinAction {
@@ -225,8 +228,7 @@ const Separator = () => <div role="separator" className="my-1 h-px w-5 shrink-0 
 
 /**
  * The narrow bar beside the right panel: thread details and pinned built-in panels on top, pinned
- * web apps at the bottom, and a plus that pins more of either. Panel pins live on the server at
- * `/api/cn/rail`, per environment; web apps are the pinned browser bookmarks.
+ * apps at the bottom, and a plus that pins more of either.
  */
 export function AppRail(props: AppRailProps) {
   const { threadRef, builtins, controls } = props;
@@ -254,6 +256,11 @@ export function AppRail(props: AppRailProps) {
     owner === threadRef ? builtins.browser?.available === true : ownerCanOperate && ownerHasBrowser;
   const accountOf = useWebAppAccounts();
   const router = useRouter();
+  const gt = useGT();
+  const meetingsPinned = useWebAppStore((state) => state.meetingsPinned);
+  const meetings = isHakenDesktopSupported()
+    ? { label: gt({ context: "haken settings tab" })`Meetings`, pinned: meetingsPinned }
+    : null;
 
   const [nav, setNav] = useState<HTMLElement | null>(null);
   const topRef = useRef<HTMLDivElement>(null);
@@ -276,7 +283,12 @@ export function AppRail(props: AppRailProps) {
   }, [nav]);
 
   const fit = fitRailItems(config.items, available);
-  const webShown = countFittingWebApps(web.apps.length, fit, available);
+  const pinnedMeetings = meetings?.pinned ? meetings : null;
+  const appSlots = countFittingWebApps(
+    web.apps.length + (pinnedMeetings === null ? 0 : 1),
+    fit,
+    available,
+  );
 
   const click = (item: RailItem, open: () => void) => {
     const action = resolveRailClick(panel, item);
@@ -337,8 +349,8 @@ export function AppRail(props: AppRailProps) {
     );
   });
 
-  const visibleApps = web.apps.slice(0, webShown);
-  const hiddenApps = web.apps.slice(webShown);
+  const visibleApps = web.apps.slice(0, appSlots);
+  const hiddenApps = web.apps.slice(appSlots);
 
   const overflowRows = fit.hidden.map((item): RailOverflowRow => {
     const showing = isRailItemShowing(panel, item);
@@ -370,6 +382,27 @@ export function AppRail(props: AppRailProps) {
       };
     }),
   );
+
+  const meetingsRow =
+    pinnedMeetings === null
+      ? null
+      : {
+          key: "native:meetings",
+          label: pinnedMeetings.label,
+          icon: <MicIcon className="size-4" />,
+          showing: false,
+          onSelect: () => void router.navigate({ to: "/meetings", search: {} }),
+          onContextMenu: async (event: React.MouseEvent) => {
+            event.preventDefault();
+            const action = await readLocalApi()?.contextMenu.show(
+              [{ id: "unpin", label: "Unpin" }],
+              { x: event.clientX, y: event.clientY },
+            );
+            if (action === "unpin") useWebAppStore.getState().setMeetingsPinned(false);
+          },
+        };
+  const visibleMeetings = appSlots > web.apps.length ? meetingsRow : null;
+  if (meetingsRow !== null && visibleMeetings === null) overflowRows.push(meetingsRow);
 
   if (!config.enabled) return null;
 
@@ -412,26 +445,39 @@ export function AppRail(props: AppRailProps) {
         ) : null}
       </div>
       <div ref={bottomRef} className="flex shrink-0 flex-col items-center pb-2">
-        {visibleApps.length > 0 ? (
+        {appSlots > 0 ? (
           <div data-rail-web-apps className="flex flex-col items-center">
             <Separator />
-            <RailGroup
-              keys={visibleApps.map((app) => app.key)}
-              editable={web.canEdit}
-              onMove={web.move}
-            >
-              {visibleApps.map((app) => (
-                <SortableRailItem key={app.key} id={app.key}>
-                  <WebAppButton
-                    owner={owner}
-                    web={web}
-                    app={app}
-                    account={accountOf(app)}
-                    available={webAvailable}
-                  />
-                </SortableRailItem>
-              ))}
-            </RailGroup>
+            <div className="flex flex-col items-center gap-1">
+              {visibleApps.length > 0 ? (
+                <RailGroup
+                  keys={visibleApps.map((app) => app.key)}
+                  editable={web.canEdit}
+                  onMove={web.move}
+                >
+                  {visibleApps.map((app) => (
+                    <SortableRailItem key={app.key} id={app.key}>
+                      <WebAppButton
+                        owner={owner}
+                        web={web}
+                        app={app}
+                        account={accountOf(app)}
+                        available={webAvailable}
+                      />
+                    </SortableRailItem>
+                  ))}
+                </RailGroup>
+              ) : null}
+              {visibleMeetings === null ? null : (
+                <RailButton
+                  label={visibleMeetings.label}
+                  onClick={visibleMeetings.onSelect}
+                  onContextMenu={visibleMeetings.onContextMenu}
+                >
+                  {visibleMeetings.icon}
+                </RailButton>
+              )}
+            </div>
           </div>
         ) : null}
         <Separator />
@@ -472,6 +518,7 @@ export function AppRail(props: AppRailProps) {
             onChange={(next) => void save(next)}
             owner={owner}
             web={web}
+            meetings={meetings}
           >
             <PlusIcon className="size-4" />
           </RailPinPopover>

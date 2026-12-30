@@ -16,6 +16,7 @@ interface JiraMove {
 
 interface WebAppStoreState {
   readonly jiraPinned: boolean;
+  readonly meetingsPinned: boolean;
   /** The site Jira stands ahead of, per environment owning the bookmarks it is placed among. */
   readonly jiraBefore: Readonly<Record<string, string | null>>;
   /** Oldest first, and only in memory: each is kept or dropped with the order it was made in. */
@@ -25,6 +26,7 @@ interface WebAppStoreState {
   /** Which tab each app holds, newest last. Kept across reloads like the tabs themselves. */
   readonly claims: ReadonlyArray<WebAppClaim>;
   readonly setJiraPinned: (pinned: boolean) => void;
+  readonly setMeetingsPinned: (pinned: boolean) => void;
   /** Places Jira at once; the result keeps the placement, or drops it, when the order's save ends. */
   readonly placeJira: (
     owner: EnvironmentId,
@@ -38,6 +40,7 @@ interface WebAppStoreState {
 
 const initialState = {
   jiraPinned: true,
+  meetingsPinned: true,
   jiraBefore: {} as Readonly<Record<string, string | null>>,
   jiraMoves: [] as ReadonlyArray<JiraMove>,
   jiraHosts: {} as Readonly<Record<string, ReadonlyArray<string>>>,
@@ -73,6 +76,7 @@ export const useWebAppStore = create<WebAppStoreState>()(
     (set) => ({
       ...initialState,
       setJiraPinned: (jiraPinned) => set({ jiraPinned }),
+      setMeetingsPinned: (meetingsPinned) => set({ meetingsPinned }),
       placeJira: (owner, before) => {
         const move: JiraMove = { owner, before };
         set((state) => ({ jiraMoves: [...state.jiraMoves, move] }));
@@ -121,8 +125,9 @@ export const useWebAppStore = create<WebAppStoreState>()(
       name: WEB_APPS_STORAGE_KEY,
       version: 1,
       storage: createJSONStorage(() => window.localStorage),
-      partialize: ({ jiraPinned, jiraBefore, jiraHosts, claims }) => ({
+      partialize: ({ jiraPinned, meetingsPinned, jiraBefore, jiraHosts, claims }) => ({
         jiraPinned,
+        meetingsPinned,
         jiraBefore,
         jiraHosts,
         claims,
@@ -132,6 +137,7 @@ export const useWebAppStore = create<WebAppStoreState>()(
         return {
           ...current,
           jiraPinned: saved.jiraPinned !== false,
+          meetingsPinned: saved.meetingsPinned !== false,
           jiraBefore: savedRecord(saved.jiraBefore, isBefore),
           jiraHosts: savedRecord(saved.jiraHosts, isHosts),
           claims: Array.isArray(saved.claims) ? saved.claims.filter(isClaim) : current.claims,

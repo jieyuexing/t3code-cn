@@ -1,6 +1,6 @@
 # macOS 会议与翻译
 
-在 macOS T3 工作区的侧栏打开「会议」（`/meetings`），也可经命令面板「打开会议」进入。无需先选项目或创建会话，按需查看录制状态、逐字稿和纪要。从设置「会议与翻译」（`/settings/haken`）仍可打开会议页，并继续使用中英互译及本机设置与划词工具。独立签名的 `app.haken.menu` 承载 T3 菜单栏托盘、采集权限和录制控制。单独退出或重启 T3 主窗口不应中断录制。
+在 macOS T3 聊天页右侧应用栏底部点击麦克风，打开整页「会议」（`/meetings`）。也可经命令面板「打开会议」进入，无需先选项目或创建会话。会议页可按需查看录制状态、逐字稿和纪要。从设置「会议与翻译」（`/settings/haken`）仍可打开会议页，并继续使用中英互译及本机设置与划词工具。独立签名的 `app.haken.menu` 承载 T3 菜单栏托盘、采集权限和录制控制。单独退出或重启 T3 主窗口不应中断录制。
 
 ## 数据边界
 
@@ -19,6 +19,6 @@
 - `packages/contracts/package.json`（新增 `./hakenDesktop.cn` 子路径导出）
 - `packages/contracts/src/ipc.ts`（`DesktopBridge` 新增可选 `haken?`）
 - `apps/desktop/src/ipc/channels.ts`、`apps/desktop/src/ipc/DesktopIpcHandlers.ts`、`apps/desktop/src/preload.ts`
-- Web 工作区与旧设置入口分别走 `/meetings` 和 `/settings/haken`。侧栏、命令面板及 `WebQuoteCard` 复用现有导航和草稿机制。
+- Web 工作区与旧设置入口分别走 `/meetings` 和 `/settings/haken`。应用栏、命令面板及 `WebQuoteCard` 复用现有导航和草稿机制。应用栏入口可取消固定，通过「＋」加回。撤回本次入口迁移的提交可恢复左侧栏按钮。
 - `useHandleNewThread` 与 `composerDraftStore` 保留其他机器的草稿映射。引用只固定本机，`draftWorkspaceDefaults` 仍等待项目默认工作区。用户在 `BranchToolbarBranchSelector` 手动切换本地分支后保留当前工作区，自动填入分支不会取消这次等待。
 - `fork-notes/settings-panels.md`

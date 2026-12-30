@@ -1,7 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only UI copy, outside upstream catalogs */
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { PlusIcon } from "lucide-react";
+import { MicIcon, PlusIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { BookmarkDialog } from "~/browser/bookmarks/BookmarkDialog.cn";
@@ -46,16 +46,20 @@ const SectionTitle = (props: { readonly children: ReactNode }) => (
   <div className="px-2 pt-2 pb-1 font-medium text-muted-foreground text-xs">{props.children}</div>
 );
 
-/** The rail's plus: tick which built-in panels and web apps to pin, or add a website. */
+/** The rail's plus: tick which panels and apps to pin, or add a website. */
 export function RailPinPopover(props: {
   readonly config: RailConfig;
   readonly canEdit: boolean;
   readonly onChange: (next: RailConfig) => void;
   readonly owner: ScopedThreadRef;
   readonly web: WebApps;
+  readonly meetings: {
+    readonly label: string;
+    readonly pinned: boolean;
+  } | null;
   readonly children: ReactNode;
 }) {
-  const { config, canEdit, onChange, owner, web } = props;
+  const { config, canEdit, onChange, owner, web, meetings } = props;
   const [open, setOpen] = useState(false);
   // Saves to the list it was opened from, even if the rail has moved to another environment since.
   const [addingTo, setAddingTo] = useState<EnvironmentId | null>(null);
@@ -99,7 +103,7 @@ export function RailPinPopover(props: {
               />
             );
           })}
-          <SectionTitle>Web apps</SectionTitle>
+          <SectionTitle>{meetings === null ? "Web apps" : "Apps"}</SectionTitle>
           {web.hasIssues ? (
             <PinRow
               label="Jira"
@@ -129,6 +133,15 @@ export function RailPinPopover(props: {
               <BookmarkProfileTag profileId={bookmark.profileId} />
             </PinRow>
           ))}
+          {meetings === null ? null : (
+            <PinRow
+              label={meetings.label}
+              icon={<MicIcon className="size-4 text-muted-foreground" />}
+              checked={meetings.pinned}
+              disabled={false}
+              onToggle={() => useWebAppStore.getState().setMeetingsPinned(!meetings.pinned)}
+            />
+          )}
           <button
             type="button"
             disabled={!web.canEdit}
