@@ -67,9 +67,15 @@ function ThreadHandoffDialog({
     }),
   );
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
-  const [picked, setPicked] = useState<EnvironmentId | null>(initialTarget ?? null);
+  const [picked, setPicked] = useState<EnvironmentId | null>(null);
   const options = targets.data?.options ?? [];
-  const chosen = defaultHandoffTarget(options, picked);
+  const chosen =
+    picked === null && initialTarget !== undefined
+      ? defaultHandoffTarget(
+          options.filter((option) => option.environmentId === initialTarget),
+          initialTarget,
+        )
+      : defaultHandoffTarget(options, picked);
   const needsProject = chosen?.projectSelectionRequired === true;
   const project = useHandoffProject(
     threadRef,

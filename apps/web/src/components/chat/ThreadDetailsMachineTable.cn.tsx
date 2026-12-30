@@ -6,6 +6,7 @@ import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts
 import type { HostPressureLevel } from "@t3tools/contracts/resourceTelemetry";
 import { useGT } from "gt-react";
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { useHiddenThreadDetailsMachines } from "../../cn/settings/displayPrefs.cn";
 import { formatBytes } from "../../lib/formatBytes";
@@ -22,6 +23,7 @@ import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Menu, MenuCheckboxItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useMachineLoadInView, useMachineLoadReading } from "./MachineLoadReading.cn";
+import { DiskTooltip, ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
 
 export function ThreadDetailsMachineTable({
   threadRef,
@@ -38,10 +40,7 @@ export function ThreadDetailsMachineTable({
   const source = environments.find((machine) => machine.environmentId === threadRef.environmentId);
   const others = environments.filter((machine) => machine !== source);
   const ordered = source ? [source, ...others] : others;
-  const visible =
-    ordered.length === 1
-      ? ordered
-      : ordered.filter((machine) => !hidden.includes(machine.environmentId));
+  const visible = ordered.filter((machine) => !hidden.includes(machine.environmentId));
   const thread = useQuietThreadShell(isServerThread ? threadRef : null);
   const canMove = useAtomValue(canMoveThreadsAtom(threadRef.environmentId));
 
@@ -62,7 +61,9 @@ export function ThreadDetailsMachineTable({
     blocked = gt`Moving threads is unavailable on this connection.`;
   }
 
-  if (ordered.length === 0) return null;
+  if (ordered.length < 2) {
+    return <ThreadDetailsMachineLoad environmentId={threadRef.environmentId} />;
+  }
   const machineLabel =
     visible.length === ordered.length
       ? gt`Machine`
@@ -82,44 +83,40 @@ export function ThreadDetailsMachineTable({
           data-machine-load-header
           className="col-span-full grid h-[14px] grid-cols-subgrid items-center text-3xs/[14px] text-muted-foreground"
         >
-          {ordered.length === 1 ? (
-            <span className="truncate">{machineLabel}</span>
-          ) : (
-            <Menu modal={false}>
-              <MenuTrigger
-                aria-label={gt`Choose machines to show`}
-                render={
-                  <button
-                    type="button"
-                    className="flex h-full min-w-0 items-center gap-0.5 rounded-sm text-start hover:text-foreground focus-visible:outline-1 focus-visible:outline-ring"
-                  />
-                }
-              >
-                <span className="truncate">{machineLabel}</span>
-                <ChevronDownIcon className="size-2.5 shrink-0" aria-hidden />
-              </MenuTrigger>
-              <MenuPopup align="start">
-                {ordered.map(({ environmentId, label }) => (
-                  <MenuCheckboxItem
-                    key={environmentId}
-                    checked={!hidden.includes(environmentId)}
-                    closeOnClick={false}
-                    onCheckedChange={(checked) =>
-                      setHidden((previous) =>
-                        checked
-                          ? previous.filter((id) => id !== environmentId)
-                          : [...new Set([...previous, environmentId])],
-                      )
-                    }
-                  >
-                    <span dir="auto" className="truncate">
-                      {label}
-                    </span>
-                  </MenuCheckboxItem>
-                ))}
-              </MenuPopup>
-            </Menu>
-          )}
+          <Menu modal={false}>
+            <MenuTrigger
+              aria-label={gt`Choose machines to show`}
+              render={
+                <button
+                  type="button"
+                  className="flex h-full min-w-0 items-center gap-0.5 rounded-sm text-start hover:text-foreground focus-visible:outline-1 focus-visible:outline-ring"
+                />
+              }
+            >
+              <span className="truncate">{machineLabel}</span>
+              <ChevronDownIcon className="size-2.5 shrink-0" aria-hidden />
+            </MenuTrigger>
+            <MenuPopup align="start">
+              {ordered.map(({ environmentId, label }) => (
+                <MenuCheckboxItem
+                  key={environmentId}
+                  checked={!hidden.includes(environmentId)}
+                  closeOnClick={false}
+                  onCheckedChange={(checked) =>
+                    setHidden((previous) =>
+                      checked
+                        ? previous.filter((id) => id !== environmentId)
+                        : [...new Set([...previous, environmentId])],
+                    )
+                  }
+                >
+                  <span dir="auto" className="truncate">
+                    {label}
+                  </span>
+                </MenuCheckboxItem>
+              ))}
+            </MenuPopup>
+          </Menu>
           <span className="truncate">{cpu}</span>
           <span className="truncate">{memory}</span>
           <span className="truncate">{disk}</span>
@@ -165,6 +162,11 @@ function MachineLoadRow({
   const cpu = sample?.cpuUtilization == null ? null : percentOf(sample.cpuUtilization);
   const memory = sample && sample.totalMemoryBytes > 0 ? sample.availableMemoryBytes : null;
   const disk = storage?.primary ?? null;
+  const ioPressure = pressure?.io;
+  const diskPressure =
+    ioPressure === "severe" || (ioPressure === "elevated" && pressure?.disk !== "severe")
+      ? ioPressure
+      : pressure?.disk;
   const offline = gt`Not connected`;
   const reason = connected ? blocked : offline;
   const actionable = !current && reason === null;
@@ -215,8 +217,24 @@ function MachineLoadRow({
           <MachineLoadCell
             value={disk === null ? null : formatBytes(disk.freeBytes)}
             fill={disk?.usedPercent ?? null}
-            pressure={pressure?.disk}
+            pressure={current ? diskPressure : pressure?.disk}
             detail={disk === null ? undefined : gt`${{ free: formatBytes(disk.freeBytes) }} free`}
+            popup={
+              current && storage !== null ? (
+                <>
+                  <DiskTooltip
+                    storage={storage}
+                    diskPressure={pressure?.disk}
+                    pressureFreeBytes={pressure?.diskFreeBytes}
+                  />
+                  {ioPressure === "severe" || ioPressure === "elevated" ? (
+                    <span className="text-muted-foreground">
+                      {gt`Some tasks are waiting for disk reads or writes.`}
+                    </span>
+                  ) : null}
+                </>
+              ) : undefined
+            }
           />
         </>
       ) : (
@@ -269,14 +287,22 @@ function MachineLoadCell({
   fill,
   pressure,
   detail = value ?? undefined,
+  popup,
 }: {
   readonly value: string | null;
   readonly fill: number | null;
   readonly pressure: HostPressureLevel | undefined;
   readonly detail?: string | undefined;
+  readonly popup?: ReactNode;
 }) {
-  return (
-    <span data-machine-load-cell role="img" aria-label={detail} className="min-w-0">
+  const cell = (
+    <span
+      data-machine-load-cell
+      role="img"
+      aria-label={detail}
+      tabIndex={popup === undefined ? undefined : 0}
+      className="min-w-0 rounded-sm focus-visible:outline-1 focus-visible:outline-ring"
+    >
       <span
         className="block h-[3px] overflow-hidden rounded-full bg-border group-hover/machine:hidden group-focus-visible/machine:hidden"
         aria-hidden
@@ -305,5 +331,15 @@ function MachineLoadCell({
         {value ?? "-"}
       </span>
     </span>
+  );
+  return popup === undefined ? (
+    cell
+  ) : (
+    <Tooltip>
+      <TooltipTrigger render={cell} />
+      <TooltipPopup>
+        <div className="flex flex-col gap-1">{popup}</div>
+      </TooltipPopup>
+    </Tooltip>
   );
 }
