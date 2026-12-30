@@ -858,7 +858,13 @@ describe("cross-account failover (usage_limit & turn_boundary)", () => {
       claudeAgent: {
         driver: "claudeAgent",
         enabled: true,
-        modelTiers: { "claude-opus-5-5": "T1", "claude-sonnet-5-5": "T2" },
+        modelTiers: {
+          "claude-fable-5-2": "T0",
+          "claude-opus-5-5": "T1",
+          "claude-sonnet-5-5": "T2",
+          "claude-haiku-5-5": "T3",
+          "fixture-t4": "T4",
+        },
       },
       antigravity: {
         driver: "antigravity",
@@ -926,7 +932,10 @@ describe("cross-account failover (usage_limit & turn_boundary)", () => {
     scoring: { mode: "demote", minPassRate: 0.85, minSamples: 5 },
   });
 
-  const makeFailoverProviders = (codexWeeklyUsedPercent = 100): Array<ServerProvider> => [
+  const makeFailoverProviders = (
+    codexWeeklyUsedPercent = 100,
+    opusWeeklyUsedPercent = 85,
+  ): Array<ServerProvider> => [
     makeProvider("codex", "codex", [
       {
         id: "session",
@@ -955,7 +964,7 @@ describe("cross-account failover (usage_limit & turn_boundary)", () => {
         id: "seven_day",
         label: "Weekly",
         // remaining 15% vs remainingTime ~57.1% => conserve
-        usedPercent: 85,
+        usedPercent: opusWeeklyUsedPercent,
         resetsAt: hoursLater(96),
         windowDurationMins: 10080,
       },
@@ -1013,13 +1022,13 @@ describe("cross-account failover (usage_limit & turn_boundary)", () => {
   );
 
   it.effect(
-    "planUsageLimitFailoverCn enforces ETECH T3 ceiling, bridge enablement, and provider model checks",
+    "planUsageLimitFailoverCn keeps T2 threads, respects pins and bridge enablement, and checks provider models",
     () =>
       Effect.gen(function* () {
         const stateDir = setupBridgeDir({ policy: makeFailoverPolicy() });
         const providers = makeFailoverProviders();
 
-        // Non-ETECH worker (with verified non-company project) can fail over to T4 opencode when only opencode is healthy in worker slot
+        // 主会话用 T2 时，即使是个人项目也保留原模型。
         const personalProjects = {
           getById: () =>
             Effect.succeedSome({
@@ -1036,7 +1045,7 @@ describe("cross-account failover (usage_limit & turn_boundary)", () => {
           projects: personalProjects,
           resetAt: hoursLater(120),
         });
-        expect(plainWorker?.modelSelection.instanceId).toBe("opencode");
+        expect(plainWorker).toBeNull();
 
         // Defense-in-depth: missing projects clamps tier to T3 and never routes to T4 opencode
         const unknownProjectWorker = yield* planUsageLimitFailoverCn({
@@ -1158,24 +1167,53 @@ describe("cross-account failover (usage_limit & turn_boundary)", () => {
   );
 
   it.effect(
-    "planTurnBoundaryFailoverCn handles low 5d quota, skips conserve-only, pin directives, and subagents",
+    "planTurnBoundaryFailoverCn keeps low quota and switches exhausted Opus, respecting pins and subagents",
     () =>
       Effect.gen(function* () {
         const stateDir = setupBridgeDir({ policy: makeFailoverPolicy() });
 
-        // Codex 1% remaining (usedPercent: 99) and 5-day weekly reset => switches to antigravity/gemini-4-neon
-        const blocked = yield* planTurnBoundaryFailoverCn({
+        const opusInput = {
           stateDir,
           nowMs: NOW,
-          thread: makeThread("codex", "gpt-6.3-astra"),
+          thread: makeThread("claudeAgent", "claude-opus-5-5"),
           messageText: "继续下一步",
-          providers: makeFailoverProviders(99),
+        };
+        expect(
+          yield* planTurnBoundaryFailoverCn({
+            ...opusInput,
+            providers: makeFailoverProviders(100, 99),
+          }),
+        ).toBeNull();
+
+        for (const resetAt of [hoursLater(-1), hoursLater(0.5)]) {
+          expect(
+            yield* planTurnBoundaryFailoverCn({
+              ...opusInput,
+              resetAt,
+              providers: makeFailoverProviders(100, 99),
+            }),
+          ).toBeNull();
+        }
+
+        const blocked = yield* planTurnBoundaryFailoverCn({
+          ...opusInput,
+          providers: makeFailoverProviders(100, 100),
         });
         expect(blocked?.modelSelection).toEqual({
           instanceId: "antigravity",
           model: "gemini-4-neon",
           options: [{ id: "thought_level", value: "high" }],
         });
+
+        const providersWithoutNeonQuota = [
+          ...makeFailoverProviders(100, 100).filter(
+            ({ instanceId }) => instanceId !== "antigravity",
+          ),
+          makeProvider("antigravity", "antigravity", []),
+        ];
+        expect(
+          yield* planTurnBoundaryFailoverCn({ ...opusInput, providers: providersWithoutNeonQuota }),
+        ).toBeNull();
 
         // Only conserve (usedPercent: 50 vs remainingTime 120/168=71.4%) => null
         expect(
@@ -1195,7 +1233,7 @@ describe("cross-account failover (usage_limit & turn_boundary)", () => {
             nowMs: NOW,
             thread: makeThread("codex", "gpt-6.3-astra"),
             messageText: "强制模型：codex/gpt-6.3-astra\n继续",
-            providers: makeFailoverProviders(99),
+            providers: makeFailoverProviders(100),
           }),
         ).toBeNull();
 
@@ -1212,7 +1250,7 @@ describe("cross-account failover (usage_limit & turn_boundary)", () => {
               },
             }),
             messageText: "继续",
-            providers: makeFailoverProviders(99),
+            providers: makeFailoverProviders(100),
           }),
         ).toBeNull();
       }),
@@ -1226,6 +1264,116 @@ describe("cross-account failover (usage_limit & turn_boundary)", () => {
         workspaceRoot: "/tmp/personal-tool",
       } as never),
   };
+
+  const planners = [
+    planTurnBoundaryFailoverCn,
+    (input: Parameters<typeof planTurnBoundaryFailoverCn>[0]) =>
+      planUsageLimitFailoverCn({ ...input, resetAt: hoursLater(120) }),
+  ];
+
+  it.effect("Astra outside lead cannot use other slots on exhaustion", () =>
+    Effect.gen(function* () {
+      const policy = makeFailoverPolicy();
+      const { lead } = policy.slots;
+      const [astra, opus, neon] = lead.candidates;
+      const review = {
+        balanceMode: "pace-first",
+        candidates: [
+          { ...astra!, id: "astra-review" },
+          { ...opus!, id: "sonnet-review", model: "claude-sonnet-5-5" },
+          { ...neon!, id: "hydrogen-review", model: "gemini-4-hydrogen" },
+        ],
+      };
+      const policyWithoutAstraInLead = {
+        ...policy,
+        slots: { ...policy.slots, lead: { ...lead, candidates: [opus!, neon!] }, review },
+      };
+      const input = {
+        nowMs: NOW,
+        thread: makeThread("codex", "gpt-6.3-astra"),
+        messageText: "继续",
+        providers: makeFailoverProviders(),
+        projects: personalProjects,
+      };
+      for (const plan of planners) {
+        const stateDir = setupBridgeDir({ policy: policyWithoutAstraInLead });
+        expect((yield* plan({ ...input, stateDir }))?.modelSelection.model).toBe("gemini-4-neon");
+
+        const noLeadAlternative = setupBridgeDir({
+          policy: {
+            ...policyWithoutAstraInLead,
+            slots: {
+              ...policyWithoutAstraInLead.slots,
+              lead: { ...lead, candidates: [] },
+            },
+          },
+        });
+        expect(yield* plan({ ...input, stateDir: noLeadAlternative })).toBeNull();
+      }
+    }),
+  );
+
+  it.effect("main thread failover requires the exact lead model tier on both sides", () =>
+    Effect.gen(function* () {
+      const policy = makeFailoverPolicy();
+      const { lead } = policy.slots;
+      const stateDir = setupBridgeDir({ policy });
+      const providers = makeFailoverProviders();
+      const input = {
+        stateDir,
+        nowMs: NOW,
+        messageText: "继续",
+        providers,
+        projects: personalProjects,
+      };
+      for (const plan of planners) {
+        for (const model of [
+          "claude-fable-5-2",
+          "claude-sonnet-5-5",
+          "claude-haiku-5-5",
+          "fixture-t4",
+          "unknown",
+        ]) {
+          const planForModel = yield* plan({
+            ...input,
+            thread: makeThread("claudeAgent", model),
+            providers: makeFailoverProviders(10, 100),
+          });
+          expect(planForModel, model).toBeNull();
+        }
+        for (const model of [
+          "claude-fable-5-2",
+          "claude-sonnet-5-5",
+          "claude-haiku-5-5",
+          "fixture-t4",
+          "unknown",
+        ]) {
+          const onlyNonLeadTier = setupBridgeDir({
+            policy: {
+              ...policy,
+              slots: {
+                ...policy.slots,
+                lead: {
+                  ...lead,
+                  candidates: lead.candidates
+                    .filter(({ instanceId }) => instanceId === "claudeAgent")
+                    .map((candidate) => ({ ...candidate, model })),
+                },
+              },
+            },
+          });
+          expect(
+            yield* plan({
+              ...input,
+              stateDir: onlyNonLeadTier,
+              thread: makeThread("codex", "gpt-6.3-astra"),
+            }),
+            model,
+          ).toBeNull();
+        }
+      }
+    }),
+  );
 
   const withModels = (
     providers: ReadonlyArray<ServerProvider>,
@@ -1245,6 +1393,47 @@ describe("cross-account failover (usage_limit & turn_boundary)", () => {
           } as unknown as ServerProvider)
         : provider;
     });
+
+  it.effect("keeps a bound task's T2 on send and still permits scheduled T2 recovery", () =>
+    Effect.gen(function* () {
+      const policy = makeFailoverPolicy();
+      const { worker } = policy.slots;
+      const stateDir = setupBridgeDir({
+        policy: {
+          ...policy,
+          slots: {
+            ...policy.slots,
+            worker: {
+              ...worker,
+              candidates: [
+                ...worker.candidates,
+                {
+                  id: "sonnet-worker",
+                  instanceId: "claudeAgent",
+                  model: "claude-sonnet-5-5",
+                  priority: 1,
+                },
+              ],
+            },
+          },
+        },
+      });
+      const input = {
+        stateDir,
+        nowMs: NOW,
+        thread: makeThread("codex", "gpt-6.2-sol"),
+        messageText: "定时任务",
+        providers: makeFailoverProviders(),
+        projects: personalProjects,
+      };
+      expect(yield* planTurnBoundaryFailoverCn(input)).toBeNull();
+      const recovered = yield* planScheduledFailoverCn({
+        ...input,
+        excludedInstanceIds: ["codex"],
+      });
+      expect(recovered?.modelSelection.model).toBe("claude-sonnet-5-5");
+    }),
+  );
 
   const makeScheduledPlanner = (
     stateDir: string,

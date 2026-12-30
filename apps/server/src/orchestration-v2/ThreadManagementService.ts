@@ -61,7 +61,12 @@ import {
   derivePendingBackgroundWork,
   turnItemUpdateCanEndBackgroundWork,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { latestUnheldRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import {
+  latestExecutedRun,
+  latestRootProviderFailure,
+  latestUnheldRun,
+  runRanAfter,
+} from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as Clock from "effect/Clock";
@@ -1053,9 +1058,24 @@ const make = Effect.gen(function* () {
       ) {
         return command;
       }
+      const lastRun = latestExecutedRun(projection.runs);
+      const lastFailure =
+        lastRun?.status === "failed" &&
+        lastRun.modelSelection.instanceId === projection.thread.modelSelection.instanceId &&
+        lastRun.modelSelection.model === projection.thread.modelSelection.model
+          ? latestRootProviderFailure(
+              lastRun,
+              (yield* orchestrator.getThreadRecords(command.threadId, ["turnItems"], {
+                turnItemRunId: lastRun.id,
+                turnItemTypes: ["error"],
+                turnItemStatuses: ["failed"],
+              })).turnItems,
+            )
+          : null;
       const providers = yield* providerRegistryOpt.value.getProviders;
       const failover = yield* planTurnBoundaryFailoverCn({
         thread: projection.thread,
+        resetAt: lastFailure?.class === "usage_limit" ? lastFailure.resetAt : null,
         messageText: command.text,
         threadMessageTexts: projection.messages.map((message) => message.text),
         providers,

@@ -541,7 +541,11 @@ function setupFailoverStateDir(dir: string, enabled: boolean) {
   );
 }
 
-function makeHealthyProviders(nowIso: string, resetIso: string): Array<ServerProvider> {
+function makeHealthyProviders(
+  nowIso: string,
+  resetIso: string,
+  usedPercent: number,
+): Array<ServerProvider> {
   return [
     {
       instanceId: ProviderInstanceId.make("codex"),
@@ -560,7 +564,7 @@ function makeHealthyProviders(nowIso: string, resetIso: string): Array<ServerPro
           {
             id: "weekly",
             label: "Weekly",
-            usedPercent: 100,
+            usedPercent,
             resetsAt: resetIso,
             windowDurationMins: 10080,
           },
@@ -624,6 +628,22 @@ describe("UsageLimitRecoveryWorker CN failover", () => {
       resetOffsetMs: 5 * 24 * HOUR_MS,
       failover: false,
       checkBoundary: false,
+    },
+    {
+      name: "manual next turn switches after a persisted usage limit even if the snapshot still shows 1%",
+      enabled: true,
+      resetOffsetMs: 5 * 24 * HOUR_MS,
+      failover: false,
+      checkBoundary: false,
+      boundaryAfterLimit: 99,
+    },
+    {
+      name: "manual next turn switches after a usage limit even before the provider refreshes quota",
+      enabled: true,
+      resetOffsetMs: 5 * 24 * HOUR_MS,
+      failover: false,
+      checkBoundary: false,
+      boundaryAfterLimit: 50,
     },
     {
       name: "real OrchestratorV2 integration: usage_limit failover and Web-echoed turn_boundary failover both switch provider and start a new run",
@@ -798,7 +818,9 @@ describe("UsageLimitRecoveryWorker CN failover", () => {
         ProviderRegistry.ProviderRegistry.use((registry) =>
           Effect.succeed({
             ...registry,
-            getProviders: Effect.succeed(makeHealthyProviders(checkedIso, resetIso)),
+            getProviders: Effect.succeed(
+              makeHealthyProviders(checkedIso, resetIso, scenario.boundaryAfterLimit ?? 100),
+            ),
           }),
         ),
       ).pipe(Layer.provide(ProviderRegistry.layerEmpty));
@@ -931,6 +953,27 @@ describe("UsageLimitRecoveryWorker CN failover", () => {
         const afterFail = yield* orchestrator.getThreadProjection(threadId1);
         assert.equal(afterFail.runs.length, 1);
         assert.equal(afterFail.runs[0]?.status, "failed");
+
+        if ("boundaryAfterLimit" in scenario) {
+          yield* threads.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("cmd:continue:after-limit"),
+            threadId: threadId1,
+            messageId: MessageId.make("msg:continue:after-limit"),
+            text: "Continue after the provider reported a limit",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          const resumed = yield* orchestrator.getThreadProjection(threadId1);
+          assert.lengthOf(resumed.runs, 2);
+          assert.equal(resumed.runs[1]?.modelSelection.model, "gemini-4-neon");
+          assert.lengthOf(codexTurns, 1);
+          assert.lengthOf(agyTurns, 1);
+          return;
+        }
 
         const sweep = sweeps.get("usage-limit-recovery");
         assert.isDefined(sweep);

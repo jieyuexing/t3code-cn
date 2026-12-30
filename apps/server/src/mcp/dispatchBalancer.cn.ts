@@ -25,6 +25,7 @@ import { type ServerProvider } from "@t3tools/contracts/server";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -60,11 +61,36 @@ interface BalancerBridgeConfig {
   readonly scoresPath?: string | undefined;
 }
 
+interface FailoverCandidate {
+  readonly instanceId: string;
+  readonly model: string;
+  readonly enabled?: boolean;
+}
+
 interface ModelpaceModule {
   readonly normalizeT3ConfigToSnapshot: (
     config: { readonly providers: ReadonlyArray<ServerProvider> },
     now?: number,
-  ) => unknown;
+  ) => { readonly instances: Readonly<Record<string, unknown>> };
+  readonly normalizePolicy: (policy: unknown) => {
+    readonly instances: Readonly<Record<string, unknown>>;
+    readonly slots: Readonly<
+      Record<string, { readonly candidates: ReadonlyArray<FailoverCandidate> } | undefined>
+    >;
+    readonly pacing: unknown;
+  };
+  readonly evaluateInstanceCandidate: (input: {
+    readonly instance: unknown;
+    readonly instancePolicy: unknown;
+    readonly candidate: FailoverCandidate;
+    readonly pacingConfig: unknown;
+    readonly now: number;
+  }) => {
+    readonly quotaState: string;
+    readonly freshness: string;
+    readonly applicableWindows: ReadonlyArray<unknown>;
+    readonly blockers: ReadonlyArray<{ readonly state: string; readonly resetsAt: string | null }>;
+  };
   readonly readDispatchRecords: (filePath: string) => ReadonlyArray<unknown>;
   readonly summarizeDispatchScores: (
     records: ReadonlyArray<unknown>,
@@ -588,12 +614,7 @@ function readPolicyJsonOrNull(configPath: string): Record<string, unknown> | nul
   }
 }
 
-const readTierPolicy = Effect.fn("cn.dispatchAuthority.readTierPolicy")(function* (
-  explicitStateDir: string | undefined,
-) {
-  const bridge = readBridgeConfig(yield* resolveStateDir(explicitStateDir));
-  if (!bridge) return null;
-  const policy = readPolicyJsonOrNull(bridge.configPath);
+function tierPolicyOf(policy: Record<string, unknown> | null): TierPolicy | null {
   const tiers = policy?.tiers;
   const instances = asRecord(policy?.instances);
   if (!Array.isArray(tiers) || instances === undefined) return null;
@@ -602,7 +623,14 @@ const readTierPolicy = Effect.fn("cn.dispatchAuthority.readTierPolicy")(function
     tiers: tiers.filter((tier): tier is string => typeof tier === "string"),
     instances,
     leadMaxTier: typeof leadMaxTier === "string" ? leadMaxTier : null,
-  } satisfies TierPolicy;
+  };
+}
+
+const readTierPolicy = Effect.fn("cn.dispatchAuthority.readTierPolicy")(function* (
+  explicitStateDir: string | undefined,
+) {
+  const bridge = readBridgeConfig(yield* resolveStateDir(explicitStateDir));
+  return bridge ? tierPolicyOf(readPolicyJsonOrNull(bridge.configPath)) : null;
 });
 
 /** What the Assistant settings page shows; `universe render` writes these files, so it is read-only. */
@@ -949,6 +977,75 @@ function filterScheduledPolicyCandidates(
   return { ...policy, slots: nextSlots };
 }
 
+function mainFailoverPolicy({
+  mod,
+  policy,
+  snapshot,
+  current,
+  tierPolicy,
+  tier,
+  includeSnapshot,
+  resetAt,
+  nowMs,
+}: {
+  readonly mod: ModelpaceModule;
+  readonly policy: Record<string, unknown>;
+  readonly snapshot: ReturnType<ModelpaceModule["normalizeT3ConfigToSnapshot"]>;
+  readonly current: DispatchSelection;
+  readonly tierPolicy: TierPolicy;
+  readonly tier: string;
+  readonly includeSnapshot: boolean;
+  readonly resetAt: string | null;
+  readonly nowMs: number;
+}) {
+  const normalized = mod.normalizePolicy(policy);
+  const lead = normalized.slots.lead;
+  if (!lead) return null;
+  const isCurrent = (candidate: FailoverCandidate) =>
+    candidate.instanceId === current.instanceId && candidate.model === current.model;
+  const quotaOf = (candidate: FailoverCandidate) =>
+    mod.evaluateInstanceCandidate({
+      instance: snapshot.instances[candidate.instanceId],
+      instancePolicy: normalized.instances[candidate.instanceId],
+      candidate,
+      pacingConfig: normalized.pacing,
+      now: nowMs,
+    });
+
+  let exhaustedUntil = Date.parse(resetAt ?? "") || 0;
+  if (includeSnapshot) {
+    const quota = quotaOf(
+      lead.candidates.find((candidate) => candidate.enabled !== false && isCurrent(candidate)) ?? {
+        instanceId: current.instanceId,
+        model: current.model,
+      },
+    );
+    if (quota.freshness === "fresh" && quota.quotaState === "exhausted") {
+      for (const blocker of quota.blockers) {
+        if (blocker.state === "exhausted") {
+          exhaustedUntil = Math.max(exhaustedUntil, Date.parse(blocker.resetsAt ?? "") || 0);
+        }
+      }
+    }
+  }
+  if (exhaustedUntil <= nowMs) return null;
+
+  const candidates = lead.candidates.filter((candidate) => {
+    const selection = {
+      instanceId: ProviderInstanceId.make(candidate.instanceId),
+      model: candidate.model,
+    };
+    if (tierOf(tierPolicy, selection) !== tier) return false;
+    if (isCurrent(candidate)) return true;
+    const quota = quotaOf(candidate);
+    return quota.freshness === "fresh" && quota.applicableWindows.length > 0;
+  });
+  return {
+    policy: { ...normalized, slots: { ...normalized.slots, lead: { ...lead, candidates } } },
+    resetAt: DateTime.formatIso(DateTime.makeUnsafe(exhaustedUntil)),
+  };
+}
+
 const planFailoverCore = Effect.fn("cn.dispatchBalancer.planFailover")(function* (input: {
   readonly trigger: "usage_limit" | "turn_boundary" | "provider_failure";
   readonly thread: FailoverThread;
@@ -987,11 +1084,30 @@ const planFailoverCore = Effect.fn("cn.dispatchBalancer.planFailover")(function*
   const scoresSummary = readScoresSummary(mod, bridge.scoresPath, policy.scoring);
 
   const isProviderFailure = input.trigger === "provider_failure";
+  const current = input.thread.modelSelection;
+  const tierPolicy = isProviderFailure ? null : tierPolicyOf(policy);
   let tier: string | null;
+  let mainPolicy: ReturnType<typeof mainFailoverPolicy> = null;
   if (isProviderFailure) {
     // 定时接管始终封顶 T3（策略默认 T0–T2 时保留更严档位），避免历史消息或成长资料漏入 T4。
     tier = scheduledMaxTier(policy);
   } else {
+    if (!tierPolicy?.leadMaxTier || tierOf(tierPolicy, current) !== tierPolicy.leadMaxTier) {
+      return null;
+    }
+    tier = tierPolicy.leadMaxTier;
+    mainPolicy = mainFailoverPolicy({
+      mod,
+      policy,
+      snapshot,
+      current,
+      tierPolicy,
+      tier,
+      includeSnapshot: input.trigger === "turn_boundary",
+      resetAt: input.resetAt ?? null,
+      nowMs,
+    });
+    if (!mainPolicy) return null;
     const fallbackCompanyContext: CompanyDataContext = {
       threadTags: input.thread.tags,
       threadTitle: input.thread.title,
@@ -1019,12 +1135,16 @@ const planFailoverCore = Effect.fn("cn.dispatchBalancer.planFailover")(function*
           )
         : fallbackCompanyContext;
     const companyReason = yield* findCompanyData(companyContext, stateDir);
-    // 纵深防御：命中公司资料或无法核实所属项目元数据时，强制收紧到 T3 上限（绝不切入 T4）。
-    tier = companyReason !== null || !projectResolved ? COMPANY_DATA_MAX_TIER : null;
+    if (
+      (companyReason !== null || !projectResolved) &&
+      tierPolicy.tiers.indexOf(tier) > tierPolicy.tiers.indexOf(COMPANY_DATA_MAX_TIER)
+    ) {
+      return null;
+    }
   }
 
-  const currentInstanceId = input.thread.modelSelection.instanceId;
-  const currentModel = input.thread.modelSelection.model;
+  const currentInstanceId = current.instanceId;
+  const currentModel = current.model;
   const excludedIds = new Set(
     isProviderFailure
       ? [
@@ -1041,7 +1161,7 @@ const planFailoverCore = Effect.fn("cn.dispatchBalancer.planFailover")(function*
         currentModel,
         excludedIds,
       )
-    : policy;
+    : mainPolicy?.policy;
   const activeCounts = yield* collectActiveInstanceCounts(input.threadManagement, nowMs);
   const currentOptions = optionListToRecord(input.thread.modelSelection.options);
 
@@ -1057,9 +1177,10 @@ const planFailoverCore = Effect.fn("cn.dispatchBalancer.planFailover")(function*
     tier,
     activeCounts,
     now: nowMs,
-    trigger: input.trigger,
-    ...(input.trigger === "usage_limit" ? { resetAt: input.resetAt ?? null } : {}),
-    ...(isProviderFailure ? { excludedInstanceIds: Array.from(excludedIds) } : {}),
+    // 主会话已经确认耗尽，沿用撞限入口的重置时间门槛和选号逻辑。
+    ...(mainPolicy
+      ? { slot: "lead", trigger: "usage_limit", resetAt: mainPolicy.resetAt }
+      : { trigger: "provider_failure", excludedInstanceIds: Array.from(excludedIds) }),
     pinned: pinnedByText,
   });
 
@@ -1089,6 +1210,9 @@ const planFailoverCore = Effect.fn("cn.dispatchBalancer.planFailover")(function*
     model: targetModel,
     ...(mappedOptions !== undefined ? { options: mappedOptions } : {}),
   };
+  if (tierPolicy && (result.slot !== "lead" || tierOf(tierPolicy, modelSelection) !== tier)) {
+    return null;
+  }
   recordInFlightLease(targetInstanceId, nowMs);
 
   const resetWaitMinutes = isProviderFailure ? null : result.resetWaitMinutes;
@@ -1136,10 +1260,7 @@ export const planUsageLimitFailoverCn = (
 
 /** 空闲轮次边界跨号故障转移规划；任何异常或未配置一律 fail-open 返回 null。 */
 export const planTurnBoundaryFailoverCn = (
-  input: Omit<
-    Parameters<typeof planFailoverCore>[0],
-    "trigger" | "resetAt" | "excludedInstanceIds"
-  > & {
+  input: Omit<Parameters<typeof planFailoverCore>[0], "trigger" | "excludedInstanceIds"> & {
     readonly messageText: string;
   },
 ): Effect.Effect<FailoverPlanResult | null> =>
