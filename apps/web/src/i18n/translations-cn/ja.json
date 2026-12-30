@@ -1584,5 +1584,17 @@
   "fa5e6d6bd0cbc3e5": "Company data protection is on",
   "fe4ced613dcf14c4": "Model and device dispatch is restricted for this thread.",
   "3fb893455042c26f": "Threads holding company material cannot be summarized here, because company data protection is not on for this thread.",
-  "733796524d3c6a7d": "A chosen thread holds company data, and this main thread is not marked for it. Nothing was added. Leave that thread out."
+  "733796524d3c6a7d": "A chosen thread holds company data, and this main thread is not marked for it. Nothing was added. Leave that thread out.",
+  "70e8fc5b45b29e33": ["Machine ", ["visible"], "/", ["total"]],
+  "d0fdb594749b9c84": "Choose machines to show",
+  "c93318ee255a7750": "Current machine",
+  "76e2fbdd0af19a6b": [["free"], " free"],
+  "96a6eae064901604": ["Continue on ", ["machine"]],
+  "66d5f126f32adbda": ["CPU ", ["cpu"], "% · ", ["available"], " memory available"],
+  "5ae4ab8de4a07e02": "Start the thread before moving it.",
+  "0072023673b916f0": "The thread's machine is disconnected.",
+  "3e7f28c1b4530c56": "The thread is running.",
+  "19929b05122f2bbc": "The thread has pending subagents.",
+  "b3c596317183e8e6": "This thread cannot move right now.",
+  "8d905417d93b443c": "Moving threads is unavailable on this connection."
 }

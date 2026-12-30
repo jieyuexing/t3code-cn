@@ -16,7 +16,7 @@ import { T } from "gt-react";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { OpenInPicker } from "./OpenInPicker";
-import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
+import { ThreadDetailsMachineTable } from "./ThreadDetailsMachineTable.cn";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 import { ThreadRepositorySections } from "./ThreadRepositorySections";
@@ -365,7 +365,10 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               <ThreadDetailsContext usage={props.usage.contextWindow} />
             ) : null,
           machineLoad: visible.machineLoad ? (
-            <ThreadDetailsMachineLoad environmentId={props.environmentId} />
+            <ThreadDetailsMachineTable
+              threadRef={activeThreadRef}
+              isServerThread={props.isServerThread}
+            />
           ) : null,
         };
         return (

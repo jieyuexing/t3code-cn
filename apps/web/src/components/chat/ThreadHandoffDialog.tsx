@@ -30,6 +30,7 @@ import {
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { Spinner } from "../ui/spinner";
 import { useHandoffProject } from "./useHandoffProject";
+import { HandoffMachineLoad } from "./MachineLoadReading.cn";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
 export function ThreadHandoffDialogHost() {
@@ -38,16 +39,22 @@ export function ThreadHandoffDialogHost() {
   const close = () => threadHandoffDialog.close(request);
   return (
     <DialogWindow key={request.id} onWindowClosed={close}>
-      <ThreadHandoffDialog threadRef={request.threadRef} onClose={close} />
+      <ThreadHandoffDialog
+        threadRef={request.threadRef}
+        initialTarget={request.payload}
+        onClose={close}
+      />
     </DialogWindow>
   );
 }
 
 function ThreadHandoffDialog({
   threadRef,
+  initialTarget,
   onClose,
 }: {
   readonly threadRef: ScopedThreadRef;
+  readonly initialTarget: EnvironmentId | undefined;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -60,7 +67,7 @@ function ThreadHandoffDialog({
     }),
   );
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
-  const [picked, setPicked] = useState<EnvironmentId | null>(null);
+  const [picked, setPicked] = useState<EnvironmentId | null>(initialTarget ?? null);
   const options = targets.data?.options ?? [];
   const chosen = defaultHandoffTarget(options, picked);
   const needsProject = chosen?.projectSelectionRequired === true;
@@ -165,6 +172,7 @@ function ThreadHandoffDialog({
                         <Var>{option.label}</Var>
                       </span>
                     </span>
+                    <HandoffMachineLoad environmentId={option.environmentId} />
                     {option.reason === null ? null : (
                       <span className="text-muted-foreground text-xs">{option.reason}</span>
                     )}
