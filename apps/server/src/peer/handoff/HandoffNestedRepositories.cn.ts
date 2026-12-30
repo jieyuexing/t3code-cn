@@ -56,6 +56,7 @@ const make = Effect.gen(function* () {
   const git = Effect.fn("HandoffNestedRepositories.git")(function* (
     cwd: string,
     args: ReadonlyArray<string>,
+    ceiling?: string,
   ) {
     return yield* process
       .run({
@@ -67,7 +68,7 @@ const make = Effect.gen(function* () {
           GIT_TERMINAL_PROMPT: "0",
           GIT_NO_LAZY_FETCH: "1",
           LC_ALL: "C",
-          GIT_CEILING_DIRECTORIES: path.dirname(cwd),
+          ...(ceiling === undefined ? {} : { GIT_CEILING_DIRECTORIES: ceiling }),
         },
       })
       .pipe(Effect.orElseSucceed(() => null));
@@ -95,8 +96,13 @@ const make = Effect.gen(function* () {
       if (ignored.code !== 0 || ignored.stdoutInvalidUtf8 || ignored.stdoutTruncated) return null;
 
       // Git 可能只返回被整体忽略的父目录。从它向下检查，到独立仓边界即停。
-      const pending = ignored.stdout
-        .split("\0")
+      const entries = ignored.stdout.split("\0");
+      // ls-files 也可能为没有跟踪文件的普通子目录列出 ./，单独确认该目录是否被忽略。
+      if (entries.includes("./")) {
+        const cwdIgnored = yield* git(root, ["check-ignore", "--quiet", "--", "."]);
+        if (cwdIgnored?.code !== 1) return null;
+      }
+      const pending = entries
         .filter((entry) => entry.endsWith("/"))
         .map((entry) => entry.slice(0, -1))
         .filter((entry) => !path.isAbsolute(entry) && !entry.split("/").some(ignoredDirectoryName))
@@ -153,7 +159,11 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const directory = path.join(root, entry.path);
             // 保留 Git 属主检查与常规 status 行为，并限制查找范围以免回退到外层仓。
-            const status = yield* git(directory, ["status", "--porcelain=v2", "--branch"]);
+            const status = yield* git(
+              directory,
+              ["status", "--porcelain=v2", "--branch"],
+              path.dirname(directory),
+            );
             if (
               status !== null &&
               status.code === 0 &&

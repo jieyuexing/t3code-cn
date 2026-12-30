@@ -119,13 +119,26 @@ it.live("非 Git 会话目录返回空结果", () =>
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const dir = yield* fs.makeTempDirectoryScoped({ prefix: "handoff-plain-" });
-    const service = yield* HandoffNestedRepositories.HandoffNestedRepositories;
-    expect(yield* service.scan(dir)).toEqual({ repositories: [], incomplete: false });
-    yield* createRepository(dir);
-    const child = path.join(dir, "plain");
-    yield* fs.makeDirectory(child);
-    expect(yield* service.scan(child)).toEqual({ repositories: [], incomplete: false });
-  }).pipe(Effect.provide(scanLayer)),
+    const runner = yield* ProcessRunner.ProcessRunner;
+    // 临时目录可能位于检出内，隔开夹具和它外面的真实仓。
+    const fixtureRunner = Layer.succeed(ProcessRunner.ProcessRunner, {
+      ...runner,
+      run: (input) =>
+        runner.run({
+          ...input,
+          env: { GIT_CEILING_DIRECTORIES: path.dirname(dir), ...input.env },
+        }),
+    });
+    yield* HandoffNestedRepositories.HandoffNestedRepositories.use((service) =>
+      Effect.gen(function* () {
+        expect(yield* service.scan(dir)).toEqual({ repositories: [], incomplete: false });
+        yield* createRepository(dir);
+        const child = path.join(dir, "plain");
+        yield* fs.makeDirectory(child);
+        expect(yield* service.scan(child)).toEqual({ repositories: [], incomplete: false });
+      }),
+    ).pipe(Effect.provide(HandoffNestedRepositories.layer.pipe(Layer.provide(fixtureRunner))));
+  }).pipe(Effect.provide(gitLayer)),
 );
 
 it.live("保留 Git 对不同属主的拒绝", () =>
@@ -210,4 +223,30 @@ it.live("8 秒内返回已完成的状态，未完成状态保持未知", () =>
       incomplete: true,
     });
   }).pipe(Effect.provide(gitLayer)),
+);
+
+it.live("从 Git 仓内的会话目录列出独立仓，忽略会话目录本身时返回无法检查", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "handoff-monorepo-" });
+    yield* createRepository(root);
+    yield* fs.writeFileString(
+      path.join(root, ".gitignore"),
+      "/packages/app/vendor/x/\n/packages/ignored/\n",
+    );
+    const app = path.join(root, "packages/app");
+    yield* createRepository(path.join(app, "vendor/x"));
+    yield* createRepository(path.join(root, "packages/ignored/vendor/y"));
+    const service = yield* HandoffNestedRepositories.HandoffNestedRepositories;
+    const appResult = yield* service.scan(app);
+    const ignoredResult = yield* service.scan(path.join(root, "packages/ignored"));
+    expect({ app: appResult, ignored: ignoredResult }).toEqual({
+      app: {
+        incomplete: false,
+        repositories: [{ path: "vendor/x", name: "x", uncommitted: false, unpushed: null }],
+      },
+      ignored: null,
+    });
+  }).pipe(Effect.provide(scanLayer)),
 );

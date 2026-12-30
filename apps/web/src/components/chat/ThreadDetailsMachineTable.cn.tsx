@@ -64,6 +64,7 @@ export function ThreadDetailsMachineTable({
   if (ordered.length < 2) {
     return <ThreadDetailsMachineLoad environmentId={threadRef.environmentId} />;
   }
+  const headerOnly = visible.length === 0;
   const machineLabel =
     visible.length === ordered.length
       ? gt`Machine`
@@ -76,12 +77,16 @@ export function ThreadDetailsMachineTable({
     <section
       aria-label={gt`Machine load`}
       data-thread-details-compact-rows
-      className="@container pt-0.5 pb-px"
+      // 只剩表头时也要容纳拖动手柄，避免手柄撑出滚动区后触发渐隐。
+      className={cn("@container pt-0.5 pb-px", headerOnly && "min-h-8")}
     >
       <div className="grid grid-cols-[minmax(0,90px)_minmax(26px,0.65fr)_minmax(41px,1fr)_minmax(41px,1fr)_12px] gap-x-1 ps-4.75 pe-0.5 @min-[260px]:gap-x-2 @min-[260px]:pe-1.5">
         <div
           data-machine-load-header
-          className="col-span-full grid h-[14px] grid-cols-subgrid items-center text-3xs/[14px] text-muted-foreground"
+          className={cn(
+            "col-span-full grid grid-cols-subgrid items-center text-3xs/[14px] text-muted-foreground",
+            headerOnly ? "h-7" : "h-[14px]",
+          )}
         >
           <Menu modal={false}>
             <MenuTrigger

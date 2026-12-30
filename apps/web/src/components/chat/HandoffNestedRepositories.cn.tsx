@@ -35,17 +35,29 @@ async function readRepositories(
 ): Promise<LookupResult> {
   const access = await Effect.runPromise(
     resolveDeviceHubAccess({ prepared, hubBasePath: "/api/cn" }).pipe(
+      Effect.mapError((error) =>
+        error._tag === "EnvironmentAuthInvalidError" ||
+        error._tag === "EnvironmentScopeRequiredError" ||
+        error._tag === "EnvironmentOperationForbiddenError" ||
+        error._tag === "EnvironmentConnectApprovalPendingError" ||
+        (error._tag === "RemoteEnvironmentAuthUndeclaredStatusError" &&
+          (error.status === 401 || error.status === 403))
+          ? "unauthorized"
+          : "unavailable",
+      ),
       provideAtomRuntime(appAtomRegistry, connectionAtomRuntime),
       Effect.timeout("10 seconds"),
-      Effect.option,
+      Effect.result,
     ),
     { signal },
   );
-  if (access._tag === "None") return "unauthorized";
-  const url = new URL(`${access.value.httpBase}/thread-handoff/nested-repositories`);
-  url.search = new URLSearchParams({ ...access.value.query, threadId }).toString();
+  if (access._tag === "Failure") {
+    return access.failure === "unauthorized" ? "unauthorized" : "unavailable";
+  }
+  const url = new URL(`${access.success.httpBase}/thread-handoff/nested-repositories`);
+  url.search = new URLSearchParams({ ...access.success.query, threadId }).toString();
   const response = await fetch(url, {
-    credentials: access.value.credentials ? "include" : "omit",
+    credentials: access.success.credentials ? "include" : "omit",
     redirect: "error",
     signal,
   });

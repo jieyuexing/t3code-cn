@@ -207,9 +207,11 @@ function PendingHandoffRequest(props: {
             becomes read-only.
           </T>
         </p>
-        <HandoffNestedRepositories
-          threadRef={{ environmentId: props.environmentId, threadId: item.threadId }}
-        />
+        <div className="px-1 empty:hidden">
+          <HandoffNestedRepositories
+            threadRef={{ environmentId: props.environmentId, threadId: item.threadId }}
+          />
+        </div>
         <Select
           value={target?.environmentId ?? null}
           disabled={disabled || (options.length === 0 && linkable.length === 0)}
