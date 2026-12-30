@@ -29,6 +29,7 @@ import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { LinkAccessPicker } from "../settings/LinkAccessPicker";
 import { useHandoffProject } from "./useHandoffProject";
+import { HandoffNestedRepositories } from "./HandoffNestedRepositories.cn";
 import { WorkLogRow } from "./WorkLog";
 
 const TITLE = msg("Move this thread");
@@ -206,6 +207,9 @@ function PendingHandoffRequest(props: {
             becomes read-only.
           </T>
         </p>
+        <HandoffNestedRepositories
+          threadRef={{ environmentId: props.environmentId, threadId: item.threadId }}
+        />
         <Select
           value={target?.environmentId ?? null}
           disabled={disabled || (options.length === 0 && linkable.length === 0)}

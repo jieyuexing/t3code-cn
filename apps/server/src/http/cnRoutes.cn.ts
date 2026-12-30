@@ -14,6 +14,7 @@ import { cnSshRouteLayer } from "./cnSshHttp.cn.ts";
 import { cnStatusRouteLayer } from "./cnStatusHttp.cn.ts";
 import { dockerStatusRouteLayer } from "./dockerStatusHttp.cn.ts";
 import { fileUploadRouteLayer } from "./fileUploadHttp.cn.ts";
+import { handoffNestedRepositoriesRouteLayer } from "./handoffNestedRepositoriesHttp.cn.ts";
 import { hostPowerRouteLayer } from "./hostPowerHttp.cn.ts";
 import { liveCameraRouteLayer } from "./liveCameraHttp.cn.ts";
 
@@ -28,6 +29,7 @@ export const cnRouteLayer = Layer.mergeAll(
   cnSshRouteLayer,
   cnStatusRouteLayer,
   dockerStatusRouteLayer.pipe(Layer.provide(ProcessRunner.layer)),
+  handoffNestedRepositoriesRouteLayer.pipe(Layer.provide(ProcessRunner.layer)),
   autoTagRulesRouteLayer,
   autoTagReactorLayer.pipe(Layer.provide(ProjectionStore.layer)),
   // 与 /mcp 的 camera_* 工具靠 layer 记忆化共用同一个实例。

@@ -30,6 +30,7 @@ import {
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { Spinner } from "../ui/spinner";
 import { useHandoffProject } from "./useHandoffProject";
+import { HandoffNestedRepositories } from "./HandoffNestedRepositories.cn";
 import { HandoffMachineLoad } from "./MachineLoadReading.cn";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
@@ -129,6 +130,7 @@ function ThreadHandoffDialog({
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
+          <HandoffNestedRepositories threadRef={threadRef} />
           {targets.data === null && targets.error === null ? (
             <p className="flex items-center gap-2 text-muted-foreground text-sm">
               <Spinner size="sm" />

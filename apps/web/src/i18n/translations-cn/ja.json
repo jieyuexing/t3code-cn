@@ -1596,5 +1596,28 @@
   "3e7f28c1b4530c56": "The thread is running.",
   "19929b05122f2bbc": "The thread has pending subagents.",
   "b3c596317183e8e6": "This thread cannot move right now.",
-  "8d905417d93b443c": "Moving threads is unavailable on this connection."
+  "8d905417d93b443c": "Moving threads is unavailable on this connection.",
+  "9040fe8f734e5bcc": "Could not check nested repositories.",
+  "eda0c19893ba182c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "One independent repository stays on the original machine.",
+        "other": [["count"], " independent repositories stay on the original machine."]
+      }
+    ]
+  ],
+  "e5bb543d8ca379fe": [
+    ["changedCount"],
+    " with uncommitted or unpushed changes: ",
+    ["repositories"],
+    "."
+  ],
+  "fa7eda49bff10766": [
+    "Could not verify all changes in ",
+    ["unknown", "plural", { "one": "one repository", "other": [["unknown"], " repositories"] }],
+    "."
+  ],
+  "0a85a3dc91639f89": [["remaining"], " more"]
 }
