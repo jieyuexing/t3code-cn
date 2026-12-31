@@ -882,8 +882,6 @@
   "db5b9223c7f2778d": "Full browser view is available on desktop only",
   "f21a71104a979ba4": "Web and mobile use a browser on the server and lack full browser view.",
   "431ae9d7403867f7": "Full browser view is unavailable here",
-  "614cb7779d6932a5": "No projects available",
-  "d272da5b7c7900a5": "Add a project before opening the browser.",
   "bfda98cf88f44a20": "No thread found for opening the browser",
   "b26438baba5d8584": "Summarize page",
   "318ad16095481aea": "Translate to Chinese",
@@ -1616,7 +1614,14 @@
   ],
   "fa7eda49bff10766": [
     "Could not verify all changes in ",
-    ["unknown", "plural", { "one": "one repository", "other": [["unknown"], " repositories"] }],
+    [
+      "unknown",
+      "plural",
+      {
+        "one": "one repository",
+        "other": [["unknown"], " repositories"]
+      }
+    ],
     "."
   ],
   "0a85a3dc91639f89": [["remaining"], " more"],
@@ -1626,5 +1631,11 @@
   "2c59815ccbd03147": "Could not authorize the nested repository check.",
   "8d170934df0701a4": "Checking nested repositories…",
   "629e07a185e8c794": "The nested repository check did not finish.",
-  "3212d45b79b56878": [["machine"], " is not linked to the machine hosting this thread."]
+  "3212d45b79b56878": [["machine"], " is not linked to the machine hosting this thread."],
+  "9b0f0cd7ed4f2db3": "ブラウザーのワークスペースを表示するには、チャットを開いてください。",
+  "c9031748ce8951d4": "ブラウザーのタブの固定を解除",
+  "3c2f6768deb49119": "ブラウザーのタブを固定",
+  "bbc1257c010865eb": "タブのスリープを許可",
+  "00506b911d2204da": "タブを常にアクティブにする",
+  "7bc30f47d1b657a3": "このチャット用のブラウザータブを開く"
 }

@@ -189,7 +189,13 @@ const webAppName = (app: WebApp, account: string | null) =>
   account === null ? webAppLabel(app) : `${webAppLabel(app)} (${account})`;
 
 /** Right click on a web app. `slot` is the app on the rail that a hidden one can take over from. */
-async function showWebAppMenu(event: React.MouseEvent, web: WebApps, app: WebApp, slot?: WebApp) {
+async function showWebAppMenu(
+  event: React.MouseEvent,
+  web: WebApps,
+  app: WebApp,
+  gt: ReturnType<typeof useGT>,
+  slot?: WebApp,
+) {
   event.preventDefault();
   const api = readLocalApi();
   // Jira's pin is this device's own; the sites' pins and everyone's order are the bookmarks'.
@@ -204,7 +210,7 @@ async function showWebAppMenu(event: React.MouseEvent, web: WebApps, app: WebApp
         : [
             {
               id: "keep-running" as const,
-              label: running ? "Allow tab to sleep" : "Keep tab running",
+              label: running ? gt`Allow tab to sleep` : gt`Keep tab running`,
             },
           ]),
       ...(canUnpin ? [{ id: "unpin" as const, label: "Unpin" }] : []),
@@ -224,6 +230,7 @@ function WebAppButton(props: {
   readonly available: boolean;
 }) {
   const { owner, web, app, account, available } = props;
+  const gt = useGT();
   const showing = web.showing(app);
   return (
     <RailButton
@@ -233,7 +240,7 @@ function WebAppButton(props: {
       showing={showing}
       dimmed={!available}
       onClick={() => web.click(app)}
-      onContextMenu={(event) => void showWebAppMenu(event, web, app)}
+      onContextMenu={(event) => void showWebAppMenu(event, web, app, gt)}
     >
       <WebAppIcon owner={owner} app={app} account={account} />
     </RailButton>
@@ -410,7 +417,7 @@ export function AppRail(props: AppRailProps) {
         showing: web.showing(app),
         unavailable: webAvailable ? undefined : "Unavailable in this thread",
         onSelect: () => web.click(app),
-        onContextMenu: (event) => void showWebAppMenu(event, web, app, visibleApps.at(-1)),
+        onContextMenu: (event) => void showWebAppMenu(event, web, app, gt, visibleApps.at(-1)),
       };
     }),
   );
