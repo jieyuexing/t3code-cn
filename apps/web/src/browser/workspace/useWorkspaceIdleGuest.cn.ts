@@ -156,14 +156,14 @@ export function useWorkspaceIdleGuest(input: {
 
       try {
         const idle = await bridge.canSleepWorkspaceTab?.(runtimeTabId, url, webContentsId);
-        if (!idle || invalidated || guestRef.current !== guest || !canSuspend(url)) return;
-        // 桌面回执之后直接读当前 guest，避免只依据可能尚未送达的导航事件。
-        if (guestStillOnPage(guest, webContentsId, url)) flushSync(suspend);
+        if (idle && !invalidated && guestRef.current === guest && canSuspend(url)) {
+          // 桌面回执之后直接读当前 guest，避免只依据可能尚未送达的导航事件。
+          if (guestStillOnPage(guest, webContentsId, url)) flushSync(suspend);
+        }
       } catch {
         // 取样失败时保留当前 guest，下轮再检查。
-      } finally {
-        if (stopPending === cleanup) cleanup();
       }
+      if (stopPending === cleanup) cleanup();
     }, WORKSPACE_IDLE_MS);
     return () => {
       view.clearInterval(timer);
