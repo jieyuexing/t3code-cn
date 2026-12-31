@@ -79,7 +79,6 @@ import { SidebarTreeLines } from "./sidebarFixedTree.cn";
 import { readThreadGroupMoveTargets } from "./threadGroupActions.cn";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import {
   Menu,
   MenuItem,
@@ -371,8 +370,9 @@ export function SidebarThreadGroup(props: {
         aria-expanded={caption ? undefined : !collapsed}
         onClick={props.onToggle}
         className={cn(
-          // The count ends where the rows' status icons end. A touch screen shows the menu button beside it.
-          "flex h-full min-w-0 flex-1 items-center gap-2 rounded-md ps-1.5 pe-2.5 any-pointer-coarse:pe-9 text-left outline-none",
+          // 展开时为绝对定位的菜单留出点击范围，触摸时菜单与状态并排。
+          "flex h-full min-w-0 flex-1 items-center gap-2 rounded-md ps-1.5 any-pointer-coarse:pe-9 text-left outline-none",
+          caption || collapsed ? "pe-2.5" : "pe-8",
           caption
             ? "pointer-events-none ps-6.5 text-2xs font-normal text-muted-foreground"
             : "cursor-pointer text-sm font-medium hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
@@ -417,17 +417,17 @@ export function SidebarThreadGroup(props: {
         {caption ? null : (
           <>
             {pullRequestCount > 0 ? (
-              <span className="flex shrink-0 items-center gap-0.5 text-xs font-normal text-secondary-label tabular-nums">
-                <PullRequestGlyph.pullRequest aria-hidden className="size-3" />
-                <span aria-hidden>{pullRequestLabel}</span>
-                <span className="sr-only">{gt`Pull requests: ${{ count: pullRequestLabel }}`}</span>
-              </span>
+              <span className="sr-only">{gt`Pull requests: ${{ count: pullRequestLabel }}`}</span>
             ) : null}
             <span
-              className={cn(
-                "flex min-w-3 justify-center text-xs font-normal text-secondary-label tabular-nums not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:opacity-0 not-any-pointer-coarse:group-any-hover/thread-group:opacity-0",
-                menuOpen && "not-any-pointer-coarse:opacity-0",
-              )}
+              className={
+                collapsed
+                  ? cn(
+                      "flex min-w-3 shrink-0 justify-center text-xs font-normal text-secondary-label tabular-nums not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:opacity-0 not-any-pointer-coarse:group-any-hover/thread-group:opacity-0",
+                      menuOpen && "not-any-pointer-coarse:opacity-0",
+                    )
+                  : "sr-only"
+              }
             >
               {status ? (
                 <>

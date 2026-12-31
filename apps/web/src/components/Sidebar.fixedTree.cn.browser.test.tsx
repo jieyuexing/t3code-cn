@@ -1,5 +1,6 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- fork(cn): written before upstream banned mocks (#53201); not in its legacy allowlist.
 import appCss from "../index.css?inline";
+import { THREAD_LIST_SETTLED_INITIAL_COUNT } from "@t3tools/client-runtime/state/thread-list";
 import { researchTagFor } from "@t3tools/client-runtime/state/research-threads";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -8,7 +9,7 @@ import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import { memoryLocalStorage } from "../../test/memoryLocalStorage.cn";
 import { act, render } from "../../test/render";
@@ -1341,6 +1342,143 @@ const actionButtons = (row: HTMLElement) =>
   ].filter((button) => painted(button, row));
 const hitAt = (x: number, y: number) =>
   document.elementFromPoint(x, y)?.closest("[data-thread-item]") ?? null;
+
+describe("固定目录：分组组头统计", () => {
+  const inFlow = (heading: HTMLElement) =>
+    [...heading.children].filter((part) => getComputedStyle(part).position !== "absolute");
+
+  it("展开隐藏统计，折叠用状态或会话数，读屏仍可读取六个 PR", async () => {
+    using stack = new DisposableStack();
+    const group = { id: "t3-prs", name: "T3,X,Github" };
+    const threads = (status: Status = "idle") =>
+      Array.from({ length: 4 }, (_, index) =>
+        shell(
+          {
+            id: "group-member-" + index,
+            title: "Session " + (index + 1),
+            group,
+            day: index + 1,
+            extra: {
+              ...(index === 0 && status === "done" ? { runtime: null } : {}),
+              pullRequests: Array.from({ length: index < 2 ? 2 : 1 }, (_, offset) => {
+                const number = index * 2 + offset + 1;
+                return {
+                  host: "github.com",
+                  repository: "example/demo",
+                  number,
+                  url: `https://github.com/example/demo/pull/${number}`,
+                  source: "manual",
+                  linkedAt: at(1),
+                  snapshot: null,
+                  stack: null,
+                };
+              }),
+            },
+          },
+          index === 0 ? status : "idle",
+        ),
+      );
+    const shown = await renderSidebar(stack, { threads: threads() });
+    await using _screen = shown.screen;
+    const heading = shown.heading(group.id);
+    const prLabel = /Pull requests:\s*6/;
+    await expect.element(heading).toHaveAttribute("aria-expanded", "true");
+    await expect.element(heading).toHaveAccessibleName(prLabel);
+    expect(inFlow(heading)).toHaveLength(2);
+    expect(heading.querySelectorAll("svg")).toHaveLength(1);
+    expect(shown.listed().filter((row) => row.startsWith("active:"))).toHaveLength(4);
+
+    await userEvent.click(heading);
+    await commands.resetPointer();
+    await expect.element(heading).toHaveAttribute("aria-expanded", "false");
+    await expect.element(heading).toHaveAccessibleName(prLabel);
+    expect(inFlow(heading).at(-1)?.textContent).toBe("4");
+    expect(heading.querySelectorAll("svg")).toHaveLength(1);
+    for (const [status, label] of [
+      ["input", "Input"],
+      ["approval", "Approval"],
+      ["running", "Working"],
+      ["done", "Done"],
+    ] as const) {
+      await shown.update(threads(status));
+      const indicator = inFlow(heading).at(-1);
+      expect(indicator?.textContent).toBe(label);
+      expect(indicator?.querySelector("svg")).not.toBeNull();
+      await expect.element(heading).toHaveAccessibleName(new RegExp(`${label}$`));
+      expect(heading.querySelectorAll("svg")).toHaveLength(2);
+    }
+  });
+
+  it("折叠的部分加载分组保留会话数的加号", async () => {
+    using stack = new DisposableStack();
+    const group = { id: "partial", name: "Partially loaded" };
+    const threads = Array.from({ length: THREAD_LIST_SETTLED_INITIAL_COUNT + 1 }, (_, index) =>
+      shell({
+        id: `settled-${index}`,
+        day: 1,
+        group,
+        extra: { settledOverride: "settled", settledAt: at(2) },
+      }),
+    );
+    const shown = await renderSidebar(stack, { threads, expandedShelves: true });
+    await using screen = shown.screen;
+    const heading = screen.container.querySelector<HTMLElement>(
+      '[data-sidebar-row="group:settled:partial"]',
+    )!;
+    await expect.element(heading).toHaveAttribute("aria-expanded", "false");
+    expect(inFlow(heading).at(-1)?.textContent).toBe(`${THREAD_LIST_SETTLED_INITIAL_COUNT}+`);
+    await expect
+      .element(heading)
+      .toHaveAccessibleName(`Partially loaded ${THREAD_LIST_SETTLED_INITIAL_COUNT}+`);
+  });
+
+  it("窄栏里嵌套分组的长标题和操作各自可点，菜单也可用键盘打开", async () => {
+    using stack = new DisposableStack();
+    const parent = { id: "parent", name: "Parent" };
+    const group = {
+      id: "nested",
+      name: "A long nested group title that runs past the available sidebar width",
+      parents: [parent],
+    };
+    const shown = await renderSidebar(stack, {
+      width: 200,
+      threads: [
+        shell({ id: "parent", day: 1, group: parent }),
+        shell({ id: "nested", day: 2, group }),
+      ],
+    });
+    await using _screen = shown.screen;
+    const heading = shown.heading(group.id);
+    const title = heading.querySelector<HTMLElement>("span[dir]")!;
+    const row = heading.closest("li")!;
+    const actions = row.querySelector<HTMLButtonElement>("[data-sidebar-action-for]")!;
+
+    await expect.element(heading).toHaveAttribute("aria-expanded", "true");
+    await expect.element(heading).toHaveAccessibleName(`${group.name} 1`);
+    expect(inFlow(heading)).toHaveLength(2);
+    expect(getComputedStyle(title).textOverflow).toBe("ellipsis");
+    expect(title.scrollWidth).toBeGreaterThan(title.clientWidth);
+    expect(rect(heading).left).toBeGreaterThan(rect(shown.heading(parent.id)).left);
+    await userEvent.hover(title);
+    await expect.poll(() => painted(actions, row)).toBe(true);
+    expect(rect(title).right).toBeLessThanOrEqual(rect(actions).left);
+    await userEvent.click(actions);
+    await expect.element(page.getByRole("menuitem", { name: "Hide this group" })).toBeVisible();
+    await expect.element(heading).toHaveAttribute("aria-expanded", "true");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+
+    await userEvent.click(title);
+    await expect.element(heading).toHaveAttribute("aria-expanded", "false");
+    await commands.resetPointer();
+    await userEvent.tab();
+    expect(document.activeElement).toBe(actions);
+    await expect.poll(() => painted(actions, row)).toBe(true);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("menuitem", { name: "Hide this group" })).toBeVisible();
+    await expect.element(heading).toHaveAttribute("aria-expanded", "false");
+  });
+});
 
 describe("固定目录：紧凑行和手动挂载线", () => {
   it.each([
