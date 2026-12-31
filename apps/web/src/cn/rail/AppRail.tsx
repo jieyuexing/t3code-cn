@@ -213,7 +213,14 @@ async function showWebAppMenu(
               label: running ? gt`Allow tab to sleep` : gt`Keep tab running`,
             },
           ]),
-      ...(canUnpin ? [{ id: "unpin" as const, label: "Unpin" }] : []),
+      ...(canUnpin
+        ? [
+            {
+              id: "unpin" as const,
+              label: gt({ context: "remove a shortcut from the app rail" })`Unpin`,
+            },
+          ]
+        : []),
     ],
     { x: event.clientX, y: event.clientY },
   );
@@ -351,7 +358,14 @@ export function AppRail(props: AppRailProps) {
             },
           ]
         : []),
-      ...(canEdit ? [{ id: "unpin" as const, label: "Unpin" }] : []),
+      ...(canEdit
+        ? [
+            {
+              id: "unpin" as const,
+              label: gt({ context: "remove a shortcut from the app rail" })`Unpin`,
+            },
+          ]
+        : []),
     ];
     if (entries.length === 0) return;
     const action = await api.contextMenu.show(entries, { x: event.clientX, y: event.clientY });
@@ -434,7 +448,12 @@ export function AppRail(props: AppRailProps) {
           onContextMenu: async (event: React.MouseEvent) => {
             event.preventDefault();
             const action = await readLocalApi()?.contextMenu.show(
-              [{ id: "unpin", label: "Unpin" }],
+              [
+                {
+                  id: "unpin",
+                  label: gt({ context: "remove a shortcut from the app rail" })`Unpin`,
+                },
+              ],
               { x: event.clientX, y: event.clientY },
             );
             if (action === "unpin") useWebAppStore.getState().setMeetingsPinned(false);

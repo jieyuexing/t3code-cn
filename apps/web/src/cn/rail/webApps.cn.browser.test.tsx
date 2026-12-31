@@ -97,6 +97,7 @@ import type { DesktopHakenBridge } from "@t3tools/contracts/hakenDesktop.cn";
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
+import { setLocale } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -774,6 +775,48 @@ it("discards a workspace after authorization is revoked", async () => {
   await userEvent.click(await appButton("Mail"));
   await vi.waitFor(() => expect(workspaceTabs()).toHaveLength(1));
   expect(workspaceActive()).not.toBe(originalTab);
+});
+
+it("localizes app rail unpin separately from keeping the tab running", async () => {
+  const workspace = await openWorkspace(
+    ["rail-unpin"],
+    [site("mail", "Mail", "https://mail.example.test/")],
+  );
+  await using _app = workspace.app;
+  await using _locale = { [Symbol.asyncDispose]: () => act(() => setLocale("en")) };
+
+  const mail = page.getByRole("button", { name: "Mail", exact: true });
+  await userEvent.click(mail);
+  const tabId = workspaceActive();
+  expect(tabId).toBeTruthy();
+  await userEvent.click(mail, { button: "right" });
+  await expect.element(page.getByRole("menuitem", { name: "Unpin", exact: true })).toBeVisible();
+  await expect
+    .element(page.getByRole("menuitem", { name: "Keep tab running", exact: true }))
+    .toBeVisible();
+  await captureWorkspace("rail-unpin-en");
+  await userEvent.keyboard("{Escape}");
+
+  await act(() => setLocale("zh"));
+  await userEvent.click(mail, { button: "right" });
+  const unpin = page.getByRole("menuitem", { name: "从应用栏取消固定", exact: true });
+  await expect.element(unpin).toBeVisible();
+  await captureWorkspace("rail-unpin-zh");
+  await userEvent.click(page.getByRole("menuitem", { name: "保持标签页运行", exact: true }));
+  expect(railApps()).toContain("Mail");
+
+  await userEvent.click(mail, { button: "right" });
+  await expect
+    .element(page.getByRole("menuitem", { name: "允许标签页休眠", exact: true }))
+    .toBeVisible();
+  await userEvent.click(unpin);
+  await vi.waitFor(() => expect(railApps()).not.toContain("Mail"));
+  expect(workspace.bookmarks().find((bookmark) => bookmark.id === "mail")?.pinToSidebar).toBe(
+    false,
+  );
+  expect(useBrowserWorkspaceStore.getState().environments[ENVIRONMENT_ID]?.tabs).toContainEqual(
+    expect.objectContaining({ id: tabId, keepRunning: true }),
+  );
 });
 
 it("adds, unpins and reorders web apps from the rail", async () => {
