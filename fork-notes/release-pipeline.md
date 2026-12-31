@@ -4,7 +4,7 @@ fork 的同步上游、本地构建候选、目标验证和 Release 发布的现
 
 ## 同步上游
 
-合并上游 nightly 的流程是 **merge → focused tests → web 与 desktop 构建 → 更新说明**。冲突落在插件宿主挂载点上时按 [plugin-host.md](plugin-host.md)「同步上游时」处理。
+合并上游 nightly 的流程是 **merge → focused tests → web 与 desktop 构建 → 更新说明**。内置定制模块发生冲突时，按[同步上游时](plugin-host.md#同步上游时)核对接入点和回归场景。
 
 Web 的 Tailwind 用了 `source(none)`，只扫 `apps/web/src/index.css` 里列出的 `@source`，漏掉的目录不会让构建报错，只会静默缺样式。同步上游，或在 `packages/` 新增、迁入供 Web 使用且含 Tailwind 类的共享组件时，先核对这些 `@source`，缺了就按需补精确的源目录，再做完整 Web 构建，确认产物 CSS 里有只在该包使用的类；不要放开成全仓扫描。
 

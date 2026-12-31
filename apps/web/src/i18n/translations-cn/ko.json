@@ -1637,5 +1637,15 @@
   "bbc1257c010865eb": "탭 절전 모드 허용",
   "00506b911d2204da": "탭 계속 실행",
   "7bc30f47d1b657a3": "이 채팅 전용 브라우저 탭 열기",
-  "d0c81599438f938c": "앱 표시줄에서 고정 해제"
+  "d0c81599438f938c": "앱 표시줄에서 고정 해제",
+  "a375dcd0b23c850d": "Preview",
+  "626553a646235122": "Thread notes",
+  "c28ca8b282ae2b58": "Saved locally",
+  "7e9756c206a36d27": "Local only",
+  "22bc72a626f8c5ca": "Cannot read notes. Check browser storage permissions and retry.",
+  "1eb697d6815b03a2": "Not saved. Copy your note before leaving, or free up space and retry.",
+  "0ca1cd008f10395f": "# Heading\n- [ ] To-do",
+  "7ef40e377b72c301": "Switch to Edit to start a note.",
+  "b767693af89c6105": "To-do",
+  "961ac663e24d922b": "Never sent to the agent or written to the project"
 }

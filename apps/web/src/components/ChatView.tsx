@@ -253,14 +253,8 @@ import {
 import {
   BrowserComposerContext,
   PINNED_BROWSER_WIDTH_STORAGE_KEY,
-  usePinnedBrowserStore,
 } from "../browser/pin/pinnedBrowserStore.cn";
-import { usePinnedBrowserHost } from "../browser/pin/usePinnedBrowserHost.cn";
-import { getFloatBrowserOnClose } from "../browser/floatBrowserOnClose.cn";
-import {
-  floatPanelSurfaceOnClose,
-  panelSurfaceMiniPlayerSource,
-} from "./preview/agentOpenedPreviews";
+import { closePinnedOverlay, usePinnedBrowserHost } from "../browser/pin/usePinnedBrowserHost.cn";
 import { isPreviewSupportedInRuntime } from "../previewStateStore";
 import { ThreadPreviewMiniPlayerHost } from "./preview/ThreadPreviewMiniPlayerHost";
 import { useThreadPreviewCanvasSource } from "./preview/threadPreviewMiniPlayerState";
@@ -508,6 +502,11 @@ import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
 import { MediaDrawerControl } from "~/cn/mediaDrawer/MediaDrawerControl.cn";
+import {
+  ThreadNotesButton,
+  ThreadNotesCanvas,
+  ThreadNotesScope,
+} from "~/cn/threadNotes/ThreadNotesScope.cn";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
@@ -2577,28 +2576,13 @@ export default function ChatView(props: ChatViewProps) {
   const effectiveCanOperatePreview = pinnedOverlayActive
     ? pinnedBrowser.canOperatePreview
     : canOperatePreview;
-  const closePinnedOverlay = () => {
-    const sourceRef = pinnedBrowser.sourceThreadRef;
-    const sameThread = pinnedBrowser.isSourceActiveThread;
-    if (sourceRef && isBrowserWorkspaceRef(sourceRef)) {
-      useRightPanelStore.getState().close(sourceRef);
-      return;
-    }
-    usePinnedBrowserStore.getState().unpin();
-    if (sameThread && sourceRef) {
-      const source = panelSurfaceMiniPlayerSource(activeRightPanelSurface);
-      if (source && (source.kind !== "browser" || getFloatBrowserOnClose())) {
-        floatPanelSurfaceOnClose(sourceRef, source, {
-          autoShowFloatingPreview: settings.browserAutoShowFloatingPreview,
-          previewState: pinnedBrowser.previewState,
-          deviceState: null,
-        });
-      }
-      useRightPanelStore.getState().setMaximized(sourceRef, false);
-      useRightPanelStore.getState().close(sourceRef);
-    }
-  };
-  const closePinnedOverlayStable = useStableCallback(closePinnedOverlay);
+  const closePinnedOverlayStable = useStableCallback(() =>
+    closePinnedOverlay(
+      pinnedBrowser,
+      activeRightPanelSurface,
+      settings.browserAutoShowFloatingPreview,
+    ),
+  );
   const persistThreadSettingsForNextTurn = async (input: {
     threadId: ThreadId;
     createdAt: string;
@@ -4308,7 +4292,7 @@ export default function ChatView(props: ChatViewProps) {
       ) : null}
       <div
         className={cn(
-          "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
+          "@container/thread-notes flex min-h-0 min-w-0 flex-col overflow-x-hidden",
           rightPanelMaximized ? "w-0 flex-none" : "flex-1",
         )}
         data-chat-column-maximized-away={rightPanelMaximized ? "true" : "false"}
@@ -4346,6 +4330,7 @@ export default function ChatView(props: ChatViewProps) {
             ) : null}
             {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
             {inlineRightPanelOwnsTitleBar && !railVisible ? threadPanelHeaderControl : null}
+            <ThreadNotesButton />
             <ChatHeader
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
@@ -4374,7 +4359,7 @@ export default function ChatView(props: ChatViewProps) {
           </header>
         )}
 
-        <div className="relative flex min-h-0 min-w-0 flex-1">
+        <ThreadNotesCanvas>
           <ThreadFindCanvas
             findOptions={{
               skills: timelineSkills,
@@ -5027,7 +5012,7 @@ export default function ChatView(props: ChatViewProps) {
               </>
             )}
           </ThreadFindCanvas>
-        </div>
+        </ThreadNotesCanvas>
 
         {embedded ? null : (
           <ChatTerminalDrawers
@@ -5249,7 +5234,15 @@ export default function ChatView(props: ChatViewProps) {
               : "header"
         }
       >
-        {content}
+        <ThreadNotesScope
+          threadRef={
+            routeKind === "server" && isServerThread && !embedded && !backgroundThread
+              ? activeThreadRef
+              : null
+          }
+        >
+          {content}
+        </ThreadNotesScope>
       </MediaDrawerControl>
     </FileMetadataThreadProvider>
   );

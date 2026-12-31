@@ -5,6 +5,11 @@ import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
 import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useEffect, useState } from "react";
 
+import { getFloatBrowserOnClose } from "~/browser/floatBrowserOnClose.cn";
+import {
+  floatPanelSurfaceOnClose,
+  panelSurfaceMiniPlayerSource,
+} from "~/components/preview/agentOpenedPreviews";
 import { useBrowserWorkspaceAvailable } from "~/browser/workspace/browserWorkspace.cn";
 import {
   browserWorkspaceRef,
@@ -19,6 +24,7 @@ import {
 import {
   selectThreadRightPanelState,
   useRightPanelStore,
+  type RightPanelSurface,
   type ThreadRightPanelState,
 } from "~/rightPanelStore";
 import { useEnvironmentSupportsServerBrowser, useQuietThreadShell } from "~/state/entities";
@@ -184,4 +190,30 @@ export function usePinnedBrowserHost(input: {
     serverBrowser,
     isSourceActiveThread: isSamePinnedThreadRef(sourceThreadRef, activeThreadRef),
   };
+}
+
+export function closePinnedOverlay(
+  pinnedBrowser: PinnedBrowserHostState,
+  activeRightPanelSurface: RightPanelSurface | null,
+  autoShowFloatingPreview: boolean,
+) {
+  const sourceRef = pinnedBrowser.sourceThreadRef;
+  const sameThread = pinnedBrowser.isSourceActiveThread;
+  if (sourceRef && isBrowserWorkspaceRef(sourceRef)) {
+    useRightPanelStore.getState().close(sourceRef);
+    return;
+  }
+  usePinnedBrowserStore.getState().unpin();
+  if (sameThread && sourceRef) {
+    const source = panelSurfaceMiniPlayerSource(activeRightPanelSurface);
+    if (source && (source.kind !== "browser" || getFloatBrowserOnClose())) {
+      floatPanelSurfaceOnClose(sourceRef, source, {
+        autoShowFloatingPreview,
+        previewState: pinnedBrowser.previewState,
+        deviceState: null,
+      });
+    }
+    useRightPanelStore.getState().setMaximized(sourceRef, false);
+    useRightPanelStore.getState().close(sourceRef);
+  }
 }
