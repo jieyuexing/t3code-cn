@@ -60,7 +60,7 @@ export const TREE_ROW_PADDING_CLASS_NAME = "ps-8";
 export const TREE_ROW_SIZES = {
   lead: {
     row: "min-h-[1.875rem]",
-    title: "my-px text-[1rem]/6 font-semibold",
+    title: "my-px text-[1rem]/6 font-normal",
     slot: "h-[1.875rem]",
     center: "0.9375rem",
     intrinsic: "[contain-intrinsic-size:auto_1.875rem]",

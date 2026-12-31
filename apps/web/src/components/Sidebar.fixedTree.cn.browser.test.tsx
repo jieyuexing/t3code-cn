@@ -1271,7 +1271,7 @@ describe("固定目录：紧凑行和手动挂载线", () => {
       const style = getComputedStyle(title(id));
       return [rect(surfaceOf(shown.row(id))).height, style.fontSize, style.fontWeight];
     };
-    expect(metrics("lead")).toEqual([30, "16px", "600"]);
+    expect(metrics("lead")).toEqual([30, "16px", "400"]);
     for (const id of ["zh", "en", "kid"]) expect(metrics(id), id).toEqual([22, "13px", "400"]);
     for (const id of ["plain", "host"]) {
       expect(metrics(id).slice(0, 2), id).toEqual([26, "14px"]);
