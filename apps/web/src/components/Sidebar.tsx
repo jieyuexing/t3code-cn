@@ -51,7 +51,6 @@ import {
   PROJECT_FOLDER_PREVIEW_COUNT,
   resolveOlderSettledScopes,
   canLeadThreadList,
-  THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
 } from "@t3tools/client-runtime/state/thread-list";
 import {
@@ -260,8 +259,7 @@ import {
   type SidebarRouteReveal,
   useActiveRowReveal,
 } from "./sidebar/routeReveal";
-import { isResearchAction } from "~/cn/researchThreads/researchMenu.cn";
-import { useResearchActions } from "~/cn/researchThreads/useResearchActions.cn";
+import { useThreadMenuExtras } from "./sidebar/threadMenuExtras.cn";
 import { useResearchDrag } from "~/cn/researchThreads/useSidebarResearch.cn";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { titleRegenerationToast } from "./threadTitleRegenerationToast";
@@ -301,21 +299,14 @@ import {
   logicalProjectKeys,
   sidebarTreeLevels,
   sidebarTreeRow,
-  sidebarMountLines,
+  sidebarResearchMounts,
+  sidebarResearchMountLine,
 } from "./sidebar/sidebarFixedTree.cn";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
-import { SshSidebarPanel } from "../cn/ssh/SshSidebarPanel";
-import { SshSidebarToggle } from "../cn/ssh/SshSidebarToggle";
-import { useSshStore } from "../cn/ssh/sshStore.cn";
-import {
-  ScheduledTasksSidebarHeader,
-  ScheduledTasksSidebarPanel,
-} from "../cn/scheduledTasks/ScheduledTasksSidebarPanel";
-import { ScheduledTasksSidebarToggle } from "../cn/scheduledTasks/ScheduledTasksSidebarToggle";
-import { useScheduledTasksStore } from "../cn/scheduledTasks/scheduledTasksStore.cn";
+import { useSidebarUtilityPanels } from "./sidebar/sidebarUtilityPanels.cn";
 import {
   composerDraftHasUserContent,
   DraftId,
@@ -362,12 +353,12 @@ import { SidebarGroupFilter } from "./sidebar/SidebarGroupFilterNotice.cn";
 import {
   ShowOlderSettledThreads,
   sidebarSettledPagination,
+  useSidebarSettledTail,
 } from "./sidebar/sidebarSettledPagination.cn";
 import {
   threadGroupChain,
   threadGroupSubtrees,
 } from "@t3tools/client-runtime/state/thread-group-tree";
-import { researchLinks } from "@t3tools/client-runtime/state/research-threads";
 import { useSidebarGroupFilter } from "./sidebar/sidebarGroupFilter.cn";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 
@@ -694,22 +685,8 @@ function useSidebarThreads(input: {
     routeRowThreadKey,
     delegatedUnderParent,
   );
-  const settledScopeKey = JSON.stringify([
-    projectScopeKey,
-    groupFilter.only?.id ?? null,
-    groupFilter.hidden.map(({ id }) => id),
-  ]);
-  const [settledTail, setSettledTail] = useState({
-    scopeKey: settledScopeKey,
-    count: THREAD_LIST_SETTLED_INITIAL_COUNT,
-  });
-  if (settledTail.scopeKey !== settledScopeKey) {
-    setSettledTail({ scopeKey: settledScopeKey, count: THREAD_LIST_SETTLED_INITIAL_COUNT });
-  }
-  const settledVisibleCount =
-    settledTail.scopeKey === settledScopeKey
-      ? settledTail.count
-      : THREAD_LIST_SETTLED_INITIAL_COUNT;
+  const { visibleCount: settledVisibleCount, increaseLimit: increaseSettledLimit } =
+    useSidebarSettledTail(projectScopeKey, groupFilter);
 
   const shown = (items: readonly EnvironmentThreadShell[]) =>
     groupFilter.active ? items.filter(groupFilter.includesThread) : items;
@@ -838,13 +815,7 @@ function useSidebarThreads(input: {
     olderSettledShelf,
     settledPagination,
     hiddenSettledCount,
-    showMoreSettled: () =>
-      settledPagination.showMore((fromCount) =>
-        setSettledTail((current) => ({
-          scopeKey: current.scopeKey,
-          count: (fromCount ?? current.count) + THREAD_LIST_SETTLED_PAGE_COUNT,
-        })),
-      ),
+    showMoreSettled: () => settledPagination.showMore(increaseSettledLimit),
     settledShelfExpanded,
     toggleSettledShelf: () => setSettledShelfExpanded((value) => !value),
     snoozedShelfExpanded,
@@ -1211,9 +1182,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
-  const setThreadGroup = useOrchestrationCommand(threadEnvironment.setGroup, {
-    reportFailure: false,
-  });
+  const { setThreadGroup, researchItems, runExtra } = useThreadMenuExtras();
   const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
     onError: (error) => {
       toastManager.add(
@@ -1365,8 +1334,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeDraftRedirect,
   );
   const routeThreadKey = routeThreadRef ? scopedThreadKey(routeThreadRef) : null;
-  const sshOpen = useSshStore((store) => store.open);
-  const scheduledOpen = useScheduledTasksStore((store) => store.open);
+  const utilityPanels = useSidebarUtilityPanels(routeThreadRef);
   const pagePanelRef = usePagePanelRef();
   const shortcutPanelRef = routeThreadRef ?? pagePanelRef;
 
@@ -1699,7 +1667,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
 
   const setThreadGroups = useSetThreadGroups();
-  const researchActions = useResearchActions();
   const groupActions = useThreadGroupActions({
     save: setThreadGroups,
     checkWritable: (targets) => checkThreadOperations(targets, undefined, messages),
@@ -3775,7 +3742,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   titleRegeneration: configLoaded,
                 },
                 snoozePresets,
-                research: researchActions.menuItems(thread),
+                research: researchItems(thread),
                 confirmsDelete: confirmThreadDelete,
               },
               messages,
@@ -3791,10 +3758,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           !checkThreadOperations([thread], isThreadTriageAction(clicked.value), messages)
         )
           return;
-        if (isResearchAction(clicked.value)) {
-          researchActions.run(clicked.value, thread);
-          return;
-        }
+        const extra = runExtra(clicked.value, thread);
+        if (extra) return extra;
         if (clicked.value?.startsWith("snooze:")) {
           const preset =
             clicked.value === "snooze:custom"
@@ -3810,30 +3775,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           return;
         }
         switch (clicked.value) {
-          case "set-group-lead":
-          case "clear-group-lead": {
-            if (thread.group) {
-              const result = await setThreadGroup({
-                environmentId: thread.environmentId,
-                input: {
-                  threadId: thread.id,
-                  group: thread.group,
-                  expectedGroup: thread.group,
-                  groupLead: clicked.value === "set-group-lead",
-                },
-              });
-              if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-                toastManager.add(
-                  stackedThreadToast({
-                    type: "error",
-                    title: gt`Failed to update the thread group`,
-                    description: thrownErrorMessage(squashAtomCommandFailure(result), messages),
-                  }),
-                );
-              }
-            }
-            return;
-          }
           case "group":
             openThreadGroupDialog({ kind: "add", threads: [thread] });
             return;
@@ -4141,8 +4082,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           <SidebarGroup
             className={cn(
               "z-[1]",
-              sshOpen && "hidden",
-              scheduledOpen && "[&>:not([data-scheduled-tasks-header])]:hidden",
+              utilityPanels.hideHeader && "hidden",
+              utilityPanels.replaceHeader && "[&>:not([data-scheduled-tasks-header])]:hidden",
             )}
             onBlur={(event) => {
               const next = event.relatedTarget;
@@ -4156,13 +4097,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               if (showRecentSearches) clearSearchHighlight();
             }}
           >
-            {scheduledOpen ? <ScheduledTasksSidebarHeader /> : null}
+            {utilityPanels.header}
             <SidebarThreadHeader
               hasProjects={projects.length > 0 || excludedIds.length > 0}
               projectScope={
                 <>
-                  <SshSidebarToggle />
-                  <ScheduledTasksSidebarToggle />
+                  {utilityPanels.toggles}
                   <SidebarProjectScopeMenu
                     triggerRef={projectScopeTriggerRef}
                     environments={environments}
@@ -4231,15 +4171,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           </SidebarGroup>
         }
       >
-        {sshOpen ? (
-          <SshSidebarPanel threadRef={routeThreadRef} />
-        ) : scheduledOpen ? (
-          <ScheduledTasksSidebarPanel />
-        ) : null}
-        <SidebarGroup
-          className={cn("flex-1", (sshOpen || scheduledOpen) && "hidden")}
-          role="presentation"
-        >
+        {utilityPanels.panel}
+        <SidebarGroup className={cn("flex-1", utilityPanels.open && "hidden")} role="presentation">
           {showRecentSearches ? (
             <>
               <SidebarRecentSearches
@@ -4419,20 +4352,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       dragState === null || isContextDrag
                         ? undefined
                         : groupOutlines.get(dragState.activeKey);
-                    // fork: 手动挂载只沿用现有关联，这里只决定相邻的行要不要连线。
-                    const mainByChild = fixedTree ? researchLinks(allThreads) : null;
-                    const mountLines = mainByChild
-                      ? sidebarMountLines(
-                          // 项目文件夹视图里 Active 按文件夹排，这份顺序对不上画面。
-                          projectFolders === null
-                            ? sidebarListItems
-                            : sidebarListItems.filter(
-                                (item) => item.kind === "marker" || item.section !== "active",
-                              ),
-                          (key) => threadByKey.get(key),
-                          mainByChild,
+                    const researchMounts = fixedTree
+                      ? sidebarResearchMounts(
+                          allThreads,
+                          sidebarListItems,
+                          threadByKey,
+                          projectFolders !== null,
                         )
                       : null;
+                    const draggingThreadKey = rowsAtRest ? null : (dragState?.activeKey ?? null);
                     const renderThreadRow = (
                       thread: EnvironmentThreadShell,
                       section: SidebarSection,
@@ -4482,17 +4410,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               : undefined
                           }
                           treeLevels={outline && sidebarTreeLevels(outline, groupOutlines)}
-                          mountedUnder={mainByChild?.get(threadKey)?.title}
-                          // 拖动时行在挪位，先收起挂载线；被抓起的行不留缩进。
-                          mountLine={
-                            dragState === null || rowsAtRest
-                              ? mountLines?.get(threadKey)
-                              : dragState.activeKey !== threadKey &&
-                                  mountLines?.get(threadKey) !== undefined &&
-                                  mountLines.get(threadKey) !== "start"
-                                ? "indent"
-                                : undefined
-                          }
+                          mountedUnder={researchMounts?.mainByChild.get(threadKey)?.title}
+                          mountLine={sidebarResearchMountLine(
+                            researchMounts?.lines?.get(threadKey),
+                            threadKey,
+                            draggingThreadKey,
+                          )}
                           remoteEnvironment={
                             primaryEnvironmentId !== null &&
                             thread.environmentId !== primaryEnvironmentId

@@ -35,6 +35,8 @@ import { activeDateNode, SidebarActiveDateLine } from "./SidebarActiveDate.cn";
 import {
   SidebarMountLines,
   SidebarTreeLines,
+  SidebarTreeThreadState,
+  sidebarTreeControlsClassName,
   TREE_MOUNTED_PADDING_CLASS_NAME,
   TREE_ROW_CLASS_NAME,
   TREE_ROW_PADDING_CLASS_NAME,
@@ -2044,54 +2046,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     const showCompactState = compact && !sortable?.isDragging && props.sweepAction === null;
     const compactStatus =
       !showCompactState || pendingSync || variantAction === "unsnooze" ? null : topStatus;
-    const compactStateNode = !showCompactState ? null : (
-      <>
-        {pendingSync ? (
-          <span className="shrink-0 text-xs text-secondary-label">
-            <PendingSyncLabel />
-          </span>
-        ) : variantAction === "unsnooze" && props.snoozedUntil !== null ? (
-          <span
-            className={cn(
-              "inline-flex shrink-0 items-center gap-1 text-xs text-info-foreground tabular-nums",
-              compactDefault && "@max-[12rem]/tree-row:hidden",
-            )}
-          >
-            <AlarmClockIcon aria-hidden className="size-3" />
-            <SnoozeWakeLabel snoozedUntil={props.snoozedUntil} />
-          </span>
-        ) : null}
-        {compactStatus ? (
-          <span
-            data-sidebar-row-status
-            className={cn(
-              "inline-flex shrink-0 items-center",
-              "@max-[14rem]/tree-row:absolute",
-              mounted ? "@max-[14rem]/tree-row:left-[1.0625rem]" : "@max-[14rem]/tree-row:left-4.5",
-              // 改名框占到缩进边上时让开。
-              isRenaming && "@max-[14rem]/tree-row:invisible",
-              compactStatus.className,
-            )}
-          >
-            <TopStatusIcon
-              icon={compactStatus.icon}
-              className="size-3.5 @max-[14rem]/tree-row:size-3"
-            />
-          </span>
-        ) : null}
-        {compactTime && !pendingSync && variantAction !== "unsnooze" ? (
-          <span
-            className={cn(
-              "contents tabular-nums text-secondary-label",
-              compactDefault &&
-                (compactStatus ? "@max-[14rem]/tree-row:hidden" : "@max-[12rem]/tree-row:hidden"),
-            )}
-          >
-            {compactTime}
-          </span>
-        ) : null}
-      </>
-    );
     // fork（用户 12-11 悬停不跳高）：悬停按钮始终浮在行尾、不占排版，状态只切透明度，标题宽度不变；
     // 被按钮盖住的标题尾部由 coveredByControlsClassName 淡出。Woke 标签常显，按钮常驻在它后面占位。
     const controlsFloat = cn(
@@ -2267,7 +2221,31 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ) : null}
             {pinIndicator}
             {hostPressureIcon}
-            {sortable?.isDragging || props.sweepAction !== null ? null : compactStateNode}
+            {showCompactState ? (
+              <SidebarTreeThreadState
+                defaultLayout={compactDefault}
+                mounted={mounted}
+                renaming={isRenaming}
+                pending={pendingSync ? <PendingSyncLabel /> : null}
+                wake={
+                  variantAction === "unsnooze" && props.snoozedUntil !== null ? (
+                    <SnoozeWakeLabel snoozedUntil={props.snoozedUntil} />
+                  ) : null
+                }
+                status={
+                  compactStatus && {
+                    className: compactStatus.className,
+                    icon: (
+                      <TopStatusIcon
+                        icon={compactStatus.icon}
+                        className="size-3.5 @max-[14rem]/tree-row:size-3"
+                      />
+                    ),
+                  }
+                }
+                time={pendingSync || variantAction === "unsnooze" ? null : compactTime}
+              />
+            ) : null}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
             {multiline || !shows("issues") ? null : issueBadge}
             {isRegeneratingTitle ? (
@@ -2282,17 +2260,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 className={cn(
                   "relative flex h-6 shrink-0 items-center justify-end",
                   rowSize?.slot,
-                  // 紧凑行：固定两枚按钮宽的操作区，平时空着，标题和附属信息不会进来。
                   compact
-                    ? cn(
-                        "-mr-2",
-                        hoverControlRenders
-                          ? // 极窄时按钮自带的留白就够，不再另留间隔。
-                            "w-12 @max-[14rem]/tree-row:-ms-1 @max-[14rem]/tree-row:-me-2.5 @max-[14rem]/tree-row:w-10"
-                          : !jumpHintLabel && "hidden",
-                        // 改名框两侧各外扩 4px，不能再压进去。
-                        isRenaming && "@max-[14rem]/tree-row:ms-0",
-                      )
+                    ? sidebarTreeControlsClassName(hoverControlRenders, jumpHintLabel, isRenaming)
                     : outline
                       ? "-ml-2.5 *:not-empty:ml-2.5"
                       : "ml-auto min-w-8",

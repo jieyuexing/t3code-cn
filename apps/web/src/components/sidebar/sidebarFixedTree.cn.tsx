@@ -1,7 +1,13 @@
 // fork：固定目录（用户 12-28）。会话按分组待在原位，组员缩进，竖线从组箭头往下连到最后一行。
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { researchMountLines, type MountLine } from "@t3tools/client-runtime/state/research-threads";
+import {
+  researchLinks,
+  researchMountLines,
+  type MountLine,
+} from "@t3tools/client-runtime/state/research-threads";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import { AlarmClockIcon } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 
@@ -87,10 +93,36 @@ export const TREE_MOUNTED_PADDING_CLASS_NAME = "ps-[2.5625rem]";
  */
 export type SidebarMountLine = MountLine | "indent";
 
-/** 列表行交给共享判定；组头、分区头、收起的行、未分组和「工作中」的行隔断连线。 */
-export function sidebarMountLines(
+export function sidebarResearchMounts(
+  threads: readonly EnvironmentThreadShell[],
   items: ReadonlyArray<SidebarListItem>,
-  threadOf: (key: string) => EnvironmentThreadShell | undefined,
+  threadsByKey: ReadonlyMap<string, EnvironmentThreadShell>,
+  hasProjectFolders: boolean,
+) {
+  const mainByChild = researchLinks(threads);
+  // Active 在项目文件夹内的绘制顺序与列表投影不同。
+  const lineItems = hasProjectFolders
+    ? items.filter((item) => item.kind === "marker" || item.section !== "active")
+    : items;
+  return { mainByChild, lines: sidebarMountLines(lineItems, threadsByKey, mainByChild) };
+}
+
+export function sidebarResearchMountLine(
+  line: SidebarMountLine | undefined,
+  threadKey: string,
+  draggingThreadKey: string | null,
+) {
+  if (draggingThreadKey === null) return line;
+  // 拖动期间只保留未拖行的子会话缩进。
+  return draggingThreadKey !== threadKey && line !== undefined && line !== "start"
+    ? "indent"
+    : undefined;
+}
+
+/** 列表行交给共享判定；组头、分区头、收起的行、未分组和「工作中」的行隔断连线。 */
+function sidebarMountLines(
+  items: ReadonlyArray<SidebarListItem>,
+  threadsByKey: ReadonlyMap<string, EnvironmentThreadShell>,
   mainByChild: ReadonlyMap<string, EnvironmentThreadShell>,
 ): ReadonlyMap<string, SidebarMountLine> | null {
   if (mainByChild.size === 0) return null;
@@ -98,12 +130,83 @@ export function sidebarMountLines(
     if (item.kind !== "thread" || item.hidden || !item.group || item.section === "working") {
       return null;
     }
-    const thread = threadOf(item.key);
+    const thread = threadsByKey.get(item.key);
     if (!thread) return null;
     const { key, section } = item;
     return { key, section, thread, mountedUnder: mainByChild.get(key) };
   });
   return new Map(Array.from(researchMountLines(rows), ([row, line]) => [row.key, line]));
+}
+
+export function SidebarTreeThreadState(props: {
+  readonly defaultLayout: boolean;
+  readonly mounted: boolean;
+  readonly renaming: boolean;
+  readonly pending: ReactNode;
+  readonly wake: ReactNode;
+  readonly status: { readonly className: string; readonly icon: ReactNode } | null;
+  readonly time: ReactNode;
+}) {
+  return (
+    <>
+      {props.pending ? (
+        <span className="shrink-0 text-xs text-secondary-label">{props.pending}</span>
+      ) : props.wake ? (
+        <span
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1 text-xs text-info-foreground tabular-nums",
+            props.defaultLayout && "@max-[12rem]/tree-row:hidden",
+          )}
+        >
+          <AlarmClockIcon aria-hidden className="size-3" />
+          {props.wake}
+        </span>
+      ) : null}
+      {props.status ? (
+        <span
+          data-sidebar-row-status
+          className={cn(
+            "inline-flex shrink-0 items-center",
+            "@max-[14rem]/tree-row:absolute",
+            props.mounted
+              ? "@max-[14rem]/tree-row:left-[1.0625rem]"
+              : "@max-[14rem]/tree-row:left-4.5",
+            // 改名框占到缩进边上时让开。
+            props.renaming && "@max-[14rem]/tree-row:invisible",
+            props.status.className,
+          )}
+        >
+          {props.status.icon}
+        </span>
+      ) : null}
+      {props.time ? (
+        <span
+          className={cn(
+            "contents tabular-nums text-secondary-label",
+            props.defaultLayout &&
+              (props.status ? "@max-[14rem]/tree-row:hidden" : "@max-[12rem]/tree-row:hidden"),
+          )}
+        >
+          {props.time}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+export function sidebarTreeControlsClassName(
+  showControls: boolean,
+  jumpHint: string | null | undefined,
+  renaming: boolean,
+) {
+  return cn(
+    "-mr-2",
+    showControls
+      ? "w-12 @max-[14rem]/tree-row:-ms-1 @max-[14rem]/tree-row:-me-2.5 @max-[14rem]/tree-row:w-10"
+      : !jumpHint && "hidden",
+    // 改名框两侧各外扩 4px，不能再压进去。
+    renaming && "@max-[14rem]/tree-row:ms-0",
+  );
 }
 
 /** 1px 直角挂载线，竖线落在普通组员标题的左边缘上。 */

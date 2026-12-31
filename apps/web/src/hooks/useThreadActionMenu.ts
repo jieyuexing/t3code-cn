@@ -1,3 +1,4 @@
+import { useThreadMenuExtras } from "../components/sidebar/threadMenuExtras.cn";
 import { readEnvironmentThreadGroupLead } from "../state/entities";
 import { isThreadGroupLead } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -65,8 +66,6 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import { buildPhysicalToLogicalProjectKeyMap } from "../sidebarProjectGrouping";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
-import { isResearchAction } from "../cn/researchThreads/researchMenu.cn";
-import { useResearchActions } from "../cn/researchThreads/useResearchActions.cn";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
@@ -112,8 +111,7 @@ export function useThreadActionMenu(input: {
     turnThreadIntoProject,
   } = useThreadActions();
   const setThreadGroups = useSetThreadGroups();
-  const setGroup = useOrchestrationCommand(threadEnvironment.setGroup, { reportFailure: false });
-  const research = useResearchActions();
+  const { researchItems, runExtra } = useThreadMenuExtras();
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
@@ -171,7 +169,7 @@ export function useThreadActionMenu(input: {
         ...(groups && thread.group && readEnvironmentThreadGroupLead(thread.environmentId)
           ? { groupLead: isThreadGroupLead(thread) }
           : {}),
-        research: research.menuItems(thread),
+        research: researchItems(thread),
         branch: thread.branch ?? null,
         isPinned: thread.pinnedAt != null,
         isSettled: supports.settlement && thread.settledOverride === "settled",
@@ -226,7 +224,8 @@ export function useThreadActionMenu(input: {
         }
         return;
       }
-      if (isResearchAction(action)) return research.run(action, thread);
+      const extra = runExtra(action, thread);
+      if (extra) return extra;
       if (action.startsWith("group:")) {
         // Read again: a group can be renamed or removed while the menu is open.
         const group = joinableGroups([thread])?.find((g) => g.id === action.slice("group:".length));
@@ -243,23 +242,6 @@ export function useThreadActionMenu(input: {
         }
       };
       switch (action) {
-        case "set-group-lead":
-        case "clear-group-lead": {
-          const group = thread.group;
-          if (group)
-            await reportFailure(m(msg("Failed to update the thread group")), () =>
-              setGroup({
-                environmentId: thread.environmentId,
-                input: {
-                  threadId: thread.id,
-                  group,
-                  expectedGroup: group,
-                  groupLead: action === "set-group-lead",
-                },
-              }),
-            );
-          return;
-        }
         case "group":
           openThreadGroupDialog({ kind: "add", threads: [thread] });
           return;
