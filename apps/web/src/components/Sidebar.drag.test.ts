@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { type CollisionDetection } from "@dnd-kit/core";
 import type { SortingStrategy } from "@dnd-kit/sortable";
+import { threadGroupMoveTargets } from "@t3tools/client-runtime/state/thread-group-tree";
 import {
   createSidebarCollisionDetection,
   createSidebarSortingStrategy,
@@ -15,6 +16,8 @@ import {
   type SidebarListMarker,
   type SidebarSection,
 } from "./Sidebar.logic";
+
+import { planSidebarGroupPlacement } from "./sidebar/sidebarGroupDrag.cn";
 
 const thread = (key: string, section: SidebarSection): SidebarListItem => ({
   kind: "thread",
@@ -648,5 +651,103 @@ describe("carried group rows", () => {
   it("lets a group whose members already run past the fold follow the pointer", () => {
     expect(apply(40, 0).y).toBe(40);
     expect(apply(-40, 0).y).toBe(-40);
+  });
+});
+
+describe("拖放嵌套组的排序键", () => {
+  const heading = (
+    group: string,
+    within: readonly string[] = [],
+    section: "active" | "pinned" = "active",
+  ) => ({ kind: "group" as const, key: `heading:${group}`, group, within, section });
+  const root = heading("root");
+  const left = heading("left", ["root"]);
+  const right = heading("right", ["root"]);
+  const last = heading("last", ["root"]);
+  const target = heading("target");
+  const deep = heading("deep", ["root", "left"]);
+  const keys = new Map<string, string | null>([
+    ["r", "b"],
+    ["a", "d"],
+    ["sub", "e"],
+    ["b", "f"],
+    ["c", "h"],
+    ["t", "m"],
+  ]);
+  const input = {
+    source: left,
+    target: right,
+    placement: "after",
+    ids: [...keys.keys()],
+    paths: new Map([
+      ["r", ["root"]],
+      ["a", ["root", "left"]],
+      ["sub", ["root", "left", "deep"]],
+      ["b", ["root", "right"]],
+      ["c", ["root", "last"]],
+      ["t", ["target"]],
+    ]),
+    allowedParents: new Set<string | null>(["target", null]),
+    reorderable: new Set(keys.keys()),
+    keys,
+    compare: (a: string, b: string) => keys.get(a)!.localeCompare(keys.get(b)!),
+  } satisfies Parameters<typeof planSidebarGroupPlacement>[0];
+
+  it("把整棵子树放进两个兄弟组之间，保留父组与子树内部顺序", () => {
+    const plan = planSidebarGroupPlacement(input)!;
+    expect(plan).toMatchObject({ section: "active", parentId: "root", reparent: false });
+    expect(plan.assignments.map(({ id }) => id)).toEqual(["a", "sub"]);
+    const ordered = new Map(keys);
+    for (const { id, orderKey } of plan.assignments) ordered.set(id, orderKey);
+    expect(
+      [...ordered.keys()].sort((a, b) => ordered.get(a)!.localeCompare(ordered.get(b)!)),
+    ).toEqual(["r", "b", "a", "sub", "c", "t"]);
+  });
+
+  it("中央改父级，上下沿按相邻组的位置写排序键", () => {
+    expect(planSidebarGroupPlacement({ ...input, target, placement: "inside" })).toEqual({
+      section: "active",
+      parentId: "target",
+      reparent: true,
+      assignments: [],
+    });
+    const topLevel = planSidebarGroupPlacement({ ...input, target: root, placement: "before" })!;
+    expect(topLevel).toMatchObject({ parentId: null, reparent: true });
+    expect(topLevel.assignments[0]!.orderKey < keys.get("r")!).toBe(true);
+  });
+
+  const chain = (ids: readonly string[]) => ids.map((id) => ({ id, name: id }));
+  const tooDeep = heading("level5", ["level1", "level2", "level3", "level4"]);
+  const [deepLeaf, sourceLeaf] = [
+    chain([...(tooDeep.within ?? []), tooDeep.group]),
+    chain(["root", "left", "deep"]),
+  ];
+  const groups = [deepLeaf, sourceLeaf].map((path) => ({
+    group: { ...path.at(-1)!, parents: path.slice(0, -1) },
+    archivedAt: null,
+    settledOverride: null,
+  }));
+  const allowed = threadGroupMoveTargets(groups, left.group).groups;
+
+  it.each([
+    ["自己", { target: left, placement: "inside" }],
+    ["后代", { target: deep, placement: "inside" }],
+    [
+      "超出五级",
+      {
+        target: tooDeep,
+        placement: "inside",
+        allowedParents: new Set(allowed.map(({ id }) => id)),
+      },
+    ],
+    ["跨分区", { target: heading("right", ["root"], "pinned") }],
+    ["服务器不支持嵌套", { target, placement: "inside", allowedParents: new Set<string | null>() }],
+    ["组里有离线成员", { reorderable: new Set(["a", "b", "c", "r", "t"]) }],
+    ["边界旧键缺失", { keys: new Map([...keys, ["b", null]]) }],
+    ["边界旧键无法用于分配", { keys: new Map([...keys, ["b", "legacy:key"]]) }],
+    ["来源组成员有无效旧键", { keys: new Map([...keys, ["sub", "legacy:key"]]) }],
+    ["顺序已经相同", { source: last, target: right }],
+  ] as const)("不接受%s的落点", (_label, overrides) => {
+    expect(planSidebarGroupPlacement({ ...input, ...overrides })).toBeNull();
   });
 });

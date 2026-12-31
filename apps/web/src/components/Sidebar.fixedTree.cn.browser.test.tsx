@@ -6,6 +6,7 @@ import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/ba
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Cause from "effect/Cause";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -19,6 +20,7 @@ import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { readLocalApi } from "../localApi";
 import {
   readEnvironmentServerConfigLoaded,
+  readEnvironmentThreadGroupNesting,
   readThreadShells,
   useProjects,
   useQuietThreadShells,
@@ -39,6 +41,7 @@ import type { Project } from "../types";
 import { SidebarListOptionsSection } from "./settings/SidebarListOptionsSection.cn";
 import Sidebar from "./Sidebar";
 import { SidebarProvider } from "./ui/sidebar";
+import { toastManager } from "./ui/toast";
 
 vi.mock("../state/assets", { spy: true });
 vi.mock("../state/entities", { spy: true });
@@ -815,6 +818,112 @@ it("隐藏中间的组再拖动，只写可见会话的排序键", async () => {
   );
 });
 
+it.each(["after", "inside"] as const)("子组可以拖到另一个子组的 %s 区域", async (placement) => {
+  using stack = new DisposableStack();
+  const parent = { id: "parent", name: "Parent" };
+  const left = { id: "left", name: "Left", parents: [parent] };
+  const right = { id: "right", name: "Right", parents: [parent] };
+  const threads = [
+    shell({
+      id: "root",
+      day: 5,
+      group: parent,
+      extra: { activeOrderKey: "g", activeOrderAt: at(6) },
+    }),
+    shell({ id: "a", day: 4, group: left, extra: { activeOrderKey: "h", activeOrderAt: at(6) } }),
+    shell({ id: "b", day: 3, group: right, extra: { activeOrderKey: "m", activeOrderAt: at(6) } }),
+  ];
+  const write = allowDrag(stack, threads);
+  vi.mocked(readEnvironmentThreadGroupNesting).mockReturnValue(true);
+  stack.defer(() => vi.mocked(readEnvironmentThreadGroupNesting).mockReset());
+  const shown = await renderSidebar(stack, { threads });
+  await using _shown = shown.screen;
+  const target = shown.heading("right");
+  await userEvent.dragAndDrop(shown.heading("left"), target, {
+    steps: 8,
+    targetPosition: {
+      x: 60,
+      y: placement === "after" ? target.offsetHeight - 2 : target.offsetHeight / 2,
+    },
+  });
+  await vi.waitFor(() =>
+    expect(write).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining(
+          placement === "after"
+            ? { threadId: "a", orderKey: expect.any(String) }
+            : {
+                threadId: "a",
+                group: expect.objectContaining({
+                  id: "left",
+                  parents: [parent, { id: right.id, name: right.name }],
+                }),
+              },
+        ),
+      }),
+    ),
+  );
+});
+
+it.each(["parent", "order"] as const)(
+  "拖回顶层时 %s 写入失败会报告，父级优先保存",
+  async (failure) => {
+    using stack = new DisposableStack();
+    const root = { id: "root", name: "Root" };
+    const sub = { id: "sub", name: "Subgroup", parents: [root] };
+    const target = { id: "target", name: "Target" };
+    const order = (activeOrderKey: string) => ({ activeOrderKey, activeOrderAt: at(6) });
+    const threads = [
+      shell({ id: "root", day: 5, group: root, extra: order("b") }),
+      shell({ id: "moved", day: 4, group: sub, extra: order("d") }),
+      shell({ id: "behind", day: 3, group: sub, extra: order("f") }),
+      shell({ id: "target", day: 2, group: target, extra: order("h") }),
+    ];
+    const write = allowDrag(stack, threads);
+    vi.mocked(readEnvironmentThreadGroupNesting).mockReturnValue(true);
+    stack.defer(() => vi.mocked(readEnvironmentThreadGroupNesting).mockReset());
+    write.mockImplementation(async ({ input }) =>
+      (failure === "parent" ? !input?.orderKey && input?.threadId === "behind" : !!input?.orderKey)
+        ? (AsyncResult.failure(Cause.fail(new Error("Test write failed"))) as never)
+        : AsyncResult.success(undefined),
+    );
+    const toast = vi.spyOn(toastManager, "add").mockReturnValue("group-drag-failure");
+    stack.defer(() => toast.mockRestore());
+    const shown = await renderSidebar(stack, { threads });
+    await using _shown = shown.screen;
+    const to = shown.heading("target");
+    await userEvent.dragAndDrop(shown.heading("sub"), to, {
+      steps: 8,
+      targetPosition: { x: 60, y: to.offsetHeight - 2 },
+    });
+    await vi.waitFor(() => expect(toast).toHaveBeenCalled());
+    expect(
+      write.mock.calls.map(([call]) => [call.input?.threadId, !!call.input?.orderKey]),
+    ).toEqual(
+      failure === "parent"
+        ? [
+            ["moved", false],
+            ["behind", false],
+          ]
+        : [
+            ["moved", false],
+            ["behind", false],
+            ["moved", true],
+          ],
+    );
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining(
+        failure === "parent"
+          ? {
+              title: "Some threads could not be updated",
+              actionProps: expect.objectContaining({ children: "Retry" }),
+            }
+          : { title: "Failed to reorder active threads", description: "Test write failed" },
+      ),
+    );
+  },
+);
+
 it("组过滤拖动：隐藏子组与父组一起移动并保留相对顺序", async () => {
   using stack = new DisposableStack();
   const parent = { id: "parent", name: "Parent" };
@@ -1156,7 +1265,10 @@ it.each([
     action === "group"
       ? [heading("b"), heading("a")]
       : [surface(action === "up" ? "a2" : "a1"), surface(action === "up" ? "a1" : "a2")];
-  await userEvent.dragAndDrop(from, to, { steps: 8 });
+  await userEvent.dragAndDrop(from, to, {
+    steps: 8,
+    ...(action === "group" ? { targetPosition: { x: 60, y: 2 } } : {}),
+  });
   const writes = () => write.mock.calls.flatMap(([{ input }]) => (input?.orderKey ? [input] : []));
   const expectedWrites = action === "group" ? ["b1"] : action === "up" ? ["a2"] : ["a1", "a2"];
   await expect

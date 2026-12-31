@@ -27,6 +27,7 @@ import {
   useSensors,
   type AutoScrollOptions,
   type DragEndEvent,
+  type DragMoveEvent,
   type DragOverEvent,
   type DragStartEvent,
   type Modifier,
@@ -168,6 +169,7 @@ import {
 } from "../state/environments";
 import {
   readThreadShell,
+  readThreadShells,
   useAllEnvironmentProjectSnapshotsReady,
   useDelegatedUnderParent,
   useProjects,
@@ -224,7 +226,6 @@ import {
   isSidebarNestedLinkClick,
   isTrailingDoubleClick,
   orderItemsByPreferredIds,
-  planSidebarGroupMove,
   planSidebarThreadDrop,
   resolveAdjacentThreadId,
   resolveSidebarSweepKeys,
@@ -276,12 +277,7 @@ import {
   ungrouped,
   useSetThreadGroups,
 } from "./ThreadGroupDialog";
-import {
-  outlineGroupId,
-  outlineSection,
-  SidebarThreadGroup,
-  useSidebarOutlines,
-} from "./sidebar/SidebarThreadGroup";
+import { SidebarThreadGroup, useSidebarOutlines } from "./sidebar/SidebarThreadGroup";
 import {
   sidebarGroupBlockRows,
   sidebarGroupDepth,
@@ -290,8 +286,17 @@ import {
 import {
   canStoreThreadGroup,
   openSubgroupDialog,
+  readThreadGroupMoveTargets,
   useThreadGroupActions,
 } from "./sidebar/threadGroupActions.cn";
+import {
+  planSidebarGroupPlacement,
+  sidebarGroupDropFromEvent,
+  sidebarGroupDropIndicator,
+  sidebarGroupDropOrder,
+  type SidebarGroupDrop,
+} from "./sidebar/sidebarGroupDrag.cn";
+import { SidebarGroupDropCue } from "./sidebar/SidebarGroupDropCue.cn";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { useHiddenGroupTraits, workingSoloRow } from "./sidebar/groupRowLayout.cn";
@@ -355,10 +360,7 @@ import {
   sidebarSettledPagination,
   useSidebarSettledTail,
 } from "./sidebar/sidebarSettledPagination.cn";
-import {
-  threadGroupChain,
-  threadGroupSubtrees,
-} from "@t3tools/client-runtime/state/thread-group-tree";
+import { threadGroupSubtrees } from "@t3tools/client-runtime/state/thread-group-tree";
 import { useSidebarGroupFilter } from "./sidebar/sidebarGroupFilter.cn";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 
@@ -440,7 +442,7 @@ function SidebarSortableContext({
 }: Required<
   Omit<
     Parameters<typeof createSidebarSortingStrategy>[0],
-    "cardHeight" | "slimHeight" | "ungroupedFirst" | "treeRows"
+    "cardHeight" | "slimHeight" | "ungroupedFirst" | "treeRows" | "groupDropCue"
   >
 > & {
   dragging: boolean;
@@ -450,6 +452,7 @@ function SidebarSortableContext({
   const treeRows = useSidebarListOption("fixedTree");
   const strategy = dragging
     ? createSidebarSortingStrategy({
+        groupDropCue: true,
         ungroupedFirst,
         treeRows,
         items,
@@ -1309,6 +1312,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     /** How far drop hints and a row turning into a card can reach past the list end. */
     readonly reach: number;
   } | null>(null);
+  const [groupDropIndicator, setGroupDropIndicator] =
+    useState<ReturnType<typeof sidebarGroupDropIndicator>>(null);
+  const [savingGroupDrop, setSavingGroupDrop] = useState(false);
   const dragSensorRef = useRef<SidebarPointerSensor | null>(null);
   const contextDragKeyRef = useRef<string | null>(null);
   const folderMoveRowRef = useRef<HTMLElement | null>(null);
@@ -1836,6 +1842,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const orderedThreadKeysRef = useRef(orderedThreadKeys);
   // Read changing maps/sets through refs so streamed events preserve row callbacks.
   const threadByKeyRef = useRef(threadByKey);
+  const groupOutlinesRef = useRef(groupOutlines);
   const settledThreadKeysRef = useRef(settledThreadKeys);
   const snoozedThreadKeysRef = useRef(snoozedThreadKeys);
 
@@ -2239,9 +2246,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const shiftGuard = createSidebarShiftGuard(node);
     shiftGuardRef.current = shiftGuard;
     return () => {
-      // Search replaces this list while the Sidebar stays mounted, and a drag
-      // whose rows are gone can never drop. The compiler memoizes this callback
-      // with no deps (it reads only refs), so the cleanup runs only on unmount.
+      // 搜索会换掉列表，列表卸载时结束尚未完成的拖动。
       dragSensorRef.current?.cancel();
       motion.dispose();
       shiftGuard.dispose();
@@ -2251,14 +2256,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     };
   };
 
-  const attachTreeRef = (node: HTMLUListElement) => {
+  const attachTreeRef = useStableCallback((node: HTMLUListElement) => {
     const detachMotion = attachListMotionRef(node);
     const detachTree = attachSidebarTree(node);
     return () => {
       detachTree?.();
       detachMotion();
     };
-  };
+  });
 
   // Folder rows drag out to the composer or onto another project's folder. Folders own their
   // order, so only Pinned sorts in the list.
@@ -2283,6 +2288,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (started) {
       listMotionRef.current?.release(scroll && !scroll.outside ? scroll.labelHeight : 0);
       setDragState(null);
+      setGroupDropIndicator(null);
     }
   };
   const attachDragSensor = (sensor: SidebarPointerSensor) => {
@@ -2293,18 +2299,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
   // A dragged heading carries the listed threads of its group. The callbacks below read refs
   // only: a render value here would stop the compiler from caching them.
-  const groupDragThreads = (key: string) => {
-    const groupId = outlineGroupId(key);
-    const section = outlineSection(key);
-    // A group can list in two sections. The heading carries the rows under it only.
-    return groupId === undefined
-      ? []
-      : [...threadByKeyRef.current.values()].filter(
-          (thread) =>
-            thread.group?.id === groupId &&
-            sectionByThreadKeyRef.current.get(threadShellKey(thread)) === section,
-        );
-  };
+  const groupDragThreads = (key: string) => groupOutlinesRef.current.get(key)?.members ?? [];
   const contextDragThreads = (): ReadonlyArray<ScopedThreadRef> => {
     const key = contextDragKeyRef.current;
     if (key === null) return [];
@@ -2403,7 +2398,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const dragKey = contextDragKeyRef.current ?? "";
     const threadRef = parseScopedThreadKey(dragKey);
     const title =
-      groupDragThreads(dragKey)[0]?.group?.name ||
+      groupOutlinesRef.current.get(dragKey)?.group.name ||
       (threadRef && readThreadShell(threadRef)?.title.trim()) ||
       gt`Thread`;
     moveThreadContextDragGhost(point, { title, count: threads.length });
@@ -2441,6 +2436,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectGroupsRef.current = projectGroups;
     orderedThreadKeysRef.current = orderedThreadKeys;
     threadByKeyRef.current = threadByKey;
+    groupOutlinesRef.current = groupOutlines;
     settledThreadKeysRef.current = settledThreadKeys;
     snoozedThreadKeysRef.current = snoozedThreadKeys;
     sectionByThreadKeyRef.current = sectionByThreadKey;
@@ -2816,7 +2812,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     previousShelfLayoutKeyRef.current = shelfLayoutKey;
     listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
   }, [listMotionPass, shelfLayoutKey]);
+  const updateGroupDropIndicator = (event: DragMoveEvent) => {
+    if (!groupOutlines.has(String(event.active.id))) return;
+    const drop = sidebarGroupDropFromEvent(event);
+    const list = threadListRef.current;
+    const indicator = drop && list ? sidebarGroupDropIndicator(sidebarListItems, drop, list) : null;
+    setGroupDropIndicator((current) =>
+      current?.top === indicator?.top &&
+      current?.height === indicator?.height &&
+      current?.targetId === indicator?.targetId &&
+      current?.depth === indicator?.depth &&
+      current?.placement === indicator?.placement
+        ? current
+        : indicator,
+    );
+  };
   const handleThreadDragOver = (event: DragOverEvent) => {
+    if (groupOutlines.has(String(event.active.id))) {
+      updateGroupDropIndicator(event);
+      return;
+    }
     const target = event.over
       ? resolveSidebarDropTarget(
           sidebarListItems,
@@ -2850,15 +2865,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     groupFilter.active && draggedGroupActive
       ? new Map(visibleThreads.map((thread) => [threadShellKey(thread), thread] as const))
       : threadByKey;
-  const reorderGroupMembers =
-    groupFilter.active && draggedGroupActive
-      ? threadGroupSubtrees(
-          dragState.activeSection === "pinned"
-            ? orderablePinnedThreads.filter((thread) => thread.pinnedAt != null)
-            : orderableActiveThreads,
-          groupTree,
-        )
-      : null;
   const { pinnedKeysById, activeKeysById, reorderableKeys } = deriveSidebarReorderKeys({
     enabled: dragState !== null,
     threads: listedThreads,
@@ -2882,22 +2888,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     dragState === null
       ? undefined
       : {
-          active: orderableActiveThreads.some(isThreadGroupLead)
-            ? createThreadGroupOrder({
-                rows: orderableActiveThreads,
-                section: "active",
-                keys: activeKeysById,
-                tree: groupTree,
-              })
-            : undefined,
-          pinned: pinnedWithGroupLead
-            ? createThreadGroupOrder({
-                rows: orderablePinnedThreads,
-                section: "pinned",
-                keys: pinnedKeysById,
-                tree: groupTree,
-              })
-            : undefined,
+          active:
+            draggedGroupActive || orderableActiveThreads.some(isThreadGroupLead)
+              ? createThreadGroupOrder({
+                  rows: orderableActiveThreads,
+                  section: "active",
+                  keys: activeKeysById,
+                  tree: groupTree,
+                })
+              : undefined,
+          pinned:
+            draggedGroupActive || pinnedWithGroupLead
+              ? createThreadGroupOrder({
+                  rows: orderablePinnedThreads,
+                  section: "pinned",
+                  keys: pinnedKeysById,
+                  tree: groupTree,
+                })
+              : undefined,
         };
   const draggedKey = dragState?.activeKey;
   const dragActivationY = dragState?.activationY;
@@ -2912,60 +2920,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     );
     if (dropTarget === null) return null;
     const target = dropTarget;
-    const outline = groupOutlines.get(activeKey);
-    const listed = outline?.section ?? sectionByThreadKey.get(activeKey);
+    const listed = sectionByThreadKey.get(activeKey);
     // Between folders, only a drag within Pinned changes the list.
     if (projectFolders !== null && (listed !== "pinned" || target.section !== "pinned"))
       return null;
-    if (outline) {
-      const pinned = target.section === "pinned";
-      const order = pinned ? target.pinnedOrder : target.activeOrder;
-      const current = pinned ? pinnedKeys : activeKeys;
-      if (order.every((key, index) => key === current[index])) return null;
-      // Unpinned members of a pinned group follow its pinned members and hold no place of their own.
-      const shownMembers = outline.members.filter((member) => !pinned || member.pinnedAt != null);
-      const members = reorderGroupMembers?.get(outline.group.id) ?? shownMembers;
-      // 组的位置取完整子树的首行，边界也要用同一口径。
-      const lead = (key: string | null) => {
-        const group = key === null ? null : reorderThreadsByKey.get(key)?.group;
-        const root = group ? threadGroupChain(groupTree, group)[0] : undefined;
-        const first = root ? reorderGroupMembers?.get(root.id)?.[0] : undefined;
-        return first ? threadShellKey(first) : key;
-      };
-      const index = pinned ? groupOrder?.pinned : groupOrder?.active;
-      const memberIds = members.map(threadShellKey);
-      if (index?.affected.has(outline.group.id)) memberIds.sort(index.compare);
-      const assignments = planSidebarGroupMove({
-        members: memberIds,
-        target:
-          target.bounds && reorderGroupMembers && !index
-            ? {
-                ...target,
-                bounds: { before: lead(target.bounds.before), after: lead(target.bounds.after) },
-              }
-            : target,
-        keysById: pinned ? pinnedKeysById : activeKeysById,
-        reorderableKeys,
-      });
-      const thread = shownMembers[0] ?? members[0];
-      if (!assignments || !thread) return null;
-      return {
-        target,
-        thread,
-        source: outline.section,
-        group: undefined,
-        plan: pinned
-          ? ({ kind: "reorder-pinned", order, assignments } as const)
-          : ({
-              kind: "move-active",
-              order,
-              assignments,
-              unpin: false,
-              unsettle: false,
-              unsnooze: false,
-            } as const),
-      };
-    }
     const thread = threadByKey.get(activeKey);
     if (thread === undefined || listed === undefined) return null;
     // An unpinned member of a pinned group lists under Pinned. A drop there pins it.
@@ -3024,14 +2982,154 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     return { target, thread, source, group, plan };
   };
+  const draggedOutline = draggedKey === undefined ? undefined : groupOutlines.get(draggedKey);
+  const groupSection = draggedOutline?.section;
+  const groupKeys = groupSection === "pinned" ? pinnedKeysById : activeKeysById;
+  const groupIds = draggedOutline
+    ? (groupSection === "pinned"
+        ? orderablePinnedThreads.filter((thread) => thread.pinnedAt != null)
+        : orderableActiveThreads
+      ).map(threadShellKey)
+    : [];
+  const groupMoveTargets = draggedOutline ? readThreadGroupMoveTargets(draggedOutline) : null;
+  const allowedGroupParents = new Set<string | null>(groupMoveTargets?.groups.map(({ id }) => id));
+  if (groupMoveTargets?.topLevel) allowedGroupParents.add(null);
+  const sectionGroupOrder =
+    groupSection === "pinned" || groupSection === "active" ? groupOrder?.[groupSection] : undefined;
+  const loadedGroupMembers = draggedOutline
+    ? threadGroupEditTargets(readThreadShells(), draggedOutline.group.id)
+    : EMPTY_THREADS;
+  const groupMemberAvailable = (thread: EnvironmentThreadShell) =>
+    serverConfigs.has(thread.environmentId) && operableEnvironments.has(thread.environmentId);
+  const planGroupDrop = (drop: SidebarGroupDrop) => {
+    const source = sidebarListItems.find(
+      (item) => item.kind === "group" && item.key === draggedKey,
+    );
+    const target = sidebarListItems.find((item) => item.kind === "group" && item.key === drop.id);
+    if (
+      source?.kind !== "group" ||
+      target?.kind !== "group" ||
+      !sectionGroupOrder ||
+      rowsAtRest ||
+      !loadedGroupMembers.every(groupMemberAvailable)
+    )
+      return null;
+    const planned = planSidebarGroupPlacement({
+      source,
+      target,
+      placement: drop.placement,
+      allowedParents: allowedGroupParents,
+      ids: groupIds,
+      paths: sectionGroupOrder.paths,
+      keys: groupKeys,
+      reorderable: reorderableKeys,
+      compare: sectionGroupOrder.compare,
+    });
+    if (!planned) return null;
+    const parent =
+      planned.parentId === null
+        ? null
+        : groupMoveTargets?.groups.find(({ id }) => id === planned.parentId);
+    if (planned.reparent && parent === undefined) return null;
+    return { ...planned, parent: planned.reparent ? parent : undefined, source, target };
+  };
+  const groupDropValid = new Map<string, boolean>();
   const dndCollisionDetection =
     draggedKey === undefined
       ? createSidebarCollisionDetection(() => true)
       : createSidebarCollisionDetection((id) => planDrop(draggedKey, id) !== null, {
           items: sidebarListItems,
           activationY: dragActivationY ?? null,
+          ...(draggedOutline
+            ? {
+                groupDrop: (drop) => {
+                  const key = `${drop.placement}:${drop.id}`;
+                  const valid = groupDropValid.get(key) ?? planGroupDrop(drop) !== null;
+                  groupDropValid.set(key, valid);
+                  return valid;
+                },
+              }
+            : {}),
         });
+  const reportDropFailure = (
+    result: Extract<AtomCommandResult<unknown, unknown>, { _tag: "Failure" }>,
+    title: string,
+  ) => {
+    const error = squashAtomCommandFailure(result);
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title,
+        description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
+      }),
+    );
+  };
+  const handleGroupDragEnd = async (event: DragEndEvent, groupId: string) => {
+    const drop = sidebarGroupDropFromEvent(event);
+    if (!drop) return;
+    const planned = planGroupDrop(drop);
+    if (!planned) return;
+    const { assignments, section } = planned;
+    const optimistic =
+      !planned.reparent && assignments[0]
+        ? {
+            key: assignments[0].id,
+            sourceSection: section,
+            section,
+            occurredAt: new Date().toISOString(),
+            clearsSnooze: false,
+            order: sidebarGroupDropOrder(
+              sidebarListItems,
+              planned.source,
+              planned.target,
+              drop.placement === "after",
+            ),
+            keysAtDrop: new Map(
+              [...reorderThreadsByKey].map(([key, thread]) => [
+                key,
+                (section === "pinned" ? thread.pinOrderKey : thread.activeOrderKey) ?? null,
+              ]),
+            ),
+            assignedKeys: new Map(assignments.map(({ id, orderKey }) => [id, orderKey])),
+          }
+        : null;
+    if (optimistic) setOptimisticDrop(optimistic);
+    setSavingGroupDrop(true);
+    if (planned.parent !== undefined) {
+      // 只有父级全部保存后才写顺序，失败成员由移动分组的 Retry 处理。
+      if (
+        !(await groupActions.move(groupId, planned.parent, (members) =>
+          members.every(groupMemberAvailable),
+        ))
+      )
+        return;
+    }
+    for (const { id, orderKey } of assignments) {
+      const thread = reorderThreadsByKey.get(id)!;
+      const ref = scopeThreadRef(thread.environmentId, thread.id);
+      const result = await (section === "pinned"
+        ? reorderPinnedThread(ref, orderKey)
+        : reorderActiveThread(ref, orderKey));
+      if (result._tag === "Failure") {
+        if (optimistic) setOptimisticDrop((current) => (current === optimistic ? null : current));
+        reportDropFailure(
+          result,
+          section === "pinned"
+            ? gt`Failed to reorder pinned threads`
+            : gt`Failed to reorder active threads`,
+        );
+        return;
+      }
+    }
+  };
   const handleThreadDragEnd = (event: DragEndEvent) => {
+    const draggedGroup = groupOutlines.get(String(event.active.id));
+    if (draggedGroup) {
+      void handleGroupDragEnd(event, draggedGroup.group.id).finally(() =>
+        setSavingGroupDrop(false),
+      );
+      return;
+    }
     // dnd-kit publishes `over` in an effect, one commit behind the measured collisions.
     const overId = event.collisions?.[0]?.id ?? event.over?.id;
     const planned = overId === undefined ? null : planDrop(String(event.active.id), String(overId));
@@ -3040,9 +3138,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const activeKey = threadShellKey(activeThread);
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     if (plan.kind === "settle" && settlingThreadKeysRef.current.has(activeKey)) return;
-    const operationThreadsByKey = groupOutlines.has(String(event.active.id))
-      ? reorderThreadsByKey
-      : threadByKey;
     const assignments =
       plan.kind === "pin"
         ? [
@@ -3055,7 +3150,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (
       !checkThreadOperations(
         [activeKey, ...assignments.map(({ id }) => id)].flatMap((key) => {
-          const thread = operationThreadsByKey.get(key);
+          const thread = threadByKey.get(key);
           return thread ? [thread] : [];
         }),
         undefined,
@@ -3099,16 +3194,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const result = await operation;
         if (result._tag === "Success") return true;
         setOptimisticDrop((current) => (current === drop ? null : current));
-        if (!isAtomCommandInterrupted(result)) {
-          const error = squashAtomCommandFailure(result);
-          toastManager.add(
-            stackedThreadToast({
-              type: "error",
-              title,
-              description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
-            }),
-          );
-        }
+        if (!isAtomCommandInterrupted(result)) reportDropFailure(result, title);
         return false;
       };
       switch (plan.kind) {
@@ -3160,7 +3246,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const keyWrites =
         plan.kind === "pin" ? plan.extraAssignments : plan.kind === "none" ? [] : plan.assignments;
       for (const assignment of keyWrites) {
-        const thread = operationThreadsByKey.get(assignment.id);
+        const thread = threadByKey.get(assignment.id);
         if (thread === undefined) continue;
         const ref = scopeThreadRef(thread.environmentId, thread.id);
         if (
@@ -4312,6 +4398,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               modifiers={dndModifiers}
               onDragStart={handleThreadDragStart}
               onDragOver={handleThreadDragOver}
+              onDragMove={updateGroupDropIndicator}
               onDragEnd={handleThreadDragEnd}
             >
               <SidebarSortableContext
@@ -4347,6 +4434,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       : ({ "--sidebar-drag-reach": `${dragState.reach}px` } as CSSProperties)
                   }
                 >
+                  {groupDropIndicator && !rowsAtRest && (
+                    <SidebarGroupDropCue indicator={groupDropIndicator} />
+                  )}
                   {(() => {
                     const draggedOutline =
                       dragState === null || isContextDrag
@@ -4400,7 +4490,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           sortableDisabled={
                             renamingThreadKey === threadKey ||
                             !draggableThreadKeys.has(threadKey) ||
-                            optimisticDrop !== null
+                            optimisticDrop !== null ||
+                            savingGroupDrop
                           }
                           thread={thread}
                           variant={rowVariant}
@@ -4429,7 +4520,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               : outline,
                           )}
                           followsGroupDrag={
-                            outline !== undefined && outline.root === draggedOutline
+                            outline !== undefined &&
+                            draggedOutline !== undefined &&
+                            (outline === draggedOutline ||
+                              outline.within.includes(draggedOutline.group.id))
                           }
                           dragInGroup={
                             dragState?.activeKey === threadKey && !rowsAtRest
@@ -4555,9 +4649,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               groupTintEnabled ? groupIconColor(outline.root.group.icon) : undefined
                             }
                             followsGroupDrag={
-                              outline !== draggedOutline && outline.root === draggedOutline
+                              draggedOutline !== undefined &&
+                              outline.within.includes(draggedOutline.group.id)
                             }
-                            onMove={(parent) => groupActions.move(outline.group.id, parent)}
+                            groupDropTarget={
+                              !rowsAtRest && groupDropIndicator?.targetId === outline.id
+                            }
+                            onMove={(parent) => void groupActions.move(outline.group.id, parent)}
                             canEdit={canOperateThreads(outline.members)}
                             canSettle={canOperateThreads(outline.members, true)}
                             canPin={
@@ -4571,8 +4669,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             contextDrag={rowsAtRest}
                             draggable={
                               (item.section === "pinned" || item.section === "active") &&
-                              outline.root === outline &&
-                              optimisticDrop === null
+                              optimisticDrop === null &&
+                              !savingGroupDrop
                             }
                             timestampFormat={timestampFormat}
                             onSnooze={(choice) => void snoozeThreads(outline.members, choice)}

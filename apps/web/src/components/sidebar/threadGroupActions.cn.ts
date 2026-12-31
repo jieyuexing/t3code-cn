@@ -37,9 +37,10 @@ export function canStoreThreadGroup(environmentId: EnvironmentId, group: ThreadG
 }
 
 /** Where the group can move, or null when a member's machine cannot store nested groups. */
-export function readThreadGroupMoveTargets({ members, group }: SidebarGroupOutline) {
-  return threadsSupportNesting(members)
-    ? threadGroupMoveTargets(readThreadShells(), group.id)
+export function readThreadGroupMoveTargets({ group }: SidebarGroupOutline) {
+  const loaded = readThreadShells();
+  return threadsSupportNesting(threadGroupEditTargets(loaded, group.id))
+    ? threadGroupMoveTargets(loaded, group.id)
     : null;
 }
 
@@ -61,12 +62,27 @@ export function useThreadGroupActions(input: {
   const failChanged = () =>
     fail(gt`The thread group changed. Review its membership and try again.`);
   return {
-    move: (groupId: string, parent: ThreadGroup | null) => {
+    move: async (
+      groupId: string,
+      parent: ThreadGroup | null,
+      available?: (threads: readonly Thread[]) => boolean,
+    ): Promise<boolean> => {
       const changes = threadGroupMoves(readThreadShells(), groupId, parent);
-      if (changes === null) return failChanged();
+      if (changes === null) {
+        failChanged();
+        return false;
+      }
       const moved = changes.map((change) => change.thread);
-      if (!threadsSupportNesting(moved)) return fail(gt`Update the server to move this group`);
-      if (input.checkWritable(moved)) void input.save(changes);
+      if (!threadsSupportNesting(moved)) {
+        fail(gt`Update the server to move this group`);
+        return false;
+      }
+      if (!input.checkWritable(moved)) return false;
+      if (available && !available(moved)) {
+        fail(gt`Thread action unavailable`);
+        return false;
+      }
+      return (await input.save(changes)).length === 0;
     },
     edit: (
       kind: "rename" | "dissolve" | "subgroup",

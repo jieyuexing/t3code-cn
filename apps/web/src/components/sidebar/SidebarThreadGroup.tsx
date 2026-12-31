@@ -131,11 +131,6 @@ function resolveHeadingStatus(
   return best;
 }
 
-/** The group of a heading's row id. Undefined for a thread row. */
-export const outlineGroupId = (rowId: string) => /^group:[a-z]+:(.+)$/.exec(rowId)?.[1];
-/** The section a heading's row id lists in. */
-export const outlineSection = (rowId: string) => /^group:([a-z]+):/.exec(rowId)?.[1];
-
 // Snoozed and Settled hold threads set aside, so their groups start collapsed.
 const startsCollapsed = (section: SidebarSection) => section === "snoozed" || section === "settled";
 
@@ -210,8 +205,9 @@ export function SidebarThreadGroup(props: {
   onPin: (outlineId: string) => void;
   /** Dragging the heading moves the group. */
   draggable: boolean;
-  /** The heading moves with the outer group being dragged. */
+  /** 祖先组被拖起时，子组头一起移动。 */
   followsGroupDrag: boolean;
+  groupDropTarget?: boolean;
   /** The drag left the list, so the heading stays in place. */
   contextDrag: boolean;
   onToggle: () => void;
@@ -332,6 +328,7 @@ export function SidebarThreadGroup(props: {
             projectIconTintClassName(props.tint),
           ),
         props.followsGroupDrag && "z-20 bg-sidebar",
+        props.groupDropTarget && "z-30 bg-sidebar",
         dragging && "z-20 rounded-md bg-sidebar shadow-lg",
       )}
       style={{

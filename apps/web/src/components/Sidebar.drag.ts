@@ -10,6 +10,8 @@ import {
   type SidebarSection,
 } from "./Sidebar.logic";
 
+import { sidebarGroupCollision, type SidebarGroupDrop } from "./sidebar/sidebarGroupDrag.cn";
+
 const stationary = { x: 0, y: 0, scaleX: 1, scaleY: 1 };
 const hidden = { ...stationary, scaleY: 0 };
 // A row re-renders when its transform is a new object. Most rows keep their offset when the drop
@@ -109,6 +111,7 @@ export function createSidebarCollisionDetection(
   options: {
     items?: readonly SidebarListItem[];
     activationY?: number | null;
+    groupDrop?: (drop: SidebarGroupDrop) => boolean;
   } = {},
 ): CollisionDetection {
   const validity = new Map<string, boolean>();
@@ -140,6 +143,8 @@ export function createSidebarCollisionDetection(
       validity.set(id, known);
       return known;
     };
+    if (items && source?.kind === "group" && options.groupDrop)
+      return sidebarGroupCollision(items, source, args, options.groupDrop);
     if (items && source?.kind === "group")
       return [{ id: groupDragOver(items, source, args, valid) }];
     if (items && pointer && boundary && source && divider >= 0) {
@@ -202,6 +207,7 @@ export function createSidebarSortingStrategy(input: {
   ungroupedFirst?: boolean;
   /** fork：固定目录的组员行用负外边距盖住列表的 1px 间隙。 */
   treeRows?: boolean;
+  groupDropCue?: boolean;
 }): SortingStrategy {
   if (input.enabled === false) return () => stationary;
   const { items } = input;
@@ -213,6 +219,8 @@ export function createSidebarSortingStrategy(input: {
     const active = items[activeIndex];
     const over = items[overIndex] ?? active;
     if (!active || active.kind === "marker" || !over || !rects[0]) return [];
+    // 拖组时把指针与静止的行边缘对应，落点不会随预览换位。
+    if (active.kind === "group" && input.groupDropCue) return [];
     const target = resolveSidebarDropTarget(
       items,
       active.key,
