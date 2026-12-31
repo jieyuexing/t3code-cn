@@ -65,7 +65,11 @@ fork 自有新文件：`contracts/src/usageSpeed.ts`、`shared/src/usageSpeed.ts
 
 ## 同步上游时
 
-冲突按插入点重挂。`usageScanCache.ts` 的版本号与旧文件清单要接着上游往后排；Claude 的 `usageMarkers` 若上游改了，保留 `"type":"user"`。`mergeUsageCopies` 若上游加了新字段，保持 `request` 取首起点、最大终点。
+请求耗时的缓存尾段由 `apps/server/src/usage/usageScanCacheRow.cn.ts` 编解码。fork v25 用下标 14、15 保存请求起止，16 保存模型调用次数。上游 v23 将调用次数放在 14，直接用 fork 读取上游原版 v23 可能跳过 Grok 多次调用行。核对新版时要区分两边的历史文件，先对照尾段、默认值和旧版重读条件，再验证读回和增量写入。改动只收拢现有逻辑，保留 v25 格式，不迁移旧缓存。
+
+`usageAggregation.ts` 的用量桶按时间、提供方、模型和来源分开。相同请求去重后仍归第一份副本选定的桶，预聚合记录交给 `UsageSpeedAccumulator.addRecords`。同步后从仓库根运行 `vp test run apps/server/src/usage/{usageAggregation,usageScanCache,usageRequestSpeed,UsageService}.test.ts`，核对跨来源去重、计费、速率与历史记录读回。
+
+`usageScanCache.ts` 的版本号与旧文件清单要接着上游往后排；Claude 的 `usageMarkers` 若上游改了，保留 `"type":"user"`。`mergeUsageCopies` 若上游加了新字段，保持 `request` 取首起点、最大终点。
 
 ## 已知局限
 

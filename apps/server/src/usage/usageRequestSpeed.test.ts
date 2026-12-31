@@ -248,8 +248,7 @@ describe("request speed rows", () => {
   it("ends a message's request at its last copy and ranks by long-output speed", () => {
     const aggregator = new UsageAggregator(options);
     aggregator.add(record({ dedupeKey: "a", request: request(0, 10) }), "/home");
-    // Same tokens, so only the end differs.
-    aggregator.add(record({ dedupeKey: "a", request: request(0, 20) }), "/home");
+    aggregator.add(record({ dedupeKey: "a", request: request(2, 20) }), "/fork");
     aggregator.add(record({ dedupeKey: "b", request: request(0, 20), model: "slow" }), "/home");
     // Below 100 output tokens and outside 0.5 to 900 seconds are not requests worth timing.
     aggregator.add(
@@ -264,6 +263,13 @@ describe("request speed rows", () => {
     const { requestSpeed } = aggregator.finish();
 
     assert.strictEqual(requestSpeed.length, 2);
+    assert.deepStrictEqual(
+      requestSpeed.map((row) => [row.sourcePath, row.lastMs]),
+      [
+        ["/home", BASE + 20_000],
+        ["/home", BASE + 20_000],
+      ],
+    );
     const ranking = rankSpeedRows(requestSpeed);
     assert.deepStrictEqual(
       ranking.map((row) => [row.model, row.requests, row.longRequests]),

@@ -28,6 +28,10 @@ export class UsageSpeedAccumulator {
   // Records of one model arrive together, so the last row usually serves the next.
   #last: Row | undefined;
 
+  addRecords(records: readonly UsageRecord[], source: string): void {
+    for (const record of records) this.add(record, source);
+  }
+
   add(record: UsageRecord, source: string): void {
     if (record.request === undefined) return;
     const sample = speedSample(

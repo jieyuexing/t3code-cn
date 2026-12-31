@@ -2,6 +2,7 @@ import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import type {
   TranscriptUsageFormat,
   UsageRecord,
+  UsageRequestSpan,
   UsageSpeed,
 } from "@t3tools/provider-core/server/usage";
 import { PI_FAUX_PROVIDER } from "@t3tools/provider-pi/server/usage";
@@ -9,6 +10,7 @@ import * as Schema from "effect/Schema";
 
 import { CLAUDE_SYNTHETIC_MODEL } from "../provider/Drivers/claudeUsage.ts";
 import { mergeUsageCopies } from "./usageAggregation.ts";
+import * as CacheRow from "./usageScanCacheRow.cn.ts";
 import { GUARD_LENGTH, type TranscriptParsePosition } from "./usageTranscriptReader.ts";
 
 const USAGE_SCAN_CACHE_VERSION = 25 as const;
@@ -99,8 +101,7 @@ export function shareClaudeRecords(
       saved.unresolvedServiceTierTurnId === record.unresolvedServiceTierTurnId &&
       saved.cacheCreation1hTokens === record.cacheCreation1hTokens &&
       saved.reportedCostUsd === record.reportedCostUsd &&
-      saved.request?.startMs === record.request?.startMs &&
-      saved.request?.endMs === record.request?.endMs &&
+      CacheRow.sameCachedRequestSpan(saved.request, record.request) &&
       saved.totals.uncachedInputTokens === record.totals.uncachedInputTokens &&
       saved.totals.cachedInputTokens === record.totals.cachedInputTokens &&
       saved.totals.cacheCreationTokens === record.totals.cacheCreationTokens &&
@@ -136,11 +137,7 @@ type SerializedRecord = readonly [
   reportedCostUsd: number | null,
   speed: number,
   rateModelIndex?: number | null,
-  unresolvedServiceTierTurnId?: string | null,
-  cacheCreation1hTokens?: number,
-  requestStartMs?: number | null,
-  requestEndMs?: number | null,
-  modelCalls?: number,
+  ...CacheRow.SerializedUsageRecordTail,
 ];
 
 interface SerializedFile {
@@ -210,26 +207,7 @@ function serializeFile(
     record.rateModel === undefined
       ? null
       : intern(tables.models, tables.modelIndex, record.rateModel),
-    ...(record.modelCalls !== undefined && record.modelCalls > 1
-      ? ([
-          record.unresolvedServiceTierTurnId ?? null,
-          record.cacheCreation1hTokens ?? 0,
-          record.request?.startMs ?? null,
-          record.request?.endMs ?? null,
-          record.modelCalls,
-        ] as const)
-      : record.request !== undefined
-        ? ([
-            record.unresolvedServiceTierTurnId ?? null,
-            record.cacheCreation1hTokens ?? 0,
-            record.request.startMs,
-            record.request.endMs,
-          ] as const)
-        : record.cacheCreation1hTokens !== undefined
-          ? ([record.unresolvedServiceTierTurnId ?? null, record.cacheCreation1hTokens] as const)
-          : record.unresolvedServiceTierTurnId !== undefined
-            ? ([record.unresolvedServiceTierTurnId] as const)
-            : ([] as const)),
+    ...CacheRow.encodeUsageRecordTail(record),
   ];
   // Only reference earlier files in this document. A .changes file must stand alone.
   const rows: (SerializedRecord | CopyRange)[] = [];
@@ -448,9 +426,9 @@ export function decodeScanCache(
       const rateModelIndex = row[11];
       const unresolvedServiceTierTurnId = row[12];
       const cacheCreation1h = row.length > 13 && row[13] !== undefined ? row[13] : 0;
-      const requestStartMs = row[14];
-      const requestEndMs = row[15];
-      const modelCalls = row.length > 16 && row[16] !== undefined ? row[16] : 1;
+      const request = CacheRow.decodeCachedRequestSpan(row);
+      const savedModelCalls = row[CacheRow.MODEL_CALLS_INDEX];
+      const modelCalls = savedModelCalls === undefined ? 1 : savedModelCalls;
 
       const speed = typeof speedIndex === "number" ? SPEEDS[speedIndex] : undefined;
       const model = typeof modelIndex === "number" ? models[modelIndex] : undefined;
@@ -462,8 +440,7 @@ export function decodeScanCache(
         (unresolvedServiceTierTurnId != null && typeof unresolvedServiceTierTurnId !== "string") ||
         typeof cacheCreation1h !== "number" ||
         !Number.isFinite(cacheCreation1h) ||
-        (requestStartMs != null &&
-          !(Number.isFinite(requestStartMs) && Number.isFinite(requestEndMs))) ||
+        request === null ||
         typeof modelCalls !== "number" ||
         !Number.isFinite(modelCalls) ||
         modelCalls < 0 ||
@@ -503,7 +480,7 @@ export function decodeScanCache(
           reasoningTokens: number;
         };
         cacheCreation1hTokens?: number;
-        request?: { startMs: number; endMs: number };
+        request?: UsageRequestSpan;
         reportedCostUsd: number | null;
         speed: UsageSpeed;
         modelCalls?: number;
@@ -535,9 +512,7 @@ export function decodeScanCache(
       };
       if (rateModel !== undefined) record.rateModel = rateModel;
       if (cacheCreation1h > 0) record.cacheCreation1hTokens = cacheCreation1h;
-      if (requestStartMs != null && requestEndMs != null) {
-        record.request = { startMs: requestStartMs, endMs: requestEndMs };
-      }
+      if (request !== undefined) record.request = request;
       if (calls > 1) record.modelCalls = calls;
       if (supportsUnresolvedTier && unresolvedServiceTierTurnId != null) {
         record.unresolvedServiceTierTurnId = unresolvedServiceTierTurnId;
@@ -585,15 +560,15 @@ export function decodeScanCache(
     ) {
       continue;
     }
-    // Keep deleted history, but re-parse incompatible reducer state or newly dated providers:
-    // v18 dates Claude/Codex requests; v20 dates Pi requests; v21 counts Claude thinking tokens;
-    // v23 (upstream v21) re-parses Grok negative costs, `grokTurnFallback` all-zero Grok counts,
-    // and `piCacheWrite1h` Pi one-hour cache writes.
+    // Keep history for deleted rollouts, but re-parse incompatible reducer state: v13 1h cache
+    // writes, v14 Codex ledgers, v15 rewound Codex counters, v17 time-keyed Grok turns, v18 Grok
+    // modelCalls, v21 Claude thinking tokens, v23 Grok negative model costs, `grokTurnFallback`
+    // all-zero Grok model counts, `piCacheWrite1h` Pi one-hour cache writes.
     const legacy =
       (entry.p === "claude" && version < 21) ||
-      (entry.p === "codex" && version < 18) ||
       (entry.p === "grok" && (version < 23 || root.grokTurnFallback !== true)) ||
-      (entry.p === "pi" && (version < 20 || root.piCacheWrite1h !== true)) ||
+      (entry.p === "pi" && root.piCacheWrite1h !== true) ||
+      CacheRow.requiresRequestSpanRefresh(entry.p, version) ||
       (format.state !== undefined &&
         (version < 6 ||
           // A repeated Codex snapshot could drop requests without counting a skipped record.

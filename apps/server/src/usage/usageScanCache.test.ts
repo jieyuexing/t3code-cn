@@ -462,7 +462,12 @@ describe("scan cache round trip", () => {
         [record({ modelCalls: 3 }), record({ modelCalls: 2, request: span, dedupeKey: "msg_2:" })],
       ],
     ]);
-    const restored = decodeScanCache(parse(makeScanCacheWriter()(original, {})), TEST_FORMAT_MAP);
+    const encoded = parse(makeScanCacheWriter()(original, {}));
+    expect(encoded.files["/calls.jsonl"].r.map((row: unknown[]) => row.slice(12))).toEqual([
+      [null, 0, null, null, 3],
+      [null, 0, span.startMs, span.endMs, 2],
+    ]);
+    const restored = decodeScanCache(encoded, TEST_FORMAT_MAP);
     expect(restored).toEqual(original);
   });
   it("re-parses v19 Claude, Grok, and Pi entries and records v25 cache metadata", () => {

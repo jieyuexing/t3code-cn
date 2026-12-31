@@ -101,6 +101,7 @@ const QUARTER_HOUR_MS = 15 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 
 interface MutableBucket {
+  readonly source?: string;
   totals: { -readonly [K in keyof UsageTokenTotals]: number };
   costUsd: number;
   t3CostUsd: number;
@@ -485,7 +486,6 @@ interface Contribution {
   record: UsageRecord;
   /** Null when the first copy fell outside the window. */
   readonly bucket: MutableBucket | null;
-  readonly source: string;
   /** A fork copies records under its own session, so any copy T3 Code ran counts for all. */
   ranByT3: boolean;
 }
@@ -540,17 +540,18 @@ export class UsageAggregator {
       }
     }
 
-    const source = sourcePath ?? "";
-    const bucket = this.#placeInWindow(record, source);
+    const bucket = this.#placeInWindow(record, sourcePath ?? "");
     if (record.dedupeKey !== null) {
-      const ranByT3 = this.#ranByT3(record.provider, sessionId);
-      this.#seen.set(record.dedupeKey, { record, bucket, source, ranByT3 });
+      this.#seen.set(record.dedupeKey, {
+        record,
+        bucket,
+        ranByT3: this.#ranByT3(record.provider, sessionId),
+      });
     }
     if (bucket === null) return false;
     // Keyed usage is counted in finish(), once all its copies are merged.
-    if (record.dedupeKey === null) {
-      this.#accumulate(bucket, record, source, this.#ranByT3(record.provider, sessionId));
-    }
+    if (record.dedupeKey === null)
+      this.#accumulate(bucket, record, this.#ranByT3(record.provider, sessionId));
     if (sessionId.length > 0) bucket.sessions.add(sessionId);
     return true;
   }
@@ -604,7 +605,7 @@ export class UsageAggregator {
     bucket.unpricedTokens += entry.unpricedTokens;
     bucket.providerReportedRecords += entry.providerReportedRecords;
     for (const sessionId of entry.sessionIds) bucket.sessions.add(sessionId);
-    for (const record of entry.requestRecords) this.#requestSpeed.add(record, sourcePath ?? "");
+    this.#requestSpeed.addRecords(entry.requestRecords, sourcePath ?? "");
     return true;
   }
 
@@ -641,8 +642,8 @@ export class UsageAggregator {
     );
   }
 
-  #accumulate(bucket: MutableBucket, record: UsageRecord, source: string, ranByT3: boolean): void {
-    this.#requestSpeed.add(record, source);
+  #accumulate(bucket: MutableBucket, record: UsageRecord, ranByT3: boolean): void {
+    this.#requestSpeed.add(record, bucket.source ?? "");
     const before = bucket.costUsd;
     accumulateRecord(bucket, record, this.#options.rates, this.#options.priceOverrides);
     if (ranByT3) bucket.t3CostUsd += bucket.costUsd - before;
@@ -686,6 +687,7 @@ export class UsageAggregator {
     let bucket = this.#buckets.get(key);
     if (bucket === undefined) {
       bucket = {
+        source,
         totals: { ...EMPTY_TOTALS },
         costUsd: 0,
         t3CostUsd: 0,
@@ -708,8 +710,8 @@ export class UsageAggregator {
   }
 
   finish(): AggregateResult {
-    for (const { record, bucket, source, ranByT3 } of this.#seen.values()) {
-      if (bucket !== null) this.#accumulate(bucket, record, source, ranByT3);
+    for (const { record, bucket, ranByT3 } of this.#seen.values()) {
+      if (bucket !== null) this.#accumulate(bucket, record, ranByT3);
     }
     this.#seen.clear();
     const buckets: UsageBucket[] = [];
