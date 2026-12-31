@@ -47,6 +47,8 @@ export function resolveThreadDetailsLimits(
       : fallbackOwn);
   if (!own) return null;
   const hubs = instanceHubs(provider, sources);
+  // API 余额在用量页显示，没有订阅窗口时这里不提示限额不可用。
+  if (own.apiBalance && own.windows.length === 0 && hubs.length === 0) return null;
   if (limitsNotice(own) === null || hubs.length === 0) return { kind: "instance", limits: own };
   // An instance sent to a hub reads no limits of its own; its hub pools the accounts it spends.
   return hubPool(provider.driver, model, providers, hubs, now) ?? { kind: "instance", limits: own };

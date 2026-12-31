@@ -635,7 +635,7 @@ export const OpenCodeDriver: ProviderDriver<
       if (limits !== undefined && limits.unavailable?.reason !== "unsupported") return limits;
       // Without a Console workspace the server reports nothing, but a local Go key still has usage.
       const legacy = yield* legacyUsageLimits;
-      if (limits?.credentialFingerprint && legacy.windows.length)
+      if (limits?.credentialFingerprint && (legacy.windows.length || legacy.apiBalance))
         workspaceUsage.set(legacy, limits);
       if (limits?.credentialFingerprint && legacy.needsUsageAccess)
         return { ...legacy, credentialFingerprint: limits.credentialFingerprint };

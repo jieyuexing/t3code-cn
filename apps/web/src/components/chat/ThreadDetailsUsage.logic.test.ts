@@ -123,4 +123,10 @@ describe("resolveThreadDetailsLimits", () => {
       rows: [{ label: "Session", left: 70, accounts: 1, from: { hubs: ["Hub"], signedIn: false } }],
     });
   });
+
+  it("shows no limits row for an API balance without plan windows", () => {
+    const balance = { ...unsupported, apiBalance: { status: "failed" as const } };
+    expect(shown(balance, [], null)).toBeNull();
+    expect(shown(unsupported, [], null)).toEqual({ kind: "instance", limits: unsupported });
+  });
 });

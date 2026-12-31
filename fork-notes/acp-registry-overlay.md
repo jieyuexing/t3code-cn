@@ -20,9 +20,9 @@ Web、桌面和两套移动端按 ACP 现有校验得到的 `deepseek-harness` �
 
 「用量 → 限制」在 Web、桌面和两套移动端显示总可用余额、充值余额、赠送余额、账户状态与最近更新时间。金额沿用 DeepSeek 回执的 CNY 或 USD 小数文本。同一个已配置 Key 在所选环境中的多份回执只显示一次，优先使用最近的成功回执。不同 Key 没有共同的账户 ID，单独显示且不加总。失败显示查询失败，账户返回的真实零余额仍显示为零。
 
-沿用进页自动刷新、手动刷新及既有用量回执范围。只有启用、来源为 Registry、ID 精确为 `deepseek-harness`、未配置自定义命令或参数且自身显式配置了 `DEEPSEEK_API_KEY` 的实例参与 ACP 查询。凭据由实例注册表解析，通过无重定向的 Bearer 请求发往 DeepSeek 官方 `/user/balance`。这与其他提供方读取本机登录文件所需的授权无关。余额与去重标识不写入提供方状态缓存，不参与订阅额度和派发。OpenCode 原有的 DeepSeek 备用读取复用同一探测，并以金额展示。其他 ACP 与 OpenCode 读取路径沿用原逻辑。
+沿用进页自动刷新、手动刷新及既有用量回执范围。只有启用、来源为 Registry、ID 精确为 `deepseek-harness`、未配置自定义命令或参数且自身显式配置了 `DEEPSEEK_API_KEY` 的实例参与 ACP 查询。凭据由实例注册表解析，通过无重定向的 Bearer 请求发往 DeepSeek 官方 `/user/balance`。这与其他提供方读取本机登录文件所需的授权无关。余额与去重标识不写入提供方状态缓存，不参与订阅额度和派发。派发侧由 modelpace 把只有余额、没有窗口的回执当作未上报用量。会话详情不显示这类回执。OpenCode 连着工作区时，余额回执仍带出工作区已确认的预算状态，用来解除旧限制。OpenCode 原有的 DeepSeek 备用读取复用同一探测，并以金额展示。其他 ACP 与 OpenCode 读取路径沿用原逻辑。
 
-查询协议见 [DeepSeek 查询余额](https://api-docs.deepseek.com/zh-cn/api/get-user-balance/)。同步上游时重点复核 Web 的 `UsagePage.tsx` 提供方筛选和 OpenCode 的 `driver.ts` 备用查询。重新验证可运行 `vp test run packages/provider-core/src/server/deepseekBalance.cn.test.ts packages/provider-acp-registry/src/server/deepseekBalance.cn.test.ts apps/web/src/components/usage/UsageBalanceCard.cn.browser.test.tsx`。
+查询协议见 [DeepSeek 查询余额](https://api-docs.deepseek.com/zh-cn/api/get-user-balance/)。同步上游时重点复核 Web 的 `UsagePage.tsx` 提供方筛选和 OpenCode 的 `driver.ts` 备用查询。重新验证可运行 `vp test run packages/provider-core/src/server/deepseekBalance.cn.test.ts packages/provider-acp-registry/src/server/deepseekBalance.cn.test.ts packages/provider-opencode/src/server/driver.balance.cn.test.ts apps/web/src/components/usage/UsageBalanceCard.cn.browser.test.tsx`。
 
 ## 注册表叠加的挂载点与自有文件清单
 

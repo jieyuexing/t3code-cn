@@ -83,7 +83,9 @@ export function usageReports(provider: ServerProvider): UsageReport[] {
   if (!limits) return [provider];
   if (limits.apiBalance && limits.windows.length === 0) {
     const { usageLimits: _balance, ...health } = provider;
-    return [health];
+    // 余额不是额度，但同一次检查确认过的工作区预算状态仍要用来解除旧限制。
+    const workspace = workspaceUsage.get(limits);
+    return [workspace ? { ...health, usageLimits: workspace } : health];
   }
   const probe = probes.get(limits.windows);
   if (probe === undefined) return [provider];
