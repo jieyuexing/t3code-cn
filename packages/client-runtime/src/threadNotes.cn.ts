@@ -29,12 +29,23 @@ function parseLine(line: string) {
 
 export function previewLines(text: string) {
   let lineStart = 0;
+  let fence: string | null = null;
   return text.split("\n").map((line) => {
-    const item = parseLine(line);
+    // 围栏代码块里的 `- [ ]` 是示例，按原文显示，不能变成会改写正文的勾选框。
+    const marker = /^\s*(`{3,}(?!.*`)|~{3,})/.exec(line)?.[1];
+    const literal = fence !== null || marker !== undefined;
+    if (fence === null) fence = marker ?? null;
+    else if (marker?.startsWith(fence) && line.trim() === marker) fence = null;
+    const item = literal ? ({ kind: "text", body: line } as const) : parseLine(line);
+    const indent =
+      item.kind === "task" || item.kind === "bullet"
+        ? Math.min(/^\s*/.exec(line)![0].replaceAll("\t", "    ").length, 12)
+        : 0;
     const offset = lineStart;
     lineStart += line.length + 1;
     let partStart = 0;
-    const parts = item.body.split(/(`[^`]+`|\*\*[^*]+\*\*)/g).map((part, index) => {
+    const spans = literal ? [line] : item.body.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
+    const parts = spans.map((part, index) => {
       const key = partStart;
       partStart += part.length;
       return {
@@ -43,7 +54,7 @@ export function previewLines(text: string) {
         style: index % 2 === 0 ? "plain" : part.startsWith("`") ? "code" : "bold",
       };
     });
-    return { offset, item, parts };
+    return { offset, item, indent, parts };
   });
 }
 
@@ -58,6 +69,7 @@ export function createThreadNoteStorage(files: {
 }) {
   const operations = new Map<string, Promise<void>>();
   const failed = new Map<string, string>();
+  const waiting = new Map<string, { text: string; result: Promise<LocalNote> }>();
   function sequence<T>(key: string, run: () => Promise<T>): Promise<T> {
     const result = (operations.get(key) ?? Promise.resolve()).then(run);
     const settled = result.then(
@@ -82,17 +94,28 @@ export function createThreadNoteStorage(files: {
           return { text: "", status: "unreadable" };
         }
       }),
-    write: (key: string, text: string): Promise<LocalNote> =>
-      sequence(key, async () => {
+    // 每次写入都是整篇正文，排队中的旧版本直接换成最新一份，慢存储上不会越积越多。
+    write: (key: string, text: string): Promise<LocalNote> => {
+      const queued = waiting.get(key);
+      if (queued) {
+        queued.text = text;
+        return queued.result;
+      }
+      const result = sequence(key, async (): Promise<LocalNote> => {
+        const latest = waiting.get(key)?.text ?? text;
+        waiting.delete(key);
         try {
-          await files.write(key, text);
+          await files.write(key, latest);
           failed.delete(key);
-          return { text, status: "ready" };
+          return { text: latest, status: "ready" };
         } catch {
-          failed.set(key, text);
-          return { text, status: "unsaved" };
+          failed.set(key, latest);
+          return { text: latest, status: "unsaved" };
         }
-      }),
+      });
+      waiting.set(key, { text, result });
+      return result;
+    },
   };
 }
 

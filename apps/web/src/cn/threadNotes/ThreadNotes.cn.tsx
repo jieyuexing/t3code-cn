@@ -1,6 +1,6 @@
 import { previewLines, toggleTask } from "@t3tools/client-runtime/thread-notes-cn";
 import { useGT } from "gt-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { cn } from "~/lib/utils";
 
@@ -32,6 +32,16 @@ export function ThreadNotes({ storageKey }: { storageKey: string }) {
   const blocked = note.status === "unreadable";
   const error = blocked || note.status === "unsaved";
   const save = (text: string) => setNote(saveNote(storageKey, text));
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 订阅其他窗口对同一笔记的写入，避免下次编辑用旧全文覆盖
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.storageArea !== window.localStorage) return;
+      if (event.key === storageKey || event.key === null) setNote(readNote(storageKey));
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [storageKey]);
 
   return (
     <section
@@ -87,7 +97,7 @@ export function ThreadNotes({ storageKey }: { storageKey: string }) {
           className="min-h-0 flex-1 overflow-auto px-4 py-3 whitespace-pre-wrap [overflow-wrap:anywhere]"
         >
           {!note.text && <span className="text-muted-foreground">{t.blank}</span>}
-          {previewLines(note.text).map(({ item, offset, parts }, index) => {
+          {previewLines(note.text).map(({ item, offset, indent, parts }, index) => {
             const body = parts.map(({ key, text, style }) => {
               if (style === "code")
                 return (
@@ -113,7 +123,11 @@ export function ThreadNotes({ storageKey }: { storageKey: string }) {
                 );
               case "task":
                 return (
-                  <label key={offset} className="flex cursor-pointer items-start gap-2 py-0.5">
+                  <label
+                    key={offset}
+                    className="flex cursor-pointer items-start gap-2 py-0.5"
+                    style={{ marginInlineStart: indent * 8 }}
+                  >
                     <input
                       type="checkbox"
                       checked={item.checked}
@@ -128,7 +142,11 @@ export function ThreadNotes({ storageKey }: { storageKey: string }) {
                   </label>
                 );
               case "bullet":
-                return <div key={offset}>•　{body}</div>;
+                return (
+                  <div key={offset} style={{ marginInlineStart: indent * 8 }}>
+                    •　{body}
+                  </div>
+                );
               case "text":
                 return <div key={offset}>{item.body ? body : <br />}</div>;
             }

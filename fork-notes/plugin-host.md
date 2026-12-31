@@ -17,9 +17,9 @@
 
 - 侧栏分组、研究会话与组主菜单由 `apps/web/src/components/sidebar/threadMenuExtras.cn.ts` 组合。上游入口保留权限和可见性判断。更新菜单时同时检查行菜单和会话操作菜单，避免只留一个入口。回归可运行 `vp run scenarios --target web research-threads-stay-with-their-main-thread research-follows-changes-from-another-device research-drag-yields-to-other-drops`。
 - 线程笔记沿用 [Thread Notes 原型](https://github.com/jieyuexing/pluginradar/tree/63a354f/examples/thread-notes) 的数据键与待办语法。`packages/client-runtime/src/threadNotes.cn.ts` 只处理环境、线程标识和纯文本。Web 与桌面的 `apps/web/src/cn/threadNotes/` 管理标题按钮、本机存储和面板，聊天视图传入已存在的主线程。固定浏览器的关闭与悬浮逻辑仍归 `browser/pin/usePinnedBrowserHost.cn.ts`。
-- 从已保存会话的标题栏打开笔记，写下 `- [ ] 待办`，在预览中勾选，切到另一会话再切回并重新打开。应只看到当前会话的笔记。刷新应保留勾选，编辑时按 Escape 关闭并返回按钮。草稿、嵌入和后台视图没有该入口。窄窗下笔记移到聊天下方。
-- React Native 与 Nitro 从已有会话的标题菜单打开「线程笔记」。两端共用本机文件读写队列，按键串行，重开等待上次写入完成。正文分别保存在各应用文档目录下的 `thread-notes-v1-<摘要>.txt`，清空时保留空文件。Nitro 的行内代码与粗体显示为纯文本。
-- 笔记以明文保存在客户端，按环境和线程隔离。Web 与桌面使用同源 localStorage，清空内容会删除对应键，跨配置文件和设备不自动同步。同一笔记多窗口同时编辑时最后写入生效。存储写入失败时可在关闭前复制或重试。内容不会写入项目、提交给模型或作为远端命令暴露。撤回界面改动不清理已有笔记。
+- 从已保存会话的标题栏打开笔记，写下 `- [ ] 待办`，在预览中勾选，切到另一会话再切回并重新打开。应只看到当前会话的笔记。刷新应保留勾选，编辑时按 Escape 关闭并返回按钮。笔记获得焦点时，切换线程等全局快捷键照常可用，Escape 只关笔记。草稿、嵌入和后台视图没有该入口。窄窗下笔记移到聊天下方。
+- React Native 与 Nitro 从已有会话的标题菜单打开「线程笔记」。两端共用本机文件读写队列，按键串行，排队中的旧正文由最新一份替换，重开等待上次写入完成。正文分别保存在各应用文档目录下的 `thread-notes-v1-<摘要>.txt`，清空时保留空文件。Nitro 的行内代码与粗体显示为纯文本。
+- 笔记以明文保存在客户端，按环境和线程隔离。Web 与桌面使用同源 localStorage，清空内容会删除对应键，跨配置文件和设备不自动同步。其他窗口写入后，已打开的面板立即换成新内容，真正同时编辑时最后写入生效。写入失败的正文留在当前页面内存里，收起重开仍可复制或重试，刷新或关闭窗口后丢失。内容不会写入项目、提交给模型或作为远端命令暴露。撤回界面改动不清理已有笔记。
 
 ## 上游挂载点
 

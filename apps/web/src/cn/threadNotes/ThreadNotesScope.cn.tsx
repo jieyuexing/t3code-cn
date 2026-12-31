@@ -83,7 +83,6 @@ export function ThreadNotesButton() {
           aria-label={name}
           aria-expanded={notes.open}
           aria-controls={notes.open ? notes.id : undefined}
-          data-keybinding-capture={notes.open ? "" : undefined}
           onClick={notes.toggle}
           onKeyDown={notes.open ? notes.onEscape : undefined}
         />
@@ -110,7 +109,7 @@ export function ThreadNotesCanvas({ children }: { children: ReactNode }) {
           id={notes.id}
           aria-label={name}
           tabIndex={-1}
-          data-keybinding-capture=""
+          data-thread-notes=""
           className="h-2/5 min-h-0 shrink-0 overflow-hidden border-t bg-background @[48rem]/thread-notes:h-auto @[48rem]/thread-notes:w-80 @[48rem]/thread-notes:border-s @[48rem]/thread-notes:border-t-0"
           onKeyDown={notes.onEscape}
         >

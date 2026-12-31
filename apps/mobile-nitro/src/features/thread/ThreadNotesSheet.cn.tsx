@@ -85,7 +85,9 @@ function ThreadNotesEditor({ storageKey }: { readonly storageKey: string }) {
           placeholder={t.placeholder}
           onTextChanged={({ text }) => save(text)}
           layout={{
+            height: undefined,
             minHeight: 240,
+            maxHeight: 420,
             paddingLeft: 12,
             paddingRight: 12,
             paddingTop: 8,
@@ -100,7 +102,7 @@ function ThreadNotesEditor({ storageKey }: { readonly storageKey: string }) {
         </Text>
       ) : null}
       {preview
-        ? previewLines(note.text).map(({ offset, item, parts }, index) => {
+        ? previewLines(note.text).map(({ offset, item, indent, parts }, index) => {
             // Nitro 的文本组件接受纯文本。保留其行内内容，避免进入会加载链接和图片的 Markdown 渲染器。
             const text = parts.map((part) => part.text).join("");
             if (item.kind === "task") {
@@ -108,7 +110,13 @@ function ThreadNotesEditor({ storageKey }: { readonly storageKey: string }) {
                 <Pressable
                   key={`line-${offset}`}
                   accessibilityTitle={`${text || t.task}, ${item.checked ? t.taskDone : t.taskOpen}`}
-                  layout={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 }}
+                  layout={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 8,
+                    minHeight: 44,
+                    marginLeft: indent * 8,
+                  }}
                   onPress={() => save(toggleTask(note.text, index))}
                 >
                   <Text fontSize={19} color={theme.primary}>
@@ -131,6 +139,7 @@ function ThreadNotesEditor({ storageKey }: { readonly storageKey: string }) {
                 fontSize={item.kind === "heading" ? 22 - item.level * 2 : 15}
                 fontWeight={item.kind === "heading" ? "bold" : "regular"}
                 color={theme.foreground}
+                layout={{ marginLeft: indent * 8 }}
               >
                 {(item.kind === "bullet" ? "•  " : "") + (text || "\u00a0")}
               </Text>

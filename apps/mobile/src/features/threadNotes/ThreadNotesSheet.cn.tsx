@@ -10,7 +10,7 @@ import { CryptoDigestAlgorithm, digestStringAsync } from "expo-crypto";
 import { File, Paths } from "expo-file-system";
 import { useMessages } from "gt-react-native";
 import { useState } from "react";
-import { Keyboard, Pressable, ScrollView, View } from "react-native";
+import { Keyboard, Pressable, ScrollView, Text, View } from "react-native";
 
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { AppText, AppTextInput } from "../../components/ui/AppText";
@@ -99,23 +99,24 @@ function ThreadNotesSheet(props: { readonly storageKey: string; readonly onClose
               {note.text === "" ? (
                 <AppText className="text-foreground-muted">{t.empty}</AppText>
               ) : null}
-              {previewLines(note.text).map(({ offset, item, parts }, index) => {
-                const body = parts.map(({ key, text, style }) => (
-                  <AppText
-                    key={key}
-                    className={
-                      style === "bold" ? "font-t3-bold" : style === "code" ? "font-mono" : undefined
-                    }
-                  >
-                    {text}
-                  </AppText>
-                ));
+              {previewLines(note.text).map(({ offset, item, indent, parts }, index) => {
+                // AppText 自带字体和颜色，套在行内会盖掉标题的粗体和已完成待办的灰色。
+                const body = parts.map(({ key, text, style }) =>
+                  style === "plain" ? (
+                    text
+                  ) : (
+                    <Text key={key} className={style === "bold" ? "font-t3-bold" : "font-mono"}>
+                      {text}
+                    </Text>
+                  ),
+                );
                 return item.kind === "task" ? (
                   <Pressable
                     key={offset}
                     accessibilityRole="checkbox"
                     accessibilityState={{ checked: item.checked }}
                     className="min-h-11 flex-row items-center gap-2"
+                    style={{ marginStart: indent * 8 }}
                     onPress={() => save(toggleTask(note.text, index))}
                   >
                     <AppText className="text-lg">{item.checked ? "☑" : "☐"}</AppText>
@@ -132,6 +133,7 @@ function ThreadNotesSheet(props: { readonly storageKey: string; readonly onClose
                     key={offset}
                     accessibilityRole={item.kind === "heading" ? "header" : undefined}
                     className={item.kind === "heading" ? "py-1 text-lg font-t3-bold" : "py-0.5"}
+                    style={{ marginStart: indent * 8 }}
                   >
                     {item.kind === "bullet" ? "•  " : ""}
                     {item.body ? body : "\u00a0"}
