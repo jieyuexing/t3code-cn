@@ -41,16 +41,21 @@ export function sidebarGroupCollision(
     return [];
   const rect = droppableRects.get(hovered.key)!;
   const ratio = (y - rect.top) / rect.height;
+  // 组员行优先对应来源的同级组，路过别人的子组时不改父组。
+  const chain = items.filter(
+    (item): item is Heading =>
+      item.kind === "group" &&
+      item.section === hovered.section &&
+      (item.group === hovered.group || hovered.within?.includes(item.group) === true),
+  );
+  const parent = source.within?.at(-1);
   const target =
     hovered.kind === "group"
       ? hovered
-      : items.findLast(
-          (item): item is Heading =>
-            item.kind === "group" &&
-            item.section === hovered.section &&
-            (item.group === hovered.group || hovered.within?.includes(item.group) === true),
-        );
+      : (chain.find((item) => item.within?.at(-1) === parent) ?? chain.at(-1));
   if (!target) return [];
+  // 停在上级组自己的会话上不算拖出，移出要对准上级组头的边缘。
+  if (hovered !== target && source.within?.includes(target.group)) return [];
   const placement =
     hovered === target
       ? ratio < 0.32
@@ -134,17 +139,18 @@ export function planSidebarGroupPlacement(input: {
   if (reparent && !input.allowedParents.has(parentId)) return null;
 
   const members = ids.filter((id) => paths.get(id)?.includes(source.group)).sort(compare);
-  if (
-    members.some((id) => {
-      const key = keys.get(id);
-      return !reorderable.has(id) || key == null || pinOrderKeyBetween(null, key) === null;
-    })
-  )
-    return null;
+  if (members.some((id) => !reorderable.has(id))) return null;
   // 组头中央只选父组。只有上、下沿才指定同级组的排序位置。
   if (placement === "inside")
     return reparent ? { section, parentId, reparent, assignments: [] } : null;
   if (members.length === 0) return null;
+  if (
+    members.some((id) => {
+      const key = keys.get(id);
+      return key == null || pinOrderKeyBetween(null, key) === null;
+    })
+  )
+    return null;
 
   const groupUnit = (id: string) => `group:${id}`;
   const siblings = (path: readonly string[], excludeSource = false) => {

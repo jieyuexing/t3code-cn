@@ -17,7 +17,7 @@ import {
   type SidebarSection,
 } from "./Sidebar.logic";
 
-import { planSidebarGroupPlacement } from "./sidebar/sidebarGroupDrag.cn";
+import { planSidebarGroupPlacement, sidebarGroupCollision } from "./sidebar/sidebarGroupDrag.cn";
 
 const thread = (key: string, section: SidebarSection): SidebarListItem => ({
   kind: "thread",
@@ -749,5 +749,61 @@ describe("拖放嵌套组的排序键", () => {
     ["顺序已经相同", { source: last, target: right }],
   ] as const)("不接受%s的落点", (_label, overrides) => {
     expect(planSidebarGroupPlacement({ ...input, ...overrides })).toBeNull();
+  });
+
+  it("置顶成员没有旧排序键时仍可放进组里", () => {
+    const pinned = (item: typeof left) => ({ ...item, section: "pinned" as const });
+    expect(
+      planSidebarGroupPlacement({
+        ...input,
+        source: pinned(left),
+        target: pinned(target),
+        placement: "inside",
+        keys: new Map([...keys, ["sub", null]]),
+      }),
+    ).toMatchObject({ parentId: "target", assignments: [] });
+  });
+
+  const row = (key: string, group: string, within: readonly string[] = []): SidebarListItem => ({
+    kind: "thread",
+    key,
+    group,
+    within,
+    section: "active",
+  });
+  const rows = [
+    target,
+    row("t", "target"),
+    root,
+    row("r", "root"),
+    left,
+    row("a", "left", ["root"]),
+    right,
+    row("b", "right", ["root"]),
+  ];
+  const hover = (source: typeof left, key: string) => {
+    const rects = new Map(
+      rows.map((item, index) => [
+        sidebarListItemId(item),
+        { top: index * 30, bottom: index * 30 + 29, height: 29, left: 0, right: 260, width: 260 },
+      ]),
+    );
+    return sidebarGroupCollision(
+      rows,
+      source,
+      {
+        pointerCoordinates: { x: 60, y: rects.get(key)!.top + 15 },
+        droppableRects: rects,
+      } as unknown as Parameters<CollisionDetection>[0],
+      () => true,
+    ).map(({ id, data }) => [id, data?.groupPlacement]);
+  };
+
+  it("经过组员行时只在来源的同级换位，不顺带改父组", () => {
+    expect(hover(target, "a")).toEqual([[root.key, "after"]]);
+    expect(hover(target, "r")).toEqual([[root.key, "after"]]);
+    expect(hover(left, "b")).toEqual([[right.key, "after"]]);
+    expect(hover(right, "a")).toEqual([[left.key, "before"]]);
+    expect(hover(left, "r")).toEqual([]);
   });
 });
