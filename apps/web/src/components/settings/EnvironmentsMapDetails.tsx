@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import type { PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
+import { peerLinkStatusText } from "@t3tools/client-runtime/link-form";
 import { AuthMcpClientAccess } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
@@ -39,7 +40,7 @@ import {
   linkNeedsAttention,
   linkTroubleRank,
 } from "@t3tools/client-runtime/environments-map";
-import { peerLinkStatusText, useForgetPeerLink } from "./LinkedEnvironmentsSettings";
+import { useForgetPeerLink } from "./LinkedEnvironmentsSettings";
 import { EnvironmentNodeDiagnosticsBar } from "./EnvironmentsMapLoad.cn";
 import { EnvironmentVpnRow } from "./EnvironmentVpnRow.cn";
 import { savedBackendStatus } from "./SavedEnvironmentRows";
@@ -941,7 +942,7 @@ function LinkDetails({
           )}
         >
           <HealthGlyph health={health} />
-          {peerLinkStatusText(health, gt)}
+          {peerLinkStatusText(health, m)}
         </dd>
         <dt className={term}>{gt({ context: "label before the date a link expires" })`Expires`}</dt>
         <dd className="text-foreground">{when(link.expiresAt)}</dd>

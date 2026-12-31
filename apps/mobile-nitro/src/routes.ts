@@ -11,6 +11,7 @@ import type {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import type { IssueListEntry } from "@t3tools/contracts/issue";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
@@ -293,6 +294,7 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly title: string;
     /** The issue on its host, for Open and Share when the detail fails to load. */
     readonly url?: string;
+    readonly initialSummary?: IssueListEntry;
   };
   IssueEdit: Omit<DetailRoutes["Issue"], "title"> & { readonly field: "title" | "body" };
   IssueLabels: Omit<DetailRoutes["Issue"], "title">;
@@ -341,8 +343,20 @@ export type SettingsRoutes = {
   /** One client, by its row's key; `everywhere` shows it past the Settings filter. */
   AccessClient: { readonly clientKey: string; readonly everywhere?: boolean };
   PairingLink: { readonly environmentId: EnvironmentId };
+  LinkEnvironment: { readonly environmentId: EnvironmentId };
+  LinkedEnvironments: { readonly environmentId: EnvironmentId };
+  EnvironmentRoute: { readonly environmentId: EnvironmentId; readonly routeId: string };
+  EnvironmentDiagnosis: { readonly environmentId: EnvironmentId };
+  PullRequestRouting: undefined;
   /** `pairingUrl` (from a pairing link) fills in the address and code. */
-  AddEnvironment: { readonly pairingUrl?: string; readonly mode?: "direct" } | undefined;
+  AddEnvironment:
+    | {
+        readonly pairingUrl?: string;
+        readonly mode?: "direct";
+        /** The saved environment this adds a route to; any other machine is refused. */
+        readonly routeFor?: EnvironmentId;
+      }
+    | undefined;
   Notifications: undefined;
   General: undefined;
   Language: undefined;
@@ -400,6 +414,7 @@ export type SettingsRoutes = {
   AddProviderVariable: { readonly variableId: number };
   AddProviderSignIn: undefined;
   ServerSettings: { readonly page: ServerSettingsPage };
+  Diffs: undefined;
   /** A long text of the Source control page, for everything the Settings filter selects. */
   WritingInstructions: { readonly setting: WritingInstructions };
   /** A text setting's form; `draft` is the unsaved text it opens with again, for the same targets. */
@@ -437,6 +452,8 @@ export type SettingsRoutes = {
   /** The MCP server form, on the draft `startMcpServerEditor` made. */
   McpServer: undefined;
   McpServerVariable: { readonly variableId: number };
+  /** Edits an added theme, or creates one. */
+  ThemeEditor: { readonly themeId: string | null };
   HomeWidgets: undefined;
   ScheduledTask: {
     readonly environmentId: EnvironmentId;

@@ -10,6 +10,7 @@ import {
   resolveReviewCommentSectionTitle,
 } from "@t3tools/shared/reviewCommentFormat";
 import { WebQuoteCard } from "./WebQuoteCard.cn";
+import { useDiffColorOverrides } from "../diffs/useDiffColorOverrides";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -116,9 +117,10 @@ export const ReviewCommentCard = memo(function ReviewCommentCard(props: {
       ),
     [addedRows, deletedRows, addedTokens, deletedTokens],
   );
+  const diffColors = useDiffColorOverrides();
   const nativeReviewDiffTheme = useMemo(
-    () => createNativeReviewDiffTheme(appearanceScheme, themeId, appTheme),
-    [appearanceScheme, appTheme, themeId],
+    () => ({ ...createNativeReviewDiffTheme(appearanceScheme, themeId, appTheme), ...diffColors }),
+    [appearanceScheme, appTheme, diffColors, themeId],
   );
   const nativeRowsJson = useMemo(() => JSON.stringify(compactNativeRows), [compactNativeRows]);
   const nativeThemeJson = useMemo(

@@ -32,7 +32,6 @@ import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Si
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
-import type { ProjectIconColor } from "@t3tools/contracts/project";
 import { T, useGT, useMessages } from "gt-react";
 import {
   AlarmClockOffIcon,
@@ -55,7 +54,6 @@ import {
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { ThreadGroupIcon } from "../ProjectFavicon";
-import { projectIconTintClassName } from "../../projectIconColors";
 import {
   animateSidebarLayoutChanges,
   resolveThreadLastVisitedAt,
@@ -222,7 +220,6 @@ export function SidebarThreadGroup(props: {
   /** Read when the menu opens: the projects and machines a new thread in the group can start in. */
   newThreadDestinations: () => readonly ThreadGroupDestination[];
   onNewThread: (projectRef: ScopedProjectRef) => void;
-  tint: ProjectIconColor | undefined;
   /** fork：固定目录里，子组的组头要接上外层组的竖线。 */
   tree?: boolean | undefined;
 }) {
@@ -316,16 +313,6 @@ export function SidebarThreadGroup(props: {
         "group/thread-group relative flex shrink-0 list-none items-center",
         // fork：固定目录里组头 28px，组和组之间只靠 6px 留白分开。
         caption ? "h-6 pt-1.5" : props.tree ? "h-[2.125rem] pt-1.5" : "h-9 pt-1",
-        props.tint &&
-          cn(
-            "isolate before:absolute before:inset-x-0 before:bottom-0 before:-z-10",
-            // A subgroup's gap stays inside the outer group's tint.
-            depth > 0
-              ? "before:top-0"
-              : cn("before:rounded-t-md", props.tree ? "before:top-1.5" : "before:top-1"),
-            props.outline.root.lastRow === id && "before:rounded-b-md",
-            projectIconTintClassName(props.tint),
-          ),
         props.followsGroupDrag && "z-20 bg-sidebar",
         props.groupDropTarget && "z-30 bg-sidebar",
         dragging && "z-20 rounded-md bg-sidebar shadow-lg",

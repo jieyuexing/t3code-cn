@@ -36,7 +36,7 @@ export function usePromptSuggestion(
   environmentId: EnvironmentId,
   thread: Thread | undefined,
   runs: ReadonlyArray<OrchestrationV2Run>,
-): { readonly suggestion: string | null; readonly dismiss: () => void } {
+) {
   // Older servers decode the missing setting as false, so true also proves the method exists.
   const advisorOn = useAdvisorEnabled(environmentId) === true;
   const enabled =
@@ -54,7 +54,7 @@ export function usePromptSuggestion(
   const offered = offeredPromptSuggestion(data, thread?.latestRun, runs);
   return {
     suggestion:
-      offered && !dismissed.has(dismissKey(environmentId, offered.runId)) ? offered.text : null,
+      offered && !dismissed.has(dismissKey(environmentId, offered.runId)) ? offered : null,
     dismiss: () => {
       if (offered === null) return;
       dismissedKeys = new Set(dismissedKeys).add(dismissKey(environmentId, offered.runId));

@@ -102,10 +102,9 @@ const makeHandler = Effect.gen(function* () {
    */
   const stillAllowed = Effect.fn("McpGatewayHttp.stillAllowed")(
     function* (threadId: ThreadId, upstream: Parameters<typeof gatewayStillAllows>[2]) {
-      const [current, thread] = yield* Effect.all([
-        settings.getSettings,
-        projections.getThreadShell(threadId),
-      ]);
+      const current = yield* settings.getSettings;
+      const found = yield* projections.findThread(threadId);
+      const thread = found?.deletedAt === null ? found : null;
       const cnContext = yield* readEtechMcpGatewayContext(
         current,
         thread,

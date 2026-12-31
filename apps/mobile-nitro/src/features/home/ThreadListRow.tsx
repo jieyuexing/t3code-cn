@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { isThreadGroupLead } from "@t3tools/contracts/orchestrationV2";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
-import { ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
   threadGroupPathLabel,
@@ -98,6 +97,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentServerConfigsAtom, useNowAfter } from "../../state/threadList.ts";
 import { environmentThreadShells, warmThread } from "../../state/threads.ts";
+import { TABULAR_FONT } from "../../ui/fonts.ts";
 import { type MenuEntry, ContextMenu } from "../../ui/ContextMenu.tsx";
 import { Icon, preloadIcons } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
@@ -126,6 +126,7 @@ import {
 import { threadPrBadge } from "./threadPrBadge.ts";
 import { rememberActiveThreadSearch } from "./threadSearchHistory.ts";
 import {
+  HISTORY_ICON_LAYOUT,
   HighlightedTitle,
   renderThreadRowToken,
   searchTitleParts,
@@ -323,7 +324,6 @@ const SUB_ROW_FLUSH_LAYOUT = {
 };
 const SEARCH_INSET_LAYOUT = { marginTop: 4, paddingLeft: TITLE_INSET } as const;
 const SEARCH_FLUSH_LAYOUT = { marginTop: 4, paddingLeft: 0 } as const;
-const HISTORY_ICON_LAYOUT = { marginRight: -4 } as const;
 const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
 const DIVIDER_LAYOUT = { height: 1, marginLeft: 20 } as const;
 const SELECTION_WRAP_LAYOUT = {
@@ -656,7 +656,6 @@ function threadCardStatus(
         ? (thread.latestRun?.completedAt ?? null)
         : resolveThreadWorkingStartedAt(thread),
     showsTimer: busy,
-    recede,
     muteTitle:
       status === "ready" &&
       recede &&
@@ -684,7 +683,13 @@ function Duration(props: {
   );
   if (!active) return null;
   return (
-    <Text fontSize={13} fontWeight="bold" color={props.color} style={props.style}>
+    <Text
+      font={TABULAR_FONT}
+      fontSize={13}
+      fontWeight="bold"
+      color={props.color}
+      style={props.style}
+    >
       {formatWorkingDurationLabel(shownMs, m)}
     </Text>
   );
@@ -917,7 +922,6 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         titleColor: card.muteTitle ? tone.muted : tone.foreground,
         titleDimmed: thread.titleRegeneration != null,
         searchQuery: context.titleQuery,
-        recede: card.recede,
         fade: card.fade,
         project:
           project === null
@@ -1135,7 +1139,7 @@ function defaultThreadCard(
             <Text
               fontSize={title.fontSize}
               lineHeight={title.lineHeight}
-              fontWeight={titleWeight(role, card.recede, props.leadWeight)}
+              fontWeight={titleWeight(role, true, props.leadWeight)}
               color={card.muteTitle ? tone.muted : tone.foreground}
               numberOfLines={2}
               // Beside the shield the title sizes to its text; the wrapper takes the row's share.
@@ -1977,7 +1981,7 @@ function ThreadListRowView(props: ThreadRowData) {
               <Text
                 fontSize={slimTitle.fontSize}
                 lineHeight={slimTitle.lineHeight}
-                fontWeight={titleWeight(role, !inFolder || folderCard?.recede === true, leadWeight)}
+                fontWeight={titleWeight(role, true, leadWeight)}
                 color={
                   tone.status ?? (inFolder && !folderCard?.muteTitle ? tone.foreground : tone.muted)
                 }
@@ -2094,13 +2098,6 @@ function ThreadListRowView(props: ThreadRowData) {
     );
   const rowContent = (
     <>
-      {outline?.color ? (
-        <ThreadGroupTint
-          color={outline.color}
-          end={item.item.groupEnd === true}
-          inset={sidebarPane ? 0 : 8}
-        />
-      ) : null}
       {grouped ? (
         <ThreadGroupRail
           active={item.item.groupActive === true}

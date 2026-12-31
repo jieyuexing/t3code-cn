@@ -153,7 +153,8 @@ const PROVIDER_ROW_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
 };
-const HISTORY_ICON_LAYOUT = { marginRight: -4 } as const;
+// Match Expo's stack. Show the first 5 pt of each 12 pt icon and leave 1 pt before the next.
+export const HISTORY_ICON_LAYOUT = { width: 5, marginRight: 1, overflow: "hidden" } as const;
 const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
 const FLEX_GROW_LAYOUT = { flex: 1 } as const;
 const FLEX_SHRINK_LAYOUT = { flexShrink: 1 } as const;
@@ -291,8 +292,6 @@ export interface ThreadRowItemContent {
   readonly titleDimmed?: boolean;
   /** The list's search; the title shows its matches bold. */
   readonly searchQuery?: string;
-  /** Draws the title at regular weight: the row is busy, or read with nothing new. */
-  readonly recede?: boolean;
   /** Dims the whole card while its thread is busy. */
   readonly fade?: boolean;
   /** A group row keeps the icon's column while its project loads, so titles stay aligned. */
@@ -399,7 +398,7 @@ export function renderThreadRowToken(
         <Text
           fontSize={title.fontSize}
           lineHeight={title.lineHeight}
-          fontWeight={titleWeight(role, content.recede === true, content.leadWeight)}
+          fontWeight={titleWeight(role, true, content.leadWeight)}
           color={content.titleColor ?? foreground}
           numberOfLines={token.form === "truncate" ? 1 : 2}
           ellipsizeMode="tail"
