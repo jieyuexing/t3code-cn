@@ -108,11 +108,17 @@ describe("scan cache round trip", () => {
 
   it("shares only identical Claude usage and rejects a fork whose source is missing", () => {
     const pool = new Map<string, UsageRecord>();
-    const original = [record(), record({ dedupeKey: "second" }), record({ dedupeKey: "third" })];
+    const original = [
+      record(),
+      record({ dedupeKey: "second" }),
+      record({ dedupeKey: "third" }),
+      record({ dedupeKey: "timed", request: { startMs: 1, endMs: 2 } }),
+    ];
     const fork = original.map((r, i) => ({
       ...r,
       sessionId: "fork",
       timestampMs: r.timestampMs + (i === 2 ? 1 : 0),
+      ...(r.request && { request: { ...r.request, endMs: 3 } }),
     }));
     const files = cacheWith([
       ["/a", 100, original],
@@ -121,7 +127,7 @@ describe("scan cache round trip", () => {
     for (const [path, file] of files)
       files.set(path, { ...file, ...shareClaudeRecords(file.records, [], pool) });
     const encoded = parse(makeScanCacheWriter()(files, {}));
-    expect(encoded.files["/b"].r).toHaveLength(2);
+    expect(encoded.files["/b"].r).toHaveLength(3);
     const reloaded = new Map<string, UsageRecord>();
     const restored = decodeScanCache(encoded, TEST_FORMAT_MAP, reloaded);
     const copy = restored.get("/b")!;
@@ -427,8 +433,11 @@ describe("scan cache round trip", () => {
         [record({ request: span, cacheCreation1hTokens: 5, dedupeKey: "msg_3:" })],
       ],
     ]);
-    const restored = decodeScanCache(parse(makeScanCacheWriter()(original, {})), TEST_FORMAT_MAP);
-    expect(restored).toEqual(original);
+    const encoded = parse(makeScanCacheWriter()(original, {}));
+    expect(decodeScanCache(encoded, TEST_FORMAT_MAP)).toEqual(original);
+    // A start without an end is damage, so the file is read again.
+    encoded.files["/spans.jsonl"].r[0][15] = null;
+    expect([...decodeScanCache(encoded, TEST_FORMAT_MAP).keys()]).toEqual(["/spans-1h.jsonl"]);
   });
 
   it("re-parses v18 Claude and Grok entries for thinking tokens and model calls", () => {

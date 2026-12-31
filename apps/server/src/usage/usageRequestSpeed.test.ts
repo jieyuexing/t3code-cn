@@ -8,7 +8,7 @@ import type { UsageRecord, UsageRequestSpan } from "@t3tools/provider-core/serve
 import * as DateTime from "effect/DateTime";
 import { rankSpeedRows, speedSample } from "@t3tools/shared/usageSpeed";
 
-import { UsageAggregator } from "./usageAggregation.ts";
+import { preAggregateFileRecords, UsageAggregator } from "./usageAggregation.ts";
 import { dedupeWithinFile } from "./usageScanCache.ts";
 import { TEST_FORMATS } from "./usageTestFormats.ts";
 import { readTranscriptRecords } from "./usageTranscriptReader.ts";
@@ -269,6 +269,15 @@ describe("request speed rows", () => {
         ["/home", BASE + 20_000],
         ["/home", BASE + 20_000],
       ],
+    );
+    const rolledUp = new UsageAggregator(options);
+    for (const entry of preAggregateFileRecords([record({ request: request(0, 20) })], options)
+      .buckets) {
+      rolledUp.addPreAggregated(entry, "/home");
+    }
+    assert.deepStrictEqual(
+      rolledUp.finish().requestSpeed.map((row) => row.sourcePath),
+      ["/home"],
     );
     const ranking = rankSpeedRows(requestSpeed);
     assert.deepStrictEqual(
