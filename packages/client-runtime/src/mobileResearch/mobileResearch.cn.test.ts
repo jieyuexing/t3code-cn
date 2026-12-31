@@ -699,8 +699,8 @@ it("keeps manually linked rows within their own group, settlement shelf and envi
   );
   expect(headings["group:active:work"]).toEqual([
     "env:lead",
-    "remote:lead",
     "env:same",
+    "remote:lead",
     "remote:same",
   ]);
   expect(headings["group:active:subgroup"]).toEqual(["env:sub-member"]);
@@ -709,8 +709,8 @@ it("keeps manually linked rows within their own group, settlement shelf and envi
   const itemKeys = (view: typeof layout) => view.items.map(({ thread }) => keyOf(thread));
   expect(itemKeys(layout)).toEqual([
     "env:lead",
-    "remote:lead",
     "env:same",
+    "remote:lead",
     "remote:same",
     "env:sub-member",
     "env:cross",

@@ -949,6 +949,7 @@ function ChatsContent() {
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
   } = listEnvironments;
+  const researchHiddenKeys = useAtomValue(researchHiddenKeysAtom);
   const moveAvailability = useMemo(() => {
     const sections = activeReorderDisabled
       ? (["pinned"] as const)
@@ -963,6 +964,7 @@ function ChatsContent() {
           pendingOrder,
           ...getThreadListReorderSection({
             threads,
+            researchHiddenKeys,
             section,
             pendingOrder,
             now: layoutTime,
@@ -972,6 +974,7 @@ function ChatsContent() {
     );
   }, [
     activeReorderDisabled,
+    researchHiddenKeys,
     threads,
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
@@ -1020,8 +1023,6 @@ function ChatsContent() {
       ),
     [countUnloadedSettled, threads, olderSettledScopes],
   );
-  // The list shows tag-hidden threads; only the mount hint may not name or join them.
-  const researchHiddenKeys = useAtomValue(researchHiddenKeysAtom);
   const layout = useMemo(
     () =>
       buildThreadListItems({

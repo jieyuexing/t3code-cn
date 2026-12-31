@@ -77,6 +77,40 @@ function preview(
   );
 }
 
+it("把同组挂载当作一个落点，子行只和兄弟换位", () => {
+  const member = (key: string, mountedTo?: string): SidebarListItem => ({
+    kind: "thread",
+    key,
+    group: "g",
+    section: "active",
+    ...(mountedTo ? { mountedTo } : {}),
+  });
+  const items: SidebarListItem[] = [
+    pinnedHeader,
+    divider,
+    { kind: "group", group: "g", section: "active", key: "group:g" },
+    member("main"),
+    member("a", "main"),
+    member("b", "main"),
+    member("other"),
+    member("end"),
+    settledHeader,
+    marker("settled-placeholder"),
+  ];
+  const drop = (from: string, to: string) => resolveSidebarDropTarget(items, from, to);
+  expect(drop("a", "other")).toBeNull();
+  expect(drop("a", "main")).toBeNull();
+  expect(drop("b", "a")?.activeOrder).toEqual(["main", "b", "a", "other", "end"]);
+  expect(drop("main", sidebarMarkerId("settled-header"))).toBeNull();
+  expect(drop("other", "a")).toEqual(drop("other", "main"));
+  expect(drop("other", "b")?.activeOrder).toEqual(["other", "main", "a", "b", "end"]);
+  expect(drop("main", "other")?.activeOrder).toEqual(["other", "main", "a", "b", "end"]);
+  expect(drop("main", "other")?.heir).toBe("other");
+  const strategy = { items, settledOrder: [], settledExpanded: false };
+  expect(preview(strategy, "main", "other").get("other")?.y).toBe(-3 * 37);
+  expect(preview(strategy, "other", "a")).toEqual(preview(strategy, "other", "main"));
+});
+
 describe("sidebar collision detection", () => {
   function collisionArgs(blockedAboveSource = false) {
     const rows = [thread("source", "active"), thread("blocked", "active")];

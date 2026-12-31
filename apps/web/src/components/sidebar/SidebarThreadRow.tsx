@@ -84,6 +84,7 @@ import {
 import {
   memo,
   Fragment,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -654,16 +655,17 @@ export const SIDEBAR_SORTABLE_DRAG_ENABLED = { draggable: false } as const;
 export function SortableThreadRow(
   props: Omit<SidebarThreadRowProps, "sortable"> & {
     sortableId: string;
+    carriedChildren?: readonly string[] | undefined;
     sortableDisabled: boolean;
     contextDrag: boolean;
   },
 ) {
-  const { sortableId, sortableDisabled, contextDrag, ...rowProps } = props;
+  const { sortableId, sortableDisabled, contextDrag, carriedChildren, ...rowProps } = props;
   const canOperateThread = useEnvironmentScope(
     rowProps.thread.environmentId,
     AuthOrchestrationOperateScope,
   );
-  const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+  const { listeners, node, setNodeRef, transform, transition, isDragging } = useSortable({
     id: sortableId,
     disabled:
       sortableDisabled || !canOperateThread
@@ -671,6 +673,22 @@ export function SortableThreadRow(
         : SIDEBAR_SORTABLE_DRAG_ENABLED,
     animateLayoutChanges: animateSidebarLayoutChanges,
   });
+  const offset = transform?.y ?? 0;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 主行和挂载的可见子行在同一帧移动，复用拖组的位移。
+  useLayoutEffect(() => {
+    if (!carriedChildren || !node.current) return;
+    const rows: HTMLElement[] = [];
+    let next = node.current.nextElementSibling;
+    for (const key of carriedChildren) {
+      if (!(next instanceof HTMLElement) || next.dataset.threadItem !== key) break;
+      next.style.setProperty(SIDEBAR_GROUP_DRAG_OFFSET, `${offset}px`);
+      rows.push(next);
+      next = next.nextElementSibling;
+    }
+    return () => {
+      for (const row of rows) row.style.removeProperty(SIDEBAR_GROUP_DRAG_OFFSET);
+    };
+  }, [node, offset, carriedChildren]);
   // dnd-kit memoizes each field but not the bag, so the memoized row would
   // rerender on every shell update without this.
   const bag = {
@@ -2075,6 +2093,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     return (
       <li
         data-thread-item={threadKey}
+        data-mounted={mounted || undefined}
         data-sidebar-section={props.section}
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}

@@ -236,6 +236,12 @@ export function createSidebarSortingStrategy(input: {
         block.push(item);
       }
     }
+    if (active.kind === "thread") {
+      for (const item of items.slice(activeIndex + 1)) {
+        if (item.kind !== "thread" || item.mountedTo !== active.key) break;
+        block.push(item);
+      }
+    }
     // The groups a drop into `target.group` lands inside: itself and its ancestors.
     const targetHeading = items.find(
       (item) => item.kind === "group" && item.group === target.group,

@@ -107,6 +107,20 @@ export function sidebarResearchMounts(
   return { mainByChild, lines: sidebarMountLines(lineItems, threadsByKey, mainByChild) };
 }
 
+/** 主会话那行下面最后一条收拢的子会话。从 DOM 读：拖动起手若捕获列表行，React Compiler 不再缓存整个列表。 */
+export function lastMountedRow(main: Element): Element | null {
+  if (main.hasAttribute("data-mounted")) return null;
+  let last: Element | null = null;
+  for (
+    let row = main.nextElementSibling;
+    row?.hasAttribute("data-mounted");
+    row = row.nextElementSibling
+  ) {
+    last = row;
+  }
+  return last;
+}
+
 export function sidebarResearchMountLine(
   line: SidebarMountLine | undefined,
   threadKey: string,

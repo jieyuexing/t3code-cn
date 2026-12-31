@@ -1,3 +1,4 @@
+import { researchHiddenKeysAtom } from "../../state/researchVisibility.cn.ts";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -809,8 +810,9 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
   const loaded = new Set(configs.keys());
   const nowIso = new Date().toISOString();
   const listed = appAtomRegistry.get(steadyNavigationThreadShellsAtom);
-  const { ordered, pinnedFollowers } = getThreadListReorderSection({
+  const { ordered, pinnedFollowers, mountedTo } = getThreadListReorderSection({
     threads: listed,
+    researchHiddenKeys: appAtomRegistry.get(researchHiddenKeysAtom),
     section,
     now: nowIso,
   });
@@ -818,6 +820,7 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
     allThreads: shells,
     ordered,
     pinnedFollowers,
+    mountedTo,
     section,
     reorderableEnvironmentIds: new Set(
       [...loaded].filter((id) => connected.has(id) && !holding.has(id)),
@@ -839,6 +842,7 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
     ? null
     : beginPendingThreadOrder(
         createPendingThreadOrder({
+          mountedTo,
           section,
           ordered,
           movedId: threadKey(thread),

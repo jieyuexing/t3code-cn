@@ -883,7 +883,7 @@ export function useThreadListActions(): {
       return false;
     }
     const now = new Date().toISOString();
-    const { ordered, pinnedFollowers } = getThreadListReorderSection({
+    const { ordered, pinnedFollowers, mountedTo } = getThreadListReorderSection({
       threads: shells,
       section,
       now,
@@ -893,6 +893,7 @@ export function useThreadListActions(): {
       allThreads: shells,
       ordered,
       pinnedFollowers,
+      mountedTo,
       section,
       reorderableEnvironmentIds: new Set(
         [...configs.keys()].filter((environmentId) => connectedEnvironmentIds.has(environmentId)),
@@ -917,6 +918,7 @@ export function useThreadListActions(): {
       ? null
       : beginPendingThreadOrder(
           createPendingThreadOrder({
+            mountedTo,
             section,
             ordered,
             movedId: scopedThreadKey(thread.environmentId, thread.id),

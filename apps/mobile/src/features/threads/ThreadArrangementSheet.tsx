@@ -3,23 +3,14 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
-import {
-  adjacentGroupMembers,
-  flatGroupLeadOrder,
-} from "@t3tools/client-runtime/state/thread-groups";
 import { threadArrangementPreviewTops } from "@t3tools/client-runtime/state/thread-order";
 import {
-  getThreadListOrderedSection,
-  partitionThreadList,
+  threadArrangementMounts,
+  threadArrangementSections,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
   threadListInboxReturns,
 } from "@t3tools/client-runtime/state/thread-list";
-import {
-  sortInboxThreadsByReturn,
-  sortWorkingThreadsBySend,
-} from "@t3tools/client-runtime/state/thread-inbox";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Modal, Pressable, useWindowDimensions, View } from "react-native";
@@ -39,7 +30,6 @@ import {
   steadyShellsHoldingAtom,
   useLiveThreadRows,
 } from "../../state/threads";
-import { sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import {
   showMoreOlderSettled,
   useOlderSettledShelf,
@@ -219,45 +209,33 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     expanded: expanded.settled,
     visibleCount: settledVisibleCount,
   });
-  const sections = useMemo(() => {
-    const shared = {
-      threads,
-      now,
-      queuedThreadKeys,
-      pendingOrder,
-    };
-    const pinned = getThreadListOrderedSection({ ...shared, section: "pinned" });
-    const active = getThreadListOrderedSection({ ...shared, section: "active" });
-    // Unpinned members of a pinned group list under it, as in the thread list, with no place to arrange.
-    const { pinnedThreads, groupTree } = partitionThreadList({ threads, now, queuedThreadKeys });
-    const followers = pinnedThreads.filter((thread) => thread.pinnedAt == null);
-    const visible = new Set([...pinned, ...active, ...followers].map(keyOf));
-    const parked = threads.filter(
-      (thread) => thread.archivedAt === null && !visible.has(keyOf(thread)),
-    );
-    return {
-      pinned: flatGroupLeadOrder(adjacentGroupMembers([...pinned, ...followers]), groupTree),
-      arrangeablePinned: pinned,
-      followers,
-      active: boringSidebarEnabled
-        ? sortWorkingThreadsBySend(active)
-        : workingShelfEnabled
-          ? sortInboxThreadsByReturn(active, threadListInboxReturns.returnedAt, threads)
-          : active,
-      snoozed: parked.filter((thread) => effectiveSnoozed(thread, { now })),
-      settled: sortSettledThreads(parked.filter((thread) => !effectiveSnoozed(thread, { now }))),
-    };
-  }, [threads, now, queuedThreadKeys, pendingOrder, workingShelfEnabled, boringSidebarEnabled]);
+  const sections = useMemo(
+    () =>
+      threadArrangementSections({
+        threads,
+        now,
+        queuedThreadKeys,
+        pendingOrder,
+        workingShelfEnabled,
+        boringSidebarEnabled,
+      }),
+    [threads, now, queuedThreadKeys, pendingOrder, workingShelfEnabled, boringSidebarEnabled],
+  );
   const listedSettled = sections.settled.filter(olderSettledShelf.isListed);
   const olderSettledFailed = useOlderSettledShelfGrowth(olderSettledShelf, listedSettled);
   const visibleSettled = listedSettled.slice(0, settledVisibleCount);
   const settledCount = sections.settled.length + olderSettledShelf.unloadedCount(threads);
+  const mounts = useMemo(
+    () => threadArrangementMounts(sections, visibleSettled),
+    [sections, visibleSettled],
+  );
   const activeAutoSorted = workingShelfEnabled || boringSidebarEnabled;
   const planners = useMemo(() => {
     const planner = (section: "pinned" | "active") =>
       createThreadMovePlanner({
         ordered: section === "pinned" ? sections.arrangeablePinned : sections.active,
         pinnedFollowers: sections.followers,
+        mountedTo: mounts.parents,
         allThreads: threads,
         section,
         reorderableEnvironmentIds:
@@ -268,7 +246,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
               : listEnvironments.activeReorderEnvironmentIds,
       });
     return { pinned: planner("pinned"), active: planner("active") };
-  }, [sections, threads, listEnvironments, activeAutoSorted]);
+  }, [sections, mounts, threads, listEnvironments, activeAutoSorted]);
   const rows = useMemo(() => {
     const result: Row[] = [];
     let offset = 0;
@@ -277,7 +255,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
       result.push({ key: section, section, offset, height: headerHeight });
       offset += headerHeight;
       if ((section === "snoozed" || section === "settled") && !expanded[section]) continue;
-      for (const thread of section === "settled" ? visibleSettled : sections[section]) {
+      for (const thread of mounts[section]) {
         result.push({ key: keyOf(thread), section, thread, offset, height: rowHeight });
         offset += rowHeight;
       }
@@ -287,7 +265,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
       }
     }
     return result;
-  }, [sections, expanded, visibleSettled, settledCount, rowHeight, headerHeight]);
+  }, [sections, mounts, expanded, visibleSettled, settledCount, rowHeight, headerHeight]);
   const list = useRef<LegendListRef>(null);
   const geometry = useRef({ height: 0, offset: 0 });
   const drag = useRef<Drag | null>(null);
@@ -295,8 +273,8 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
   const lastFrameTime = useRef(0);
   const [preview, setPreview] = useState<Drag | null>(null);
   const [translateY] = useState(() => new Animated.Value(0));
-  const latest = useRef({ rows, planners, configs, moveThread, activeAutoSorted });
-  latest.current = { rows, planners, configs, moveThread, activeAutoSorted };
+  const latest = useRef({ rows, planners, mounts, configs, moveThread, activeAutoSorted });
+  latest.current = { rows, planners, mounts, configs, moveThread, activeAutoSorted };
 
   function stop() {
     if (frame.current !== null) cancelAnimationFrame(frame.current);
@@ -306,7 +284,8 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
   }
   const orderVersion = rows
     .map(
-      (row) => `${row.key}:${row.height}:${row.thread?.pinOrderKey}:${row.thread?.activeOrderKey}`,
+      (row) =>
+        `${row.key}:${mounts.parents.get(row.key) ?? ""}:${row.height}:${row.thread?.pinOrderKey}:${row.thread?.activeOrderKey}`,
     )
     .join("|");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the in-progress drag gesture when the thread order changes underneath it
@@ -337,6 +316,8 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     let assignments: ReturnType<typeof planners.pinned> = null;
     if (
       target &&
+      (target.section === current.sourceSection ||
+        !latest.current.mounts.linked.has(keyOf(current.thread))) &&
       y >= 0 &&
       y <= height &&
       (target.section === "pinned" || target.section === "active" || target.section === "settled")

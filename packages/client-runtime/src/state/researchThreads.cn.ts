@@ -7,7 +7,7 @@ import {
 } from "@t3tools/contracts/threadTags";
 
 export { carriesCompanyData, COMPANY_MARKER_TAG };
-import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
+import { isListedThreadLineage, isThreadGroupLead } from "@t3tools/contracts/orchestrationV2";
 import { type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { isRuntimeModeAbove } from "@t3tools/contracts/providerPolicy";
@@ -182,12 +182,51 @@ export function researchChildren<T extends Linkable>(
   });
 }
 
+type Mountable = Pick<EnvironmentThreadShell, "environmentId" | "id">;
+
+/** 把子会话放到各自的主会话后面，其余行和同一主会话下的子会话保持原序。 */
+export function placeMountedRows<T extends Mountable>(
+  rows: readonly T[],
+  parents: ReadonlyMap<string, string>,
+): readonly T[] {
+  const listed = new Set(rows.map(keyOf));
+  const children = new Map<string, T[]>();
+  for (const row of rows) {
+    const parent = parents.get(keyOf(row));
+    if (parent === undefined || !listed.has(parent)) continue;
+    const siblings = children.get(parent) ?? [];
+    siblings.push(row);
+    children.set(parent, siblings);
+  }
+  if (children.size === 0) return rows;
+  return rows.flatMap((row) => {
+    const id = keyOf(row);
+    const parent = parents.get(id);
+    return parent !== undefined && listed.has(parent) ? [] : [row, ...(children.get(id) ?? [])];
+  });
+}
+
+/** 一次只排一个已筛选、已分页的分区。只移动本组的子会话，组主保留首位。 */
+export function researchMountOrder(
+  rows: readonly EnvironmentThreadShell[],
+  links: ResearchLinks<EnvironmentThreadShell>,
+) {
+  const parents = new Map<string, string>();
+  if (links.size === 0) return { ordered: rows, parents };
+  const groups = new Map(rows.map((row) => [keyOf(row), row.group?.id]));
+  for (const row of rows) {
+    if (!row.group || isThreadGroupLead(row)) continue;
+    const main = links.get(keyOf(row));
+    if (main && groups.get(keyOf(main)) === row.group.id) parents.set(keyOf(row), keyOf(main));
+  }
+  return { ordered: placeMountedRows(rows, parents), parents };
+}
+
 /** 主会话是 `start`，连上的子会话是 `through`，最后一条是 `end`。 */
 export type MountLine = "start" | "through" | "end";
 
 /**
- * 只在本来就挨着时连线：主会话下面紧接着它的子会话，同一环境、同一组、同一可见分区。
- * `rows` 按显示顺序，null（组头、分区头、隐藏行、不画线的行）隔断连线；从不为画线挪行。
+ * 按收拢后的实际显示行画线。组头、分区头、收起的行传 null，不能跨过去画线。
  * `section` 是行画在哪个分区，置顶组带上去的未置顶组员也算置顶区。
  */
 export function researchMountLines<

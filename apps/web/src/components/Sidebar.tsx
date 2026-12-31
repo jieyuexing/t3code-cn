@@ -1,3 +1,4 @@
+import { researchLinks, researchMountOrder } from "@t3tools/client-runtime/state/research-threads";
 import { createThreadGroupOrder } from "@t3tools/client-runtime/state/thread-order";
 import { pinnedSortKeys } from "@t3tools/client-runtime/state/thread-sort";
 import { isThreadGroupLead } from "@t3tools/contracts/orchestrationV2";
@@ -301,6 +302,7 @@ import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrom
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { useHiddenGroupTraits, workingSoloRow } from "./sidebar/groupRowLayout.cn";
 import {
+  lastMountedRow,
   logicalProjectKeys,
   sidebarTreeLevels,
   sidebarTreeRow,
@@ -693,8 +695,8 @@ function useSidebarThreads(input: {
 
   const shown = (items: readonly EnvironmentThreadShell[]) =>
     groupFilter.active ? items.filter(groupFilter.includesThread) : items;
-  const pinnedThreads = shown(partition.pinnedThreads);
-  const activeThreads = shown(partition.activeThreads);
+  const shownPinned = shown(partition.pinnedThreads);
+  const shownActive = shown(partition.activeThreads);
   const workingThreads = shown(partition.workingThreads);
   const snoozedThreads = shown(partition.snoozedThreads);
   const settledThreads = shown(partition.settledThreads);
@@ -735,13 +737,14 @@ function useSidebarThreads(input: {
     shelves,
     automaticLoadFailed,
   );
-  const {
-    settledCount,
-    hiddenSettledCount,
-    renderedSettledThreads,
-    visibleSnoozedThreads,
-    visibleWorkingThreads,
-  } = shelves;
+  const { settledCount, hiddenSettledCount, visibleWorkingThreads } = shelves;
+  const links = listOptionOn(listOff, "fixedTree") ? researchLinks(threads) : null;
+  const mounted = (rows: readonly EnvironmentThreadShell[]) =>
+    links?.size ? researchMountOrder(rows, links).ordered : rows;
+  const pinnedThreads = mounted(shownPinned);
+  const activeThreads = folderGroups === null ? mounted(shownActive) : shownActive;
+  const renderedSettledThreads = mounted(shelves.renderedSettledThreads);
+  const visibleSnoozedThreads = mounted(shelves.visibleSnoozedThreads);
   const projectFolders =
     folderGroups === null
       ? null
@@ -2610,14 +2613,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     } else {
       dragLabelOffsetRef.current = 0;
     }
-    const heading = draggedGroup
-      ? list?.querySelector(`[data-sidebar-row="${CSS.escape(activeKey)}"]`)?.closest("li")
-      : null;
+    const heading = list
+      ?.querySelector(`[data-sidebar-row="${CSS.escape(activeKey)}"]`)
+      ?.closest("li");
+    const last =
+      heading &&
+      (draggedGroup
+        ? sidebarGroupBlockRows(heading, groupOutlines.get(activeKey)!).at(-1)
+        : lastMountedRow(heading));
     let carried = null;
-    if (heading && viewport) {
-      const last = sidebarGroupBlockRows(heading, groupOutlines.get(activeKey)!).at(-1) ?? heading;
+    if (heading && viewport && (draggedGroup || last)) {
       carried = {
-        height: last.getBoundingClientRect().bottom - heading.getBoundingClientRect().bottom,
+        height:
+          (last ?? heading).getBoundingClientRect().bottom - heading.getBoundingClientRect().bottom,
         contentHeight: viewport.scrollHeight,
       };
     }
@@ -2693,7 +2701,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ),
   );
   const showEmptyState = showEmptyAllView;
-  const sidebarListItemsFresh = ((): readonly SidebarListItem[] => {
+  const listRows = ((): readonly SidebarListItem[] => {
     const rowsOf = (
       list: readonly EnvironmentThreadShell[],
       section: SidebarSection,
@@ -2738,6 +2746,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     items.push(...settledRows);
     return items;
   })();
+  const freshMounts = fixedTree
+    ? sidebarResearchMounts(allThreads, listRows, threadByKey, projectFolders !== null)
+    : null;
+  const sidebarListItemsFresh = freshMounts?.lines?.size
+    ? listRows.map((item) => {
+        if (item.kind !== "thread" || !freshMounts.lines?.has(item.key)) return item;
+        const parent = freshMounts.mainByChild.get(item.key);
+        return parent ? { ...item, mountedTo: threadShellKey(parent) } : item;
+      })
+    : listRows;
   // Preserve the list while streamed updates leave order unchanged to retain row memoization.
   const sidebarListItemsKey = sidebarListItemsFresh
     .map((item) =>
@@ -2748,7 +2766,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           item.key +
           (item.within ? ":in:" + item.within.join(",") : "") +
           (item.kind === "thread" && item.group
-            ? ":" + item.group + (item.hidden ? ":hidden" : "")
+            ? ":" + item.group + (item.hidden ? ":hidden" : "") + (item.mountedTo ?? "")
             : item.kind === "group" && item.collapsed
               ? ":collapsed"
               : ""),
@@ -2860,6 +2878,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     connectedEnvironmentIds.map((environmentId) => ({ environmentId })),
     AuthOrchestrationOperateScope,
   );
+  const draggedChildren =
+    dragState && !rowsAtRest
+      ? sidebarListItems
+          .filter((item) => item.kind === "thread" && item.mountedTo === dragState.activeKey)
+          .map(sidebarListItemId)
+      : [];
   const draggedGroupActive = dragState !== null && groupOutlines.has(dragState.activeKey);
   const reorderThreadsByKey =
     groupFilter.active && draggedGroupActive
@@ -2884,12 +2908,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       pinnedKeysById.set(threadShellKey(thread), key);
     }
   }
+  // 子会话的键也参与整组定位，拖主行或别的行时要一起算。
+  const hasMounts = (section: SidebarSection) =>
+    sidebarListItems.some(
+      (item) => item.kind === "thread" && item.section === section && item.mountedTo,
+    );
   const groupOrder =
     dragState === null
       ? undefined
       : {
           active:
-            draggedGroupActive || orderableActiveThreads.some(isThreadGroupLead)
+            draggedGroupActive ||
+            orderableActiveThreads.some(isThreadGroupLead) ||
+            hasMounts("active")
               ? createThreadGroupOrder({
                   rows: orderableActiveThreads,
                   section: "active",
@@ -2898,7 +2929,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 })
               : undefined,
           pinned:
-            draggedGroupActive || pinnedWithGroupLead
+            draggedGroupActive || pinnedWithGroupLead || hasMounts("pinned")
               ? createThreadGroupOrder({
                   rows: orderablePinnedThreads,
                   section: "pinned",
@@ -2927,6 +2958,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const thread = threadByKey.get(activeKey);
     if (thread === undefined || listed === undefined) return null;
     // An unpinned member of a pinned group lists under Pinned. A drop there pins it.
+    if (
+      draggedChildren.length &&
+      (listed === "settled" || (listed === "pinned" && thread.pinnedAt == null))
+    )
+      return null;
     const source = listed === "pinned" && thread.pinnedAt == null ? "active" : listed;
     const from = thread.group?.id ?? null;
     if (
@@ -4487,6 +4523,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           key={threadKey}
                           sortableId={threadKey}
                           contextDrag={rowsAtRest}
+                          carriedChildren={
+                            draggingThreadKey === threadKey && draggedChildren.length
+                              ? draggedChildren
+                              : undefined
+                          }
                           sortableDisabled={
                             renamingThreadKey === threadKey ||
                             !draggableThreadKeys.has(threadKey) ||
@@ -4520,10 +4561,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               : outline,
                           )}
                           followsGroupDrag={
-                            outline !== undefined &&
-                            draggedOutline !== undefined &&
-                            (outline === draggedOutline ||
-                              outline.within.includes(draggedOutline.group.id))
+                            draggedChildren.includes(threadKey) ||
+                            (outline !== undefined &&
+                              draggedOutline !== undefined &&
+                              (outline === draggedOutline ||
+                                outline.within.includes(draggedOutline.group.id)))
                           }
                           dragInGroup={
                             dragState?.activeKey === threadKey && !rowsAtRest

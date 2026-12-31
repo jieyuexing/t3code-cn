@@ -29,7 +29,11 @@ import { mSource, msg, type M } from "gt-i18n";
 
 import { formatCompactRelativeElapsed, relativeTimeElapsedMs } from "../relativeTime.ts";
 import { resolveThreadProviderStack, type EnvironmentThreadShell } from "./models.ts";
-import { createInboxReturnTracker } from "./threadInbox.ts";
+import {
+  createInboxReturnTracker,
+  sortInboxThreadsByReturn,
+  sortWorkingThreadsBySend,
+} from "./threadInbox.ts";
 import { canMarkThreadUnread } from "./threadSelection.ts";
 import { threadLimitRecoveryOwnsSnooze } from "./threadExecution.ts";
 import { threadHandoffClosesComposer } from "./peerLinks.ts";
@@ -52,7 +56,12 @@ import {
 } from "./threadOrder.ts";
 import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
 import { threadKey as threadEntityKey } from "./entities.ts";
-import { researchLinks, researchMountLines, type MountLine } from "./researchThreads.cn.ts";
+import {
+  researchLinks,
+  researchMountOrder,
+  researchMountLines,
+  type MountLine,
+} from "./researchThreads.cn.ts";
 import type { ThreadListProvider } from "./threadListEnvironments.ts";
 import { filterSearchableThreads, threadSearchMatchKey } from "./threadSearch.ts";
 import {
@@ -66,7 +75,11 @@ import {
   threadWokeAt,
   type SnoozePreset,
 } from "./threadSettled.ts";
-import { resolveSettledThreadTimestamp, resolveThreadActivityTimestamp } from "./threadSort.ts";
+import {
+  resolveSettledThreadTimestamp,
+  resolveThreadActivityTimestamp,
+  sortSettledThreads,
+} from "./threadSort.ts";
 import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
@@ -452,6 +465,7 @@ let sortSectionsReusingLast:
 export function getThreadListReorderSection(input: {
   readonly threads: readonly EnvironmentThreadShell[];
   readonly section: "pinned" | "active";
+  readonly researchHiddenKeys?: ReadonlySet<string> | undefined;
   readonly pendingOrder?: PendingThreadOrder | null;
   readonly now: string;
   readonly delegatedUnderParent?: ReadonlySet<string>;
@@ -491,9 +505,21 @@ export function getThreadListReorderSection(input: {
     applyPendingThreadOrder(ordered, input.section, pending),
     input.section !== "pinned",
   );
+  const pinnedFollowers = input.section === "pinned" ? placed.slice(pinned.length) : [];
+  const links = visibleResearchLinks(input.threads, input.researchHiddenKeys);
+  const rows = flatGroupLeadOrder(grouped, tree);
+  const withFollowers =
+    pinnedFollowers.length && links.size
+      ? flatGroupLeadOrder(adjacentGroupMembers([...rows, ...pinnedFollowers]), tree)
+      : rows;
+  const mounts = researchMountOrder(withFollowers, links);
   return {
-    ordered: [...flatGroupLeadOrder(grouped, tree)],
-    pinnedFollowers: input.section === "pinned" ? placed.slice(pinned.length) : [],
+    ordered:
+      withFollowers === rows
+        ? [...mounts.ordered]
+        : mounts.ordered.filter((row) => row.pinnedAt != null),
+    pinnedFollowers,
+    mountedTo: mounts.parents,
   };
 }
 
@@ -501,6 +527,69 @@ export function getThreadListOrderedSection(
   input: Parameters<typeof getThreadListReorderSection>[0],
 ): EnvironmentThreadShell[] {
   return getThreadListReorderSection(input).ordered;
+}
+
+/** 两个移动端的整理面板各分区的会话。 */
+export function threadArrangementSections(
+  input: Omit<Parameters<typeof getThreadListReorderSection>[0], "section"> & {
+    readonly workingShelfEnabled: boolean;
+    readonly boringSidebarEnabled: boolean;
+  },
+) {
+  const { threads, now, workingShelfEnabled, boringSidebarEnabled } = input;
+  const pinned = getThreadListOrderedSection({ ...input, section: "pinned" });
+  const active = getThreadListOrderedSection({ ...input, section: "active" });
+  // Unpinned members of a pinned group list under it, as in the thread list, with no place to arrange.
+  const { pinnedThreads, groupTree } = partitionThreadList({
+    threads,
+    now,
+    queuedThreadKeys: input.queuedThreadKeys,
+  });
+  const followers = pinnedThreads.filter((thread) => thread.pinnedAt == null);
+  const keyOf = (thread: EnvironmentThreadShell) => `${thread.environmentId}:${thread.id}`;
+  const visible = new Set([...pinned, ...active, ...followers].map(keyOf));
+  const parked = threads.filter(
+    (thread) => thread.archivedAt === null && !visible.has(keyOf(thread)),
+  );
+  const links = visibleResearchLinks(threads, input.researchHiddenKeys);
+  return {
+    pinned: flatGroupLeadOrder(adjacentGroupMembers([...pinned, ...followers]), groupTree),
+    arrangeablePinned: pinned,
+    followers,
+    active: boringSidebarEnabled
+      ? sortWorkingThreadsBySend(active)
+      : workingShelfEnabled
+        ? sortInboxThreadsByReturn(active, threadListInboxReturns.returnedAt, threads)
+        : active,
+    snoozed: parked.filter((thread) => effectiveSnoozed(thread, { now })),
+    settled: sortSettledThreads(parked.filter((thread) => !effectiveSnoozed(thread, { now }))),
+    links,
+  };
+}
+
+/** 面板的显示顺序。`linked` 是挂载两端的会话，只能在本分区里拖，免得拖一下就分开。 */
+export function threadArrangementMounts(
+  sections: ReturnType<typeof threadArrangementSections>,
+  visibleSettled: readonly EnvironmentThreadShell[],
+) {
+  const parents = new Map<string, string>();
+  const arrange = (rows: readonly EnvironmentThreadShell[]) => {
+    const mounts = researchMountOrder(rows, sections.links);
+    for (const [id, main] of mounts.parents) parents.set(id, main);
+    return mounts.ordered;
+  };
+  const pinned = arrange(sections.pinned);
+  const active = arrange(sections.active);
+  const snoozed = arrange(sections.snoozed);
+  const settled = arrange(visibleSettled);
+  return {
+    pinned,
+    active,
+    snoozed,
+    settled,
+    parents,
+    linked: new Set([...parents.keys(), ...parents.values()]),
+  };
 }
 
 export type ThreadListVariant = "card" | "slim" | "folder";
@@ -760,6 +849,7 @@ export function threadGroupHeadingsEqual(a: ThreadListGroupHeading, b: ThreadLis
  * the shelf when `threads` shows part of it.
  */
 function layoutThreadGroupSection(input: {
+  readonly mounts: ReadonlyMap<string, EnvironmentThreadShell>;
   readonly groupIcons: ReturnType<typeof threadGroupIcons>;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly loaded?: ReadonlyArray<EnvironmentThreadShell>;
@@ -774,7 +864,10 @@ function layoutThreadGroupSection(input: {
   readonly selectedThreadKey: string | null;
 }) {
   const { section, tree } = input;
-  const threads = flatGroupLeadOrder(input.threads, tree);
+  const { ordered: threads } = researchMountOrder(
+    flatGroupLeadOrder(input.threads, tree),
+    input.mounts,
+  );
   const groups = threadGroups(threads);
   const headings: ThreadListGroupHeadingPlacement[] = [];
   const ends = new Set<EnvironmentThreadShell>();
@@ -1324,6 +1417,27 @@ let sortSettledThreadsReusingLast:
 
 const NO_CONTENT_ONLY_KEYS: ReadonlySet<string> = new Set();
 
+function visibleResearchLinks(
+  threads: readonly EnvironmentThreadShell[],
+  hidden?: ReadonlySet<string>,
+) {
+  const links = researchLinks(threads);
+  if (!hidden?.size || !links.size) return links;
+  const visible = new Map(links);
+  for (const thread of threads) {
+    const ref = scopeThreadRef(thread.environmentId, thread.id);
+    const id = scopedThreadKey(ref);
+    const main = links.get(id);
+    if (
+      main &&
+      (hidden.has(threadEntityKey(ref)) ||
+        hidden.has(threadEntityKey(scopeThreadRef(main.environmentId, main.id))))
+    )
+      visible.delete(id);
+  }
+  return visible;
+}
+
 export function buildThreadListItems(input: {
   readonly pendingOrder?: PendingThreadOrder | null;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
@@ -1392,16 +1506,9 @@ export function buildThreadListItems(input: {
     sortSections: sortSectionsReusingLast,
   });
 
-  // Links resolve over every thread; hiding either end only drops the hint, never the row.
-  const mains = researchLinks(input.threads);
-  const hidden = input.researchHiddenKeys;
-  const isHidden = (thread: EnvironmentThreadShell) =>
-    hidden?.has(threadEntityKey(scopeThreadRef(thread.environmentId, thread.id))) === true;
-  const mountedUnder = (thread: EnvironmentThreadShell) => {
-    if (mains.size === 0) return undefined;
-    const main = mains.get(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)));
-    return main === undefined || isHidden(thread) || isHidden(main) ? undefined : main;
-  };
+  const mains = visibleResearchLinks(input.threads, input.researchHiddenKeys);
+  const mountedUnder = (thread: EnvironmentThreadShell) =>
+    mains.get(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)));
 
   if (foldSearchQuery(input.searchQuery).length > 0) {
     // Searching lists every match across shelves, in the order the palette and
@@ -1500,6 +1607,7 @@ export function buildThreadListItems(input: {
       loaded === null || shape.variant === "folder"
         ? { threads: listed, outlines: null, headings: [], ends: null, activeIds: null }
         : layoutThreadGroupSection({
+            mounts: mains,
             threads: listed,
             groupIcons,
             tree,

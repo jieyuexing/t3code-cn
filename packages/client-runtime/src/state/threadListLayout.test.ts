@@ -9,6 +9,12 @@ import { threadKey } from "./entities.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import { researchMountLines, researchTagFor } from "./researchThreads.cn.ts";
 import { threadGroupEditTargets } from "./threadGroups.ts";
+import {
+  computeThreadMoveAvailability,
+  createPendingThreadOrder,
+  createThreadMovePlanner,
+  threadArrangementPreviewTops,
+} from "./threadOrder.ts";
 import { sortActiveThreadsByOrderKey } from "./threadSort.ts";
 // Import through the same entry as the apps so threadList.ts initializes before threadListLayout.ts.
 import {
@@ -17,9 +23,12 @@ import {
   changeThreadSwipe,
   DEFAULT_THREAD_SWIPES,
   getThreadListOrderedSection,
+  getThreadListReorderSection,
   partitionThreadList,
   resolveThreadGroupHeadingAction,
   resolveThreadSwipeButtons,
+  threadArrangementMounts,
+  threadArrangementSections,
   threadGroupHeadingPermissions,
   threadGroupHeadingsEqual,
   threadListRowsAreEqual,
@@ -617,7 +626,7 @@ describe("manual mount lines", () => {
   ];
   const rows = (...args: Parameters<typeof listRows>) => listRows(...args).map(hints);
 
-  it("connects only children that already follow their main thread in the same group", () => {
+  it("keeps visible siblings under their main without crossing groups", () => {
     expect(
       rows([
         thread("main", "a", groupA),
@@ -632,9 +641,9 @@ describe("manual mount lines", () => {
     ).toEqual([
       ["main", undefined, "start"],
       ["first", "main", "through"],
-      ["second", "main", "end"],
+      ["second", "main", "through"],
+      ["apart", "main", "end"],
       ["plain", undefined, undefined],
-      ["apart", "main", undefined],
       ["elsewhere", "main", undefined],
       ["loose-main", undefined, undefined],
       ["loose-child", "loose-main", undefined],
@@ -703,11 +712,11 @@ describe("manual mount lines", () => {
       ["second", undefined, undefined],
     ]);
     expect(rows(threads, "d", hide("main")).filter(([, under]) => under !== undefined)).toEqual([]);
-    // A hidden child sits between its main and the next one, so nothing crosses it.
+    // Only the visible sibling moves. A hidden row never supplies a link or a title.
     expect(rows(threads, "", hide("first"))).toEqual([
-      ["main", undefined, undefined],
+      ["main", undefined, "start"],
+      ["second", "main", "end"],
       ["first", undefined, undefined],
-      ["second", "main", undefined],
     ]);
     expect(rows(threads, "second", hide("second"))).toEqual([["second", undefined, undefined]]);
 
@@ -721,6 +730,125 @@ describe("manual mount lines", () => {
     for (const [index, row] of shown.entries()) {
       expect(threadListRowsAreEqual(row, restored[index]!), row.item.thread.id).toBe(true);
     }
+  });
+
+  it("moves a mount as one block and reloads in the order the move held", () => {
+    // The first child has the group's earliest key, so it holds the group's place.
+    const threads = [
+      thread("early", "b", groupA, "main"),
+      thread("plain", "d", groupA),
+      thread("main", "f", groupA),
+      thread("late", "h", groupA, "main"),
+      thread("other", "c", groupB),
+    ];
+    const key = (id: string) => `${active!.environmentId}:${id}`;
+    const section = (
+      rows: EnvironmentThreadShell[],
+      pendingOrder: ReturnType<typeof createPendingThreadOrder> | null = null,
+    ) => getThreadListReorderSection({ threads: rows, section: "active", now: NOW, pendingOrder });
+    const ids = (rows: readonly EnvironmentThreadShell[]) => rows.map(({ id }) => id);
+    const listed = section(threads);
+    const input = {
+      ...listed,
+      allThreads: threads,
+      section: "active" as const,
+      reorderableEnvironmentIds: new Set([active!.environmentId]),
+    };
+    expect(ids(listed.ordered)).toEqual(["plain", "main", "early", "late", "other"]);
+
+    const plan = createThreadMovePlanner(input);
+    const onto = (id: string, placement: "before" | "after") => ({ targetId: key(id), placement });
+    for (const out of [onto("plain", "before"), onto("main", "before"), onto("other", "after")]) {
+      expect(plan(key("early"), out)).toBeNull();
+    }
+    expect(computeThreadMoveAvailability(input).get(key("early"))).toEqual({
+      canMoveUp: false,
+      canMoveDown: true,
+    });
+    for (const [id, direction, expected] of [
+      ["main", "up", ["main", "early", "late", "plain", "other"]],
+      ["plain", onto("early", "before"), ["main", "early", "late", "plain", "other"]],
+      ["early", "down", ["plain", "main", "late", "early", "other"]],
+      ["other", "up", ["other", "plain", "main", "early", "late"]],
+    ] as const) {
+      const assignments = plan(key(id), direction)!;
+      const held = createPendingThreadOrder({
+        ...input,
+        movedId: key(id),
+        direction,
+        assignments,
+        occurredAt: NOW,
+      });
+      const saved = new Map(assignments.map((row) => [row.id, row.orderKey]));
+      const reloaded = threads.map((row) => ({
+        ...row,
+        activeOrderKey: saved.get(key(row.id)) ?? row.activeOrderKey,
+      }));
+      expect(ids(section(threads, held).ordered), id).toEqual(expected);
+      expect(ids(section(reloaded).ordered), id).toEqual(expected);
+    }
+  });
+
+  it("arranges a pinned main thread with its unpinned child, and links no hidden thread", () => {
+    const pin = (row: EnvironmentThreadShell, pinOrderKey: string) => ({
+      ...row,
+      pinOrderKey,
+      pinnedAt: row.createdAt,
+    });
+    const threads = [
+      pin(thread("main", "a", groupA), "b"),
+      pin(thread("peer", "b", groupA), "d"),
+      thread("child", "c", groupA, "main"),
+    ];
+    const arrange = (researchHiddenKeys?: ReadonlySet<string>) => {
+      const sections = threadArrangementSections({
+        threads,
+        now: NOW,
+        researchHiddenKeys,
+        workingShelfEnabled: false,
+        boringSidebarEnabled: false,
+      });
+      return { sections, mounts: threadArrangementMounts(sections, []) };
+    };
+    const ids = (rows: readonly EnvironmentThreadShell[]) => rows.map(({ id }) => id);
+    const { sections, mounts } = arrange();
+    expect(ids(mounts.pinned)).toEqual(["main", "child", "peer"]);
+
+    const key = (id: string) => `${active!.environmentId}:${id}`;
+    const writes = createThreadMovePlanner({
+      ordered: sections.arrangeablePinned,
+      pinnedFollowers: sections.followers,
+      mountedTo: mounts.parents,
+      allThreads: threads,
+      section: "pinned",
+      reorderableEnvironmentIds: new Set([active!.environmentId]),
+    })(key("main"), "down")!;
+    expect(writes.map(({ id }) => id)).not.toContain(key("child"));
+    const tops = threadArrangementPreviewTops({
+      sections,
+      threads,
+      source: threads[0]!,
+      section: "pinned",
+      keys: new Map(writes.map((row) => [row.id, row.orderKey])),
+      now: NOW,
+      boringSidebarEnabled: false,
+      workingShelfEnabled: false,
+      returnedAt: () => undefined,
+      headerHeight: 0,
+      rowHeight: 1,
+    })!;
+    expect(["peer", "main", "child"].map((id) => tops.get(key(id)))).toEqual([0, 1, 2]);
+
+    const hidden = arrange(
+      new Set([
+        threadKey({
+          environmentId: active!.environmentId,
+          threadId: ThreadId.make("child"),
+        }),
+      ]),
+    ).mounts;
+    expect(ids(hidden.pinned)).toEqual(["main", "peer", "child"]);
+    expect(hidden.linked.size).toBe(0);
   });
 
   it("draws nothing for a missing main thread, another environment or a flat search", () => {

@@ -2,6 +2,7 @@ import { isThreadGroupLead } from "@t3tools/contracts/orchestrationV2";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { mSource, msg, type M } from "gt-i18n";
 
+import { placeMountedRows, researchMountOrder, type ResearchLinks } from "./researchThreads.cn.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import { adjacentGroupMembers, flatGroupLeadOrder, placePinnedGroups } from "./threadGroups.ts";
 import { threadGroupChain, threadGroupTree } from "./threadGroupTree.cn.ts";
@@ -227,6 +228,7 @@ function sortKeys(
 }
 
 interface ThreadMovePlanInput {
+  readonly mountedTo?: ReadonlyMap<string, string> | undefined;
   readonly ordered: readonly OrderRow[];
   readonly allThreads?: readonly OrderRow[];
   readonly pinnedFollowers?: readonly OrderRow[];
@@ -234,22 +236,42 @@ interface ThreadMovePlanInput {
   readonly reorderableEnvironmentIds: ReadonlySet<EnvironmentId>;
 }
 
+const NO_MOUNTS: ReadonlyMap<string, string> = new Map();
+
+/**
+ * 子会话只能和同一主会话下的兄弟换位。`order` 重排 `siblings`，原有的键按新顺序重新分配，
+ * 主会话、其他行和整组的位置都不变。没手排过的兄弟也写入键，否则它会跟着别人的键移动。
+ */
+export function planMountedReorder(input: {
+  readonly siblings: readonly string[];
+  readonly order: readonly string[];
+  readonly keysById: ReadonlyMap<string, string | null | undefined>;
+  readonly writable: ReadonlySet<string>;
+}) {
+  const { siblings, order, keysById, writable } = input;
+  const keys = new Set(siblings.flatMap((id) => keysById.get(id) ?? []));
+  if (keys.size !== siblings.length || order.some((id) => !writable.has(id))) return null;
+  return order.map((id, index) => ({ id, orderKey: keysById.get(siblings[index]!)! }));
+}
+
 function createGroupLeadMovePlanner(input: ThreadMovePlanInput) {
   const context = input.allThreads ?? input.ordered;
   const pinned = input.section === "pinned";
   const followers = pinned ? (input.pinnedFollowers ?? []) : [];
   const leads = [...input.ordered, ...followers].filter(isThreadGroupLead);
-  if (leads.length === 0) return null;
+  const parents = input.mountedTo ?? NO_MOUNTS;
+  if (leads.length === 0 && parents.size === 0) return null;
   const following = new Set(followers.map(rowId));
   const tree = threadGroupTree(context);
   const sortedPins = followers.length
     ? sortPinnedThreadsByOrderKey([...input.ordered, ...followers])
     : null;
   const displayed = sortedPins
-    ? flatGroupLeadOrder(adjacentGroupMembers(sortedPins), tree)
+    ? placeMountedRows(flatGroupLeadOrder(adjacentGroupMembers(sortedPins), tree), parents)
     : input.ordered;
   const orderedById = new Map(displayed.map((row) => [rowId(row), row]));
-  const fixed = new Set(leads.map(rowId));
+  // 子会话的键仍参与整组定位，但和组主一样不能单独移动。
+  const fixed = new Set([...leads.map(rowId), ...parents.keys()]);
 
   const keys = new Map(context.map((row) => [rowId(row), storedKey(row, input.section)]));
   const effective = pinned
@@ -742,7 +764,10 @@ function createGroupLeadMovePlanner(input: ThreadMovePlanInput) {
             unit.group === undefined ? [] : (contextualRows.get(unit.group) ?? []),
           ),
         );
-    return flatGroupLeadOrder(adjacentGroupMembers(ordered, !pinned), tree)
+    return placeMountedRows(
+      flatGroupLeadOrder(adjacentGroupMembers(ordered, !pinned), tree),
+      parents,
+    )
       .map(rowId)
       .filter((id) => unitByMember.has(id));
   };
@@ -794,7 +819,32 @@ function createGroupLeadMovePlanner(input: ThreadMovePlanInput) {
     return null;
   };
 
+  const siblingsByMain = new Map<string, string[]>();
+  for (const row of displayed) {
+    const main = parents.get(rowId(row));
+    if (main === undefined) continue;
+    const siblings = siblingsByMain.get(main) ?? [];
+    siblings.push(rowId(row));
+    siblingsByMain.set(main, siblings);
+  }
+  const planSibling = (id: string, destination: ThreadMoveDestination) => {
+    const siblings = siblingsByMain.get(parents.get(id)!) ?? [];
+    if (typeof destination !== "string" && !siblings.includes(destination.targetId ?? ""))
+      return null;
+    const order = threadOrderAfterMove(siblings, id, destination);
+    return (
+      order &&
+      planMountedReorder({
+        siblings,
+        order,
+        keysById: keys,
+        writable: new Set(siblings.filter(canWriteKey)),
+      })
+    );
+  };
+
   return (id: string, destination: ThreadMoveDestination, probe = false) => {
+    if (parents.has(id)) return planSibling(id, destination);
     const unit = unitOf(id);
     if (!unit || !canWriteKey(id) || fixed.has(id)) return planDirect(id, destination, probe);
     const position = unit.position;
@@ -820,8 +870,14 @@ function createGroupLeadMovePlanner(input: ThreadMovePlanInput) {
       const first = fixed.has(targetId);
       const target = first ? members[0]! : targetId;
       const insertAfter = !first && after;
-      const targetIndex = indexInGroup.get(target)!;
-      if (index === targetIndex || index === targetIndex + (insertAfter ? 1 : -1)) return null;
+      const targetIndex = indexInGroup.get(target);
+      // 子会话置顶而主会话没置顶时，主会话只是跟随显示，没有可插入的位置。
+      if (
+        targetIndex === undefined ||
+        index === targetIndex ||
+        index === targetIndex + (insertAfter ? 1 : -1)
+      )
+        return null;
       siblingTarget = target;
       reorder = () => {
         const peers = threadOrderAfterMove(members, id, {
@@ -829,12 +885,16 @@ function createGroupLeadMovePlanner(input: ThreadMovePlanInput) {
           placement: insertAfter ? "after" : "before",
         })!;
         let at = 0;
+        const reordered = unit.members.map((row) =>
+          fixed.has(row) || following.has(row) ? row : peers[at++]!,
+        );
         return [
           {
             ...unit,
-            members: unit.members.map((row) =>
-              fixed.has(row) || following.has(row) ? row : peers[at++]!,
-            ),
+            members: placeMountedRows(
+              reordered.map((id) => orderedById.get(id)!),
+              parents,
+            ).map(rowId),
           },
         ];
       };
@@ -1003,8 +1063,22 @@ function createGroupLeadMovePlanner(input: ThreadMovePlanInput) {
 
 export function createThreadMovePlanner(input: ThreadMovePlanInput) {
   const groupLeadPlanner = createGroupLeadMovePlanner(input);
-  if (groupLeadPlanner)
-    return (id: string, direction: ThreadMoveDestination) => groupLeadPlanner(id, direction);
+  if (groupLeadPlanner) {
+    return (id: string, direction: ThreadMoveDestination) => {
+      const mounts = input.mountedTo;
+      const main =
+        typeof direction === "string" || direction.targetId === null || mounts?.has(id)
+          ? undefined
+          : mounts?.get(direction.targetId);
+      // 落在别人的子会话上，等于落在整个挂载块后面。
+      return groupLeadPlanner(
+        id,
+        typeof direction === "string" || main === undefined
+          ? direction
+          : { ...direction, targetId: main, placement: "after" },
+      );
+    };
+  }
   const orderedIds = input.ordered.map(rowId);
   // Hidden rows keep their stored key: only stored keys can collide with a write.
   const keysById = new Map([
@@ -1183,6 +1257,7 @@ function orderPinsAfterMove<T extends OrderRow>(
 
 export function threadArrangementPreviewTops(input: {
   readonly sections: {
+    readonly links?: ResearchLinks<EnvironmentThreadShell>;
     readonly arrangeablePinned: readonly EnvironmentThreadShell[];
     readonly followers: readonly EnvironmentThreadShell[];
     readonly active: readonly EnvironmentThreadShell[];
@@ -1202,6 +1277,7 @@ export function threadArrangementPreviewTops(input: {
   const groupId = source.group?.id;
   if (
     section !== "pinned" &&
+    !sections.links?.size &&
     !sections.arrangeablePinned.some(
       (pin) =>
         pin === source ||
@@ -1223,7 +1299,11 @@ export function threadArrangementPreviewTops(input: {
   const tree = threadGroupTree(input.threads);
   placePinnedGroups(placed, active, tree);
   const followers = sortPinnedThreadsByOrderKey(placed).filter((thread) => thread.pinnedAt == null);
-  const pinned = flatGroupLeadOrder(adjacentGroupMembers([...ordered, ...followers]), tree);
+  const mounted = (rows: readonly EnvironmentThreadShell[]) =>
+    sections.links?.size ? researchMountOrder(rows, sections.links).ordered : rows;
+  const pinned = mounted(
+    flatGroupLeadOrder(adjacentGroupMembers([...ordered, ...followers]), tree),
+  );
   const tops = new Map(pinned.map((thread, i) => [rowId(thread), headerHeight + i * rowHeight]));
   if (reorderingPins) return tops;
 
@@ -1255,11 +1335,14 @@ export function threadArrangementPreviewTops(input: {
             tree,
           );
   }
-  sorted.forEach((thread, i) => tops.set(rowId(thread), activeTop + headerHeight + i * rowHeight));
+  mounted(sorted).forEach((thread, i) =>
+    tops.set(rowId(thread), activeTop + headerHeight + i * rowHeight),
+  );
   return tops;
 }
 
 export function createPendingThreadOrder(input: {
+  readonly mountedTo?: ReadonlyMap<string, string>;
   readonly section: PendingThreadOrder["section"];
   readonly ordered: readonly OrderRow[];
   readonly movedId: string;
@@ -1273,7 +1356,7 @@ export function createPendingThreadOrder(input: {
   const orderedIds =
     input.section === "pinned"
       ? orderPinsAfterMove(input.ordered, assignments).map(rowId)
-      : input.ordered.some(isThreadGroupLead)
+      : input.mountedTo?.size || input.ordered.some(isThreadGroupLead)
         ? sortActiveThreadsByOrderKey(
             input.ordered.map((row) => {
               const activeOrderKey = assignments.get(rowId(row));

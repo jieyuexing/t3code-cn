@@ -12,7 +12,6 @@ import type {
 import {
   buildThreadListItems,
   buildThreadListRowItems,
-  getThreadListOrderedSection,
   getThreadListReorderSection,
   resolveOlderSettledScopes,
   threadListInboxReturns,
@@ -217,8 +216,8 @@ export function useThreadList(input: {
         queuedThreadKeys: input.queuedThreadKeys,
       }),
       active: activeReorderDisabled
-        ? []
-        : getThreadListOrderedSection({
+        ? { ordered: [], mountedTo: undefined }
+        : getThreadListReorderSection({
             threads,
             section: "active",
             pendingOrder: input.pendingOrder,
@@ -238,7 +237,10 @@ export function useThreadList(input: {
   const activeReorderMask =
     input.pendingOrder != null || activeReorderDisabled
       ? ""
-      : reorderableSectionMask(orderedReorderSections.active, input.activeReorderEnvironmentIds);
+      : reorderableSectionMask(
+          orderedReorderSections.active.ordered,
+          input.activeReorderEnvironmentIds,
+        );
   // Compute move availability per section; per-row planning is quadratic.
   const moveAvailability = useMemo(() => {
     const sectionAvailability = (
@@ -251,6 +253,7 @@ export function useThreadList(input: {
         ? []
         : computeThreadMoveAvailability({
             allThreads: threads,
+            mountedTo: orderedReorderSections[section].mountedTo,
             section,
             pendingOrder: input.pendingOrder,
             reorderableEnvironmentIds: reorderableEnvironmentIdsForMask(ordered, reorderMask),
@@ -266,7 +269,7 @@ export function useThreadList(input: {
       ),
       ...(activeReorderDisabled
         ? []
-        : sectionAvailability("active", orderedReorderSections.active, activeReorderMask)),
+        : sectionAvailability("active", orderedReorderSections.active.ordered, activeReorderMask)),
     ]);
   }, [
     threads,

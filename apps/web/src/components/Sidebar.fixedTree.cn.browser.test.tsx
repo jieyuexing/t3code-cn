@@ -1732,7 +1732,7 @@ describe("固定目录：紧凑行和手动挂载线", () => {
     },
   );
 
-  it("隔着别的会话、跨组、主会话看不见时不连线，关联本身照旧", async () => {
+  it("收拢同组挂载，跨组、主会话看不见时不连线", async () => {
     using stack = new DisposableStack();
     const other = { id: "other", name: "Other" };
     const specs: Spec[] = [
@@ -1754,17 +1754,20 @@ describe("固定目录：紧凑行和手动挂载线", () => {
     expect(shown.listed()).toEqual([
       "care",
       "active:main",
-      "active:between",
       "active:split",
+      "active:between",
       "other",
       "active:away",
       "active:orphan",
       "side",
       "active:inside",
     ]);
-    expect(screen.container.querySelector("[data-sidebar-mount-line]")).toBeNull();
+    expect(mountLine(shown.row("main"))).toBe("start");
+    expect(mountLine(shown.row("split"))).toBe("end");
+    expect(screen.container.querySelectorAll("[data-sidebar-mount-line]")).toHaveLength(2);
     const left = (id: string) => rect(titleOf(shown.row(id), `Thread ${id}`)).left;
-    for (const id of ["split", "away", "orphan", "inside"]) {
+    expect(left("split") - left("between")).toBeCloseTo(9, 1);
+    for (const id of ["away", "orphan", "inside"]) {
       expect(left(id), id).toBeCloseTo(left("between"), 1);
     }
     for (const id of ["split", "away", "inside"]) {
@@ -1772,6 +1775,93 @@ describe("固定目录：紧凑行和手动挂载线", () => {
     }
     // 关联失效就按普通组员显示。
     expect(rect(surfaceOf(shown.row("orphan"))).height).toBe(26);
+  });
+
+  it("拖动不改挂载关系，写回的键重新加载后顺序一致；解挂和改挂后行按新关系排列", async () => {
+    const inner: ThreadGroup = { id: "inner", name: "Inner", parents: [care] };
+    let specs: Spec[] = [
+      // 子会话最早，占着整组的位置。
+      { id: "first", day: 1, group: care, researchOf: "main" },
+      { id: "plain", day: 2, group: care },
+      { id: "main", day: 3, group: care },
+      { id: "tail", day: 4, group: care },
+      { id: "second", day: 5, group: care, researchOf: "main" },
+      { id: "nested", day: 6, group: inner },
+      { id: "nested-child", day: 7, group: inner, researchOf: "nested" },
+    ];
+    /** 每次都从头渲染，只靠会话数据里的键和标签排列。 */
+    const open = async (stack: DisposableStack) => {
+      const threads = specs.map((spec) => shell(spec));
+      const write = allowDrag(stack, threads);
+      const shown = await renderSidebar(stack, { threads });
+      const order = () =>
+        shown.listed().flatMap((key) => (key.startsWith("active:") ? [key.slice(7)] : []));
+      return { shown, write, order };
+    };
+    const reload = async () => {
+      using stack = new DisposableStack();
+      const { shown, order } = await open(stack);
+      await using _shown = shown.screen;
+      return { order: order(), second: mountLine(shown.row("second")) };
+    };
+    const drag = async (from: string, to: string) => {
+      using stack = new DisposableStack();
+      const { shown, write, order } = await open(stack);
+      await using _shown = shown.screen;
+      const surface = (id: string) =>
+        shown.row(id).querySelector<HTMLElement>("[data-sidebar-row]")!;
+      await userEvent.dragAndDrop(surface(from), surface(to), { steps: 8 });
+      const held = order();
+      const saved = new Map(
+        write.mock.calls.flatMap(([{ input }]) =>
+          input?.orderKey ? [[input.threadId, input.orderKey] as const] : [],
+        ),
+      );
+      specs = specs.map((spec) =>
+        saved.has(spec.id)
+          ? {
+              ...spec,
+              extra: { activeOrderKey: saved.get(spec.id), activeOrderAt: at(20) },
+            }
+          : spec,
+      );
+      return { held, writes: write.mock.calls.length };
+    };
+    const nested = ["nested", "nested-child"];
+    const start = [...nested, "plain", "main", "first", "second", "tail"];
+    expect((await reload()).order).toEqual(start);
+    expect(await drag("first", "tail")).toEqual({ held: start, writes: 0 });
+    for (const [from, to, expected] of [
+      ["first", "second", [...nested, "plain", "main", "second", "first", "tail"]],
+      ["main", "plain", [...nested, "main", "second", "first", "plain", "tail"]],
+      ["main", "tail", [...nested, "plain", "tail", "main", "second", "first"]],
+      ["tail", "second", [...nested, "plain", "main", "second", "first", "tail"]],
+    ] as const) {
+      expect((await drag(from, to)).held, `${from} → ${to}`).toEqual(expected);
+      expect((await reload()).order, `${from} → ${to}`).toEqual(expected);
+    }
+
+    const relink = (id: string, researchOf?: string) => {
+      specs = specs.map((spec) => {
+        if (spec.id !== id) return spec;
+        const { researchOf: _previous, ...rest } = spec;
+        return researchOf === undefined ? rest : { ...rest, researchOf };
+      });
+    };
+    relink("second", "plain");
+    expect(await reload()).toEqual({
+      order: [...nested, "plain", "second", "main", "first", "tail"],
+      second: "end",
+    });
+    relink("second");
+    // 解挂后是普通组员，按自己的键排，可以单独拖走。
+    expect(await reload()).toEqual({
+      order: [...nested, "second", "plain", "main", "first", "tail"],
+      second: null,
+    });
+    const apart = [...nested, "plain", "main", "first", "tail", "second"];
+    expect((await drag("second", "tail")).held).toEqual(apart);
+    expect((await reload()).order).toEqual(apart);
   });
 
   it("拖动时收起挂载线，缩进和行高不动", async () => {
@@ -1833,8 +1923,11 @@ describe("固定目录：紧凑行和手动挂载线", () => {
       },
     });
     await using _shown = shown.screen;
-    await vi.waitFor(() => expect(rect(shown.row("long")).height).toBeGreaterThan(20));
     const box = (id: string) => rect(surfaceOf(shown.row(id)));
+    // content-visibility 首帧按估算高度占位，等长标题那行的外框装下内容再量。
+    await vi.waitFor(() =>
+      expect(rect(shown.row("long")).bottom).toBeGreaterThanOrEqual(box("long").bottom),
+    );
     const inside = (element: Element, id: string) => {
       expect(rect(element).top).toBeGreaterThanOrEqual(box(id).top);
       expect(rect(element).bottom).toBeLessThanOrEqual(box(id).bottom);

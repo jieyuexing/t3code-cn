@@ -1,4 +1,7 @@
-import type { createThreadGroupOrder } from "@t3tools/client-runtime/state/thread-order";
+import {
+  planMountedReorder,
+  type createThreadGroupOrder,
+} from "@t3tools/client-runtime/state/thread-order";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   resolveThreadConnectionStatus,
@@ -233,6 +236,7 @@ export type SidebarListItem =
       readonly within?: readonly string[];
       /** A member of a collapsed group. It keeps its place in the order and draws no row. */
       readonly hidden?: true;
+      readonly mountedTo?: string;
     }
   | {
       /** A thread group's heading. Its members follow it. */
@@ -283,6 +287,8 @@ type SidebarDropTarget = {
   readonly above?: readonly string[];
   /** The row keeps its place and its group, so the drop changes nothing. */
   readonly stays?: true;
+  /** fork：拖的是挂载的子会话，只在兄弟之间换位。 */
+  readonly siblings?: { readonly from: readonly string[]; readonly to: readonly string[] };
 };
 
 const inGroup = (item: SidebarListItem | undefined, group: string) =>
@@ -300,6 +306,37 @@ export const sidebarRowInGroup = (item: SidebarListItem | undefined, group: stri
 const hiddenIn = (item: SidebarListItem | undefined, group: string) =>
   item?.kind === "thread" && item.hidden === true && sidebarRowInGroup(item, group);
 
+/** 子会话只能和同一主会话下的兄弟换位，落在别处不生效。 */
+function siblingDropTarget(
+  items: readonly SidebarListItem[],
+  siblings: readonly string[],
+  activeKey: string,
+  overId: string,
+): SidebarDropTarget | null {
+  const active = items.find((item) => item.kind === "thread" && item.key === activeKey);
+  const to = siblings.indexOf(overId);
+  if (active?.kind !== "thread" || to < 0) return null;
+  const { section } = active;
+  if (section !== "pinned" && section !== "active") return null;
+  const order = siblings.filter((key) => key !== activeKey);
+  order.splice(to, 0, activeKey);
+  const listed = (at: SidebarSection, headings: boolean) =>
+    items.flatMap((item) =>
+      item.kind === "marker" || item.section !== at || (item.kind === "group" && !headings)
+        ? []
+        : [order[siblings.indexOf(item.key)] ?? item.key],
+    );
+  return {
+    section,
+    group: active.group ?? null,
+    pinnedOrder: listed("pinned", false),
+    activeOrder: listed("active", false),
+    rows: listed(section, true),
+    siblings: { from: siblings, to: order },
+    ...(overId === activeKey ? { stays: true as const } : {}),
+  };
+}
+
 /**
  * Where a drag over `overId` puts the dragged row. A thread dropped under a group's heading or
  * between its members joins the group; dropped anywhere else in Pinned or Active, it leaves its
@@ -315,6 +352,38 @@ export function resolveSidebarDropTarget(
     Record<"active" | "pinned", ReturnType<typeof createThreadGroupOrder> | undefined>
   >,
 ): SidebarDropTarget | null {
+  // 挂载只影响显示。按主行计算落点和排序键，再把子行放回预览和乐观顺序。
+  const children = new Map<string, string[]>();
+  let targetId = overId;
+  let main: string | undefined;
+  for (const item of items) {
+    if (item.kind !== "thread" || !item.mountedTo) continue;
+    if (item.key === activeKey) main = item.mountedTo;
+    if (item.key === overId) targetId = item.mountedTo;
+    const siblings = children.get(item.mountedTo) ?? [];
+    siblings.push(item.key);
+    children.set(item.mountedTo, siblings);
+  }
+  if (main !== undefined) return siblingDropTarget(items, children.get(main)!, activeKey, overId);
+  if (children.size) {
+    const roots = items.filter((item) => item.kind !== "thread" || !item.mountedTo);
+    const target = resolveSidebarDropTarget(roots, activeKey, targetId, ungroupedFirst, groupOrder);
+    const source = roots.find((item) => item.kind !== "marker" && item.key === activeKey);
+    if (!target || !source || source.kind === "marker") return null;
+    if (
+      children.has(activeKey) &&
+      (source.section !== target.section || source.group !== target.group)
+    )
+      return null;
+    const expand = (ids: readonly string[]) =>
+      ids.flatMap((id) => [id, ...(children.get(id) ?? [])]);
+    return {
+      ...target,
+      rows: expand(target.rows),
+      activeOrder: expand(target.activeOrder),
+      pinnedOrder: expand(target.pinnedOrder),
+    };
+  }
   const activeIndex = items.findIndex((item) => sidebarListItemId(item) === activeKey);
   const overIndex = items.findIndex((item) => sidebarListItemId(item) === overId);
   const active = items[activeIndex];
@@ -681,7 +750,7 @@ export function planSidebarThreadDrop(input: {
   readonly supportsSettlement?: boolean;
   readonly target: Pick<
     SidebarDropTarget,
-    "section" | "pinnedOrder" | "activeOrder" | "bounds" | "heir" | "above" | "stays"
+    "section" | "pinnedOrder" | "activeOrder" | "bounds" | "heir" | "above" | "stays" | "siblings"
   >;
   readonly pinnedOrder: readonly string[];
   readonly pinnedKeysById: ReadonlyMap<string, string | null | undefined>;
@@ -704,6 +773,8 @@ export function planSidebarThreadDrop(input: {
   // An unpinned member of a pinned group has a section other than its row's. Without this, a
   // drop back on its own place would pin it.
   if (activeSection === "working" || target.stays) return { kind: "none" };
+  // 置顶组带上来的未置顶子会话没有自己的位置，换位会把它置顶。
+  if (target.siblings && activeSection !== target.section) return { kind: "none" };
   if (input.supportsSettlement === false && (target.section === "settled" || activeSettled)) {
     return { kind: "none" };
   }
@@ -713,6 +784,10 @@ export function planSidebarThreadDrop(input: {
     keysById: ReadonlyMap<string, string | null | undefined>,
   ) => {
     if (!writable.has(activeKey)) return null;
+    if (target.siblings) {
+      const { from, to } = target.siblings;
+      return planMountedReorder({ siblings: from, order: to, keysById, writable });
+    }
     if (target.bounds) {
       // A group sits at its first member. The next member takes that key, so the group stays put.
       // In Pinned the next member can be unpinned: the key pins it, and the group stays pinned.
