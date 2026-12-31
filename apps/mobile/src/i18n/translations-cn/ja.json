@@ -1,4 +1,11 @@
 {
+  "8bb48e69ec74d05d": "Last updated",
+  "d99548edc5d44281": "Account status",
+  "b883404198464746": "Could not read API balance",
+  "d38a033f793b4b5d": "Total API balance",
+  "06a78c39bbde2130": "Top-up balance",
+  "34aa359d66519cf4": "Granted balance",
+  "8ac7383058617d75": "Available",
   "4a597557f4e2eb2c": ["CPU ", ["percent"], "%"],
   "1344c4b954e923db": ["RAM ", ["used"], " / ", ["total"]],
   "5d1d6eec0a7208a2": ["空き ", ["bytes"]],

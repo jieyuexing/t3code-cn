@@ -42,7 +42,10 @@ import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { openCodeUsageReader, type OpenCodeUsageReaderEnv } from "./usage.ts";
 import { withUsageAccess, workspaceUsage } from "@t3tools/provider-core/server/usageLimits";
 import { readOpenCodeGoUsageLimits } from "./usageLimits.ts";
-import { readDeepseekBalanceUsageLimits } from "./deepseekBalance-cn.ts";
+import {
+  configuredDeepSeekApiKey,
+  readDeepSeekBalance,
+} from "@t3tools/provider-core/server/deepseek-balance";
 import { loadOpenCode2Catalog, loadOpenCode2DirectoryCatalog } from "./openCode2Catalog.ts";
 import {
   checkOpenCodeProviderStatus,
@@ -600,11 +603,7 @@ export const OpenCodeDriver: ProviderDriver<
       }),
     );
 
-    // 只有实例自己配置了 DeepSeek key 才查余额，避免服务器环境里的同名变量串到其他实例。
-    const deepseekBalanceConfigured = environment.some(
-      (variable) =>
-        variable.name.toUpperCase() === "DEEPSEEK_API_KEY" && variable.value.trim().length > 0,
-    );
+    const deepseekApiKey = enabled ? yield* configuredDeepSeekApiKey(environment) : undefined;
     // Reads OpenCode's auth.json and credential table for the Go key.
     const legacyUsageLimits = withUsageAccess(
       usageAccess,
@@ -615,8 +614,8 @@ export const OpenCodeDriver: ProviderDriver<
       }),
     ).pipe(
       Effect.filterOrElse(
-        (limits) => limits.unavailable?.reason !== "unsupported" || !deepseekBalanceConfigured,
-        () => readDeepseekBalanceUsageLimits({ environment: processEnv }),
+        (limits) => limits.unavailable?.reason !== "unsupported" || !deepseekApiKey,
+        () => readDeepSeekBalance(deepseekApiKey!),
       ),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, pathService),
@@ -640,7 +639,11 @@ export const OpenCodeDriver: ProviderDriver<
         workspaceUsage.set(legacy, limits);
       if (limits?.credentialFingerprint && legacy.needsUsageAccess)
         return { ...legacy, credentialFingerprint: limits.credentialFingerprint };
-      return limits !== undefined && legacy.unavailable?.reason === "unsupported" ? limits : legacy;
+      return limits !== undefined &&
+        !legacy.apiBalance &&
+        legacy.unavailable?.reason === "unsupported"
+        ? limits
+        : legacy;
     }).pipe(
       // Each inner stage (version probe, server startup/verify, usage HTTP reads) bounds itself,
       // so cold starts and T3CODE_OPENCODE_PROBE_TIMEOUT_MS overrides are not cut off at 10s.

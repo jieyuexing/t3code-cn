@@ -90,6 +90,8 @@ import {
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
+import { DEEPSEEK_HARNESS_NAME } from "@t3tools/client-runtime/state/usage-balances";
+import { DeepSeekHarnessMark } from "./UsageBalanceCard.cn";
 import { UsageAccessQuestion } from "./UsageAccessDialog";
 import { UsageLimitsSection } from "./UsageLimits";
 import { refreshWeeklyApiEstimates } from "./UsageWeeklyApiEstimate.cn";
@@ -120,6 +122,7 @@ import {
 } from "./usageProviders";
 import {
   readUsagePagePreferences,
+  type UsageProviderFilterKind,
   saveUsagePagePreferences,
   type UsagePagePreferences,
 } from "./usagePagePreferences";
@@ -223,7 +226,9 @@ export function UsagePage() {
   const [priceDialog, setPriceDialog] = useState<{ readonly model?: string } | null>(null);
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
-  const hiddenProviders = new Set(preferences.hiddenProviders);
+  const hiddenProviders = new Set(
+    preferences.hiddenProviders?.filter((provider) => provider !== "deepseekHarness"),
+  );
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
   const {
@@ -434,7 +439,20 @@ export function UsagePage() {
         <WorkspaceBreadcrumbSeparator />
         <WorkspaceBreadcrumbItem current className="min-w-10">
           <UsageProviderFilter
-            hiddenProviders={hiddenProviders}
+            hiddenProviders={new Set(preferences.hiddenProviders)}
+            showDeepSeekHarness={
+              showingLimits &&
+              [...presentationsWithProviders].some(
+                ([id, presentation]) =>
+                  (selectedEnvironmentIds === null || selectedEnvironmentIds.has(id)) &&
+                  presentation.serverConfig?.providers.some(
+                    (provider) =>
+                      provider.enabled &&
+                      provider.driver === "acpRegistry" &&
+                      provider.usageLimits?.apiBalance,
+                  ),
+              )
+            }
             onChange={(next) => updatePreferences({ hiddenProviders: next })}
           />
         </WorkspaceBreadcrumbItem>
@@ -576,6 +594,9 @@ export function UsagePage() {
               <UsageLimitsSection
                 selectedEnvironmentIds={selectedEnvironmentIds}
                 hiddenProviders={hiddenProviders}
+                hideDeepSeekHarness={
+                  preferences.hiddenProviders?.includes("deepseekHarness") === true
+                }
                 now={limitsNow}
               />
             ) : shown === null ? (
@@ -1416,20 +1437,30 @@ function UsageEnvironmentFilter({
 
 function UsageProviderFilter({
   hiddenProviders,
+  showDeepSeekHarness,
   onChange,
 }: {
-  readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
-  readonly onChange: (hiddenProviders: readonly UsageProviderKind[]) => void;
+  readonly hiddenProviders: ReadonlySet<UsageProviderFilterKind>;
+  readonly showDeepSeekHarness: boolean;
+  readonly onChange: (hiddenProviders: readonly UsageProviderFilterKind[]) => void;
 }) {
   const gt = useGT();
-  const visible = PROVIDER_ORDER.filter((provider) => !hiddenProviders.has(provider));
+  const providers: readonly UsageProviderFilterKind[] = showDeepSeekHarness
+    ? [...PROVIDER_ORDER, "deepseekHarness"]
+    : PROVIDER_ORDER;
+  const preserved = showDeepSeekHarness
+    ? []
+    : [...hiddenProviders].filter((provider) => provider === "deepseekHarness");
+  const visible = providers.filter((provider) => !hiddenProviders.has(provider));
+  const name = (provider: UsageProviderFilterKind) =>
+    provider === "deepseekHarness" ? DEEPSEEK_HARNESS_NAME : PROVIDER_PRESENTATION[provider].label;
   const label =
-    visible.length === PROVIDER_ORDER.length
+    visible.length === providers.length
       ? gt`All providers`
       : visible.length === 0
         ? gt`No providers`
         : visible.length === 1
-          ? PROVIDER_PRESENTATION[visible[0]!].label
+          ? name(visible[0]!)
           : gt`${plural(
               { count: visible.length },
               {
@@ -1449,29 +1480,36 @@ function UsageProviderFilter({
       </MenuTrigger>
       <MenuPopup align="start">
         <MenuCheckboxItem
-          checked={hiddenProviders.size === 0}
+          checked={visible.length === providers.length}
           closeOnClick={false}
-          onCheckedChange={(checked) => onChange(checked ? [] : PROVIDER_ORDER)}
+          onCheckedChange={(checked) =>
+            onChange(checked ? preserved : [...providers, ...preserved])
+          }
         >
           <T>All providers</T>
         </MenuCheckboxItem>
         <MenuSeparator />
-        {PROVIDER_ORDER.map((provider) => (
+        {providers.map((provider) => (
           <MenuCheckboxItem
             key={provider}
             checked={!hiddenProviders.has(provider)}
             closeOnClick={false}
             onCheckedChange={(checked) =>
-              onChange(
-                PROVIDER_ORDER.filter((entry) =>
+              onChange([
+                ...providers.filter((entry) =>
                   entry === provider ? !checked : hiddenProviders.has(entry),
                 ),
-              )
+                ...preserved,
+              ])
             }
           >
             <span className="flex min-w-0 items-center gap-2">
-              <ProviderMark provider={provider} className="size-3.5" />
-              <span className="truncate">{PROVIDER_PRESENTATION[provider].label}</span>
+              {provider === "deepseekHarness" ? (
+                <DeepSeekHarnessMark className="size-3.5" />
+              ) : (
+                <ProviderMark provider={provider} className="size-3.5" />
+              )}
+              <span className="truncate">{name(provider)}</span>
             </span>
           </MenuCheckboxItem>
         ))}

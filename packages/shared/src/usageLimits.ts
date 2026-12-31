@@ -242,7 +242,8 @@ function providersWithLimits(providers: readonly ServerProvider[]): readonly Ser
       provider.enabled &&
       provider.installed &&
       isProviderAvailable(provider) &&
-      provider.usageLimits !== undefined,
+      provider.usageLimits !== undefined &&
+      (!provider.usageLimits.apiBalance || provider.usageLimits.windows.length > 0),
   );
 }
 

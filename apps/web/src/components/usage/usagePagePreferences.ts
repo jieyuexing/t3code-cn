@@ -4,10 +4,16 @@ import * as Schema from "effect/Schema";
 import { getLocalStorageItem, setLocalStorageItem } from "../../hooks/useLocalStorage";
 
 const STORAGE_KEY = "t3code:usage-page-preferences:v1";
+export const UsageProviderFilterKind = Schema.Union([
+  UsageProviderKind,
+  Schema.Literal("deepseekHarness"),
+]);
+export type UsageProviderFilterKind = typeof UsageProviderFilterKind.Type;
+
 const UsagePagePreferencesSchema = Schema.Struct({
   metric: Schema.Literals(["cost", "tokens", "limits", "speed"]),
   windowDays: Schema.Literals([1, 7, 30, 90]),
-  hiddenProviders: Schema.optional(Schema.Array(UsageProviderKind)),
+  hiddenProviders: Schema.optional(Schema.Array(UsageProviderFilterKind)),
 });
 export type UsagePagePreferences = typeof UsagePagePreferencesSchema.Type;
 

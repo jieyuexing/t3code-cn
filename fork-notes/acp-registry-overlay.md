@@ -16,7 +16,15 @@ Web、桌面和两套移动端按 ACP 现有校验得到的 `deepseek-harness` �
 
 路径在 `packages/client-runtime/src/state/deepSeekHarnessIcon.cn.ts`，取自官方 `@deepseek-ai/dsh-web-frontend@0.2.2-rc.5/dist/favicon.svg`，版权见 `third-party-licenses/deepseek-harness-0.2.2-rc.5.txt`。升级时核对 SVG 的 viewBox 和 path。若官方注册表收录并提供同地址图标，可撤回本地图标提交，保留注册表补充逻辑。
 
-## 挂载点与自有文件清单
+## DeepSeek API 余额
+
+「用量 → 限制」在 Web、桌面和两套移动端显示总可用余额、充值余额、赠送余额、账户状态与最近更新时间。金额沿用 DeepSeek 回执的 CNY 或 USD 小数文本。同一个已配置 Key 在所选环境中的多份回执只显示一次，优先使用最近的成功回执。不同 Key 没有共同的账户 ID，单独显示且不加总。失败显示查询失败，账户返回的真实零余额仍显示为零。
+
+沿用进页自动刷新、手动刷新及既有用量回执范围。只有启用、来源为 Registry、ID 精确为 `deepseek-harness`、未配置自定义命令或参数且自身显式配置了 `DEEPSEEK_API_KEY` 的实例参与 ACP 查询。凭据由实例注册表解析，通过无重定向的 Bearer 请求发往 DeepSeek 官方 `/user/balance`。这与其他提供方读取本机登录文件所需的授权无关。余额与去重标识不写入提供方状态缓存，不参与订阅额度和派发。OpenCode 原有的 DeepSeek 备用读取复用同一探测，并以金额展示。其他 ACP 与 OpenCode 读取路径沿用原逻辑。
+
+查询协议见 [DeepSeek 查询余额](https://api-docs.deepseek.com/zh-cn/api/get-user-balance/)。同步上游时重点复核 Web 的 `UsagePage.tsx` 提供方筛选和 OpenCode 的 `driver.ts` 备用查询。重新验证可运行 `vp test run packages/provider-core/src/server/deepseekBalance.cn.test.ts packages/provider-acp-registry/src/server/deepseekBalance.cn.test.ts apps/web/src/components/usage/UsageBalanceCard.cn.browser.test.tsx`。
+
+## 注册表叠加的挂载点与自有文件清单
 
 - 上游唯一改动文件：`packages/provider-acp-registry/src/server/AcpRegistrySupport.ts`（总 diff 12 行：`+8 / -4`，低于 `.fork-guard.json` 阈值 `15`）：
   - 第 52 行：导入 `cnOverlay`（来自 `./supplementalRegistry.cn.ts`）

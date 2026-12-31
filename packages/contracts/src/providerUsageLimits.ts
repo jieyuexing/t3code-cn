@@ -7,6 +7,8 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
+import { ApiBalance } from "./apiBalance.cn.ts";
+export { ApiBalanceAmount } from "./apiBalance.cn.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 
 /** Optional model scope for family-grouped limits when exact `modelIds` are unknown. */
@@ -65,6 +67,7 @@ export const ServerProviderUsageLimits = Schema.Struct({
   /** A $0 monthly spend cap has no percentage, so it cannot be a window. */
   zeroSpendCap: Schema.optional(Schema.Boolean),
   credentialFingerprint: Schema.optional(TrimmedNonEmptyString),
+  apiBalance: Schema.optional(ApiBalance),
   resetCredits: Schema.optional(ServerProviderResetCredits),
   externalUsage: Schema.optional(
     Schema.Struct({

@@ -105,6 +105,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   readonly initialSnapshot: (settings: Settings) => Effect.Effect<ServerProvider>;
   readonly checkProvider: Effect.Effect<ServerProvider, ServerSettingsError>;
   readonly checkUsageLimits?: Effect.Effect<UsageLimitsProbeResult>;
+  /** API-only checks can use configured credentials before the local provider is ready. */
+  readonly usageProbeIndependentOfProviderHealth?: boolean;
   /** While usage reads probeFailed, the interval reruns only `checkUsageLimits`, not the full check. */
   readonly recoverUsageOnInterval?: boolean;
   /** Rereads shown usage windows on the interval; an undefined result keeps the current reading. */
@@ -505,7 +507,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const canRefreshUsage = (snapshot: ServerProvider) => {
     if (!snapshot.enabled) return false;
     if (input.checkUsageLimits !== undefined) {
-      return snapshot.installed && snapshot.auth.status !== "unauthenticated";
+      return (
+        input.usageProbeIndependentOfProviderHealth === true ||
+        (snapshot.installed && snapshot.auth.status !== "unauthenticated")
+      );
     }
     return (
       snapshot.usageLimits !== undefined &&
@@ -523,7 +528,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     );
     if (probed === undefined) return;
     const next = yield* Ref.modify(snapshotStateRef, (state) => {
-      if (!state.snapshot.enabled || state.snapshot.auth.status === "unauthenticated") {
+      if (
+        !state.snapshot.enabled ||
+        (!input.usageProbeIndependentOfProviderHealth &&
+          state.snapshot.auth.status === "unauthenticated")
+      ) {
         return [null, state] as const;
       }
       const differs = (a: string | undefined, b: string | undefined) =>

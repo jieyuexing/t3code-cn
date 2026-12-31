@@ -81,6 +81,10 @@ export function usageProbeTime(provider: ServerProvider, field: "usage" | "works
 export function usageReports(provider: ServerProvider): UsageReport[] {
   const limits = provider.usageLimits;
   if (!limits) return [provider];
+  if (limits.apiBalance && limits.windows.length === 0) {
+    const { usageLimits: _balance, ...health } = provider;
+    return [health];
+  }
   const probe = probes.get(limits.windows);
   if (probe === undefined) return [provider];
   const reports: UsageReport[] = probe ? [{ ...provider, usageLimits: probe }] : [];
@@ -196,6 +200,8 @@ export function resolveUsageLimitsAfterProbe(input: {
     );
   }
   if (!published) return probed;
+  // 健康检查不查询 API 余额，原实例的独立刷新结果仍然有效。
+  if (published.apiBalance && !probed) return published;
   const previous = probes.get(published.windows);
   if (
     published.unavailable &&

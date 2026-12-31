@@ -45,6 +45,8 @@ import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
+import { collectUsageBalanceAccounts } from "@t3tools/client-runtime/state/usage-balances";
+import { UsageBalanceCard } from "./UsageBalanceCard.cn";
 import { WeeklyApiEstimateLine } from "./UsageWeeklyApiEstimate.cn";
 import { windowEstimateKey } from "./weeklyApiEstimateModel.cn";
 import type { WeeklyApiEstimateResult } from "@t3tools/shared/usageLimitsApiEstimate.cn";
@@ -872,6 +874,7 @@ export function UsageLimitsPooled({
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+  const balances = collectUsageBalanceAccounts(presentations);
   const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
@@ -881,6 +884,7 @@ export function UsageLimitsPooled({
   return (
     <div className="flex flex-col gap-8">
       {pools.length === 0 &&
+      balances.length === 0 &&
       notices.length === 0 &&
       externalLinks.length === 0 &&
       quotaSources.length === 0 ? (
@@ -914,6 +918,9 @@ export function UsageLimitsPooled({
           ) : null
         }
       </Popover>
+      {balances.map((account) => (
+        <UsageBalanceCard key={account.key} account={account} />
+      ))}
       {quotaSources.map((source) => (
         <section key={source.key} className="space-y-3 rounded-xl border p-4">
           <h2 className="text-sm font-medium">{source.label}</h2>

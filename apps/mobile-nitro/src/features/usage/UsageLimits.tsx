@@ -44,6 +44,8 @@ import {
   refillLabel,
   resetLabels,
 } from "./limitLabels.ts";
+import { collectUsageBalanceAccounts } from "@t3tools/client-runtime/state/usage-balances";
+import { UsageBalanceCard } from "./UsageBalanceCard.cn.tsx";
 import { useProviderColors } from "./usageColors.ts";
 import { usageProviderKind } from "./usageProviders.ts";
 import {
@@ -630,6 +632,7 @@ export function useUsageLimitBlocks(props: {
     if (!enabled) return [];
     const selected = selectPresentations(presentations, selectedEnvironmentIds);
     const pools = collectLimitPools(collectLimitAccounts(selected), now);
+    const balances = collectUsageBalanceAccounts(selected);
     const quotaSources = collectHttpQuotaSources(selected);
     const notices = collectLimitNotices(selected, m);
     const externalLinks = collectExternalUsageLinks(selected, m);
@@ -637,6 +640,7 @@ export function useUsageLimitBlocks(props: {
       [];
     if (
       pools.length === 0 &&
+      balances.length === 0 &&
       notices.length === 0 &&
       failedLabels.length === 0 &&
       externalLinks.length === 0 &&
@@ -664,6 +668,13 @@ export function useUsageLimitBlocks(props: {
         ),
       });
       return blocks;
+    }
+    for (const account of balances) {
+      blocks.push({
+        key: `limits:balance:${account.key}`,
+        signature: JSON.stringify(account),
+        node: <UsageBalanceCard account={account} />,
+      });
     }
     for (const source of quotaSources) {
       blocks.push({
