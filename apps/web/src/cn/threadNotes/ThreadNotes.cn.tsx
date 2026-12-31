@@ -1,4 +1,4 @@
-import { parseLine, toggleTask } from "@t3tools/client-runtime/thread-notes-cn";
+import { previewLines, toggleTask } from "@t3tools/client-runtime/thread-notes-cn";
 import { useGT } from "gt-react";
 import { useState } from "react";
 
@@ -23,28 +23,6 @@ export function useThreadNotesCopy() {
     task: gt`To-do`,
     privacy: gt`Never sent to the agent or written to the project`,
   };
-}
-
-// 仅生成文本和固定的 React 元素。链接、图片和 HTML 原样显示。
-function inline(text: string) {
-  const content = [];
-  let start = 0;
-  for (const match of text.matchAll(/`[^`]+`|\*\*[^*]+\*\*/g)) {
-    const part = match[0];
-    content.push(text.slice(start, match.index));
-    content.push(
-      part.startsWith("`") ? (
-        <code key={match.index} className="rounded bg-muted px-1 py-px">
-          {part.slice(1, -1)}
-        </code>
-      ) : (
-        <strong key={match.index}>{part.slice(2, -2)}</strong>
-      ),
-    );
-    start = match.index + part.length;
-  }
-  content.push(text.slice(start));
-  return content;
 }
 
 export function ThreadNotes({ storageKey }: { storageKey: string }) {
@@ -109,16 +87,22 @@ export function ThreadNotes({ storageKey }: { storageKey: string }) {
           className="min-h-0 flex-1 overflow-auto px-4 py-3 whitespace-pre-wrap [overflow-wrap:anywhere]"
         >
           {!note.text && <span className="text-muted-foreground">{t.blank}</span>}
-          {Array.from(note.text.matchAll(/([^\n]*)(?:\n|$)/g), (match, index) => {
-            if (match.index === note.text.length && !note.text.endsWith("\n")) return null;
-            const line = match[1]!;
-            const item = parseLine(line);
-            const body = inline(item.body);
+          {previewLines(note.text).map(({ item, offset, parts }, index) => {
+            const body = parts.map(({ key, text, style }) => {
+              if (style === "code")
+                return (
+                  <code key={key} className="rounded bg-muted px-1 py-px">
+                    {text}
+                  </code>
+                );
+              if (style === "bold") return <strong key={key}>{text}</strong>;
+              return text;
+            });
             switch (item.kind) {
               case "heading":
                 return (
                   <div
-                    key={match.index}
+                    key={offset}
                     role="heading"
                     aria-level={item.level}
                     className="mt-1 mb-1.5 font-semibold"
@@ -129,7 +113,7 @@ export function ThreadNotes({ storageKey }: { storageKey: string }) {
                 );
               case "task":
                 return (
-                  <label key={match.index} className="flex cursor-pointer items-start gap-2 py-0.5">
+                  <label key={offset} className="flex cursor-pointer items-start gap-2 py-0.5">
                     <input
                       type="checkbox"
                       checked={item.checked}
@@ -144,9 +128,9 @@ export function ThreadNotes({ storageKey }: { storageKey: string }) {
                   </label>
                 );
               case "bullet":
-                return <div key={match.index}>•　{body}</div>;
+                return <div key={offset}>•　{body}</div>;
               case "text":
-                return <div key={match.index}>{line ? body : <br />}</div>;
+                return <div key={offset}>{item.body ? body : <br />}</div>;
             }
           })}
         </div>

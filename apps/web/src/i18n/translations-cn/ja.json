@@ -1654,5 +1654,12 @@
   "0ca1cd008f10395f": "# Heading\n- [ ] To-do",
   "7ef40e377b72c301": "Switch to Edit to start a note.",
   "b767693af89c6105": "To-do",
-  "961ac663e24d922b": "Never sent to the agent or written to the project"
+  "961ac663e24d922b": "Never sent to the agent or written to the project",
+  "8938c3f2e47ee78f": "Cannot read local notes. Retry to check local storage.",
+  "7031a266e3ca2eee": "Not saved. Copy your text before closing, or retry.",
+  "e28620d739dabd57": "To do",
+  "77985f4559a47636": "Local only. Never sent to the agent.",
+  "e0569d4c1becd7a9": "Reading local notes…",
+  "733c0d5b8aa0b8a4": "Saving locally…",
+  "83d0c05943418adc": "Write a note or a reminder…\n\n# Heading\n- [ ] To-do"
 }

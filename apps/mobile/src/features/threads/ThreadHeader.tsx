@@ -51,6 +51,7 @@ import {
   type ThreadGitControlsProps,
 } from "./ThreadGitControls";
 import { useVoiceConversationAction } from "../voiceAssistant/useVoiceConversationAction.cn";
+import { useThreadNotesMenu } from "../threadNotes/ThreadNotesSheet.cn";
 
 export function ThreadHeader(props: {
   readonly thread?: EnvironmentThreadShell;
@@ -89,7 +90,8 @@ export function ThreadHeader(props: {
   const researchRole = useAtomValue(researchRolesAtom, (roles) =>
     thread ? roles.get(keyOf(thread)) : undefined,
   );
-  const titleMenu: AppBarMenuItem[] = [];
+  const notes = useThreadNotesMenu(props.draft ? undefined : props.thread);
+  const titleMenu: AppBarMenuItem[] = notes.item ? [notes.item] : [];
   if (thread && menu && serverConfig) {
     const pin = menu.pin;
     titleMenu.push({
@@ -247,6 +249,13 @@ export function ThreadHeader(props: {
       hideBottomBorder
     />
   );
+  if (notes.sheet)
+    return (
+      <>
+        {bar}
+        {notes.sheet}
+      </>
+    );
   if (!thread || !customFor || customFor !== snoozeKey) return bar;
   return (
     <>
