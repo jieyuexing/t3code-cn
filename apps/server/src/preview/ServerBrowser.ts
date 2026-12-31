@@ -3637,11 +3637,21 @@ const make = Effect.gen(function* () {
           renderScale: tab.desktop ? "display" : RENDER_SCALE,
           fullScreenshot: snapshotInput?.fullScreenshot,
         } as const;
-        const take = async () =>
-          checkPicture(tab.cdp, await ServerBrowserPage.snapshot(rendering), {
+        const take = async () => {
+          const pixelsOnly = snapshotInput?.pageDetailsRequired === false;
+          const captured = pixelsOnly
+            ? await ServerBrowserPage.snapshotPixels(rendering)
+            : await ServerBrowserPage.snapshot(rendering);
+          const checked = await checkPicture(tab.cdp, captured, {
             full: snapshotInput?.fullScreenshot === true,
             deadlineMs,
           });
+          // 仅保存时跳过页面解析。图片被丢弃才补回文字，避免把空白图当成成功。
+          if (!("networkEntries" in checked) && !("data" in checked.screenshot)) {
+            return { ...(await ServerBrowserPage.snapshotMetadata(rendering)), ...checked };
+          }
+          return checked;
+        };
         // This picture has another size than the page.
         if (tab.desktopResizeUndrawn) forgetPicture(tab.page, agent);
         // Saving can still fail, and then the agent sees no picture.
@@ -3653,13 +3663,9 @@ const make = Effect.gen(function* () {
         >(tab, () =>
           snapshotInput?.pixelsRequired === false
             ? ServerBrowserPage.snapshotMetadata(rendering)
-            : snapshotInput?.pageDetailsRequired === false
-              ? pointable
-                ? rememberPicture(tab, agent, () => ServerBrowserPage.snapshotPixels(rendering))
-                : ServerBrowserPage.snapshotPixels(rendering)
-              : pointable
-                ? rememberPicture(tab, agent, take)
-                : take(),
+            : pointable
+              ? rememberPicture(tab, agent, take)
+              : take(),
         );
         let complete = snapshot;
         // A screenshot-only snapshot has no page details to complete.

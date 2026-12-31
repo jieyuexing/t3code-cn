@@ -5745,12 +5745,26 @@ it.live("a snapshot says when its picture is blank, black or missing, and keeps 
           expect(visibleText, name).toContain(name.startsWith("empty") ? "" : "Critical action");
           seen[name] = ["data" in screenshot, screenshotNote?.split(/[:,]/)[0] ?? "no note"];
         });
+      const saveOnly = () =>
+        call<PreviewAutomationSnapshotMetadata>("snapshot", {
+          fullScreenshot: true,
+          pageDetailsRequired: false,
+        });
       yield* look("pure black", content, speckled(0, 0, 0));
+      expect(yield* saveOnly()).toMatchObject({
+        visibleText: expect.stringContaining("Critical action"),
+        screenshotNote: expect.stringContaining("The screenshot was dropped"),
+        screenshot: { width: 0, height: 0 },
+      });
       yield* look("one level off", content, speckled(9, 420, 1));
       yield* look("16 specks", content, speckled(9, 16, 2));
       yield* look("17 specks", content, speckled(9, 17, 2));
       yield* look("speck in the corner", content, speckled(0, 1, 2));
       yield* look("no frame", content, null);
+      expect(yield* saveOnly()).toMatchObject({
+        visibleText: expect.stringContaining("Critical action"),
+        screenshotNote: expect.stringContaining("There is no screenshot"),
+      });
       yield* look("faint text", `<p style="color:#fafafa">Critical action</p>`);
       yield* look("dark page", `<body style="background:#0a0a0a;color:#eee">Critical action`);
       yield* look(

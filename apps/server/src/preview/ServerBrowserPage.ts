@@ -1096,7 +1096,12 @@ export const snapshotMetadata = (input: SnapshotInput) =>
 
 /** The page's URL and uncapped PNG; costs the same however large the document is. */
 export const snapshotPixels = (input: SnapshotInput) =>
-  runSnapshot(input, "pixels") as Promise<PreviewAutomationSnapshotPixels>;
+  (runSnapshot(input, "pixels") as Promise<PreviewAutomationSnapshotPixels>).catch(
+    async (cause) => {
+      withoutFrame(cause);
+      return { ...(await snapshotMetadata(input)), ...NO_FRAME };
+    },
+  );
 
 /** Ends the wait when a dialog opens; `work` itself stays blocked until the dialog is answered. */
 export const orDialog = async <A, B>(

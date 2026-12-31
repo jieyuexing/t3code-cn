@@ -57,6 +57,7 @@ vi.mock("../../ui/theme.ts", () => {
   const theme = new Proxy({}, { get: () => "#000000" });
   return { useTheme: () => theme };
 });
+vi.mock("../../ui/fonts.ts", () => ({ TABULAR_FONT: "system:tabular" }));
 vi.mock("../../ui/typography.ts", () => ({
   rem: (value: number) => value,
   useTextRoles: () => () => 17,

@@ -29,6 +29,7 @@ vi.mock("../previewStateStore", () => ({
   beginPreviewSessionClose: () => {},
   cancelPreviewSessionClose: () => {},
 }));
+vi.mock("../browser/workspace/browserWorkspace.cn", () => ({ closeWorkspaceTab: vi.fn() }));
 vi.mock("../browser/previewRuntime", () => ({ rendersServerTabNatively: () => false }));
 vi.mock("../state/primaryEnvironment", async () => {
   const { Atom } = await import("effect/reactivity");

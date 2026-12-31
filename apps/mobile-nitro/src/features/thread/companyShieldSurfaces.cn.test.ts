@@ -102,12 +102,18 @@ vi.mock("../../state/threads.ts", () => ({
   environmentThreadDetails: { subagentsSourceAtom: () => ({ v: null }) },
   environmentThreadShells: {
     descendantSubagentsAtom: () => spies.descendants,
+    excludedSubagentIdsAtom: () => ({ v: new Set() }),
     quietThreadShellAtom: () => spies.parent,
   },
   threadFamilies: { familyAtom: () => ({ v: null }), mountAtom: () => ({ v: null }) },
 }));
 vi.mock("@t3tools/client-runtime/state/threads", () => ({ threadFamilyRead: () => "settled" }));
 vi.mock("../home/threadListActions.ts", () => ({ confirmDeleteThread: vi.fn() }));
+vi.mock("./Timeline.tsx", () => ({
+  CommandOutputNotice: "CommandOutputNotice",
+  DetailText: "DetailText",
+}));
+vi.mock("../workflows/WorkflowStepCard.tsx", () => ({ workflowQueryError: vi.fn() }));
 vi.mock("./QueueSheet.tsx", () => ({ QueuedPill: () => null }));
 vi.mock("./SubagentMeta.tsx", () => ({
   buildSubagentProviderLookup: () => ({}),

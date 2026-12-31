@@ -13553,6 +13553,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           );
           const text =
             trackSteer &&
+            turnInput.requeuedIfUnread !== true &&
             turnInput.message.createdBy === "user" &&
             flavor.formatSteerText !== undefined
               ? flavor.formatSteerText(rawText)

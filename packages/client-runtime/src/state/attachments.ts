@@ -239,7 +239,10 @@ export function serverFileAttachmentLimit(
 ): number | null {
   if (!config) return PROVIDER_SEND_TURN_MAX_FILE_BYTES;
   const advertised = config.environment.capabilities.fileAttachments?.maxUploadBytes;
-  return advertised === undefined ? null : clampFileAttachmentUploadBytes(advertised);
+  // 手机端以当前目标公布的直连额度为准，切换机器后重新取值。
+  return advertised === undefined
+    ? null
+    : Math.min(advertised, PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES);
 }
 
 /**

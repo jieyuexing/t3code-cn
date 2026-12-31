@@ -376,7 +376,7 @@ describe("Bookmarks jump page, star button, and full browser view", () => {
     expect(restored.maximized).toBeUndefined();
     expect(mocks.addBrowserSurface).toHaveBeenCalledTimes(1);
   });
-  it("with no thread on the route, goes back to the latest thread with browser tabs, else asks for a project", async () => {
+  it("with no thread on the route, goes back to the latest thread with browser tabs, else asks to open a chat", async () => {
     resetState();
     setupStore([X_BOOKMARK]);
     useRightPanelStore.setState({ byThreadKey: {} });
@@ -405,11 +405,13 @@ describe("Bookmarks jump page, star button, and full browser view", () => {
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, recent).maximized,
     ).toBe(true);
 
-    // That thread is gone and nothing else has tabs: with no project there is nowhere to open.
+    // That thread is gone and nothing else has tabs: without a chat there is no browser workspace.
     mocks.recentShellLive = false;
     mocks.activeSessions = {};
     await userEvent.click(page.getByRole("button", { name: "Toggle full view" }));
-    await expect.element(page.getByText("No projects available")).toBeVisible();
+    await expect
+      .element(page.getByText("Open a chat to show the browser workspace."))
+      .toBeVisible();
     expect(mocks.addBrowserSurface).toHaveBeenCalledTimes(1);
   });
 });

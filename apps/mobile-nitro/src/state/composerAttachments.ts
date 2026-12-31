@@ -25,6 +25,7 @@ import {
   fileAttachmentTooLargeMessage,
   insertInAddedOrder,
   runAttachmentUploadCycle,
+  serverFileAttachmentLimit,
   verifyPersistedAttachmentUpload,
 } from "@t3tools/client-runtime/state/attachments";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
@@ -714,9 +715,9 @@ function pickerOptions(selectionLimit: number, maxVideoBytes = 0) {
 }
 
 function readFileLimit(environmentId: EnvironmentId): number | null {
-  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
-  if (!config) return PROVIDER_SEND_TURN_MAX_FILE_BYTES;
-  return config.environment.capabilities.fileAttachments?.maxUploadBytes ?? null;
+  return serverFileAttachmentLimit(
+    appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
+  );
 }
 
 const ATTACHMENT_LIMIT_MESSAGE = msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments per message.`;

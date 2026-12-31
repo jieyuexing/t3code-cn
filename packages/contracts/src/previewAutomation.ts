@@ -635,6 +635,8 @@ export const PreviewAutomationSnapshotPixels = Schema.Struct({
   url: PreviewAutomationSnapshot.fields.url,
   loadError: PreviewAutomationSnapshot.fields.loadError,
   screenshot: PreviewAutomationSnapshot.fields.screenshot,
+  screenshotNote: PreviewAutomationSnapshot.fields.screenshotNote,
+  fullScreenshot: PreviewAutomationSnapshot.fields.fullScreenshot,
 });
 export type PreviewAutomationSnapshotPixels = typeof PreviewAutomationSnapshotPixels.Type;
 

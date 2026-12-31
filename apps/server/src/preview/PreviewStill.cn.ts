@@ -2,6 +2,7 @@
 import type {
   PreviewAutomationSnapshot,
   PreviewAutomationSnapshotMetadata,
+  PreviewAutomationSnapshotPixels,
 } from "@t3tools/contracts/previewAutomation";
 import type { CDPSession, Page } from "playwright-core";
 
@@ -174,7 +175,10 @@ export const toCssPoint = async <A extends object>({ page, cdp }: Tab, agent: st
   return { ...input, x: (x * view.width) / image.width, y: (y * view.height) / image.height };
 };
 
-type Snapshot = PreviewAutomationSnapshot | PreviewAutomationSnapshotMetadata;
+type Snapshot =
+  | PreviewAutomationSnapshot
+  | PreviewAutomationSnapshotMetadata
+  | PreviewAutomationSnapshotPixels;
 
 const NO_PICTURE = { width: 0, height: 0 };
 /** 浏览器没画出画面时，快照照样返回文字。 */
