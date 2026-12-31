@@ -14,6 +14,8 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { resolveBrowserDefaults } from "~/browser/browserDefaults";
 import { BrowserSettingsReadError, isBrowserSettingsReadError } from "~/browser/openFileInPreview";
+import { openWorkspaceTab } from "~/browser/workspace/browserWorkspace.cn";
+import { isBrowserWorkspaceRef } from "~/browser/workspace/browserWorkspaceOwner.cn";
 import { previewRuntimeFor } from "~/browser/previewRuntime";
 import { applyPreviewServerSnapshot, rememberPreviewUrl } from "~/previewStateStore";
 
@@ -29,11 +31,29 @@ interface OpenPreviewSessionInput<E> {
   zoomFactor?: PreviewZoomFactor;
   colorScheme?: PreviewAppearancePreference;
   runtime?: PreviewRuntime;
+  restoreWorkspaceBlank?: boolean;
 }
 
 export async function openPreviewSession<E>(
   input: OpenPreviewSessionInput<E>,
 ): Promise<AtomCommandResult<PreviewSessionSnapshot, E | BrowserSettingsReadError>> {
+  if (isBrowserWorkspaceRef(input.threadRef)) {
+    try {
+      const snapshot = await openWorkspaceTab({
+        ref: input.threadRef,
+        ...(input.url === undefined ? {} : { url: input.url }),
+        ...(input.profileId === undefined ? {} : { profileId: input.profileId }),
+        ...(input.viewport === undefined ? {} : { viewport: input.viewport }),
+        ...(input.restoreWorkspaceBlank === undefined
+          ? {}
+          : { restoreBlank: input.restoreWorkspaceBlank }),
+        background: true,
+      });
+      return AsyncResult.success(snapshot);
+    } catch (cause) {
+      return AsyncResult.failure(Cause.fail(new BrowserSettingsReadError({ cause })));
+    }
+  }
   // Wait for settings hydration so new tabs cannot retain uncorrected schema defaults.
   const defaults = await resolveBrowserDefaults().catch(
     (cause: unknown) => new BrowserSettingsReadError({ cause }),

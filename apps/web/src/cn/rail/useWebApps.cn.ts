@@ -9,6 +9,12 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { bookmarkProfileId } from "~/browser/bookmarks/bookmarkLogic.cn";
 import { useBrowserBookmarksStore } from "~/browser/bookmarks/bookmarksStore.cn";
 import { useBrowserBookmarks } from "~/browser/bookmarks/useBrowserBookmarks.cn";
+import {
+  revealBrowserWorkspace,
+  flipWorkspaceTabSetting,
+} from "~/browser/workspace/browserWorkspace.cn";
+import { isBrowserWorkspaceRef } from "~/browser/workspace/browserWorkspaceOwner.cn";
+import { useBrowserWorkspaceStore } from "~/browser/workspace/browserWorkspaceStore.cn";
 import { useBrowserDefaults } from "~/browser/browserDefaults";
 import { openBrowserTab } from "~/browser/browserTab";
 import { companionTabKey, useCompanionStore } from "~/browser/companion/companionStore.cn";
@@ -57,6 +63,10 @@ export function useWebApps(props: {
 }) {
   const { owner, panel, onActivate, onCollapse } = props;
   const environmentId = owner.environmentId;
+  const workspace = isBrowserWorkspaceRef(owner);
+  const workspaceTabs = useBrowserWorkspaceStore((state) =>
+    workspace ? state.environments[environmentId]?.tabs : undefined,
+  );
   const threadKey = scopedThreadKey(owner);
   const bookmarks = useBrowserBookmarks(environmentId);
   const hasIssues = useEnvironmentHasIssues(environmentId);
@@ -81,6 +91,7 @@ export function useWebApps(props: {
     threadKey,
     defaultProfileId,
     jiraHosts,
+    workspace,
   });
 
   const claim = (app: WebApp, tabId: string) =>
@@ -98,6 +109,10 @@ export function useWebApps(props: {
       .openTabWithTarget(companionTabKey(owner, tabId), JIRA_TARGET, undefined);
 
   const reveal = (tabId: string) => {
+    if (workspace) {
+      revealBrowserWorkspace(owner, tabId);
+      return;
+    }
     const surface = panel.surfaces.find((entry) => entry.id === `browser:${tabId}`);
     if (surface) {
       onActivate(surface);
@@ -116,7 +131,7 @@ export function useWebApps(props: {
     });
 
   const launch = async (app: WebApp) => {
-    if (app.kind === "site") {
+    if (!workspace && app.kind === "site") {
       const tabId = await openBrowserTab({
         threadRef: owner,
         url: app.bookmark.url,
@@ -128,7 +143,17 @@ export function useWebApps(props: {
       return;
     }
     const openPanel = startPanelOpen();
-    const result = await openPreviewSession({ openPreview, threadRef: owner });
+    const result = await openPreviewSession({
+      openPreview,
+      threadRef: owner,
+      restoreWorkspaceBlank: app.kind === "jira",
+      ...(app.kind === "site"
+        ? {
+            url: app.bookmark.url,
+            ...(app.bookmark.profileId === undefined ? {} : { profileId: app.bookmark.profileId }),
+          }
+        : {}),
+    });
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
@@ -138,7 +163,10 @@ export function useWebApps(props: {
     }
     // Claimed before the tab is shown, so its first frame is already the app.
     claim(app, result.value.tabId);
-    openPanel(() => useRightPanelStore.getState().openBrowser(owner, result.value.tabId));
+    openPanel(() => {
+      if (workspace) revealBrowserWorkspace(owner, result.value.tabId);
+      else useRightPanelStore.getState().openBrowser(owner, result.value.tabId);
+    });
   };
 
   const openNew = async (app: WebApp) => {
@@ -155,8 +183,22 @@ export function useWebApps(props: {
   const onScreen = (tabId: string | undefined) =>
     tabId !== undefined && panel.isOpen && panel.activeSurfaceId === `browser:${tabId}`;
 
+  const tabForApp = (app: WebApp) => {
+    const savedClaim = workspace
+      ? claims.find(
+          (entry) =>
+            entry.threadKey === threadKey &&
+            entry.appKey === app.key &&
+            (app.kind === "jira" ||
+              (entry.url === app.bookmark.url &&
+                entry.profileId === bookmarkProfileId(app.bookmark, defaultProfileId))),
+        )
+      : undefined;
+    return tabs.get(app.key) ?? workspaceTabs?.find((tab) => tab.id === savedClaim?.tabId)?.id;
+  };
+
   const click = (app: WebApp) => {
-    const tabId = tabs.get(app.key);
+    const tabId = tabForApp(app);
     if (tabId === undefined) {
       void openNew(app);
       return;
@@ -175,8 +217,10 @@ export function useWebApps(props: {
       }
       if (!shown && neverSetUp) showFeed(tabId);
     }
-    if (shown) onCollapse();
-    else reveal(tabId);
+    if (shown) {
+      if (workspace) useRightPanelStore.getState().close(owner);
+      else onCollapse();
+    } else reveal(tabId);
   };
 
   const unpin = (app: WebApp) => {
@@ -210,7 +254,15 @@ export function useWebApps(props: {
     jiraPinned,
     bookmarks,
     canEdit: bookmarks.loaded,
-    showing: (app: WebApp) => onScreen(tabs.get(app.key)),
+    showing: (app: WebApp) => onScreen(tabForApp(app)),
+    running: (app: WebApp) => {
+      const id = tabForApp(app);
+      return workspaceTabs?.find((tab) => tab.id === id)?.keepRunning ?? null;
+    },
+    toggleRunning: (app: WebApp) => {
+      const id = tabForApp(app);
+      if (workspace && id) flipWorkspaceTabSetting(owner, id, "keepRunning");
+    },
     click,
     unpin,
     move,

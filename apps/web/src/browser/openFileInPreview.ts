@@ -27,6 +27,8 @@ import {
   useRightPanelStore,
 } from "~/rightPanelStore";
 
+import { openWorkspaceTab, revealBrowserWorkspace } from "./workspace/browserWorkspace.cn";
+import { isBrowserWorkspaceRef } from "./workspace/browserWorkspaceOwner.cn";
 import { resolveBrowserDefaults } from "./browserDefaults";
 import { getMessages, msg } from "gt-react";
 import { markedTextEnglish, type MarkedText } from "@t3tools/client-runtime/errors";
@@ -70,6 +72,20 @@ export async function openUrlInPreview<E>(input: {
   // Read before any await: a side chat pane that unmounts meanwhile drops its host mapping.
   const threadRef = rightPanelHostRef(input.threadRef);
   const openPanel = input.openPanel ?? startPanelOpen();
+  if (isBrowserWorkspaceRef(threadRef)) {
+    try {
+      const snapshot = await openWorkspaceTab({
+        ref: threadRef,
+        url: input.url,
+        background: true,
+        ...(input.profileId === undefined ? {} : { profileId: input.profileId }),
+      });
+      if (!input.background) openPanel(() => revealBrowserWorkspace(threadRef, snapshot.tabId));
+      return AsyncResult.success(undefined);
+    } catch (cause) {
+      return AsyncResult.failure(Cause.fail(new BrowserSettingsReadError({ cause })));
+    }
+  }
   const defaults = await resolveBrowserDefaults().catch(
     (cause: unknown) => new BrowserSettingsReadError({ cause }),
   );

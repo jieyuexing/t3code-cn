@@ -5,6 +5,8 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
+import { isBrowserWorkspaceRef } from "./workspace/browserWorkspaceOwner.cn";
+import { canOperateBrowserWorkspace } from "./workspace/browserWorkspace.cn";
 import { canOpenLinksInApp } from "./browserLinkTarget";
 import {
   isBrowserSettingsReadError,
@@ -32,7 +34,12 @@ export async function openBrowserTab<E>(input: {
   readonly openPreview: OpenPreviewMutation<E>;
 }): Promise<string | null> {
   const { threadRef, url, profileId, background, openPreview } = input;
-  if (threadRef === null || !canOpenLinksInApp(threadRef)) {
+  if (
+    threadRef === null ||
+    !(isBrowserWorkspaceRef(threadRef)
+      ? canOperateBrowserWorkspace(threadRef)
+      : canOpenLinksInApp(threadRef))
+  ) {
     throw new BrowserTabError({
       code: "call-failed",
       message: "The browser is unavailable in this thread.",
@@ -56,6 +63,6 @@ export async function openBrowserTab<E>(input: {
           : "The browser could not open the page.",
     });
   }
-  recordVisitForThread(threadRef, url);
+  if (!isBrowserWorkspaceRef(threadRef)) recordVisitForThread(threadRef, url);
   return background ? null : readThreadPreviewState(rightPanelHostRef(threadRef)).activeTabId;
 }

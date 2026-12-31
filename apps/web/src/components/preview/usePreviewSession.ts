@@ -17,6 +17,7 @@ import {
   readThreadPreviewState,
   reconcilePreviewServerSessions,
 } from "~/previewStateStore";
+import { isBrowserWorkspaceRef } from "~/browser/workspace/browserWorkspaceOwner.cn";
 import { isElectron } from "~/env";
 import { previewEnvironment } from "~/state/preview";
 
@@ -107,13 +108,17 @@ export function createPreviewSessionSyncAtom<EList = unknown, EEvents = unknown>
   });
 }
 
+const inactiveAtom = Atom.make(() => undefined);
+
 const previewSessionSyncAtom = createPreviewSessionSyncAtom(previewEnvironment);
 
 export function usePreviewSession(threadRef: ScopedThreadRef): void {
-  useAtomValue(previewSessionSyncAtom(scopedThreadKey(threadRef)));
+  useAtomValue(
+    isBrowserWorkspaceRef(threadRef)
+      ? inactiveAtom
+      : previewSessionSyncAtom(scopedThreadKey(threadRef)),
+  );
 }
-
-const inactiveAtom = Atom.make(() => undefined);
 
 // Discover background tabs without listing every thread at startup. Keep each
 // sync while the thread has tabs so later events still arrive while chat is

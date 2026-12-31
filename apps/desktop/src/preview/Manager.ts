@@ -137,6 +137,7 @@ const PICTURE_IN_PICTURE_JPEG_QUALITY = 80;
 const CAPTURE_PAGE_RETRY_ATTEMPTS = 3;
 const CAPTURE_PAGE_RETRY_DELAY_MS = 120;
 const CAPTURE_PAGE_ATTEMPT_TIMEOUT_MS = 1_000;
+const downloadsInProgress = new WeakMap<Electron.WebContents, number>();
 const BUSY_PAGE_PROBE_MS = 1_000;
 const PICTURE_IN_PICTURE_INITIAL_WIDTH = 480;
 const PICTURE_IN_PICTURE_INITIAL_HEIGHT = 320;
@@ -649,6 +650,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   >();
   const tabLifecycleGenerations = new Map<string, number>();
   // A guest can fail its first load before registerWebview installs its tab listeners.
+  const interactedGuests = new WeakSet<Electron.WebContents>();
+  const mediaGuests = new WeakSet<Electron.WebContents>();
   const guestLoadFailures = new Map<number, PreviewAutomationLoadError>();
 
   const attempt = <A>(errorContext: PreviewOperationContext, evaluate: () => A) =>
@@ -1596,6 +1599,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       );
     };
     const humanInput = (_event: unknown, rawSignal?: unknown): void => {
+      if (isPreviewInputSignal(rawSignal)) interactedGuests.add(wc);
       runFork(handleHumanInput(rawSignal));
     };
     // Chromium navigates the outermost WebContents (the host app) on thumb buttons, even from guest iframes.
@@ -2238,6 +2242,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       BrowserPrivacy.prepareGuest(wc),
     ).pipe(Effect.ignore);
     yield* rendererHistory.register(wc, { surface: "preview" });
+    wc.on("did-navigate", () => {
+      interactedGuests.delete(wc);
+      mediaGuests.delete(wc);
+    });
+    // 静音视频也可能正在播放。保守保留到这个文档退出，覆盖多个媒体元素。
+    wc.on("media-started-playing", () => mediaGuests.add(wc));
     wc.on("did-start-navigation", (event) => {
       if (event.isMainFrame && !event.isSameDocument) guestLoadFailures.delete(webContentsId);
     });
@@ -2811,6 +2821,38 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const wc = webContents.fromId(webContentsId);
     if (!wc || wc.isDestroyed()) return;
     yield* applyColorScheme(tabId, wc, colorScheme);
+  });
+
+  const canSleepWorkspaceTab = Effect.fn("PreviewManager.canSleepWorkspaceTab")(function* (
+    tabId: string,
+    url: string,
+    webContentsId: number,
+  ) {
+    const tab = (yield* SynchronizedRef.get(tabsRef)).get(tabId);
+    if (
+      !tab ||
+      tab.serverTab ||
+      tab.webContentsId !== webContentsId ||
+      tab.capturing ||
+      tab.pictureInPicture ||
+      tab.controller !== "none" ||
+      tab.navStatus.kind !== "Success" ||
+      tab.navStatus.url !== url
+    )
+      return false;
+    const wc = webContents.fromId(tab.webContentsId);
+    return Boolean(
+      wc &&
+      !wc.isDestroyed() &&
+      wc.getURL() === url &&
+      !wc.isLoading() &&
+      !wc.isCurrentlyAudible() &&
+      !wc.isDevToolsOpened() &&
+      !(wc.isFocused() && wc.focusedFrame !== null) &&
+      !interactedGuests.has(wc) &&
+      !mediaGuests.has(wc) &&
+      !downloadsInProgress.has(wc),
+    );
   });
 
   const setShown = Effect.fn("PreviewManager.setShown")(function* (tabId: string, shown: boolean) {
@@ -3999,6 +4041,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     setAnnotationSendEnabled,
     setAudioMuted,
     setShown,
+    canSleepWorkspaceTab,
     setCaptureDrawn,
     setColorScheme,
     setMainWindow,
@@ -4232,6 +4275,11 @@ export class PreviewManager extends Context.Service<
       audioMuted: boolean,
     ) => Effect.Effect<void, PreviewManagerError>;
     readonly setShown: (tabId: string, shown: boolean) => Effect.Effect<void>;
+    readonly canSleepWorkspaceTab: (
+      tabId: string,
+      url: string,
+      webContentsId: number,
+    ) => Effect.Effect<boolean>;
     readonly setCaptureDrawn: (tabId: string, drawn: boolean) => Effect.Effect<void>;
     /** Closes DevTools when they are already open. */
     readonly openDevTools: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
@@ -4342,6 +4390,15 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     if (downloadSessions.has(session)) return;
     downloadSessions.add(session);
     session.on("will-download", (_event, item, source) => {
+      if (source) {
+        const count = downloadsInProgress.get(source) ?? 0;
+        downloadsInProgress.set(source, count + 1);
+        item.once("done", () => {
+          const remaining = (downloadsInProgress.get(source) ?? 1) - 1;
+          if (remaining === 0) downloadsInProgress.delete(source);
+          else downloadsInProgress.set(source, remaining);
+        });
+      }
       browserHost.placeDownload(
         source,
         item,
@@ -4400,6 +4457,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     setZoomFactor: operations.setZoomFactor,
     setAudioMuted: operations.setAudioMuted,
     setShown: operations.setShown,
+    canSleepWorkspaceTab: operations.canSleepWorkspaceTab,
     setCaptureDrawn: operations.setCaptureDrawn,
     openDevTools: operations.openDevTools,
     closeDevTools: operations.closeDevTools,

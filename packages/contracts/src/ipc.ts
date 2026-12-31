@@ -974,6 +974,11 @@ export const DesktopPreviewRegisterWebviewInputSchema = Schema.Struct({
   webContentsId: Schema.Int.check(Schema.isGreaterThan(0)),
 });
 
+export const DesktopPreviewCanSleepInputSchema = Schema.Struct({
+  ...DesktopPreviewRegisterWebviewInputSchema.fields,
+  url: Schema.String,
+});
+
 export const DesktopPreviewNavigateInputSchema = Schema.Struct({
   tabId: DesktopPreviewTabIdSchema,
   url: Schema.String,
@@ -1406,6 +1411,7 @@ export interface DesktopPreviewBridge {
   stopFindInPage: (tabId: string) => Promise<void>;
   /** Tells the tab's server whether its webview is on screen. */
   setShown: (tabId: string, shown: boolean) => Promise<void>;
+  canSleepWorkspaceTab?: (tabId: string, url: string, webContentsId: number) => Promise<boolean>;
   /** Tells the tab's server whether its webview is drawn at full detail for a capture. */
   setCaptureDrawn: (tabId: string, drawn: boolean) => Promise<void>;
   /** Closes DevTools when they are already open. */

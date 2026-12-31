@@ -16,6 +16,7 @@ import {
   DesktopPreviewConfigInputSchema,
   DesktopPreviewFindInPageInputSchema,
   DesktopPreviewNavigateInputSchema,
+  DesktopPreviewCanSleepInputSchema,
   DesktopPreviewRecordingArtifactSchema,
   DesktopPreviewReadArtifactInputSchema,
   DesktopPreviewRecordingSaveInputSchema,
@@ -239,6 +240,19 @@ const setAudioMuted = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.preview.setAudioMuted")(function* ({ tabId, audioMuted }) {
     const manager = yield* PreviewManager.PreviewManager;
     yield* manager.setAudioMuted(tabId, audioMuted);
+  }),
+});
+const canSleepWorkspaceTab = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_WORKSPACE_CAN_SLEEP_CHANNEL,
+  payload: DesktopPreviewCanSleepInputSchema,
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.preview.canSleepWorkspaceTab")(function* ({
+    tabId,
+    url,
+    webContentsId,
+  }) {
+    const manager = yield* PreviewManager.PreviewManager;
+    return yield* manager.canSleepWorkspaceTab(tabId, url, webContentsId);
   }),
 });
 const setShown = DesktopIpc.makeIpcMethod({
@@ -587,6 +601,7 @@ export const methods = [
   setZoomFactor,
   setAudioMuted,
   setShown,
+  canSleepWorkspaceTab,
   setCaptureDrawn,
   openDevTools,
   closeDevTools,

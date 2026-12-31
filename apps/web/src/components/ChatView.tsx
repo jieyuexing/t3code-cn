@@ -42,6 +42,14 @@ import {
 } from "./chat/optimisticUserMessages";
 import { useTimelineRewind } from "./chat/useTimelineRewind";
 import { useThreadLifecycle } from "./chat/useThreadLifecycle";
+import {
+  browserWorkspaceRef,
+  isBrowserWorkspaceRef,
+} from "~/browser/workspace/browserWorkspaceOwner.cn";
+import {
+  revealBrowserWorkspace,
+  useBrowserWorkspaceAvailable,
+} from "~/browser/workspace/browserWorkspace.cn";
 import { useRightPanelActions } from "./chat/useRightPanelActions";
 import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useChatTerminalActions";
 import { useComposerSend } from "./chat/useComposerSend";
@@ -1343,6 +1351,7 @@ export default function ChatView(props: ChatViewProps) {
     poppedOut,
     prefersPlanSidebarSheet,
   });
+  const workspaceAvailable = useBrowserWorkspaceAvailable(activeThreadRef?.environmentId ?? null);
   const pinnedOverlayActive = pinnedBrowser.overlayActive;
   const rightPanelState = pinnedOverlayActive ? pinnedBrowser.panelState : baseRightPanelState;
   const effectivePanelThreadRef =
@@ -2571,6 +2580,10 @@ export default function ChatView(props: ChatViewProps) {
   const closePinnedOverlay = () => {
     const sourceRef = pinnedBrowser.sourceThreadRef;
     const sameThread = pinnedBrowser.isSourceActiveThread;
+    if (sourceRef && isBrowserWorkspaceRef(sourceRef)) {
+      useRightPanelStore.getState().close(sourceRef);
+      return;
+    }
     usePinnedBrowserStore.getState().unpin();
     if (sameThread && sourceRef) {
       const source = panelSurfaceMiniPlayerSource(activeRightPanelSurface);
@@ -4909,6 +4922,7 @@ export default function ChatView(props: ChatViewProps) {
             {pinnedBrowser.sourceThreadRef &&
             !pinnedBrowser.isSourceActiveThread &&
             pinnedBrowser.canOperatePreview &&
+            !isBrowserWorkspaceRef(pinnedBrowser.sourceThreadRef) &&
             pinnedBrowser.serverBrowser &&
             !embedded ? (
               <PreviewSessionSync threadRef={pinnedBrowser.sourceThreadRef} />
@@ -5101,6 +5115,12 @@ export default function ChatView(props: ChatViewProps) {
           onCopyFilePath={copyRightPanelFilePathStable}
           onAddBrowser={() => createBrowserSurface()}
           onAddBrowserInProfile={createBrowserSurfaceStable}
+          {...(isBrowserWorkspaceRef(effectivePanelThreadRef) && activeThreadRef
+            ? {
+                onAddThreadBrowser: () =>
+                  createBrowserSurface(undefined, undefined, activeThreadRef),
+              }
+            : {})}
           onDuplicateBrowser={duplicateBrowserSurfaceStable}
           onAddTerminal={addTerminalSurfaceStable}
           onAddDiff={addDiffSurfaceStable}
@@ -5132,14 +5152,24 @@ export default function ChatView(props: ChatViewProps) {
       {activeThreadRef && !embedded ? (
         <AppRail
           threadRef={activeThreadRef}
-          {...(pinnedOverlayActive ? { panelOverride: rightPanelState } : {})}
+          workspaceEnabled={workspaceAvailable && !poppedOut}
+          {...(pinnedOverlayActive && effectivePanelThreadRef
+            ? { panelOverride: rightPanelState, panelOwner: effectivePanelThreadRef }
+            : {})}
           controls={panelToggleControlProps}
           onActivate={activateRightPanelSurfaceStable}
           onCollapse={closePreviewPanelStable}
           builtins={{
             browser: {
               available: effectiveCanOperatePreview && effectiveBrowserAvailable,
-              open: createBrowserSurface,
+              open: () => {
+                if (workspaceAvailable && !poppedOut) {
+                  const ref = browserWorkspaceRef(activeThreadRef.environmentId);
+                  if (!revealBrowserWorkspace(ref)) createBrowserSurface(undefined, undefined, ref);
+                  return;
+                }
+                createBrowserSurface();
+              },
             },
             terminal: {
               available: activeProject !== null && canOperateTerminal,

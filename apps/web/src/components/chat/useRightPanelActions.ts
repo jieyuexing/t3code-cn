@@ -34,6 +34,14 @@ import {
 import { closeRightPanel } from "../../lib/closeRightPanel";
 import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { readThreadPreviewState, setActivePreviewTab } from "../../previewStateStore";
+import {
+  canOperateBrowserWorkspace,
+  revealBrowserWorkspace,
+} from "../../browser/workspace/browserWorkspace.cn";
+import {
+  browserWorkspaceRef,
+  isBrowserWorkspaceRef,
+} from "../../browser/workspace/browserWorkspaceOwner.cn";
 import { isBrowserSettingsReadError } from "../../browser/openFileInPreview";
 import { addBrowserSurface } from "../preview/addBrowserSurface";
 import { focusActivePanelTerminal, focusTerminal } from "../../lib/terminalFocus";
@@ -139,10 +147,14 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     open(activeThreadRef, "diff");
   };
   const onToggleDiffStable = useStableCallback(onToggleDiff);
-  const createBrowserSurface = (profileId?: string, duplicateFrom?: PreviewSessionSnapshot) => {
-    if (!effectiveOwnerRef || !canOperatePreview) return;
+  const createBrowserSurface = (
+    profileId?: string,
+    duplicateFrom?: PreviewSessionSnapshot,
+    owner = effectiveOwnerRef,
+  ) => {
+    if (!owner || !canOperatePreview) return;
     void addBrowserSurface({
-      threadRef: effectiveOwnerRef,
+      threadRef: owner,
       openPreview,
       ...(profileId === undefined ? {} : { profileId }),
       ...(duplicateFrom === undefined ? {} : { duplicateFrom }),
@@ -248,6 +260,11 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       readThreadPreviewState(activeThreadRef),
       panelSurface?.kind === "preview" ? panelSurface.resourceId : null,
     );
+    const workspace = browserWorkspaceRef(activeThreadRef.environmentId);
+    if (view === window && canOperateBrowserWorkspace(workspace)) {
+      if (!revealBrowserWorkspace(workspace)) createBrowserSurface(undefined, undefined, workspace);
+      return;
+    }
     if (tabId) {
       useRightPanelStore.getState().openBrowser(activeThreadRef, tabId);
       dockFloatingPreviewInPanel(activeThreadRef);
@@ -258,8 +275,13 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const togglePreviewPanelStable = useStableCallback(togglePreviewPanel);
   const activateRightPanelSurface = (surface: RightPanelSurface) => {
     if (!effectiveOwnerRef) return;
-    useRightPanelStore.getState().activateSurface(effectiveOwnerRef, surface.id);
-    dockFloatingPreviewInPanel(effectiveOwnerRef);
+    const ref =
+      isBrowserWorkspaceRef(effectiveOwnerRef) && surface.kind !== "preview"
+        ? activeThreadRef
+        : effectiveOwnerRef;
+    if (!ref) return;
+    useRightPanelStore.getState().activateSurface(ref, surface.id);
+    dockFloatingPreviewInPanel(ref);
     if (surface.kind === "preview" && surface.resourceId) {
       setActivePreviewTab(effectiveOwnerRef, surface.resourceId);
     }

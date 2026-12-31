@@ -33,6 +33,10 @@ import {
 import { BrowserDeviceToolbar } from "./BrowserDeviceToolbar";
 import { lockedViewportAspectRatio } from "./browserDeviceToolbarState";
 import { BrowserViewportResizeHandles } from "./BrowserViewportResizeHandles";
+import { useWorkspaceIdleGuest } from "./workspace/useWorkspaceIdleGuest.cn";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { isBrowserWorkspaceRef } from "./workspace/browserWorkspaceOwner.cn";
+import { useBrowserWorkspaceStore } from "./workspace/browserWorkspaceStore.cn";
 import { acquireDesktopTab, type AcquiredDesktopTab, withDesktopTab } from "./desktopTabLifetime";
 import { resolveHostedBrowserWebviewWrapperStyle } from "./hostedBrowserWebviewStyle";
 import { usePreviewWebviewConfig } from "./previewWebviewConfigState";
@@ -157,9 +161,18 @@ export function HostedBrowserWebview(props: {
   const [recoverySrc, setRecoverySrc] = useState(initialSrc);
   const active = presentation.visible && presentation.rect !== null;
   const shown = active || pictureInPicture;
+  useWorkspaceIdleGuest({ threadRef, tabId, runtimeTabId, shown, guestRef: webviewRef });
   const reportedShown = useEffectEvent(() => serverDriven && shown);
-  const remountCrashedWebview = useEffectEvent(() => {
-    setRecoverySrc(lostUrlRef.current ?? initialUrl ?? initialSrc);
+  const remountCrashedWebview = useEffectEvent((requestedUrl?: string) => {
+    const tab = isBrowserWorkspaceRef(threadRef)
+      ? useBrowserWorkspaceStore
+          .getState()
+          .environments[threadRef.environmentId]?.tabs.find((entry) => entry.id === tabId)
+      : undefined;
+    const automaticUrl = isBrowserWorkspaceRef(threadRef)
+      ? ((tab?.profileId !== INCOGNITO_BROWSER_PROFILE_ID ? tab?.url : null) ?? "about:blank")
+      : (lostUrlRef.current ?? initialUrl ?? initialSrc);
+    setRecoverySrc(requestedUrl ?? automaticUrl);
     setWebviewGeneration((generation) => generation + 1);
   });
 
@@ -241,7 +254,7 @@ export function HostedBrowserWebview(props: {
       if (lostUrlRef.current === null) return false;
       if (url !== undefined) lostUrlRef.current = url;
       crashRecoveryRef.current = INITIAL_WEBVIEW_CRASH_RECOVERY_STATE;
-      remountCrashedWebview();
+      remountCrashedWebview(url);
       return true;
     });
     webview.addEventListener("did-attach", register);

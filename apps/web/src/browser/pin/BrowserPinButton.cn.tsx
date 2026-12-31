@@ -2,6 +2,7 @@ import { useGT } from "gt-react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { Pin } from "lucide-react";
 
+import { isBrowserWorkspaceRef } from "~/browser/workspace/browserWorkspaceOwner.cn";
 import { isPseudoPanelRef } from "~/browser/mode/browserMode.logic.cn";
 import { Button } from "~/components/ui/button";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
@@ -36,6 +37,7 @@ export function BrowserPinButton(props: {
     return null;
   }
 
+  const workspace = isBrowserWorkspaceRef(hostRef);
   const pinned = isSamePinnedThreadRef(pinnedSourceRef, hostRef);
   const narrowSheet = prefersPlanSidebarSheet && !maximized;
   const disabled = !pinned && (narrowSheet || !props.tabId);
@@ -50,8 +52,10 @@ export function BrowserPinButton(props: {
         : gt`Pin to window (keep visible across threads)`;
 
   const handleClick = () => {
-    if (!disabled) toggle(hostRef);
+    if (!disabled && !workspace) toggle(hostRef);
   };
+
+  if (workspace) return null;
 
   if (disabled) {
     return (

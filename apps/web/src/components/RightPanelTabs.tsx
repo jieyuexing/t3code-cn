@@ -93,6 +93,7 @@ import {
 } from "~/components/ui/menu";
 import { useBrowserDefaults } from "~/browser/browserDefaults";
 import { BrowserTabProfileBadge } from "~/browser/profiles/BrowserTabProfileBadge.cn";
+import type { WorkspaceTab } from "~/browser/workspace/browserWorkspaceStore.cn";
 import { useWebAppTabTitle } from "~/cn/rail/useWebAppTabTitle.cn";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
@@ -166,6 +167,9 @@ export interface RightPanelTabsProps {
   onMoveSurfaces?: (surfaceIds: readonly string[], targetId: string) => void;
   onCopyFilePath: (relativePath: string) => void;
   onDuplicateBrowser?: (surface: RightPanelSurface) => void;
+  workspaceTabs?: readonly WorkspaceTab[] | undefined;
+  onWorkspaceTabSetting?: ((tabId: string, field: "pinned" | "keepRunning") => void) | undefined;
+  onAddThreadBrowser?: (() => void) | undefined;
   onAddBrowser: () => void;
   /** Keep separate from the DOM click handler so a MouseEvent cannot become a profile id. */
   onAddBrowserInProfile: (profileId: string) => void;
@@ -256,6 +260,8 @@ type TabContextMenuAction =
   | "copy-path"
   | "duplicate"
   | "toggle-mute"
+  | "toggle-browser-pin"
+  | "toggle-browser-running"
   | "close"
   | "close-selected"
   | "close-others"
@@ -1076,6 +1082,7 @@ function RightPanelTab(
     selected: boolean;
     tabListRef: RefObject<HTMLDivElement | null>;
     pending: boolean;
+    pinnedBrowser: boolean;
     title: string;
     audio: TabAudioState;
     audioRuntimeTabId: string | null;
@@ -1144,7 +1151,30 @@ function RightPanelTab(
           ? "needs input"
           : "running";
   const tabActivityState = sideChatState ?? subagentsTabState;
-  const content = (
+  const content = props.pinnedBrowser ? (
+    <SharedTooltipTrigger
+      label={title}
+      render={
+        <button
+          type="button"
+          className="flex size-6 cursor-pointer items-center justify-center rounded-md"
+          aria-label={title}
+          aria-pressed={props.active || props.selected}
+          onClick={(event) => onActivate(surface, event.shiftKey)}
+        />
+      }
+    >
+      <SurfaceIcon
+        surface={surface}
+        previewUrl={props.previewUrl}
+        previewCapturedUrl={props.previewCapturedUrl}
+        theme={props.theme}
+        environmentId={props.environmentId}
+        pullRequestStatusSeed={props.pullRequestStatusSeed}
+        subagentsStatus={props.subagentsStatus}
+      />
+    </SharedTooltipTrigger>
+  ) : (
     <>
       <PanelTabCloseButton label={gt`Close ${{ title }}`} onClick={() => onClose(surface)}>
         <SurfaceIcon
@@ -1273,6 +1303,7 @@ function RightPanelTab(
   return (
     <div
       data-active-tab={props.active}
+      data-pinned-browser-tab={props.pinnedBrowser || undefined}
       data-selected-tab={props.selected || undefined}
       onClick={(event) => {
         if (event.target === event.currentTarget) onActivate(surface, event.shiftKey);
@@ -1286,6 +1317,7 @@ function RightPanelTab(
       style={{ transform: translation, transition }}
       className={cn(
         "cursor-pointer group/tab relative isolate flex h-6 max-w-36 shrink-0 items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs",
+        props.pinnedBrowser && "px-0",
         props.ownsDesktopTitleBar && "[-webkit-app-region:no-drag]",
         props.active
           ? "bg-accent text-foreground"
@@ -1547,6 +1579,19 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       items.push({ id: "copy-path", label: gt`Copy path` });
     }
     const menuPreviewTabId = previewTabIdOf(surface, props.previewSessions);
+    const workspaceTab = props.workspaceTabs?.find((tab) => tab.id === menuPreviewTabId);
+    if (workspaceTab) {
+      items.push(
+        {
+          id: "toggle-browser-pin",
+          label: workspaceTab.pinned ? gt`Unpin browser tab` : gt`Pin browser tab`,
+        },
+        {
+          id: "toggle-browser-running",
+          label: workspaceTab.keepRunning ? gt`Allow tab to sleep` : gt`Keep tab running`,
+        },
+      );
+    }
     const menuOverlay = menuPreviewTabId ? (props.desktopByTabId[menuPreviewTabId] ?? null) : null;
     const menuMuted = menuOverlay?.audioMuted ?? false;
     if (surface.kind === "preview") {
@@ -1613,6 +1658,14 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         break;
       case "duplicate":
         props.onDuplicateBrowser?.(surface);
+        break;
+      case "toggle-browser-pin":
+      case "toggle-browser-running":
+        if (workspaceTab)
+          props.onWorkspaceTabSetting?.(
+            workspaceTab.id,
+            action === "toggle-browser-pin" ? "pinned" : "keepRunning",
+          );
         break;
       case "toggle-mute": {
         const runtimeTabId =
@@ -1812,6 +1865,10 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                       selected={selectedIds.includes(surface.id)}
                       tabListRef={tabListRef}
                       pending={props.pendingSurfaceIds.has(surface.id)}
+                      pinnedBrowser={
+                        props.workspaceTabs?.some((tab) => tab.id === previewTabId && tab.pinned) ??
+                        false
+                      }
                       title={surfaceTitle(
                         surface,
                         props.previewSessions,
@@ -1935,6 +1992,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         </SurfaceMenuItem>
                       );
                     })}
+                    {props.onAddThreadBrowser ? (
+                      <MenuItem onClick={props.onAddThreadBrowser}>
+                        <T>New browser tab for this chat</T>
+                      </MenuItem>
+                    ) : null}
                   </MenuPopup>
                 </Menu>
               ) : null}

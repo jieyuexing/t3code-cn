@@ -86,6 +86,7 @@ import { showPreviewPopup } from "./showPreviewPopup";
 import { PreviewChromeRow } from "./PreviewChromeRow";
 import { PreviewEmptyState } from "~/browser/bookmarks/BookmarksEmptyState.cn";
 import { PreviewMoreMenu, type PreviewMoreMenuActions } from "~/browser/companion/MoreMenu.cn";
+import { isBrowserWorkspaceRef } from "~/browser/workspace/browserWorkspaceOwner.cn";
 import { useBrowserComposerRef } from "~/browser/pin/pinnedBrowserStore.cn";
 import { StreamedPageContext } from "~/browser/companion/companionPageContext.cn";
 import { textDirection } from "~/textDirection";
@@ -227,6 +228,7 @@ export function PreviewView({
   const urlInputRef = useRef<HTMLInputElement | null>(null);
   const [find, setFind] = useState<{ tabId: string; requestId: number } | null>(null);
   const [pickActive, setPickActive] = useState(false);
+  const workspace = isBrowserWorkspaceRef(threadRef);
   const composerThreadRef = useBrowserComposerRef(threadRef);
   const canSendAnnotation =
     useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope) &&
@@ -239,7 +241,7 @@ export function PreviewView({
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const previewState = useThreadPreviewState(threadRef);
   const recentHistoryEntries = useThreadRecentHistory(
-    threadRef,
+    workspace ? null : threadRef,
     BROWSER_HISTORY_MAX_ENTRIES_PER_PROJECT,
   );
   const addPreviewAnnotation = useComposerDraftStore((store) => store.addPreviewAnnotation);
@@ -404,7 +406,7 @@ export function PreviewView({
     try {
       const resolved = resolveAddressBarInput(next, resolveSearchUrlTemplate(getClientSettings()));
       if (isHistoryProfile(await navigateToResolvedUrl(resolved, true))) {
-        recordVisitForThread(threadRef, resolved);
+        if (!workspace) recordVisitForThread(threadRef, resolved);
       }
     } catch (error) {
       toastManager.add({
@@ -424,7 +426,7 @@ export function PreviewView({
           ? normalizePreviewUrl(next)
           : resolveDiscoveredServerUrl(threadRef.environmentId, next);
       if (isHistoryProfile(await navigateToResolvedUrl(resolved))) {
-        recordVisitForThread(threadRef, next);
+        if (!workspace) recordVisitForThread(threadRef, next);
       }
     } catch (error) {
       toastManager.add({
@@ -562,7 +564,7 @@ export function PreviewView({
   const moveTarget = alternatePreviewRuntime(
     threadRef.environmentId,
     primaryEnvironmentId,
-    serverBrowser,
+    serverBrowser && !workspace,
     desktopLoadsLoopback,
     snapshot,
   );

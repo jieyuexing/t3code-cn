@@ -3,6 +3,9 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewCloseInput, PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { closeWorkspaceTab } from "~/browser/workspace/browserWorkspace.cn";
+import { isBrowserWorkspaceRef } from "~/browser/workspace/browserWorkspaceOwner.cn";
 import { rendersServerTabNatively } from "~/browser/previewRuntime";
 import { useClosedViewStore } from "~/closedViewStore";
 import {
@@ -26,6 +29,10 @@ interface ClosePreviewSessionInput<E> {
 export async function closePreviewSession<E>(
   input: ClosePreviewSessionInput<E>,
 ): Promise<AtomCommandResult<void, E>> {
+  if (isBrowserWorkspaceRef(input.threadRef)) {
+    closeWorkspaceTab(input.threadRef, input.tabId);
+    return AsyncResult.success(undefined);
+  }
   // Unmounting a webview destroys its page, so a tab this window renders stays mounted until the
   // server has unloaded it.
   const keepMounted = rendersServerTabNatively(

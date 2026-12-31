@@ -490,6 +490,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       }),
     stopFindInPage: (tabId) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_STOP_FIND_IN_PAGE_CHANNEL, { tabId }),
+    canSleepWorkspaceTab: (tabId, url, webContentsId) =>
+      ipcRenderer.invoke(IpcChannels.PREVIEW_WORKSPACE_CAN_SLEEP_CHANNEL, {
+        tabId,
+        url,
+        webContentsId,
+      }),
     setShown: (tabId, shown) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_SET_SHOWN_CHANNEL, { tabId, shown }),
     setCaptureDrawn: (tabId, drawn) =>

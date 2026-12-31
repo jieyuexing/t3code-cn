@@ -9,9 +9,16 @@ import {
 import { useEffect, useEffectEvent, useRef } from "react";
 
 import { recordFaviconForThread } from "~/browserFaviconStore";
+import { setWorkspaceTabUrl } from "~/browser/workspace/browserWorkspace.cn";
+import { isBrowserWorkspaceRef } from "~/browser/workspace/browserWorkspaceOwner.cn";
 import { useBrowserPointerStore } from "~/browser/browserPointerStore";
 import { acquireBrowserSurfaceActivity } from "~/browser/browserSurfaceStore";
-import { applyPreviewDesktopState, type DesktopPreviewOverlay } from "~/previewStateStore";
+import {
+  applyPreviewDesktopState,
+  readThreadPreviewState,
+  updatePreviewServerSnapshot,
+  type DesktopPreviewOverlay,
+} from "~/previewStateStore";
 import { previewEnvironment } from "~/state/preview";
 import { useAtomCommand } from "~/state/use-atom-command";
 
@@ -68,6 +75,26 @@ export function usePreviewBridge(input: {
       lastDesktopNavStatus.current = state.navStatus;
       captureActivity.current?.update(state.capturing);
       applyPreviewDesktopState(stableThreadRef, tabId, projectDesktopState(state));
+      if (isBrowserWorkspaceRef(stableThreadRef)) {
+        const status = state.navStatus;
+        if (state.webContentsId !== null && status.kind === "Success") {
+          setWorkspaceTabUrl(stableThreadRef, tabId, status.url);
+          const snapshot = readThreadPreviewState(stableThreadRef).sessions[tabId];
+          if (
+            snapshot &&
+            (snapshot.navStatus._tag !== "Success" ||
+              snapshot.navStatus.url !== status.url ||
+              snapshot.navStatus.title !== status.title)
+          ) {
+            updatePreviewServerSnapshot(stableThreadRef, {
+              ...snapshot,
+              navStatus: projectDesktopNavStatus(status),
+              updatedAt: new Date().toISOString(),
+            });
+          }
+        }
+        return;
+      }
       if (state.favicon) {
         recordFaviconForThread(stableThreadRef, state.favicon);
       }

@@ -1,13 +1,20 @@
 import { getMessages, msg } from "gt-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
 import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { AnyRouter } from "@tanstack/react-router";
 
 import { activePinnedBrowserSourceForWindow } from "~/browser/pin/pinnedBrowserWindow.cn";
+import {
+  canOperateBrowserWorkspace,
+  revealBrowserWorkspace,
+} from "~/browser/workspace/browserWorkspace.cn";
+import {
+  browserWorkspaceRef,
+  isBrowserWorkspaceRef,
+} from "~/browser/workspace/browserWorkspaceOwner.cn";
 import { previewRuntimeFor } from "~/browser/previewRuntime";
 import { addBrowserSurface } from "~/components/preview/addBrowserSurface";
 import { dockFloatingPreviewInPanel } from "~/components/preview/agentOpenedPreviews";
@@ -17,12 +24,6 @@ import {
 } from "~/components/sidebar/mainAppLocation";
 import { toastManager } from "~/components/ui/toast";
 import { useComposerDraftStore } from "~/composerDraftStore";
-import {
-  createNewThreadHandler,
-  readLastUsedProjectKey,
-  resolveDefaultProjectRef,
-} from "~/hooks/useHandleNewThread";
-import { getClientSettings } from "~/hooks/useSettings";
 import {
   isPreviewSupportedInRuntime,
   previewThreadRefsAtom,
@@ -37,13 +38,11 @@ import {
 } from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { registerCommands, registerMenuAction } from "~/shortcuts/dispatcher";
-import { readProjects, readThreadShell } from "~/state/entities";
+import { readThreadShell, readVisibleThreadShells } from "~/state/entities";
 import { previewEnvironment } from "~/state/preview";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
-import { defaultProjectFallbackReadyAtom } from "~/state/projects";
 import { readEnvironmentScope } from "~/state/session";
 import { resolveThreadRouteTarget, type ThreadRouteTarget } from "~/threadRoutes";
-import { useUiStateStore } from "~/uiStateStore";
 
 import { isBrowserModeActive, pickMostRecentThread } from "./browserMode.logic.cn";
 
@@ -93,6 +92,7 @@ function leaveBrowserModeOnThreadSwitch(router: AnyRouter): void {
   if (host === null) return;
   const routeRef = routeRefOf(router);
   if (routeRef === null) return;
+  if (isBrowserWorkspaceRef(host) && routeRef.environmentId === host.environmentId) return;
   if (scopedThreadKey(rightPanelHostRef(routeRef)) === scopedThreadKey(host)) return;
   setBrowserModeHost(null);
   useRightPanelStore.getState().setMaximized(host, false);
@@ -136,17 +136,6 @@ function recentBrowserTarget(): ThreadRouteTarget | null {
   return best ? { kind: "server", threadRef: best.ref } : null;
 }
 
-function defaultProjectRef() {
-  const lastUsedProjectKey = readLastUsedProjectKey();
-  return resolveDefaultProjectRef(
-    readProjects(),
-    useUiStateStore.getState().projectOrder,
-    lastUsedProjectKey,
-    appAtomRegistry.get(defaultProjectFallbackReadyAtom(lastUsedProjectKey)),
-    selectProjectGroupingSettings(getClientSettings()),
-  );
-}
-
 function navigateToTarget(router: AnyRouter, target: ThreadRouteTarget) {
   return target.kind === "server"
     ? router.navigate({
@@ -186,6 +175,10 @@ async function notify(title: string, description?: string) {
 async function showBrowser(ref: ScopedThreadRef): Promise<void> {
   const hostRef = rightPanelHostRef(ref);
   const panels = useRightPanelStore.getState();
+  if (isBrowserWorkspaceRef(hostRef) && revealBrowserWorkspace(hostRef)) {
+    maximizeForBrowserMode(hostRef);
+    return;
+  }
   const previewState = readThreadPreviewState(hostRef);
   const existingTab = previewState.activeTabId;
   if (existingTab) {
@@ -229,7 +222,16 @@ export async function toggleBrowserMode(router: AnyRouter): Promise<void> {
   }
   const routeTarget = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
   const routeRef = routeTarget ? refOfTarget(routeTarget) : null;
-  const pinnedRef = routeRef !== null ? activePinnedBrowserSourceForWindow() : null;
+  const workspace = routeRef === null ? null : browserWorkspaceRef(routeRef.environmentId);
+  const workspacePanel =
+    workspace && canOperateBrowserWorkspace(workspace)
+      ? selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, workspace)
+      : null;
+  const pinnedRef = workspacePanel?.isOpen
+    ? workspace
+    : routeRef !== null
+      ? activePinnedBrowserSourceForWindow()
+      : null;
   if (pinnedRef !== null) {
     const blocked = browserModeBlockedReason(pinnedRef.environmentId);
     if (blocked !== null) {
@@ -270,18 +272,23 @@ export async function toggleBrowserMode(router: AnyRouter): Promise<void> {
       if (candidate !== null && blockedNotice(candidate.environmentId)) return;
       await navigateToTarget(router, target);
     } else {
-      const projectRef = defaultProjectRef();
-      if (projectRef === null) {
-        await notify(
-          msg("No projects available"),
-          msg("Add a project before opening the browser."),
-        );
+      const existing = pickMostRecentThread(
+        readVisibleThreadShells().filter(
+          (shell) =>
+            shell.archivedAt === null &&
+            shell.deletedAt === null &&
+            canOperateBrowserWorkspace(browserWorkspaceRef(shell.environmentId)),
+        ),
+      );
+      if (!existing) {
+        await notify(msg("Open a chat to show the browser workspace."));
         return;
       }
-      if (blockedNotice(projectRef.environmentId)) return;
-      const created = await createNewThreadHandler(router)(projectRef);
-      if (created === null) return;
-      target = { kind: "draft", draftId: created.draftId };
+      target = {
+        kind: "server",
+        threadRef: { environmentId: existing.environmentId, threadId: existing.id },
+      };
+      await navigateToTarget(router, target);
     }
   }
   const ref = refOfTarget(target);
@@ -291,7 +298,8 @@ export async function toggleBrowserMode(router: AnyRouter): Promise<void> {
   }
   if (blockedNotice(ref.environmentId)) return;
   lastBrowserModeTarget = target;
-  await showBrowser(ref);
+  const owner = browserWorkspaceRef(ref.environmentId);
+  await showBrowser(canOperateBrowserWorkspace(owner) ? owner : ref);
 }
 
 /** Leaves browser mode for chat on the left and the page on the right. */

@@ -9,6 +9,7 @@ import type {
 } from "@t3tools/contracts/preview";
 import * as Atom from "effect/reactivity/Atom";
 
+import { isBrowserWorkspaceRef } from "./browser/workspace/browserWorkspaceOwner.cn";
 import { PREVIEW_RECENT_URL_LIMIT } from "./components/preview/previewConstants";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 
@@ -116,9 +117,11 @@ function updateThreadPreviewState(
 ): void {
   const threadKey = scopedThreadKey(ref);
   // Indexed before the write so a new thread's subscribers see this change.
-  appAtomRegistry.update(previewThreadRefsAtom, (refs) =>
-    refs.has(threadKey) ? refs : new Map(refs).set(threadKey, ref),
-  );
+  if (!isBrowserWorkspaceRef(ref)) {
+    appAtomRegistry.update(previewThreadRefsAtom, (refs) =>
+      refs.has(threadKey) ? refs : new Map(refs).set(threadKey, ref),
+    );
+  }
   const atom = previewStateAtom(threadKey);
   let nextState = appAtomRegistry.get(atom);
   const changed = appAtomRegistry.modify(atom, (current) => {
@@ -453,6 +456,10 @@ export function applyPreviewDesktopState(
       desktopOverlay: current.activeTabId === tabId ? overlay : current.desktopOverlay,
     };
   });
+}
+
+export function removeWorkspacePreviewSession(ref: ScopedThreadRef, tabId: string): void {
+  updateThreadPreviewState(ref, (current) => removeSession(current, tabId));
 }
 
 export function beginPreviewSessionClose(ref: ScopedThreadRef, tabId: string): string | undefined {

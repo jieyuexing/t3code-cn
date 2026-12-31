@@ -2,6 +2,8 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
+import { isRestorableWorkspaceClaim } from "~/browser/workspace/browserWorkspaceStore.cn";
+
 import { JIRA_APP_KEY, type WebAppClaim } from "./webApps.logic.cn";
 
 const WEB_APPS_STORAGE_KEY = "t3code-cn:web-apps:v1";
@@ -130,7 +132,9 @@ export const useWebAppStore = create<WebAppStoreState>()(
         meetingsPinned,
         jiraBefore,
         jiraHosts,
-        claims,
+        claims: claims.filter(({ threadKey, tabId, url }) =>
+          isRestorableWorkspaceClaim(threadKey, tabId, url),
+        ),
       }),
       merge: (persisted, current) => {
         const saved = (persisted ?? {}) as Record<string, unknown>;

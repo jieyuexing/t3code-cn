@@ -1,4 +1,7 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { flipWorkspaceTabSetting } from "../../browser/workspace/browserWorkspace.cn";
+import { isBrowserWorkspaceRef } from "../../browser/workspace/browserWorkspaceOwner.cn";
+import { useBrowserWorkspaceStore } from "../../browser/workspace/browserWorkspaceStore.cn";
 import { previewRuntimeTabId } from "../../browser/previewRuntimeTabId";
 import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
 import { useThreadPreviewState } from "../../previewStateStore";
@@ -46,12 +49,34 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     widthStorageKey,
   });
   const previewState = useThreadPreviewState(threadRef);
+  const workspaceTabs = useBrowserWorkspaceStore((state) =>
+    isBrowserWorkspaceRef(threadRef)
+      ? state.environments[threadRef.environmentId]?.tabs
+      : undefined,
+  );
+  const pinnedIds = new Set(
+    workspaceTabs?.filter((tab) => tab.pinned).map((tab) => `browser:${tab.id}`),
+  );
+  const surfaces =
+    pinnedIds.size === 0
+      ? tabs.surfaces
+      : tabs.surfaces.toSorted((a, b) => Number(pinnedIds.has(b.id)) - Number(pinnedIds.has(a.id)));
+  const workspaceOptions =
+    workspaceTabs === undefined
+      ? {}
+      : {
+          workspaceTabs,
+          onWorkspaceTabSetting: (tabId: string, field: "pinned" | "keepRunning") =>
+            flipWorkspaceTabSetting(threadRef, tabId, field),
+        };
   const resolvePreviewRuntimeTabId = (tabId: string) =>
     previewRuntimeTabId(threadRef, previewState.serverEpoch, tabId);
   if (!sheet) {
     return (
       <RightPanelTabs
         {...tabs}
+        {...workspaceOptions}
+        surfaces={surfaces}
         mode="inline"
         maximized={maximized}
         inlineSize={inlineSize}
@@ -69,6 +94,8 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     >
       <RightPanelTabs
         {...tabs}
+        {...workspaceOptions}
+        surfaces={surfaces}
         mode="sheet"
         inlineSize={inlineSize}
         layoutControls={layoutControls}

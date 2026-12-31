@@ -5,6 +5,11 @@ import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
 import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useEffect, useState } from "react";
 
+import { useBrowserWorkspaceAvailable } from "~/browser/workspace/browserWorkspace.cn";
+import {
+  browserWorkspaceRef,
+  isBrowserWorkspaceRef,
+} from "~/browser/workspace/browserWorkspaceOwner.cn";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import {
   isPreviewSupportedInRuntime,
@@ -50,12 +55,22 @@ export function usePinnedBrowserHost(input: {
   const previewSupported = isPreviewSupportedInRuntime();
   const canUsePinnedBrowser = previewSupported && !embedded && !poppedOut;
   const storedSourceRef = usePinnedBrowserStore((state) => state.sourceThreadRef);
+  const workspaceAvailable = useBrowserWorkspaceAvailable(activeThreadRef?.environmentId ?? null);
+  const workspaceRef =
+    activeThreadRef && workspaceAvailable && !embedded && !poppedOut
+      ? browserWorkspaceRef(activeThreadRef.environmentId)
+      : null;
+  const workspacePanel = useRightPanelStore((state) =>
+    selectThreadRightPanelState(state.byThreadKey, workspaceRef),
+  );
+  const workspaceActive = workspacePanel.isOpen;
   const sourceThreadRef = embedded || poppedOut ? null : storedSourceRef;
 
   const sourcePanelState = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, sourceThreadRef),
   );
   const sourcePreviewState = useThreadPreviewState(sourceThreadRef ?? activeThreadRef);
+  const workspacePreviewState = useThreadPreviewState(workspaceRef);
   const canOperatePreview = useEnvironmentScope(
     sourceThreadRef?.environmentId ?? null,
     AuthPreviewOperateScope,
@@ -109,7 +124,7 @@ export function usePinnedBrowserHost(input: {
   // 只响应当前聊天里主动打开的内容。切换会话、后台同步和关闭标签都不能抢走固定栏。
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 订阅面板操作，覆盖文件、链接和快捷键等所有入口
   useEffect(() => {
-    if (!presentation.overlayActive || !activeThreadRef || !sourceThreadRef) return;
+    if ((!presentation.overlayActive && !workspaceActive) || !activeThreadRef) return;
     const key = scopedThreadKey(activeThreadRef);
     const sourceActive = isSamePinnedThreadRef(sourceThreadRef, activeThreadRef);
     return useRightPanelStore.subscribe((next, previous) => {
@@ -122,11 +137,15 @@ export function usePinnedBrowserHost(input: {
       const panel = next.byThreadKey[key];
       if (!panel?.isOpen) return;
       const selected = panel.surfaces.find((item) => item.id === panel.activeSurfaceId);
-      if (!selected || (sourceActive && selected.kind === "preview")) return;
+      if (!selected) return;
+      if (workspaceActive && workspaceRef && !isBrowserWorkspaceRef(activeThreadRef)) {
+        useRightPanelStore.getState().close(workspaceRef);
+      }
+      if (sourceActive && selected.kind === "preview") return;
       const pin = usePinnedBrowserStore.getState();
       if (pin.sourceThreadRef === sourceThreadRef) pin.unpin();
     });
-  }, [activeThreadRef, presentation.overlayActive, sourceThreadRef]);
+  }, [activeThreadRef, presentation.overlayActive, sourceThreadRef, workspaceActive, workspaceRef]);
 
   // usePanelPresence 按对象引用判断变化，重复渲染时沿用同一份面板状态。
   const [stablePanelState, setStablePanelState] = useState(presentation.panelState);
@@ -143,6 +162,18 @@ export function usePinnedBrowserHost(input: {
       usePinnedBrowserStore.getState().unpin();
     }
   }, [embedded, poppedOut, presentation.shouldAutoUnpin]);
+
+  if (workspaceActive && workspaceRef) {
+    return {
+      sourceThreadRef: workspaceRef,
+      overlayActive: true,
+      panelState: workspacePanel,
+      previewState: workspacePreviewState,
+      canOperatePreview: workspaceAvailable,
+      serverBrowser: false,
+      isSourceActiveThread: false,
+    };
+  }
 
   return {
     sourceThreadRef,

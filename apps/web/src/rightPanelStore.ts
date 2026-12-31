@@ -1,3 +1,4 @@
+import { isBrowserWorkspacePanelKey } from "./browser/workspace/browserWorkspaceOwner.cn";
 import {
   parseScopedThreadKey,
   scopedThreadKey,
@@ -1832,7 +1833,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       partialize: (state) => ({
         byThreadKey: Object.fromEntries(
           Object.entries(state.byThreadKey).flatMap(([threadKey, threadState]) =>
-            isPullRequestsPanelKey(threadKey)
+            isPullRequestsPanelKey(threadKey) || isBrowserWorkspacePanelKey(threadKey)
               ? []
               : [
                   [

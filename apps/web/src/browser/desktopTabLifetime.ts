@@ -9,6 +9,7 @@ import { environmentThreadShells } from "~/state/threads";
 
 import { browserDefaultTabState, resolveBrowserDefaults } from "./browserDefaults";
 import { stopBrowserRecording } from "./browserRecording";
+import { isBrowserWorkspaceRef } from "./workspace/browserWorkspaceOwner.cn";
 
 interface DesktopTabLease {
   references: number;
@@ -70,7 +71,7 @@ export async function toggleDesktopTabDevTools(
   threadRef: ScopedThreadRef,
   tabId: string,
 ): Promise<void> {
-  if (!devToolsTabs.has(tabId)) {
+  if (!isBrowserWorkspaceRef(threadRef) && !devToolsTabs.has(tabId)) {
     const stop = appAtomRegistry.subscribe(threadClosedAtom(threadRef), (closed) => {
       if (closed) closeDevTools(tabId);
     });

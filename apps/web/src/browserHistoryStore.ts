@@ -721,21 +721,22 @@ export function removeUrlForThread(ref: ScopedThreadRef, url: string): void {
 
 const EMPTY_HISTORY: ReadonlyArray<BrowserHistoryEntry> = [];
 
-function useThreadHistoryProjectKey(ref: ScopedThreadRef): string | null {
-  const threadKey = scopedThreadKey(ref);
+function useThreadHistoryProjectKey(ref: ScopedThreadRef | null): string | null {
+  const threadKey = ref ? scopedThreadKey(ref) : null;
   const shellProjectId = useThreadWorkspace(ref)?.projectId ?? null;
   const draftProjectKey = useComposerDraftStore((state) => {
-    const draft = state.getDraftSessionByRef(ref);
+    const draft = ref ? state.getDraftSessionByRef(ref) : null;
     return draft ? scopedProjectKey(scopeProjectRef(draft.environmentId, draft.projectId)) : null;
   });
-  const projectKey = shellProjectId
-    ? scopedProjectKey(scopeProjectRef(ref.environmentId, shellProjectId))
-    : draftProjectKey;
+  const projectKey =
+    shellProjectId && ref
+      ? scopedProjectKey(scopeProjectRef(ref.environmentId, shellProjectId))
+      : draftProjectKey;
   const projects = useProjects();
   const settings = useClientSettings(selectProjectGroupingSettings);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const registered = useBrowserHistoryStore(
-    (state) => state.projectKeyByThreadKey[threadKey] ?? null,
+  const registered = useBrowserHistoryStore((state) =>
+    threadKey === null ? null : (state.projectKeyByThreadKey[threadKey] ?? null),
   );
   const project = projects.find(
     (candidate) =>
@@ -747,7 +748,7 @@ function useThreadHistoryProjectKey(ref: ScopedThreadRef): string | null {
 }
 
 export function useThreadRecentHistory(
-  ref: ScopedThreadRef,
+  ref: ScopedThreadRef | null,
   limit: number,
 ): ReadonlyArray<BrowserHistoryEntry> {
   const projectKey = useThreadHistoryProjectKey(ref);

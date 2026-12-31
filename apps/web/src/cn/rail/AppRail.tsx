@@ -21,6 +21,10 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { toggleBrowserMode } from "~/browser/mode/browserMode.cn";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
 import { isBrowserModeActive } from "~/browser/mode/browserMode.logic.cn";
+import {
+  browserWorkspaceRef,
+  isBrowserWorkspaceRef,
+} from "~/browser/workspace/browserWorkspaceOwner.cn";
 import { usePinnedBrowserStore } from "~/browser/pin/pinnedBrowserStore.cn";
 import { isHakenDesktopSupported } from "~/cn/haken/hakenDesktop.logic";
 import type { PanelLayoutControlsProps } from "~/components/chat/PanelLayoutControls";
@@ -70,6 +74,8 @@ export interface RailBuiltinAction {
 export interface AppRailProps {
   readonly threadRef: ScopedThreadRef;
   /** Overrides the active thread's panel state (for example when a pinned browser owns the panel). */
+  readonly workspaceEnabled?: boolean;
+  readonly panelOwner?: ScopedThreadRef;
   readonly panelOverride?: Pick<ThreadRightPanelState, "isOpen" | "activeSurfaceId" | "surfaces">;
   /** The same controls the title bar would show; the details card's open state and its popover trigger come from here. */
   readonly controls: PanelLayoutControlsProps;
@@ -188,16 +194,26 @@ async function showWebAppMenu(event: React.MouseEvent, web: WebApps, app: WebApp
   const api = readLocalApi();
   // Jira's pin is this device's own; the sites' pins and everyone's order are the bookmarks'.
   const canUnpin = web.canEdit || app.kind === "jira";
-  if (api === undefined || !canUnpin) return;
+  const running = web.running(app);
+  if (api === undefined || (!canUnpin && running === null)) return;
   const action = await api.contextMenu.show(
     [
       ...(slot && web.canEdit ? [{ id: "show" as const, label: "Move to rail" }] : []),
-      { id: "unpin" as const, label: "Unpin" },
+      ...(running === null
+        ? []
+        : [
+            {
+              id: "keep-running" as const,
+              label: running ? "Allow tab to sleep" : "Keep tab running",
+            },
+          ]),
+      ...(canUnpin ? [{ id: "unpin" as const, label: "Unpin" }] : []),
     ],
     { x: event.clientX, y: event.clientY },
   );
   if (action === "show" && slot) web.move(app.key, slot.key);
   if (action === "unpin") web.unpin(app);
+  if (action === "keep-running") web.toggleRunning(app);
 }
 
 function WebAppButton(props: {
@@ -241,11 +257,17 @@ export function AppRail(props: AppRailProps) {
   );
   const panel = props.panelOverride ?? storePanel;
   const pinnedSource = usePinnedBrowserStore((state) => state.sourceThreadRef);
-  const owner =
-    props.panelOverride !== undefined && pinnedSource !== null ? pinnedSource : threadRef;
+  const owner = props.workspaceEnabled
+    ? browserWorkspaceRef(threadRef.environmentId)
+    : (props.panelOwner ??
+      (props.panelOverride !== undefined && pinnedSource !== null ? pinnedSource : threadRef));
+  const workspace = isBrowserWorkspaceRef(owner);
+  const workspacePanel = useRightPanelStore((state) =>
+    selectThreadRightPanelState(state.byThreadKey, workspace ? owner : null),
+  );
   const web = useWebApps({
     owner,
-    panel,
+    panel: workspace ? workspacePanel : panel,
     onActivate: props.onActivate,
     onCollapse: props.onCollapse,
   });
@@ -291,7 +313,14 @@ export function AppRail(props: AppRailProps) {
   );
 
   const click = (item: RailItem, open: () => void) => {
-    const action = resolveRailClick(panel, item);
+    const action = resolveRailClick(
+      workspace && item.id === "browser" ? workspacePanel : panel,
+      item,
+    );
+    if (workspace && item.id === "browser" && !workspacePanel.isOpen) {
+      open();
+      return;
+    }
     if (action._tag === "collapse") props.onCollapse();
     else if (action._tag === "activate") props.onActivate(action.surface);
     else open();
@@ -325,6 +354,9 @@ export function AppRail(props: AppRailProps) {
 
   const move = (fromKey: string, toKey: string) => void save(moveItem(config, fromKey, toKey));
 
+  const showingItem = (item: RailItem) =>
+    isRailItemShowing(workspace && item.id === "browser" ? workspacePanel : panel, item);
+
   const builtinItems = fit.visible.map((item) => {
     const entry = RAIL_BUILTIN_LABELS[item.id];
     const action = builtins[item.id];
@@ -338,7 +370,7 @@ export function AppRail(props: AppRailProps) {
           label={entry.label}
           shortcut={shortcutLabelForCommand(keybindings, command)}
           note={dimmed ? "Unavailable in this thread" : undefined}
-          showing={isRailItemShowing(panel, item)}
+          showing={showingItem(item)}
           dimmed={dimmed}
           onClick={() => click(item, () => action?.open())}
           onContextMenu={(event) => void showMenu(event, item)}
@@ -353,7 +385,7 @@ export function AppRail(props: AppRailProps) {
   const hiddenApps = web.apps.slice(appSlots);
 
   const overflowRows = fit.hidden.map((item): RailOverflowRow => {
-    const showing = isRailItemShowing(panel, item);
+    const showing = showingItem(item);
     const key = railItemKey(item);
     const { label, icon: Icon } = RAIL_BUILTIN_LABELS[item.id];
     const action = builtins[item.id];

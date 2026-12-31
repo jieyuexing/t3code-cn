@@ -5,7 +5,7 @@ import type { DesktopPreviewBridge, DesktopPreviewOpenLinkEvent } from "@t3tools
 import { FILL_PREVIEW_VIEWPORT } from "@t3tools/contracts/preview";
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { type ComponentProps, useState } from "react";
+import { type ComponentProps, useEffect, useState } from "react";
 
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 
@@ -20,7 +20,7 @@ import {
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { previewEnvironment } from "~/state/preview";
 import { readPreviewTunnelUrl } from "~/state/previewTunnel";
-import { useEnvironmentScope } from "~/state/session";
+import { useEnvironmentScope, useEnvironmentScopeDenied } from "~/state/session";
 
 import { readPreviewAnnotationTheme } from "./annotationTheme";
 import { useBrowserDefaults } from "./browserDefaults";
@@ -28,6 +28,14 @@ import { useBrowserPointerStore } from "./browserPointerStore";
 import { HostedBrowserWebview } from "./HostedBrowserWebview";
 import { openUrlInPreview } from "./openFileInPreview";
 import { rendersServerTabNatively } from "./previewRuntime";
+import {
+  canOperateBrowserWorkspace,
+  discardDeniedBrowserWorkspace,
+  startBrowserWorkspace,
+} from "./workspace/browserWorkspace.cn";
+import { isBrowserWorkspaceRef } from "./workspace/browserWorkspaceOwner.cn";
+import { useBrowserWorkspaceStore } from "./workspace/browserWorkspaceStore.cn";
+import { localEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { previewRuntimeTabId } from "./previewRuntimeTabId";
 
 /** Every session this window renders as a hosted webview, in a fixed (non-display) order. */
@@ -97,7 +105,11 @@ function openLinkInPreview({ tabId, url, background }: DesktopPreviewOpenLinkEve
     readActivePreviewSessions(),
     appAtomRegistry.get(primaryEnvironmentIdAtom),
   ).find((session) => session.runtimeTabId === tabId);
-  if (!source) return;
+  if (
+    !source ||
+    (isBrowserWorkspaceRef(source.threadRef) && !canOperateBrowserWorkspace(source.threadRef))
+  )
+    return;
   void openUrlInPreview({
     threadRef: source.threadRef,
     url,
@@ -113,6 +125,7 @@ export function startElectronBrowserHost(): () => void {
   if (!preview) return () => {};
   const disposers = [
     startAnnotationThemeSync(preview),
+    startBrowserWorkspace(),
     preview.onPointerEvent((event) => {
       useBrowserPointerStore.getState().apply(event);
     }),
@@ -132,7 +145,22 @@ export function ElectronBrowserHost() {
   const previewByThreadKey = useActivePreviewSessions();
   const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
   useDesktopHostedPreviewSessions(primaryEnvironmentId);
-  const sessions = hostedBrowserSessions(previewByThreadKey, primaryEnvironmentId);
+  const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
+  const workspaceDenied = useEnvironmentScopeDenied(localEnvironmentId, AuthPreviewOperateScope);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 明确撤权时同时关闭私用网页和清除恢复清单
+  useEffect(() => {
+    if (isElectron && localEnvironmentId && workspaceDenied)
+      discardDeniedBrowserWorkspace(localEnvironmentId);
+  }, [localEnvironmentId, workspaceDenied]);
+  const workspaces = useBrowserWorkspaceStore((store) => store.environments);
+  const sessions = hostedBrowserSessions(previewByThreadKey, primaryEnvironmentId).filter(
+    ({ threadRef, snapshot }) =>
+      !isBrowserWorkspaceRef(threadRef) ||
+      (threadRef.environmentId === localEnvironmentId &&
+        workspaces[threadRef.environmentId]?.tabs.some(
+          (tab) => tab.id === snapshot.tabId && tab.loaded,
+        )),
+  );
 
   if (!isElectron) return null;
   return (
@@ -171,8 +199,14 @@ function AuthorizedBrowserWebview(props: ComponentProps<typeof HostedBrowserWebv
     props.threadRef.environmentId,
     AuthPreviewOperateScope,
   );
+  const defaults = useBrowserDefaults();
   const profileId = useTabProfileId(props.profileId);
-  return canOperatePreview ? <HostedBrowserWebview {...props} profileId={profileId} /> : null;
+  const validProfile =
+    !isBrowserWorkspaceRef(props.threadRef) ||
+    defaults.profiles.some((profile) => profile.id === profileId);
+  return canOperatePreview && validProfile ? (
+    <HostedBrowserWebview {...props} profileId={profileId} />
+  ) : null;
 }
 
 // Latch after hydration: Electron fixes the partition when the guest attaches.

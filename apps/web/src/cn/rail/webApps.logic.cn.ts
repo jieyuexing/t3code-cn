@@ -140,6 +140,7 @@ export function resolveWebAppTabs(input: {
   readonly threadKey: string;
   readonly defaultProfileId: string;
   readonly jiraHosts: ReadonlyArray<string>;
+  readonly workspace?: boolean;
 }): ReadonlyMap<string, string> {
   const { apps, preview, defaultProfileId } = input;
   const free = new Map(
@@ -161,7 +162,8 @@ export function resolveWebAppTabs(input: {
     if (claim === undefined || session === undefined) continue;
     if (app.kind === "jira") {
       const url = webAppPageUrl(preview, claim.tabId);
-      if (url !== "" && !input.jiraHosts.includes(hostnameOf(url) ?? "")) continue;
+      if (!input.workspace && url !== "" && !input.jiraHosts.includes(hostnameOf(url) ?? ""))
+        continue;
     } else if (
       claim.url !== app.bookmark.url ||
       claim.profileId !== bookmarkProfileId(app.bookmark, defaultProfileId) ||
@@ -171,6 +173,8 @@ export function resolveWebAppTabs(input: {
     }
     give(app.key, claim.tabId);
   }
+
+  if (input.workspace) return tabs;
 
   for (const app of apps) {
     if (app.kind !== "site" || app.bookmark.pinToSidebar !== true || tabs.has(app.key)) continue;

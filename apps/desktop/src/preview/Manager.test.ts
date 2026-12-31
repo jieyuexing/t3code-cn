@@ -1798,6 +1798,59 @@ describe("PreviewManager", () => {
       }).pipe(Effect.provide(managerLayer()), Effect.scoped),
   );
 
+  effectIt.effect("sleeps only an idle native workspace guest at its saved address", () =>
+    Effect.gen(function* () {
+      const manager = yield* PreviewManager.PreviewManager;
+      const signals = new Map<string, (...input: unknown[]) => void>();
+      const guest = Object.assign(
+        makeTestPreviewWebContents(async () => makeStillImage()),
+        {
+          on: (name: string, listener: (...args: unknown[]) => void) => {
+            signals.set(name, listener);
+          },
+          once: vi.fn(),
+          ipc: {
+            on: (name: string, listener: (...args: unknown[]) => void) => {
+              signals.set(name, listener);
+            },
+            off: vi.fn(),
+          },
+          getUserAgent: () => "Electron",
+          isLoading: () => false,
+          isDevToolsOpened: () => false,
+          isFocused: () => false,
+        },
+      );
+      fromId.mockReturnValue(guest);
+      yield* manager.prepareWebview(guest);
+      yield* manager.createTab("tab_workspace");
+      yield* manager.registerWebview("tab_workspace", guest.id);
+      expect(yield* manager.canSleepWorkspaceTab("tab_workspace", guest.getURL(), guest.id)).toBe(
+        true,
+      );
+      expect(
+        yield* manager.canSleepWorkspaceTab("tab_workspace", guest.getURL(), guest.id + 1),
+      ).toBe(false);
+      expect(
+        yield* manager.canSleepWorkspaceTab("tab_workspace", "https://example.com/other", guest.id),
+      ).toBe(false);
+      Object.assign(guest, { isLoading: () => true });
+      expect(yield* manager.canSleepWorkspaceTab("tab_workspace", guest.getURL(), guest.id)).toBe(
+        false,
+      );
+      Object.assign(guest, { isLoading: () => false });
+      Object.assign(guest, { isCurrentlyAudible: () => true });
+      expect(yield* manager.canSleepWorkspaceTab("tab_workspace", guest.getURL(), guest.id)).toBe(
+        false,
+      );
+      Object.assign(guest, { isCurrentlyAudible: () => false });
+      signals.get("media-started-playing")?.();
+      expect(yield* manager.canSleepWorkspaceTab("tab_workspace", guest.getURL(), guest.id)).toBe(
+        false,
+      );
+    }).pipe(Effect.provide(managerLayer())),
+  );
+
   effectIt.effect("reports early and subsequent load failures for the current guest", () =>
     Effect.gen(function* () {
       const host = yield* DesktopBrowserHost.DesktopBrowserHost;

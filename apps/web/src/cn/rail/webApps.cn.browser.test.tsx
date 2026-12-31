@@ -1,11 +1,17 @@
 // A desktop app, so the primary environment's server tabs are drawn natively, as installed.
 const desktop = await vi.hoisted(async () => {
   await import("../../../test/connectedEnvironment.cn");
+  const stateListeners = new Set<(tabId: string, state: DesktopPreviewTabState) => void>();
   const calls = {
+    emitState: (tabId: string, state: DesktopPreviewTabState) => {
+      for (const listener of stateListeners) listener(tabId, state);
+    },
+    canSleep: vi.fn<(tabId: string, url: string, webContentsId: number) => Promise<boolean>>(),
     navigate: [] as Array<[string, string]>,
     external: [] as string[],
     /** The setting that turns this computer's own environment off, leaving only remote ones. */
     localEnabled: true,
+    serverBrowserOnly: false,
   };
   /** Answers every bridge call the test does not care about. */
   const quiet = (known: Record<string, unknown>) =>
@@ -32,6 +38,18 @@ const desktop = await vi.hoisted(async () => {
           name.startsWith("on") ? () => () => {} : () => Promise.resolve(null),
         ]),
       ),
+      onStateChange: (listener: (tabId: string, state: DesktopPreviewTabState) => void) => {
+        stateListeners.add(listener);
+        return () => {
+          stateListeners.delete(listener);
+        };
+      },
+      canSleepWorkspaceTab: calls.canSleep,
+      getPreviewConfig: async (_environmentId: string, profileId: string) => ({
+        partition: `persist:fixture-${profileId}`,
+        webPreferences: "contextIsolation=yes",
+        preloadUrl: null,
+      }),
       annotationVoice: quiet({}),
       pictureInPicture: quiet({}),
       recording: quiet({}),
@@ -74,6 +92,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopPreviewTabState } from "@t3tools/contracts/ipc";
 import type { DesktopHakenBridge } from "@t3tools/contracts/hakenDesktop.cn";
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
@@ -81,6 +100,28 @@ import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+// The streamed fixtures have no eligible local workspace owner. Keep the existing
+// primary-server stream harness and its access/control assertions.
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- 覆盖渲染原生工作区和服务端页面的两条客户端入口，不启动第二个环境
+vi.mock(import("~/state/primaryEnvironment"), async (original) => {
+  const actual = await original();
+  const Atom = await import("effect/reactivity/Atom");
+  return {
+    ...actual,
+    localEnvironmentIdAtom: Atom.make((get) =>
+      desktop.serverBrowserOnly ? null : get(actual.localEnvironmentIdAtom),
+    ),
+  };
+});
+
+import { acquireBrowserSurfaceActivity } from "~/browser/browserSurfaceStore";
+import { startBrowserWorkspace } from "~/browser/workspace/browserWorkspace.cn";
+import { browserWorkspaceRef } from "~/browser/workspace/browserWorkspaceOwner.cn";
+import {
+  BROWSER_WORKSPACE_STORAGE,
+  restoreBrowserWorkspaces,
+  useBrowserWorkspaceStore,
+} from "~/browser/workspace/browserWorkspaceStore.cn";
 import { useBrowserBookmarksStore } from "~/browser/bookmarks/bookmarksStore.cn";
 import type { BrowserBookmark } from "~/browser/bookmarks/bookmarkLogic.cn";
 import { useCompanionStore } from "~/browser/companion/companionStore.cn";
@@ -94,10 +135,16 @@ import {
   applyPreviewServerSnapshot,
   clearThreadPreviewState,
   readThreadPreviewState,
+  previewThreadRefsAtom,
 } from "~/previewStateStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { readEnvironmentScope } from "~/state/session";
+import {
+  environmentSession,
+  readEnvironmentScope,
+  readEnvironmentScopeDenied,
+} from "~/state/session";
+import { localEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import {
   answerRpc,
   ENVIRONMENT_ID,
@@ -106,7 +153,7 @@ import {
   threadWithHistory,
 } from "../../../test/fakeEnvironment";
 import { openApp } from "../../../test/openApp";
-import { stubGlobal } from "../../../test/render";
+import { act, stubGlobal } from "../../../test/render";
 import { useWebAppStore } from "./webAppStore.cn";
 
 const JIRA_HOST = "jira.example.test";
@@ -144,10 +191,32 @@ async function openWorkspace(
   threadIds: ReadonlyArray<string>,
   saved: Array<BrowserBookmark>,
   /** Headless tabs stream from the server instead of being drawn by this desktop. */
-  { headless = false, holding = false, serverBrowser = true } = {},
+  {
+    headless = false,
+    holding = false,
+    serverBrowser = true,
+    legacy,
+  }: {
+    headless?: boolean;
+    holding?: boolean;
+    serverBrowser?: boolean;
+    legacy?: boolean;
+  } = {},
 ) {
   await page.viewport(1500, 900);
   await using stack = new AsyncDisposableStack();
+  desktop.serverBrowserOnly = legacy ?? headless;
+  appAtomRegistry.refresh(localEnvironmentIdAtom);
+  stack.defer(() => {
+    desktop.serverBrowserOnly = false;
+    appAtomRegistry.refresh(localEnvironmentIdAtom);
+  });
+  stack.defer(startBrowserWorkspace());
+  stack.defer(() => {
+    clearThreadPreviewState(workspaceRef);
+    useRightPanelStore.getState().removeThread(workspaceRef);
+    useBrowserWorkspaceStore.setState({ environments: {} });
+  });
   // One linked issue is what makes the fake server say it can read issues.
   const linked = {
     tracker: IssueTrackerKind.make("jira"),
@@ -280,6 +349,16 @@ const refOf = (threadId: string) => scopeThreadRef(ENVIRONMENT_ID, ThreadId.make
 const panelOf = (threadId: string) =>
   selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refOf(threadId));
 
+const workspaceRef = browserWorkspaceRef(ENVIRONMENT_ID);
+const workspacePanel = () =>
+  selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, workspaceRef);
+const workspaceTabs = () => Object.values(readThreadPreviewState(workspaceRef).sessions);
+const workspaceActive = () => workspacePanel().activeSurfaceId?.slice("browser:".length);
+const workspaceGuest = (tabId: string) =>
+  document.querySelector(
+    `[data-electron-browser-host] webview[data-preview-server-tab="${tabId}"]`,
+  );
+
 const railApps = () =>
   [...document.querySelectorAll("[data-rail-web-apps] button")].map((button) =>
     button.getAttribute("aria-label"),
@@ -380,96 +459,321 @@ it("remembers the Meetings pin and opens it without a browser or loaded bookmark
   expect(workspace.opened).toEqual([]);
 });
 
-it("shows each web app in its own browser tab and returns to it as it was left", async () => {
+async function captureWorkspace(name: string) {
+  const dir = import.meta.env.VITE_BROWSER_WORKSPACE_EVIDENCE;
+  if (dir) await page.screenshot({ path: `${dir}/${name}.png` });
+}
+
+it("keeps fixed web apps and ordinary tabs across chats, collapse and restore", async () => {
+  const mailUrl = "https://mail.example.com/inbox";
+  const docsUrl = "https://docs.example.com/docs";
   const workspace = await openWorkspace(
     ["apps-a", "apps-b"],
-    [
-      site("mail", "Mail", "https://mail.example.test/"),
-      site("docs", "Docs", "https://docs.example.test/"),
-    ],
+    [site("mail", "Mail", mailUrl), site("docs", "Docs", docsUrl)],
   );
   await using _app = workspace.app;
-  await vi.waitFor(() => expect(railApps()).toEqual(["Mail", "Docs", "Jira"]));
-
-  // A page the user is reading, which no app may take over.
-  applyPreviewServerSnapshot(refOf("apps-a"), {
-    threadId: "apps-a",
-    tabId: "reading",
-    runtime: "server",
-    navStatus: { _tag: "Success", url: "https://news.example.test/a", title: "News" },
-    canGoBack: false,
-    canGoForward: false,
-    updatedAt: "2026-07-13T00:00:00.000Z",
-  });
-  useRightPanelStore.getState().openBrowser(refOf("apps-a"), "reading");
-
-  // Twice before the server answers: one tab.
   const mail = (await appButton("Mail")).element() as HTMLButtonElement;
   mail.click();
   mail.click();
-  await vi.waitFor(() => expect(panelOf("apps-a").activeSurfaceId).toBe("browser:tab-1"));
-  expect(workspace.opened.map((tab) => tab.url)).toEqual(["https://mail.example.test/"]);
-
+  await vi.waitFor(() => expect(workspaceTabs()).toHaveLength(1));
+  const mailTab = workspaceTabs()[0]!.tabId;
+  await vi.waitFor(() => expect(workspaceGuest(mailTab)).not.toBeNull());
+  const guest = workspaceGuest(mailTab);
+  const subpage = `${mailUrl}/messages`;
+  const guestState = {
+    tabId: previewRuntimeTabId(workspaceRef, null, mailTab),
+    webContentsId: 42,
+    navStatus: { kind: "Success", url: subpage, title: "Messages" },
+    canGoBack: true,
+    canGoForward: false,
+    audioMuted: false,
+    audible: false,
+    capturing: false,
+    controller: "none",
+    pictureInPicture: false,
+    colorScheme: "system",
+    zoomFactor: 1,
+    viewerSize: null,
+    updatedAt: "2099-01-01T00:00:00.000Z",
+  } satisfies DesktopPreviewTabState;
+  desktop.emitState(guestState.tabId, guestState);
   await userEvent.click(await appButton("Jira"));
   await expect.element(page.getByText("Fictional ticket one")).toBeVisible();
-  // The list is the tab's own page: no start page, and nothing beside it.
-  expect(page.getByText("Bookmarks", { exact: true }).elements()).toHaveLength(0);
-  expect(document.querySelector("[data-browser-companion]")).toBeNull();
-  expect(workspace.opened.at(-1)?.url).toBeUndefined();
-  expect(panelOf("apps-a").activeSurfaceId).toBe("browser:tab-2");
-
+  const jiraTab = workspaceActive();
+  expect(jiraTab).not.toBe(mailTab);
   await userEvent.click(await appButton("Mail"));
-  expect(panelOf("apps-a").activeSurfaceId).toBe("browser:tab-1");
+  expect(workspaceActive()).toBe(mailTab);
   await userEvent.click(await appButton("Mail"));
-  expect(panelOf("apps-a").isOpen).toBe(false);
-  await userEvent.click(await appButton("Mail"));
-  expect(panelOf("apps-a").isOpen).toBe(true);
-  expect(workspace.opened).toHaveLength(2);
-  expect(Object.keys(readThreadPreviewState(refOf("apps-a")).sessions).sort()).toEqual([
-    "reading",
-    "tab-1",
-    "tab-2",
-  ]);
-  expect(readThreadPreviewState(refOf("apps-a")).sessions.reading?.navStatus).toMatchObject({
-    url: "https://news.example.test/a",
-  });
-
-  // Another thread has its own tabs; coming back finds this one's where they were.
+  expect(workspacePanel().isOpen).toBe(false);
   await userEvent.click(page.getByText("Thread apps-b", { exact: true }));
   await expect.element(page.getByText("Answer 0 for apps-b.")).toBeVisible();
-  await userEvent.click(page.getByText("Thread apps-a", { exact: true }));
-  await expect.element(page.getByText("Answer 0 for apps-a.")).toBeVisible();
-  await userEvent.click(await appButton("Jira"));
-  await expect.element(page.getByText("Fictional ticket one")).toBeVisible();
-  expect(panelOf("apps-a").activeSurfaceId).toBe("browser:tab-2");
-  expect(workspace.opened).toHaveLength(2);
+  await userEvent.click(await appButton("Mail"));
+  expect(workspaceActive()).toBe(mailTab);
+  expect(workspaceGuest(mailTab)).toBe(guest);
+  await captureWorkspace("01-workspace-in-second-chat");
 
-  // On a ticket the list moves beside the page; once closed there, the icon brings it back.
-  const showJiraTabAt = (url: string) =>
-    applyPreviewServerSnapshot(refOf("apps-a"), {
-      threadId: "apps-a",
-      tabId: "tab-2",
-      runtime: "server",
-      navStatus: { _tag: "Success", url, title: "Page" },
-      canGoBack: true,
-      canGoForward: false,
-      updatedAt: "2026-07-14T00:00:00.000Z",
-    });
-  showJiraTabAt(`https://${JIRA_HOST}/browse/DEMO-1`);
-  await userEvent.click(page.getByRole("button", { name: "Close companion sidebar" }));
-  await expect.element(page.getByText("Fictional ticket one")).not.toBeInTheDocument();
-  await userEvent.click(await appButton("Jira"));
-  await expect.element(page.getByText("Fictional ticket one")).toBeVisible();
-  expect(panelOf("apps-a").isOpen).toBe(true);
-  expect(workspace.opened).toHaveLength(2);
+  const addSurface = page.getByRole("button", { name: "Add panel surface" });
+  await userEvent.click(addSurface);
+  await userEvent.click(page.getByRole("menuitem", { name: "New browser tab for this chat" }));
+  await vi.waitFor(() => expect(panelOf("apps-b").activeSurfaceId).toBe("browser:tab-1"));
+  expect(workspacePanel().isOpen).toBe(false);
+  expect(workspaceGuest(mailTab)).toBe(guest);
+  expect(workspace.opened.map((tab) => tab.threadId)).toEqual(["apps-b"]);
+  await userEvent.click(await appButton("Mail"));
+  expect(workspaceActive()).toBe(mailTab);
+  expect(workspaceGuest(mailTab)).toBe(guest);
+  useRightPanelStore.getState().removeThread(refOf("apps-a"));
+  clearThreadPreviewState(refOf("apps-a"));
+  expect(workspaceGuest(mailTab)).toBe(guest);
 
-  // Once the tab leaves Jira it is an ordinary page, and the app starts a tab of its own.
-  showJiraTabAt("https://elsewhere.example.test/");
-  await userEvent.click(await appButton("Jira"));
-  await vi.waitFor(() => expect(panelOf("apps-a").activeSurfaceId).toBe("browser:tab-3"));
-  expect(readThreadPreviewState(refOf("apps-a")).sessions["tab-2"]?.navStatus).toMatchObject({
-    url: "https://elsewhere.example.test/",
+  const add = document.querySelector<HTMLButtonElement>("[data-browser-new-tab]")!;
+  add.click();
+  await vi.waitFor(() => expect(workspaceTabs()).toHaveLength(3));
+  const ordinaryTab = workspaceActive()!;
+  expect(ordinaryTab).not.toBe(mailTab);
+  const ordinaryButton = page.elementLocator(
+    document.querySelector("[data-right-panel-tab-list] [data-active-tab=true]")!,
+  );
+  await userEvent.click(ordinaryButton, { button: "right" });
+  await userEvent.click(page.getByRole("menuitem", { name: "Pin browser tab", exact: true }));
+  const pinned = page.elementLocator(document.querySelector("[data-pinned-browser-tab] button")!);
+  await expect.element(pinned).toHaveAttribute("aria-label", "Browser");
+  await captureWorkspace("02-pinned-tab");
+  await userEvent.click(pinned, { button: "right" });
+  await userEvent.click(page.getByRole("menuitem", { name: "Unpin browser tab", exact: true }));
+
+  await userEvent.click(await appButton("Mail"), { button: "right" });
+  await userEvent.click(page.getByRole("menuitem", { name: "Keep tab running" }));
+  expect(workspace.opened.map((tab) => tab.threadId)).toEqual(["apps-b"]);
+  expect(panelOf("apps-a").surfaces).toEqual([]);
+  expect(panelOf("apps-b").surfaces.map((surface) => surface.id)).toEqual(["browser:tab-1"]);
+  expect([...appAtomRegistry.get(previewThreadRefsAtom).values()]).not.toContainEqual(workspaceRef);
+
+  desktop.emitState(guestState.tabId, {
+    ...guestState,
+    navStatus: { kind: "Success", url: `${mailUrl}/login?token=fixture`, title: "Sign in" },
   });
+  guest!.dispatchEvent(new Event("render-process-gone"));
+  await vi.waitFor(() => expect(workspaceGuest(mailTab)?.getAttribute("src")).toBe(subpage));
+  expect(workspaceGuest(mailTab)).not.toBe(guest);
+
+  await userEvent.click(await appButton("Docs"));
+  await vi.waitFor(() => expect(workspaceTabs()).toHaveLength(4));
+  const docTab = workspaceActive();
+  await userEvent.click(page.getByRole("button", { name: "Close docs.example.com", exact: true }));
+  await vi.waitFor(() => expect(workspaceTabs().some((tab) => tab.tabId === docTab)).toBe(false));
+  const restored = restoreBrowserWorkspaces(localStorage.getItem(BROWSER_WORKSPACE_STORAGE));
+  expect(
+    restored[ENVIRONMENT_ID]?.tabs.map((tab) => [tab.id, tab.url, tab.loaded, tab.keepRunning]),
+  ).toEqual([
+    [mailTab, subpage, false, true],
+    [jiraTab, null, false, false],
+  ]);
+  useRightPanelStore.getState().removeThread(workspaceRef);
+  clearThreadPreviewState(workspaceRef);
+  useBrowserWorkspaceStore.setState({ environments: restored });
+  await vi.waitFor(() => expect(workspaceGuest(mailTab)).toBeNull());
+  await userEvent.click(await appButton("Mail"));
+  await vi.waitFor(() => expect(workspaceGuest(mailTab)).not.toBeNull());
+  expect(workspaceActive()).toBe(mailTab);
+  expect(workspaceGuest(mailTab)?.getAttribute("src")).toBe(subpage);
+  expect(workspaceTabs().map((tab) => tab.tabId)).toEqual([mailTab, jiraTab]);
+  expect(workspaceGuest(jiraTab!)).toBeNull();
+  await captureWorkspace("03-restored-subpage");
+});
+
+it("ignores obsolete sleep confirmations and still sleeps an unchanged hidden guest", async () => {
+  const safeUrl = "https://mail.example.com/inbox/messages";
+  const sensitiveUrl = "https://mail.example.com/auth/callback?state=fixture";
+  const workspace = await openWorkspace(["idle-a"], [site("mail", "Mail", safeUrl)]);
+  await using _app = workspace.app;
+  const clocks: Pick<Window, "setInterval" | "clearInterval"> = window;
+  const startInterval = clocks.setInterval.bind(clocks);
+  const stopInterval = clocks.clearInterval.bind(clocks);
+  let idleTimer: { id: number; tick: () => void } | undefined;
+  const start = vi.spyOn(clocks, "setInterval").mockImplementation((handler, delay, ...args) => {
+    if (delay !== 15 * 60_000 || typeof handler !== "function")
+      return startInterval(handler, delay, ...args);
+    const id = startInterval(handler, delay);
+    idleTimer = {
+      id,
+      tick: () => {
+        handler(...args);
+      },
+    };
+    return id;
+  });
+  const stop = vi.spyOn(clocks, "clearInterval").mockImplementation((id) => {
+    if (idleTimer?.id === id) idleTimer = undefined;
+    stopInterval(id);
+  });
+  using _timer = {
+    [Symbol.dispose]() {
+      start.mockRestore();
+      stop.mockRestore();
+    },
+  };
+  const mail = (await appButton("Mail")).element() as HTMLButtonElement;
+  await userEvent.click(mail);
+  const tabId = workspaceActive()!;
+  await vi.waitFor(() => expect(workspaceGuest(tabId)).not.toBeNull());
+  const guest = workspaceGuest(tabId)!;
+  const runtimeTabId = previewRuntimeTabId(workspaceRef, null, tabId);
+  let webContentsId = 42;
+  let actualUrl = safeUrl;
+  let loading = false;
+  Object.assign(guest, {
+    getWebContentsId: () => webContentsId,
+    getURL: () => actualUrl,
+    isLoading: () => loading,
+  });
+  const report = (url = actualUrl) =>
+    desktop.emitState(runtimeTabId, {
+      tabId: runtimeTabId,
+      webContentsId,
+      navStatus: { kind: "Success", url, title: "Mail" },
+      canGoBack: false,
+      canGoForward: false,
+      audioMuted: false,
+      audible: false,
+      capturing: false,
+      controller: "none",
+      pictureInPicture: false,
+      colorScheme: "system",
+      zoomFactor: 1,
+      viewerSize: null,
+      updatedAt: "2099-01-01T00:00:00.000Z",
+    });
+  await act(() => report());
+  using _bridge = { [Symbol.dispose]: () => desktop.canSleep.mockReset() };
+  desktop.canSleep.mockReset();
+  async function collapse() {
+    await act(() => mail.click());
+    expect(workspacePanel().isOpen).toBe(false);
+    await vi.waitFor(() => expect(idleTimer).toBeDefined());
+  }
+  await collapse();
+
+  async function permission() {
+    const result = Promise.withResolvers<boolean>();
+    desktop.canSleep.mockReturnValueOnce(result.promise);
+    const calls = desktop.canSleep.mock.calls.length;
+    await act(() => idleTimer?.tick());
+    expect(desktop.canSleep).toHaveBeenCalledTimes(calls + 1);
+    expect(desktop.canSleep).toHaveBeenLastCalledWith(runtimeTabId, safeUrl, webContentsId);
+    return () => act(() => result.resolve(true));
+  }
+
+  const beforeAuth = await permission();
+  actualUrl = sensitiveUrl;
+  await act(() => report());
+  await beforeAuth();
+  expect(workspaceGuest(tabId)).toBe(guest);
+  const nav = readThreadPreviewState(workspaceRef).desktopByTabId[tabId]?.navStatus;
+  expect(nav).toMatchObject({ url: sensitiveUrl });
+  expect(localStorage.getItem(BROWSER_WORKSPACE_STORAGE)).not.toContain(sensitiveUrl);
+  actualUrl = safeUrl;
+  await act(() => report());
+
+  const beforeReload = await permission();
+  await act(() => guest.dispatchEvent(new Event("did-start-navigation")));
+  await beforeReload();
+  expect(workspaceGuest(tabId)).toBe(guest);
+
+  const beforeRoundTrip = await permission();
+  await act(() => {
+    report(sensitiveUrl);
+    report(safeUrl);
+  });
+  await beforeRoundTrip();
+  expect(workspaceGuest(tabId)).toBe(guest);
+
+  const beforeLoad = await permission();
+  loading = true;
+  await beforeLoad();
+  loading = false;
+  expect(workspaceGuest(tabId)).toBe(guest);
+
+  const beforeUnreportedNavigation = await permission();
+  actualUrl = sensitiveUrl;
+  await beforeUnreportedNavigation();
+  actualUrl = safeUrl;
+  expect(workspaceGuest(tabId)).toBe(guest);
+
+  const beforeReplacement = await permission();
+  webContentsId = 43;
+  await beforeReplacement();
+  await act(() => report());
+  expect(workspaceGuest(tabId)).toBe(guest);
+
+  const beforeCapture = await permission();
+  await act(() => acquireBrowserSurfaceActivity(runtimeTabId)());
+  await beforeCapture();
+  expect(workspaceGuest(tabId)).toBe(guest);
+
+  const beforeShowing = await permission();
+  await act(() => idleTimer?.tick());
+  expect(desktop.canSleep.mock.calls).toHaveLength(8);
+  await act(() => mail.click());
+  expect(workspacePanel().isOpen).toBe(true);
+  await collapse();
+  const afterShowing = await permission();
+  await beforeShowing();
+  expect(workspaceGuest(tabId)).toBe(guest);
+  await afterShowing();
+  expect(workspaceGuest(tabId)).toBeNull();
+  expect(workspaceTabs().map((tab) => tab.tabId)).toEqual([tabId]);
+
+  await act(() => mail.click());
+  await vi.waitFor(() => expect(workspaceGuest(tabId)).not.toBeNull());
+  expect(workspaceGuest(tabId)).not.toBe(guest);
+  expect(workspaceGuest(tabId)?.getAttribute("src")).toBe(safeUrl);
+  const close = page.getByRole("button", { name: "Close mail.example.com" }).element();
+  await act(() => (close as HTMLButtonElement).click());
+  expect(
+    restoreBrowserWorkspaces(localStorage.getItem(BROWSER_WORKSPACE_STORAGE))[ENVIRONMENT_ID],
+  ).toBeUndefined();
+});
+
+it("discards a workspace after authorization is revoked", async () => {
+  const workspace = await openWorkspace(
+    ["revocation"],
+    [site("mail", "Mail", "https://mail.example.com/inbox")],
+  );
+  await using _app = workspace.app;
+  await userEvent.click(await appButton("Mail"));
+  await vi.waitFor(() => expect(workspaceGuest(workspaceActive()!)).not.toBeNull());
+  const originalTab = workspaceActive()!;
+  const environmentFetch = globalThis.fetch;
+  let revoked = true;
+  globalThis.fetch = async (input, init) => {
+    const response = await environmentFetch(input, init);
+    const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
+    if (!revoked || !url.pathname.endsWith("/api/auth/session")) return response;
+    const session = (await response.json()) as { scopes: ReadonlyArray<string> };
+    const scopes = session.scopes.filter((scope) => scope !== AuthPreviewOperateScope);
+    return Response.json({ ...session, scopes, permissions: scopes });
+  };
+  using _fetch = { [Symbol.dispose]: () => (globalThis.fetch = environmentFetch) };
+  appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID));
+  await vi.waitFor(() =>
+    expect(readEnvironmentScopeDenied(ENVIRONMENT_ID, AuthPreviewOperateScope)).toBe(true),
+  );
+  await vi.waitFor(() => expect(workspaceGuest(originalTab)).toBeNull());
+  expect(
+    restoreBrowserWorkspaces(localStorage.getItem(BROWSER_WORKSPACE_STORAGE))[ENVIRONMENT_ID],
+  ).toBeUndefined();
+  expect(readThreadPreviewState(workspaceRef).sessions[originalTab]).toBeUndefined();
+
+  revoked = false;
+  appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID));
+  await vi.waitFor(() =>
+    expect(readEnvironmentScope(ENVIRONMENT_ID, AuthPreviewOperateScope)).toBe(true),
+  );
+  expect(workspaceGuest(originalTab)).toBeNull();
+  await userEvent.click(await appButton("Mail"));
+  await vi.waitFor(() => expect(workspaceTabs()).toHaveLength(1));
+  expect(workspaceActive()).not.toBe(originalTab);
 });
 
 it("adds, unpins and reorders web apps from the rail", async () => {
@@ -488,10 +792,10 @@ it("adds, unpins and reorders web apps from the rail", async () => {
     ...document.querySelectorAll<HTMLButtonElement>("[data-rail-web-apps] button"),
   ];
   work!.click();
-  await vi.waitFor(() => expect(workspace.opened).toHaveLength(1));
+  await vi.waitFor(() => expect(workspaceTabs()).toHaveLength(1));
   home!.click();
-  await vi.waitFor(() => expect(workspace.opened).toHaveLength(2));
-  expect(workspace.opened.map((tab) => tab.profileId)).toEqual(["work", "default"]);
+  await vi.waitFor(() => expect(workspaceTabs()).toHaveLength(2));
+  expect(workspaceTabs().map((tab) => tab.profileId)).toEqual(["work", "default"]);
 
   await userEvent.click(page.getByRole("button", { name: "Add apps" }));
   await userEvent.click(page.getByRole("button", { name: "Add website…" }));
@@ -538,10 +842,10 @@ it("adds, unpins and reorders web apps from the rail", async () => {
   const browser = page.getByRole("button", { name: "Browser", exact: true });
   await userEvent.click(browser, { button: "right" });
   await userEvent.click(page.getByRole("menuitem", { name: "Full browser view" }));
-  await vi.waitFor(() => expect(panelOf("apps-c").maximized).toBe(true));
+  await vi.waitFor(() => expect(workspacePanel().maximized).toBe(true));
   await userEvent.click(browser, { button: "right" });
   await userEvent.click(page.getByRole("menuitem", { name: "Exit full browser view" }));
-  await vi.waitFor(() => expect(panelOf("apps-c").maximized).not.toBe(true));
+  await vi.waitFor(() => expect(workspacePanel().maximized).not.toBe(true));
 
   // A short window keeps the built-in panels and moves web apps into the overflow menu.
   await userEvent.click(page.getByRole("button", { name: "Add apps" }));
@@ -569,7 +873,7 @@ it("adds, unpins and reorders web apps from the rail", async () => {
     button: "right",
   });
   await userEvent.click(page.getByRole("menuitem", { name: "Full browser view" }));
-  await vi.waitFor(() => expect(panelOf("apps-c").maximized).toBe(true));
+  await vi.waitFor(() => expect(workspacePanel().maximized).toBe(true));
 });
 
 it("takes Jira off the rail while the bookmarks have not been read", async () => {
@@ -607,6 +911,7 @@ it("opens apps in the pinned browser's own thread while another thread is on scr
   const workspace = await openWorkspace(
     ["pin-a", "pin-b"],
     [site("mail", "Mail", "https://mail.example.test/")],
+    { legacy: true },
   );
   await using _app = workspace.app;
   await vi.waitFor(() => expect(railApps()).toHaveLength(2));
@@ -639,28 +944,25 @@ it("loads a ticket in the app's own tab, whether the panel is narrow or wide", a
   await userEvent.click(await appButton("Jira"));
   await userEvent.click(page.getByText("Fictional ticket one"));
 
-  const appTab = previewRuntimeTabId(
-    refOf("ticket-a"),
-    readThreadPreviewState(refOf("ticket-a")).serverEpoch,
-    "tab-1",
-  );
+  const tabId = workspaceActive()!;
+  const appTab = previewRuntimeTabId(workspaceRef, null, tabId);
   await vi.waitFor(() =>
     expect({ inTab: desktop.navigate, external: desktop.external }).toEqual({
       inTab: [[appTab, ticketUrl]],
       external: [],
     }),
   );
-  expect(workspace.opened).toHaveLength(1);
-  expect(Object.keys(readThreadPreviewState(refOf("ticket-a")).sessions)).toEqual(["tab-1"]);
+  expect(workspace.opened).toHaveLength(0);
+  expect(workspaceTabs().map((tab) => tab.tabId)).toEqual([tabId]);
   // The desktop reports the ticket loaded; narrow, the page then has the panel to itself.
-  applyPreviewServerSnapshot(refOf("ticket-a"), {
-    threadId: "ticket-a",
-    tabId: "tab-1",
-    runtime: "server",
+  applyPreviewServerSnapshot(workspaceRef, {
+    threadId: workspaceRef.threadId,
+    tabId,
+    runtime: "desktop",
     navStatus: { _tag: "Success", url: ticketUrl, title: "Ticket" },
     canGoBack: true,
     canGoForward: false,
-    updatedAt: "2026-07-14T00:00:00.000Z",
+    updatedAt: "2099-01-01T00:00:00.000Z",
   });
   await expect.element(page.getByText("Fictional ticket two")).not.toBeInTheDocument();
   expect(document.querySelector("[data-companion-sidebar]")).toBeNull();
@@ -677,7 +979,7 @@ it("loads a ticket in the app's own tab, whether the panel is narrow or wide", a
   await userEvent.click(page.getByRole("button", { name: "Back to page" }));
   expect(nativePageShown()).toBe(true);
 
-  useRightPanelStore.getState().setMaximized(refOf("ticket-a"), true);
+  useRightPanelStore.getState().setMaximized(workspaceRef, true);
   await userEvent.click(await appButton("Jira"));
   await userEvent.click(page.getByText("Fictional ticket one"));
   await vi.waitFor(() => expect(desktop.navigate).toHaveLength(2));
@@ -1160,17 +1462,16 @@ it("opens the new address after a bookmark is edited, leaving the old page alone
   await using _app = workspace.app;
   await vi.waitFor(() => expect(railApps()).toContain("Mail"));
   await userEvent.click(await appButton("Mail"));
-  await vi.waitFor(() => expect(workspace.opened).toHaveLength(1));
+  await vi.waitFor(() => expect(workspaceTabs()).toHaveLength(1));
 
   await useBrowserBookmarksStore
     .getState()
     .updateBookmark(ENVIRONMENT_ID, "mail", site("mail", "Mail", "https://mail.example.test/b"));
   await userEvent.click(await appButton("Mail"));
   await vi.waitFor(() =>
-    expect(workspace.opened.map((tab) => tab.url)).toEqual([
-      "https://mail.example.test/a",
-      "https://mail.example.test/b",
-    ]),
+    expect(
+      workspaceTabs().map((tab) => (tab.navStatus._tag === "Idle" ? null : tab.navStatus.url)),
+    ).toEqual(["https://mail.example.test/a", "https://mail.example.test/b"]),
   );
 });
 
@@ -1185,15 +1486,14 @@ it("does not hand one bookmark's page to another of the same site", async () => 
   await using _app = workspace.app;
   await vi.waitFor(() => expect(railApps()).toContain("Second"));
   await userEvent.click(await appButton("First"));
-  await vi.waitFor(() => expect(workspace.opened).toHaveLength(1));
+  await vi.waitFor(() => expect(workspaceTabs()).toHaveLength(1));
 
   await useBrowserBookmarksStore.getState().togglePinBookmark(ENVIRONMENT_ID, "first");
   await vi.waitFor(() => expect(railApps()).not.toContain("First"));
   await userEvent.click(await appButton("Second"));
   await vi.waitFor(() =>
-    expect(workspace.opened.map((tab) => tab.url)).toEqual([
-      "https://mail.example.test/a",
-      "https://mail.example.test/b",
-    ]),
+    expect(
+      workspaceTabs().map((tab) => (tab.navStatus._tag === "Idle" ? null : tab.navStatus.url)),
+    ).toEqual(["https://mail.example.test/a", "https://mail.example.test/b"]),
   );
 });
