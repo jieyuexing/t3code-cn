@@ -40,6 +40,7 @@ import { type ProviderSecretSetting } from "@t3tools/client-runtime/provider-sec
 import type { ProvidersEnvironment } from "@t3tools/client-runtime/providers-matrix";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { acpSearchIconUrl } from "@t3tools/client-runtime/state/provider-instance-display";
 import { acpAgentChoices, acpAgentSearchKey } from "@t3tools/client-runtime/acp-agents";
 import type { AcpRegistrySearchAgent } from "@t3tools/contracts/acpRegistry";
 import { useAtomValue } from "@effect/atom-react";
@@ -516,7 +517,9 @@ function AgentChoices(props: {
         {choices.map(({ agent, note, added }) => (
           <MatrixListRow
             key={agent.id}
-            leading={<ProviderIcon provider="acpRegistry" iconUrl={agent.icon} size={22} />}
+            leading={
+              <ProviderIcon provider="acpRegistry" iconUrl={acpSearchIconUrl(agent)} size={22} />
+            }
             title={agent.name}
             note={{ tone: "muted", text: note === null ? agent.description : m(note) }}
             {...(added ? { value: gt`Added` } : {})}

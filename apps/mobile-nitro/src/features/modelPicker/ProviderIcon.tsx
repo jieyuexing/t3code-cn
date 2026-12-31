@@ -1,4 +1,5 @@
 import {
+  deepSeekHarnessIcon,
   normalizeProviderAccentColor,
   providerAccentForegroundColor,
   providerInstanceInitials,
@@ -12,6 +13,9 @@ import { Icon } from "../../ui/Icon.tsx";
 import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { providerIcons } from "./icons/index.ts";
+
+const whaleSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${deepSeekHarnessIcon.viewBox}" width="50" height="50"><path d="${deepSeekHarnessIcon.path}"/></svg>`;
+const whaleSource = `data:image/svg+xml,${encodeURIComponent(whaleSvg)}`;
 
 const boxLayoutBySize = new Map<number, { readonly width: number; readonly height: number }>();
 function boxLayout(size: number) {
@@ -71,7 +75,10 @@ export const ProviderIcon = memo(function ProviderIcon(props: {
   if (acpIconUrl !== null) {
     // Official ACP registry icons are SVGs; Android BitmapFactory and UIImage cannot decode raw SVG.
     const loader = isSvgIconUrl(acpIconUrl)
-      ? svgImageLoaderFor(acpIconUrl, Math.max(48, Math.round(props.size * 3)))
+      ? svgImageLoaderFor(
+          deepSeekHarnessIcon.matches(acpIconUrl) ? whaleSource : acpIconUrl,
+          Math.max(48, Math.round(props.size * 3)),
+        )
       : imageLoaderFor(acpIconUrl);
     return (
       <Image

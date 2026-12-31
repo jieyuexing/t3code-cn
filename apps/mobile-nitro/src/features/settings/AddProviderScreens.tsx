@@ -27,6 +27,7 @@ import {
   updateNewProviderText,
 } from "@t3tools/client-runtime/new-provider";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import { acpSearchIconUrl } from "@t3tools/client-runtime/state/provider-instance-display";
 import { acpAgentChoices, acpAgentSearchKey } from "@t3tools/client-runtime/acp-agents";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -256,7 +257,9 @@ function AgentChoices({ view, saving, change }: StepProps) {
         {choices.map(({ agent, note, added }) => (
           <MatrixListRow
             key={agent.id}
-            leading={<ProviderIcon driver="acpRegistry" iconUrl={agent.icon} size={22} />}
+            leading={
+              <ProviderIcon driver="acpRegistry" iconUrl={acpSearchIconUrl(agent)} size={22} />
+            }
             title={agent.name}
             note={{ tone: "muted", text: note === null ? agent.description : m(note) }}
             {...(added ? { value: m(msg("Added")) } : {})}

@@ -7,6 +7,8 @@ import {
 import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 
+export { acpSearchIconUrl, deepSeekHarnessIcon } from "./deepSeekHarnessIcon.cn.ts";
+
 function humanizeSlug(slug: string): string {
   return slug
     .replace(/([a-z])([A-Z])/g, "$1 $2")

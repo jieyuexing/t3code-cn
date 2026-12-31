@@ -1,6 +1,13 @@
 {
   "customNotices": [
     {
+      "bundles": ["desktop", "mobile", "web"],
+      "license": "MIT",
+      "name": "DeepSeek Harness favicon (@deepseek-ai/dsh-web-frontend 0.2.2-rc.5)",
+      "sourceUrl": "https://github.com/deepseek-ai/deepseek-harness",
+      "noticeFile": "third-party-licenses/deepseek-harness-0.2.2-rc.5.txt"
+    },
+    {
       "bundles": ["desktop", "mobile"],
       "license": "MIT",
       "name": "Apple Speech engine (adapted from @react-native-ai/apple)",

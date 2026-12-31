@@ -58,6 +58,14 @@ function oflNotice(copyright: string): string {
 
 export const NITRO_LICENSES: ReadonlyArray<LicenseEntry> = [
   {
+    key: "deepseek-harness-favicon@0.2.2-rc.5",
+    name: "DeepSeek Harness favicon",
+    version: "0.2.2-rc.5",
+    license: "MIT",
+    source: "https://github.com/deepseek-ai/deepseek-harness",
+    noticeText: mitNotice("Copyright (c) 2026 DeepSeek"),
+  },
+  {
     key: "nitro-ui@0.6.1",
     name: "NitroUI (renderer, runtime, navigation, networking, glass, CLI)",
     version: "0.6.1",

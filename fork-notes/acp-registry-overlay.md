@@ -8,7 +8,13 @@
 
 - 仅在内存消费侧合并补充条目，不改写内存缓存 `registryState.index` 与磁盘缓存 `registry.json`；
 - 合并优先级：**官方 ACP Registry 条目 > 外部热更新 JSON 文件 > 内置默认清单**；一旦官方收录同 `id` 条目，自动让位；
-- 默认内置 `deepseek-harness`（`0.2.2-rc.5`，`@deepseek-ai/dsh@0.2.2-rc.5 --profile acp`，省略非官方 CDN `icon` 以回退默认图标）。
+- 默认内置 `deepseek-harness`（`0.2.2-rc.5`，`@deepseek-ai/dsh@0.2.2-rc.5 --profile acp`，不提供外部 `icon`，由客户端显示本地鲸鱼图标）。
+
+## DeepSeek Harness 本地图标
+
+Web、桌面和两套移动端按 ACP 现有校验得到的 `deepseek-harness` 标准图标地址精确匹配，命中时只绘制随包路径。移动端搜索结果缺少图标时用同一 ID 补齐地址。其他地址沿用上游加载和回退。服务端、CDN 校验、CSP 与用户配置均不变。
+
+路径在 `packages/client-runtime/src/state/deepSeekHarnessIcon.cn.ts`，取自官方 `@deepseek-ai/dsh-web-frontend@0.2.2-rc.5/dist/favicon.svg`，版权见 `third-party-licenses/deepseek-harness-0.2.2-rc.5.txt`。升级时核对 SVG 的 viewBox 和 path。若官方注册表收录并提供同地址图标，可撤回本地图标提交，保留注册表补充逻辑。
 
 ## 挂载点与自有文件清单
 

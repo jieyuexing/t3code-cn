@@ -1,6 +1,7 @@
 import { type CSSProperties, memo } from "react";
 
 import {
+  deepSeekHarnessIcon,
   normalizeProviderAccentColor,
   providerAccentForegroundColor,
   providerInstanceGlyphs,
@@ -184,7 +185,16 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
       style={accentStyle}
       data-provider-accent-color={accentColor}
     >
-      {isAcpRegistry ? (
+      {deepSeekHarnessIcon.matches(acpRegistryIconUrl) ? (
+        <svg
+          aria-hidden
+          viewBox={deepSeekHarnessIcon.viewBox}
+          fill="currentColor"
+          className={cn("size-5 shrink-0", iconClassName)}
+        >
+          <path d={deepSeekHarnessIcon.path} />
+        </svg>
+      ) : isAcpRegistry ? (
         <AcpRegistryAgentIcon
           className={cn("size-5 rounded-none bg-transparent", iconClassName)}
           fallbackClassName="size-full"

@@ -2,6 +2,7 @@ import { Image } from "expo-image";
 import { Defs, LinearGradient, Path, Stop, Svg } from "react-native-svg";
 import { View } from "react-native";
 import {
+  deepSeekHarnessIcon,
   normalizeProviderAccentColor,
   providerAccentForegroundColor,
   providerInstanceInitials,
@@ -49,6 +50,13 @@ function AcpRegistryProviderIcon(props: {
   } | null>(null);
   const currentImage = image?.iconUrl === iconUrl ? image : null;
   const loaded = currentImage?.status === "loaded";
+  if (deepSeekHarnessIcon.matches(iconUrl)) {
+    return (
+      <Svg width={props.size} height={props.size} viewBox={deepSeekHarnessIcon.viewBox}>
+        <Path fill={props.color} d={deepSeekHarnessIcon.path} />
+      </Svg>
+    );
+  }
 
   return (
     <View style={{ width: props.size, height: props.size }}>
