@@ -1646,22 +1646,5 @@
   "bbc1257c010865eb": "Разрешить переход вкладки в спящий режим",
   "00506b911d2204da": "Оставить вкладку активной",
   "7bc30f47d1b657a3": "Новая вкладка браузера для этого чата",
-  "d0c81599438f938c": "Открепить от панели приложений",
-  "a375dcd0b23c850d": "Preview",
-  "626553a646235122": "Thread notes",
-  "c28ca8b282ae2b58": "Saved locally",
-  "7e9756c206a36d27": "Local only",
-  "22bc72a626f8c5ca": "Cannot read notes. Check browser storage permissions and retry.",
-  "1eb697d6815b03a2": "Not saved. Copy your note before leaving, or free up space and retry.",
-  "0ca1cd008f10395f": "# Heading\n- [ ] To-do",
-  "7ef40e377b72c301": "Switch to Edit to start a note.",
-  "b767693af89c6105": "To-do",
-  "961ac663e24d922b": "Never sent to the agent or written to the project",
-  "8938c3f2e47ee78f": "Cannot read local notes. Retry to check local storage.",
-  "7031a266e3ca2eee": "Not saved. Copy your text before closing, or retry.",
-  "e28620d739dabd57": "To do",
-  "77985f4559a47636": "Local only. Never sent to the agent.",
-  "e0569d4c1becd7a9": "Reading local notes…",
-  "733c0d5b8aa0b8a4": "Saving locally…",
-  "83d0c05943418adc": "Write a note or a reminder…\n\n# Heading\n- [ ] To-do"
+  "d0c81599438f938c": "Открепить от панели приложений"
 }

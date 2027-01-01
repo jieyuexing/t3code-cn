@@ -503,11 +503,6 @@ import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
 import { MediaDrawerControl } from "~/cn/mediaDrawer/MediaDrawerControl.cn";
-import {
-  ThreadNotesButton,
-  ThreadNotesCanvas,
-  ThreadNotesScope,
-} from "~/cn/threadNotes/ThreadNotesScope.cn";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
@@ -4300,7 +4295,7 @@ export default function ChatView(props: ChatViewProps) {
       ) : null}
       <div
         className={cn(
-          "@container/thread-notes flex min-h-0 min-w-0 flex-col overflow-x-hidden",
+          "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
           rightPanelMaximized ? "w-0 flex-none" : "flex-1",
         )}
         data-chat-column-maximized-away={rightPanelMaximized ? "true" : "false"}
@@ -4338,7 +4333,6 @@ export default function ChatView(props: ChatViewProps) {
             ) : null}
             {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
             {inlineRightPanelOwnsTitleBar && !railVisible ? threadPanelHeaderControl : null}
-            <ThreadNotesButton />
             <ChatHeader
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
@@ -4367,7 +4361,7 @@ export default function ChatView(props: ChatViewProps) {
           </header>
         )}
 
-        <ThreadNotesCanvas>
+        <div className="relative flex min-h-0 min-w-0 flex-1">
           <ThreadFindCanvas
             findOptions={{
               skills: timelineSkills,
@@ -5022,7 +5016,7 @@ export default function ChatView(props: ChatViewProps) {
               </>
             )}
           </ThreadFindCanvas>
-        </ThreadNotesCanvas>
+        </div>
 
         {embedded ? null : (
           <ChatTerminalDrawers
@@ -5244,15 +5238,7 @@ export default function ChatView(props: ChatViewProps) {
               : "header"
         }
       >
-        <ThreadNotesScope
-          threadRef={
-            routeKind === "server" && isServerThread && !embedded && !backgroundThread
-              ? activeThreadRef
-              : null
-          }
-        >
-          {content}
-        </ThreadNotesScope>
+        {content}
       </MediaDrawerControl>
     </FileMetadataThreadProvider>
   );

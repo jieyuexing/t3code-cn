@@ -361,7 +361,6 @@
     "./active-date-cn": "./src/state/activeDate.cn.ts",
     "./composer-thread-query-cn": "./src/composerThreadQuery.cn.ts",
     "./composer-choices-cn": "./src/promptAssistant/composerChoices.cn.ts",
-    "./thread-notes-cn": "./src/threadNotes.cn.ts",
     "./machine-resources": "./src/machineResources.ts",
     "./machine-resources-history-cn": "./src/machineResourcesHistory.cn.ts",
     "./environments-map-load-cn": "./src/environmentsMapLoad.cn.ts"

@@ -507,17 +507,5 @@
   "843720ff56201f08": "Company data protection is on",
   "e4f21964f1b164c9": "Dispatching this thread to models and devices is restricted.",
   "733796524d3c6a7d": "A chosen thread holds company data, and this main thread is not marked for it. Nothing was added. Leave that thread out.",
-  "626553a646235122": "Thread notes",
-  "a375dcd0b23c850d": "Preview",
-  "83d0c05943418adc": "Write a note or a reminder…\n\n# Heading\n- [ ] To-do",
-  "7ef40e377b72c301": "Switch to Edit to start a note.",
-  "b767693af89c6105": "To-do",
-  "e28620d739dabd57": "To do",
-  "77985f4559a47636": "Local only. Never sent to the agent.",
-  "e0569d4c1becd7a9": "Reading local notes…",
-  "733c0d5b8aa0b8a4": "Saving locally…",
-  "c28ca8b282ae2b58": "Saved locally",
-  "8938c3f2e47ee78f": "Cannot read local notes. Retry to check local storage.",
-  "7031a266e3ca2eee": "Not saved. Copy your text before closing, or retry.",
   "785d723afe13e35d": "업데이트 확인"
 }

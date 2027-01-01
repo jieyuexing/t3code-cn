@@ -23,7 +23,6 @@ import { readResearchMenu, researchActions } from "../research/nitroResearch.cn"
 export function useThreadTitleMenu(
   environmentId: EnvironmentId,
   thread: EnvironmentThreadShell | null,
-  openNotes: () => void,
 ) {
   const m = useMessages();
   const locale = useLocale();
@@ -32,16 +31,9 @@ export function useThreadTitleMenu(
   const listNow = useThreadListNow(thread ? [thread] : []);
   const gateNow = useNowAfter(threadTitleDeadline(thread));
   const now = new Date(Math.max(Date.parse(listNow), gateNow)).toISOString();
-  if (!thread) return undefined;
-  const notes = { id: "thread-notes", title: m(msg("Thread notes")) };
-  const notesOnly = {
-    items: [{ ...notes, group: "thread", on: false }],
-    onSelect: (id: string) => {
-      if (id === notes.id) openNotes();
-    },
-  };
+  if (!thread || denied || !config) return undefined;
   const menu = threadTitleActions(thread, now);
-  if (!menu || denied || !config) return notesOnly;
+  if (!menu) return undefined;
   const pin = {
     id: menu.pin,
     title:
@@ -69,7 +61,6 @@ export function useThreadTitleMenu(
       ? threadGroupLeadMenuItem(thread, m)
       : undefined;
   const items = [
-    notes,
     pin,
     ...(menu.snooze ? [snooze] : []),
     primary,
@@ -80,7 +71,6 @@ export function useThreadTitleMenu(
   return {
     items: items.map(({ id, title }) => ({ id, title, group: "thread", on: false })),
     onSelect: async (id: string) => {
-      if (id === notes.id) return openNotes();
       if (id === pin.id) return void Actions[pin.id](thread);
       if (id === primary.id) return void Actions[primary.id](thread);
       if (id === settle.id) return void Actions.settleThread(thread);
