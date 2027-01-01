@@ -48,7 +48,7 @@ import * as WorkspacePaths from "../../../workspace/WorkspacePaths.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
-import { replaceHiddenModel } from "@t3tools/shared/listedModels";
+import { firstListedModel, replaceHiddenModel } from "@t3tools/shared/listedModels";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import {
   resolveProjectFileBackedSetting,
@@ -595,11 +595,9 @@ const launchesThread = McpToolAccess.startsThreads(
         caller?.modelSelection ??
         (models
           ? resolveNewThreadModelSelection({
-              defaultSelection: replaceHiddenModel(
-                models,
-                projectId,
-                models.settings.defaultModelSelection,
-              ),
+              defaultSelection:
+                replaceHiddenModel(models, projectId, models.settings.defaultModelSelection) ??
+                firstListedModel(models, projectId, null),
               fallbackSelection: replaceHiddenModel(
                 models,
                 projectId,
@@ -682,6 +680,9 @@ const launchesThread = McpToolAccess.startsThreads(
             "An explicit group-lead association requires launching from the current group lead.",
         });
       }
+      // Only the link's own session names a parent or a workflow run there. An agent in a thread
+      // a link started inherits `linkOrigin`, but no parent or run would own what it claimed.
+      const fromLink = scope.client?.linked === true;
       const launch = ThreadMessageIntake.launchThread({
         commandId,
         threadId,
@@ -716,13 +717,11 @@ const launchesThread = McpToolAccess.startsThreads(
         createdBy: "agent",
         creationSource: "mcp",
         ...(linkOrigin === undefined ? {} : { linkOrigin }),
-        // Kept only alongside linkOrigin: thread.create drops it otherwise.
-        ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
+        ...(fromLink && input.delegatedFrom !== undefined
+          ? { delegatedFrom: input.delegatedFrom }
+          : {}),
         ...(launchedFrom === undefined ? {} : { launchedFrom }),
-        // A link's word for it, like `delegatedFrom`: nothing else may name a run.
-        ...(linkOrigin === undefined || input.workflowRun === undefined
-          ? {}
-          : { workflowRun: input.workflowRun }),
+        ...(fromLink && input.workflowRun !== undefined ? { workflowRun: input.workflowRun } : {}),
       });
       const result = yield* (
         caller === undefined

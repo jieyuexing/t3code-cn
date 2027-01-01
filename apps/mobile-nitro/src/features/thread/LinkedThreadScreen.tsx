@@ -303,7 +303,7 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
           resolve: m,
           locale,
         });
-  const working = projection !== null && isLinkedThreadWorking(projection);
+  const working = isLinkedThreadWorking(projection, failure);
   // fork: the marker stored on the thread as its owner sent it; nothing is inferred before that.
   const protection = companyProtectionNote(
     projection === null ? null : { source: projection.thread },

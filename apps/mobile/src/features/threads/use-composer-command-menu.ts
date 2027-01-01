@@ -3,6 +3,7 @@ import {
   composerSearchQuery,
   type ComposerTriggerSnapshot,
   continueComposerTrigger,
+  isInlineComposerCommand,
   sameComposerTrigger,
   settleComposerSearch,
 } from "@t3tools/client-runtime/composer-editor/trigger-continuation";
@@ -157,6 +158,7 @@ export function buildComposerSlashCommandItems(
     readonly offersUsageLimits?: boolean;
     /** T3's `/clear` replaces the provider's, which would clear a session T3 still treats as live. */
     readonly offersFreshSession?: boolean;
+    readonly offersCaptain?: boolean;
     readonly offersFork?: boolean;
     readonly offersSideChat?: boolean;
     readonly offersSecret?: boolean;
@@ -202,7 +204,7 @@ export function buildComposerSlashCommandItems(
     });
   }
 
-  // Only the model picker and /secret work inside a message.
+  // The commands below work only at the start of a message (see `isInlineComposerCommand`).
   if (!input.atMessageStart) return items;
   if (input.offersSideChat) {
     for (const [command, description] of [
@@ -235,6 +237,15 @@ export function buildComposerSlashCommandItems(
       command: "clear",
       label: "/clear",
       description: resolve(msg("Start a fresh session")),
+    });
+  }
+  if (input.offersCaptain && "captain".includes(query)) {
+    items.push({
+      id: "cmd:captain",
+      type: "slash-command",
+      command: "captain",
+      label: "/captain",
+      description: resolve(msg("Make this thread a captain that runs other threads")),
     });
   }
   for (const command of input.selectedProviderStatus?.slashCommands ?? []) {
@@ -354,6 +365,7 @@ export function useComposerCommandMenu({
   modelOptions,
   modelProviders,
   onFreshSession,
+  onBecomeCaptain,
   onForkLatest,
   offersSideChat = false,
   onAddSecret,
@@ -386,6 +398,8 @@ export function useComposerCommandMenu({
   readonly modelProviders?: ReadonlyArray<ServerProvider>;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   readonly onFreshSession?: () => void;
+  /** Makes this thread or draft a captain; absent where `/captain` is unavailable. */
+  readonly onBecomeCaptain?: (() => void) | undefined;
   readonly onForkLatest?: ForkLatest | undefined;
   readonly offersSideChat?: boolean;
   /** `/secret` opens the add-secret sheet, which inserts where the command was typed. */
@@ -545,6 +559,7 @@ export function useComposerCommandMenu({
           offersUsageLimits,
           offersFork: onForkLatest !== undefined,
           offersFreshSession: onFreshSession !== undefined,
+          offersCaptain: onBecomeCaptain !== undefined,
           offersSideChat,
           offersSecret: onAddSecret !== undefined,
           offersWrapped: onOpenWrapped !== undefined,
@@ -797,9 +812,7 @@ export function useComposerCommandMenu({
       active = mapped;
       if (
         (item.type === "provider-slash-command" ||
-          (item.type === "slash-command" &&
-            item.command !== "model" &&
-            item.command !== "secret")) &&
+          (item.type === "slash-command" && !isInlineComposerCommand(item.command))) &&
         !isTriggerAtPromptStart(text, active)
       )
         return;
@@ -979,6 +992,11 @@ export function useComposerCommandMenu({
     if (item.type === "slash-command" && item.command === "clear" && onFreshSession) {
       clearTrigger();
       onFreshSession();
+      return;
+    }
+    if (item.type === "slash-command" && item.command === "captain" && onBecomeCaptain) {
+      clearTrigger();
+      onBecomeCaptain();
       return;
     }
     if (
