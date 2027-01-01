@@ -255,12 +255,13 @@ const make = Effect.fnUntraced(function* (guardCompanyData: CompanyDataGuard) {
       return writeMeta("blind_until", blindUntil).pipe(Effect.ignoreCause);
     });
 
-  // 打开查看只记看过的时间，不算会话改过。
+  // 同一会话按 stream_version 递增写入。沿索引倒查，跳过查看事件就停，避免逐条读完整段历史。
   const headSequence = (threadId: ThreadId) =>
     sql<{ readonly head: number | null }>`
-      SELECT MAX(sequence) AS head FROM orchestration_events
+      SELECT sequence AS head FROM orchestration_events
       WHERE aggregate_kind = 'thread' AND stream_id = ${threadId}
         AND event_type NOT IN ('thread.visited', 'thread.visit-recorded')
+      ORDER BY stream_version DESC LIMIT 1
     `.pipe(Effect.map(([row]) => row?.head ?? 0));
 
   /** 应用委派记录，只取汇总要用的字段，不读任务正文。 */

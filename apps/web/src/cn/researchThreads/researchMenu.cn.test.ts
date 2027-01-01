@@ -79,3 +79,11 @@ it("never starts the submenu with a separator", () => {
     expect(submenu.children![0]!.separatorBefore).not.toBe(true);
   }
 });
+
+it("lets a user inspect and release mutual links without offering to create a nested child", () => {
+  const a = thread("a", thread("b"));
+  const b = thread("b", a);
+  expect(shape(a, [a, b])).toEqual(["research[view unlink]"]);
+  expect(shape(b, [a, b])).toEqual(["research[view unlink]"]);
+  expect(shape(a, [a])).toContain("research[view inherit brief blank add unlink]");
+});

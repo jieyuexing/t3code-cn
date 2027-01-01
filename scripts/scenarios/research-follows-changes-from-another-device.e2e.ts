@@ -143,7 +143,7 @@ test(
       const blank = await read(blankId);
       await pick("New with a brief only");
       const brief = await read(await openThreadId(blankId));
-      await expect(composer).toContainText("What I want to research");
+      await expect(composer).toContainText("Task for this thread:");
       for (const thread of [blank, brief]) {
         expect(thread.interactionMode).toBe("plan");
         expect(thread.runtimeMode).toBe("full-access");
@@ -152,7 +152,7 @@ test(
 
       // 首次发送真的跑起来以后，会话仍在计划模式。
       await browser.locator(`[data-sidebar-row$=":${blankId}"]`).first().tap();
-      await expect(composer).not.toContainText("What I want to research");
+      await expect(composer).not.toContainText("Task for this thread:");
       await composer.fill("First question");
       await composer.press("Enter");
       await expect.poll(async () => (await projection(blankId)).runs.length).toBeGreaterThan(0);
@@ -184,6 +184,16 @@ test(
       await expect(nested).toHaveCount(0);
       expect((await read(fork)).tags ?? []).not.toContain(link);
       await app.screenshot("22-plain-fork-stands-alone");
+
+      // 从别的会话打开主会话的面板，只能看到当前仍可见的关联。
+      await pick("View child threads…");
+      const panel = browser.locator('[data-testid="thread-subagents-panel"]');
+      await expect(panel).toContainText("Kept research");
+      await expect(panel).toContainText("Late research");
+      await expect(panel).not.toContainText("Secret research");
+      await app.screenshot("23-visible-child-threads");
+      await panel.getByRole("button", "Kept research").tap();
+      await expect.poll(currentThreadId).toBe(kept);
     } finally {
       await settings(false);
     }

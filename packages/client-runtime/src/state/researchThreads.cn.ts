@@ -169,6 +169,14 @@ function resolveLinks<T extends Linkable>(threads: readonly T[]): ResearchLinks<
   return links;
 }
 
+/** 互挂和多层挂载虽不显示为有效关联，也要先解除才能新建子会话。 */
+export function hasResearchParent<T extends Linkable>(
+  links: ResearchLinks<T>,
+  key: string,
+): boolean {
+  return occupiedByLinks.get(links)?.mounted.has(key) ?? links.has(key);
+}
+
 export function researchChildren<T extends Linkable>(
   threads: readonly T[],
   links: ResearchLinks<T>,
@@ -299,9 +307,8 @@ export function researchLinkProblem<T extends Linkable>(
   const mainKey = keyOf(main);
   if (childKey === mainKey) return "self";
   if (!canLink(child) || !canLink(main)) return "unavailable";
-  const occupied = occupiedByLinks.get(links);
-  if (occupied?.mounted.has(mainKey)) return "main-is-child";
-  if (occupied?.followed.has(childKey)) return "has-children";
+  if (hasResearchParent(links, mainKey)) return "main-is-child";
+  if (occupiedByLinks.get(links)?.followed.has(childKey)) return "has-children";
   const current = links.get(childKey);
   return current !== undefined && keyOf(current) === mainKey ? "linked" : null;
 }

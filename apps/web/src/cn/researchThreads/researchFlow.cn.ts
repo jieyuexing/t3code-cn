@@ -9,6 +9,7 @@ import {
   leaksCompanyData,
   type ResearchBrief,
   researchLinkProblem,
+  hasResearchParent,
   researchLinks,
   researchSummarySources,
   researchTagChanges,
@@ -74,7 +75,7 @@ function liveMain(host: ResearchHost, ref: ScopedThreadRef): Thread | undefined 
   return main !== undefined &&
     main.archivedAt === null &&
     isListedThreadLineage(main.lineage) &&
-    !researchLinks(host.threads()).has(keyOf(main))
+    !hasResearchParent(researchLinks(host.threads()), keyOf(main))
     ? main
     : undefined;
 }

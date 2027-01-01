@@ -2,6 +2,7 @@ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environ
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   researchChildren,
+  hasResearchParent,
   researchLinks,
   researchTagsOf,
 } from "@t3tools/client-runtime/state/research-threads";
@@ -37,7 +38,8 @@ export function researchMenuItems(
 ): ResearchMenuItems {
   if (thread.archivedAt !== null || !isListedThreadLineage(thread.lineage)) return [];
   const links = researchLinks(threads);
-  const main = links.get(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)));
+  const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+  const main = links.get(key);
   const mainShown = visible.some(
     ({ environmentId, id }) => environmentId === main?.environmentId && id === main.id,
   );
@@ -59,6 +61,7 @@ export function researchMenuItems(
   }
   const view = { id: "research:view" as const, label: copy.view };
   const attach = { id: "research:attach" as const, label: copy.attach, icon: "list-tree" };
+  if (!main && hasResearchParent(links, key)) return [submenu([view, unlink])];
   if (main) {
     return [
       attach,
