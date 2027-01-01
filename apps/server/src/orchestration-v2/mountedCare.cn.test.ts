@@ -6,6 +6,7 @@ import {
   EventId,
   MessageId,
   ProjectId,
+  ProviderThreadId,
   RunAttemptId,
   RunId,
   ThreadId,
@@ -99,6 +100,18 @@ const answering = (
     adapter.openSession(input).pipe(
       Effect.map((session) => ({
         ...session,
+        forkThread: ({ sourceProviderThread, targetThreadId }) =>
+          Effect.succeed({
+            ...sourceProviderThread,
+            id: ProviderThreadId.make("provider-thread:" + targetThreadId),
+            appThreadId: targetThreadId,
+            providerSessionId: input.providerSessionId,
+            nativeThreadRef: {
+              driver: session.driver,
+              nativeId: "fork:" + targetThreadId,
+              strength: "strong" as const,
+            },
+          }),
         startTurn: (turn) =>
           Effect.suspend(() => {
             if (hold.refuse !== true) return session.startTurn(turn);
@@ -275,7 +288,12 @@ const undoRecord = (record: { readonly recordId: string }) => ({
 let commands = 0;
 const commandId = () => CommandId.make(`command:mounted:${++commands}`);
 
-const create = (threadId: ThreadId, title: string, worktreePath: string | null = null) =>
+const create = (
+  threadId: ThreadId,
+  title: string,
+  worktreePath: string | null = null,
+  createdBy: "user" | "agent" = "agent",
+) =>
   Orchestrator.OrchestratorV2.use((orchestrator) =>
     orchestrator.dispatch({
       type: "thread.create",
@@ -288,7 +306,7 @@ const create = (threadId: ThreadId, title: string, worktreePath: string | null =
       interactionMode: "default",
       branch: null,
       worktreePath,
-      createdBy: "agent",
+      createdBy,
       creationSource: "web",
     }),
   );
@@ -519,6 +537,50 @@ const withSetup = <A, E, R>(
   });
 
 describe("mounted session care", () => {
+  it.effect(
+    "gives user-created children a role on the first request without importing parent content",
+    () =>
+      withSetup(({ captured }) =>
+        Effect.gen(function* () {
+          const host = yield* Orchestrator.OrchestratorV2;
+          yield* send(main, "parent private text", "user");
+          for (const start of ["blank", "brief", "inherit"] as const) {
+            const id = ThreadId.make("manual-" + start);
+            if (start === "inherit") {
+              yield* host.dispatch({
+                type: "thread.fork",
+                commandId: commandId(),
+                sourceThreadId: main,
+                targetThreadId: id,
+                sourcePoint: { type: "latest_stable" },
+                createdBy: "user",
+                creationSource: "web",
+                keepSourceGrouping: true,
+              });
+            } else {
+              yield* create(id, start, null, "user");
+            }
+            yield* tag(id, researchTagFor(main));
+            assert.equal(yield* runsOf(id), 0);
+            const request = start === "brief" ? "Quoted summary. My task" : "My task";
+            yield* send(id, request, "user");
+            yield* send(id, "continue", "user");
+            const [first, next] = yield* promptsOf(captured, id);
+            assert.include(first, "User-created child thread");
+            assert.include(first, request);
+            assert.include(
+              first,
+              start === "inherit" ? "Inherited history" : "No history was inherited",
+            );
+            if (start !== "inherit") assert.notInclude(first, "parent private text");
+            assert.notInclude(next, "User-created child thread");
+          }
+          assert.notInclude((yield* promptsOf(captured, main))[0], "User-created child thread");
+          assert.notInclude((yield* promptsOf(captured, child))[0], "User-created child thread");
+        }),
+      ),
+  );
+
   it.effect("reports only mounted sessions, once, on turns the main session already runs", () =>
     withSetup(({ captured, hold }) =>
       Effect.gen(function* () {

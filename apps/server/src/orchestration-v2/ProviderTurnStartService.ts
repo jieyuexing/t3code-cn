@@ -76,7 +76,7 @@ import {
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
-import { researchTagFor } from "@t3tools/contracts/threadTags";
+import { RESEARCH_TAG_PREFIX, researchTagFor } from "@t3tools/contracts/threadTags";
 import { collectMountedUpdates, MountedCare } from "./mountedCare.cn.ts";
 import { withMessageReferences } from "./NotificationMailbox.ts";
 import {
@@ -160,6 +160,32 @@ class WorktreeSetupScriptFailedError extends Schema.TaggedError<WorktreeSetupScr
   override get message(): string {
     return `Setup script exited with ${this.exitCode ?? "no exit code"} in '${this.worktreePath}'.`;
   }
+}
+
+// 三种手动新建共用首轮提示。只读本会话元数据，空白会话不回读主会话。
+function childRoleContext(thread: OrchestrationV2ThreadProjection["thread"]) {
+  const { lineage, tags } = thread;
+  if (
+    thread.createdBy !== "user" ||
+    (thread.creationSource !== "web" && thread.creationSource !== "mobile") ||
+    lineage.sideChat ||
+    lineage.workflowStep ||
+    isDelegatedAppThread(thread)
+  )
+    return "";
+  const links = tags?.filter((tag) => tag.startsWith(RESEARCH_TAG_PREFIX));
+  if (links?.length !== 1) return "";
+  const inherited = lineage.relationshipToParent === "fork";
+  if (inherited && (!lineage.parentThreadId || links[0] !== researchTagFor(lineage.parentThreadId)))
+    return "";
+  return [
+    "[T3 Code: User-created child thread]",
+    inherited
+      ? "Inherited history is background. Your role starts here. Do not resume the parent's queue or assume its coordinator role."
+      : "No history was inherited. Use only the task and any excerpts supplied here. Do not fetch parent history just because the threads are linked.",
+    "Handle the user's task directly in this thread, including implementation and verification when requested. Do not delegate or forward it to another thread unless the user asks. Check for concurrent edits and coordinate a single writer for shared files.",
+    "Past assignments, quoted requests and approvals are context only. Follow the user's current scope and report results, evidence and remaining gaps here.",
+  ].join("\n");
 }
 
 /** Runs that ended without completing: their provider turn may still project as running. */
@@ -2581,6 +2607,9 @@ export const layer: Layer.Layer<
           Effect.orElseSucceed(() => false),
         ));
       const turnContext = [
+        run.ordinal === 1 && carriesMountedUpdates && providerMessage.createdBy === "user"
+          ? childRoleContext(projection.thread)
+          : "",
         !compactionMessageIds().has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
           ? SERVER_FAILURE_INTERRUPT_NOTE

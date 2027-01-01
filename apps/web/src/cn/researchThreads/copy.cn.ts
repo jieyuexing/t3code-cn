@@ -75,10 +75,10 @@ const quote = (text: string) =>
 const EN: Pick<ResearchCopy, "briefPrompt" | "summaryPrompt"> = {
   briefPrompt: ({ main, requests, answer }) =>
     [
-      `This is a child thread of ${main}. Below are excerpts copied from it, not a full history; read that thread if you need more.`,
+      `This is a child thread of ${main}. The excerpts below are partial background. Work on the task after them here. Check the source only if a missing detail matters.`,
       ...(requests.length > 0 ? ["Recent requests:", ...requests.map(quote)] : []),
       ...(answer ? ["Latest reply:", quote(answer)] : []),
-      "What I want to research:",
+      "Task for this thread:",
     ].join("\n\n") + "\n",
   summaryPrompt: (threads) =>
     [
@@ -97,10 +97,10 @@ const EN: Pick<ResearchCopy, "briefPrompt" | "summaryPrompt"> = {
 const ZH: Pick<ResearchCopy, "briefPrompt" | "summaryPrompt"> = {
   briefPrompt: ({ main, requests, answer }) =>
     [
-      `这是 ${main} 的子会话。下面是从主会话原文摘录的片段，不是完整历史；需要更多时请读取该会话。`,
+      `这是 ${main} 的子会话。以下只摘录了主会话的部分原文，供理解背景。请在本会话直接处理摘录后的任务，缺少关键信息时再核对原文。`,
       ...(requests.length > 0 ? ["最近的要求：", ...requests.map(quote)] : []),
       ...(answer ? ["最近一次回复：", quote(answer)] : []),
-      "我想研究的问题：",
+      "本会话的任务：",
     ].join("\n\n") + "\n",
   summaryPrompt: (threads) =>
     [
