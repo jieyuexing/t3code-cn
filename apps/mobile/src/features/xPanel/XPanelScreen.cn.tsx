@@ -431,19 +431,6 @@ export function XPanelScreen() {
   }, [initial]);
   const gone = goneKey === webViewKey;
   const remount = () => setMountNonce((nonce) => nonce + 1);
-  // 退出过的 WebView 实例不能再用，只能换一个；先把两栏叫回来。
-  const onRenderProcessGone = () => {
-    resetBar();
-    setFullscreen(false);
-    setSelection(null);
-    setNav({ canGoBack: false, canGoForward: false });
-    stopDubScope(webViewKey);
-    setSource({ tabId: current.id, url: current.url });
-    const now = Date.now();
-    if (now - lastCrash.current > CRASH_RETRY_MS) remount();
-    else setGoneKey(webViewKey);
-    lastCrash.current = now;
-  };
   const navigate = (url: string) => {
     if (gone) remount();
     if (url === source.url && source.tabId === current.id) webView.current?.reload();
@@ -583,6 +570,26 @@ export function XPanelScreen() {
   const clearVideoContext = () => {
     videoRequest.current?.finish();
     setVideoContext(null);
+  };
+
+  // 退出过的 WebView 实例不能再用，只能换一个；先把两栏叫回来，失效页面的入口一起收掉。
+  const onRenderProcessGone = () => {
+    resetBar();
+    setFullscreen(false);
+    setSelection(null);
+    setMenuCommands([]);
+    clearVideoContext();
+    setNav({ canGoBack: false, canGoForward: false });
+    stopDubScope(webViewKey);
+    // 退出事件可能和新开标签、换网址同批到达，渲染闭包里的标签是旧的。
+    const tab = activeTab(tabsRef.current);
+    // 已经切到别的标签：不覆盖它排队中的网址，也不算它的自动重试。
+    if (tab.id !== source.tabId) return;
+    setSource({ tabId: tab.id, url: tab.url });
+    const now = Date.now();
+    if (now - lastCrash.current > CRASH_RETRY_MS) remount();
+    else setGoneKey(webViewKey);
+    lastCrash.current = now;
   };
 
   const startVideoDiscussion = async (input: Parameters<typeof createVideoDiscussionDraft>[0]) => {

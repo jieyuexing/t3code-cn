@@ -115,8 +115,12 @@ vi.mock("../../components/ui/AndroidScreenHeader.android", () => ({
   ),
 }));
 vi.mock("../../components/ui/AndroidAnchoredMenu.android", () => ({
-  AndroidAnchoredMenu: (props: { readonly actions: ReadonlyArray<{ readonly title: string }> }) => (
+  AndroidAnchoredMenu: (props: {
+    readonly actions: ReadonlyArray<{ readonly title: string }>;
+    readonly children?: ReactNode | ((open: () => void) => ReactNode);
+  }) => (
     <div>
+      {typeof props.children === "function" ? props.children(() => {}) : props.children}
       {props.actions.map((item) => (
         <span key={item.title}>{item.title}</span>
       ))}
@@ -284,7 +288,7 @@ vi.mock("./userscriptXhr.cn", () => ({
   abortGmXhr: () => {},
   stopDubScope: () => {},
 }));
-vi.mock("./videoDiscussionStore.cn", () => ({ loadVideoDiscussions: () => [] }));
+vi.mock("./videoDiscussionStore.cn", () => ({ loadVideoDiscussions: () => ({ items: [] }) }));
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { ResearchHost } from "../research/ResearchHost.cn";
@@ -712,4 +716,75 @@ it("渲染进程退出后两栏回来并重挂一次，接着再退就停下等�
 
   await press("Reload");
   expect([app.mounts, app.live]).toEqual([3, true]);
+});
+
+const sourceUrl = () => (app.web as { source: { uri: string } }).source.uri;
+const crash = () => (app.web as { onRenderProcessGone?: () => void }).onRenderProcessGone?.();
+
+it("渲染进程退出和新开标签同批到达时，不把新标签换回旧网址", async () => {
+  await act(async () => {
+    web().onOpenWindow({ nativeEvent: { targetUrl: "https://example.com/after" } });
+    crash();
+  });
+  expect(sourceUrl()).toBe("https://example.com/after");
+  // 那次退出不算新标签的：它自己第一次退出仍自动重挂。
+  await act(async () => void crash());
+  expect([app.live, sourceUrl()]).toEqual([true, "https://example.com/after"]);
+});
+
+it("渲染进程退出和同一标签换网址同批到达时，按新网址重挂", async () => {
+  await act(async () => {
+    web().onNavigationStateChange({ url: "https://example.com/after", loading: false });
+    crash();
+  });
+  expect([app.live, app.mounts, sourceUrl()]).toEqual([true, 2, "https://example.com/after"]);
+});
+
+it("渲染进程退出后 AI 面板不再展示旧视频进度", async () => {
+  await act(async () =>
+    web().onNavigationStateChange({
+      url: "https://www.youtube.com/watch?v=videoAAAAAA",
+      loading: false,
+    }),
+  );
+  await press("AI");
+  const requestId = app.injected.at(-1)!.match(/id-\d+/)![0];
+  await act(async () =>
+    web().onMessage({
+      nativeEvent: {
+        url: "https://www.youtube.com/watch?v=videoAAAAAA",
+        data: JSON.stringify({
+          __t3cn: 1,
+          type: "video-context",
+          requestId,
+          candidates: [
+            {
+              index: 0,
+              count: 1,
+              currentTime: 95,
+              duration: 300,
+              paused: false,
+              ended: false,
+              visibleRatio: 0.9,
+              visibleArea: 96_000,
+              tweetUrl: "",
+              tweetHasTime: false,
+              isQuotedTweet: false,
+              title: "Demo Talk",
+              cues: [{ start: 94, text: "Let's dig into it." }],
+            },
+          ],
+        }),
+      },
+    }),
+  );
+  expect(container.textContent).toContain("Demo Talk");
+  await act(async () => void crash());
+  expect(container.textContent).not.toContain("Demo Talk");
+});
+
+it("没有触摸事件（读屏、键盘）打开「更多」时网页滚动也不收起", async () => {
+  await press("More");
+  await scrollTo(800);
+  expect(button("AI")).toBeDefined();
 });
