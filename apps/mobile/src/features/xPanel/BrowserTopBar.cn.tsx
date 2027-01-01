@@ -42,7 +42,7 @@ export function BrowserTopBar(props: {
   readonly onShowTabs: () => void;
   readonly onShowAi: () => void;
   readonly onMenuAction: (action: BrowserMenuAction) => void;
-  /** 手指碰了顶栏（可能要开菜单）。 */
+  /** 手指碰了顶栏，或打开了「更多」（读屏、键盘打开时没有触摸事件）。 */
   readonly onHold: () => void;
   readonly onOpenEnvironments: () => void;
 }) {
@@ -153,7 +153,10 @@ export function BrowserTopBar(props: {
               <AndroidHeaderIconButton
                 accessibilityLabel={gt({ context: "more browser actions" })`More`}
                 icon="ellipsis"
-                onPress={open}
+                onPress={() => {
+                  props.onHold();
+                  open();
+                }}
               />
             )}
           </AndroidAnchoredMenu>
