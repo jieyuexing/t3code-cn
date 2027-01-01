@@ -6,19 +6,23 @@
 
 ### 结构
 
-| 位置                                                          | 内容                                                                                                                                                                              |
-| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/server/src/http/pluginsHttp.cn.ts`                      | `GET/POST /api/cn/plugins` 与 `GET /api/cn/plugins/bundle`。插件在 `<stateDir>/plugins/<id>/`，启用名单在 `<stateDir>/cn-plugins.json`。同目录旧的 `rail.json` 归应用栏，不算插件 |
-| `apps/web/src/cn/plugins/pluginRuntime.cn.ts`                 | 每台机器一份列表，加载、释放与确认记录                                                                                                                                            |
-| `apps/web/src/cn/plugins/PluginsSettings.cn.tsx`              | 设置页                                                                                                                                                                            |
-| `apps/web/src/cn/plugins/{PluginLauncher,PluginPanel}.cn.tsx` | 新建菜单入口、面板外壳与错误边界                                                                                                                                                  |
-| `scripts/pack-plugin-cn.mjs`                                  | 打包                                                                                                                                                                              |
+| 位置                                                          | 内容                                                                                                                                                                                                            |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/server/src/http/pluginsHttp.cn.ts`                      | `GET/POST /api/cn/plugins` 与 `GET /api/cn/plugins/bundle`。插件在宿主专用的 `<stateDir>/cn-plugins/<id>/`，启用名单在 `<stateDir>/cn-plugins.json`。不读写 `<stateDir>/plugins/`，那里有应用栏旧的 `rail.json` |
+| `apps/web/src/cn/plugins/pluginRuntime.cn.ts`                 | 每台机器一份列表，加载、释放与确认记录                                                                                                                                                                          |
+| `apps/web/src/cn/plugins/PluginsSettings.cn.tsx`              | 设置页                                                                                                                                                                                                          |
+| `apps/web/src/cn/plugins/{PluginLauncher,PluginPanel}.cn.tsx` | 新建菜单入口、面板外壳与错误边界                                                                                                                                                                                |
+| `scripts/pack-plugin-cn.mjs`                                  | 打包                                                                                                                                                                                                            |
 
 - 插件归安装它的机器，只出现在这台机器的线程里。启用名单存在机器上，确认记录存在每个客户端上。
 - 确认按清单与代码的摘要记录。内容一变，旧版立即停下，等用户重新确认。别的程序改了机器上的文件，也不能让新代码悄悄在客户端运行。
 - 插件不在沙箱里，权限与 T3 Code 相同，所以启用前必须确认。
 - 代码用同步的内联 `<script>` 执行。桌面 CSP 允许内联，不允许 `eval` 和 `blob:`，不要为插件放宽它。
+- 插件根目录必须是真实目录，是链接就拒绝。更新时旧版先改名留底，换名失败会还原。
+- 卸载请求带上界面看到的摘要，机器上的内容已变就返回 409 并刷新。损坏的插件没有摘要，传 `null`，只有它仍然损坏才删。
 - 卸载只删安装目录，不动插件在客户端保存的内容。
+- 开着的插件标签会保存，标题跟随正在运行的版本和界面语言。关掉的插件标签不进「重新打开」历史。两个上游存储版本号都不递增，没有插件的旧版会显示一个可关闭的空白标签。
+- 面板属于 `ChatView` 传入的线程，不读主窗口路由，侧聊和弹出窗口里也是如此。
 - 其他窗口或设备改了启用状态后，本窗口在重新获得焦点、重连或打开设置页时更新。
 - 手机端没有插件。
 
@@ -56,7 +60,7 @@ node scripts/pack-plugin-cn.mjs <源码目录> <输出目录>
 
 1. 对照最终的清单、`host` 接口和插件目录。上游自己编译 TypeScript 入口，插件直接装源码目录，不再需要打包。
 2. 删除上表的文件、`/api/cn/plugins` 路由和下文「插件」一行的挂载点。
-3. 右侧面板里保存的 `plugin` 标签若与上游格式不同，在 `rightPanelStore.ts` 的迁移里丢弃。
+3. 插件目录不同（上游用 `plugins/`），需要重新安装。右侧面板里保存的 `plugin` 标签若与上游格式不同，在 `rightPanelStore.ts` 的迁移里丢弃。
 4. 用户在上游的设置页重新启用并确认一次。笔记存在客户端，不用迁移。
 
 ## 内置定制模块
@@ -82,7 +86,7 @@ node scripts/pack-plugin-cn.mjs <源码目录> <输出目录>
 
 ## 上游挂载点
 
-- 插件：`apps/web/src/{appInit.tsx,rightPanelStore.ts,closedViewStore.ts,reopenClosedView.ts}`、`apps/web/src/components/{RightPanelTabs.tsx,chat/RightPanelSurfaceContent.tsx,chat/composerFocusRedirect.ts}`、`apps/web/src/components/settings/{SettingsSidebarNav.tsx,settingsSearch.ts}`、`apps/web/src/routes/_chat.settings.plugins.tsx`、`apps/web/src/routeTree.gen.ts`
+- 插件：`apps/web/src/{appInit.tsx,rightPanelStore.ts,closedViewStore.ts}`、`apps/web/src/components/{ChatView.tsx,RightPanelTabs.tsx,chat/RightPanelSurfaceContent.tsx,chat/composerFocusRedirect.ts}`、`apps/web/src/components/settings/{SettingsSidebarNav.tsx,settingsSearch.ts}`、`apps/web/src/routes/_chat.settings.plugins.tsx`、`apps/web/src/routeTree.gen.ts`
 - 应用栏：`apps/web/src/components/ChatView.tsx`
 - 详情卡 Plan：`apps/web/src/components/chat/{threadDetailsItems.ts,ThreadDetailsPanel.tsx,ThreadDetailsCard.tsx,TimelineWorkGroupRows.tsx}`
 - 网页引文：`apps/web/src/lib/composerContextRecords.ts`、`apps/web/src/components/composerContextPresentation.tsx`、`apps/web/src/components/chat/UserMessageContextChips.tsx`、`packages/shared/{package.json,src/composerContextReferences.ts,src/composerContextReferences.test.ts}`
