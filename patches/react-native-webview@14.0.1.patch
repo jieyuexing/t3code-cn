@@ -91,28 +91,49 @@ index 1b5c4c9f83159f15f710851e52558944b592d113..fbad36b20b31785bcc4c0533fab88441
  
          ArrayList<String> requestedAndroidPermissions = new ArrayList<>();
 diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java b/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
-index 80c68034b193a47bedb56ca527352de9548e8ac6..966a35bbbd72395ef720719695f8a63d12ca3c58 100644
+index 80c68034b193a47bedb56ca527352de9548e8ac6..6b387e1c9cae5488b546b4be30f954a8e2d1e0d4 100644
 --- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
 +++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
-@@ -9,6 +9,7 @@ import android.view.Menu;
+@@ -9,6 +9,8 @@ import android.view.Menu;
  import android.view.MenuItem;
  import android.view.MotionEvent;
  import android.view.View;
 +import android.view.ViewConfiguration;
++import android.view.WindowInsets;
  import android.webkit.JavascriptInterface;
  import android.webkit.ValueCallback;
  import android.webkit.WebChromeClient;
-@@ -103,6 +104,9 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -103,6 +105,29 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
          this.hasScrollEvent = hasScrollEvent;
      }
  
 +    // t3code-cn fork: 只有接了 onMediaCaptureRequest 的 WebView 才可能放行摄像头/麦克风
 +    public boolean hasOnMediaCaptureRequest = false;
 +
++    private @Nullable RNCWebViewInsetsClipper mInsetsClipper;
++
++    // t3code-cn fork: 默认关，只有浏览器面板打开，App 里其他 WebView 行为不变。
++    public void setClipsInsetsToBounds(boolean clips) {
++        if (clips == (mInsetsClipper != null)) return;
++        if (clips) {
++            mInsetsClipper = new RNCWebViewInsetsClipper(this);
++        } else {
++            mInsetsClipper.dispose();
++            mInsetsClipper = null;
++        }
++    }
++
++    @Override
++    public WindowInsets dispatchApplyWindowInsets(WindowInsets insets) {
++        if (mInsetsClipper == null) return super.dispatchApplyWindowInsets(insets);
++        super.dispatchApplyWindowInsets(mInsetsClipper.clip(insets));
++        return insets;
++    }
++
      public void setNestedScrollEnabled(boolean nestedScrollEnabled) {
          this.nestedScrollEnabled = nestedScrollEnabled;
      }
-@@ -122,14 +126,55 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -122,14 +147,55 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
          cleanupCallbacksAndDestroy();
      }
  
@@ -171,6 +192,110 @@ index 80c68034b193a47bedb56ca527352de9548e8ac6..966a35bbbd72395ef720719695f8a63d
      @Override
      protected void onSizeChanged(int w, int h, int ow, int oh) {
          super.onSizeChanged(w, h, ow, oh);
+diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewInsetsClipper.java b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewInsetsClipper.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..7bdafd7a9fa8a24cffd811f9a921dd6e2178725a
+--- /dev/null
++++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewInsetsClipper.java
+@@ -0,0 +1,98 @@
++package com.reactnativecommunity.webview;
++
++import android.graphics.Rect;
++import android.view.View;
++import android.view.ViewTreeObserver;
++import android.view.WindowInsets;
++
++import androidx.annotation.Nullable;
++import androidx.core.graphics.Insets;
++import androidx.core.view.DisplayCutoutCompat;
++import androidx.core.view.WindowInsetsCompat;
++
++import java.util.Arrays;
++import java.util.Collections;
++
++// t3code-cn fork: 新版系统 WebView 会把整个窗口的系统栏高度交给网页的 env(safe-area-inset-*)，
++// 上下有原生栏时网页重复避让。这里只交给它实际压住本 View 的部分，见 fork-notes/x-panel.md。
++class RNCWebViewInsetsClipper implements View.OnAttachStateChangeListener, ViewTreeObserver.OnPreDrawListener {
++    private static final int[] TYPES = {
++            WindowInsetsCompat.Type.statusBars(),
++            WindowInsetsCompat.Type.navigationBars(),
++            WindowInsetsCompat.Type.captionBar(),
++            WindowInsetsCompat.Type.ime(),
++            WindowInsetsCompat.Type.displayCutout(),
++    };
++
++    private final View view;
++    private final int[] location = new int[2];
++    private @Nullable WindowInsets source;
++    private @Nullable Insets[] delivered;
++
++    RNCWebViewInsetsClipper(View view) {
++        this.view = view;
++        view.addOnAttachStateChangeListener(this);
++        if (view.isAttachedToWindow()) onViewAttachedToWindow(view);
++    }
++
++    void dispose() {
++        view.removeOnAttachStateChangeListener(this);
++        view.getViewTreeObserver().removeOnPreDrawListener(this);
++        view.requestApplyInsets();
++    }
++
++    WindowInsets clip(WindowInsets insets) {
++        source = insets;
++        WindowInsetsCompat compat = WindowInsetsCompat.toWindowInsetsCompat(insets);
++        delivered = overlap(compat);
++        WindowInsetsCompat.Builder builder = new WindowInsetsCompat.Builder(compat);
++        Insets cutout = delivered[TYPES.length - 1];
++        if (compat.getDisplayCutout() != null) {
++            builder.setDisplayCutout(Insets.NONE.equals(cutout) ? null : new DisplayCutoutCompat(
++                    new Rect(cutout.left, cutout.top, cutout.right, cutout.bottom),
++                    Collections.<Rect>emptyList()));
++        }
++        for (int i = 0; i < TYPES.length; i++) {
++            builder.setInsets(TYPES[i], delivered[i]);
++        }
++        WindowInsets result = builder.build().toWindowInsets();
++        return result != null ? result : insets;
++    }
++
++    private Insets[] overlap(WindowInsetsCompat insets) {
++        view.getLocationInWindow(location);
++        View root = view.getRootView();
++        int right = root.getWidth() - location[0] - view.getWidth();
++        int bottom = root.getHeight() - location[1] - view.getHeight();
++        Insets[] result = new Insets[TYPES.length];
++        for (int i = 0; i < TYPES.length; i++) {
++            Insets inset = insets.getInsets(TYPES[i]);
++            result[i] = Insets.of(
++                    Math.max(0, inset.left - Math.max(0, location[0])),
++                    Math.max(0, inset.top - Math.max(0, location[1])),
++                    Math.max(0, inset.right - Math.max(0, right)),
++                    Math.max(0, inset.bottom - Math.max(0, bottom)));
++        }
++        return result;
++    }
++
++    // 收起顶栏、旋转屏幕等只挪动或改变 View 大小时系统不会重发 insets，这里在重叠量变化时补发。
++    @Override
++    public boolean onPreDraw() {
++        if (source != null && !Arrays.equals(delivered, overlap(WindowInsetsCompat.toWindowInsetsCompat(source)))) {
++            view.requestApplyInsets();
++        }
++        return true;
++    }
++
++    @Override
++    public void onViewAttachedToWindow(View attached) {
++        view.getViewTreeObserver().addOnPreDrawListener(this);
++        view.requestApplyInsets();
++    }
++
++    @Override
++    public void onViewDetachedFromWindow(View detached) {
++        view.getViewTreeObserver().removeOnPreDrawListener(this);
++    }
++}
 diff --git a/android/src/main/java/com/reactnativecommunity/webview/events/TopMediaCaptureRequestEvent.kt b/android/src/main/java/com/reactnativecommunity/webview/events/TopMediaCaptureRequestEvent.kt
 new file mode 100644
 index 0000000000000000000000000000000000000000..e2b7e4eedff3d4545a1c6d78fae58eeda0277d36
@@ -202,7 +327,7 @@ index 0000000000000000000000000000000000000000..e2b7e4eedff3d4545a1c6d78fae58eed
 +    rctEventEmitter.receiveEvent(viewTag, eventName, mEventData)
 +}
 diff --git a/android/src/newarch/com/reactnativecommunity/webview/RNCWebViewManager.java b/android/src/newarch/com/reactnativecommunity/webview/RNCWebViewManager.java
-index fa8efb88e2b7c09afbfe473363cdb29af964563c..b2294267a3e41ccbad4da157bb97f9fd39f008f7 100644
+index fa8efb88e2b7c09afbfe473363cdb29af964563c..c2a530fcb9f24800d1ebe385e41378405c3332cc 100644
 --- a/android/src/newarch/com/reactnativecommunity/webview/RNCWebViewManager.java
 +++ b/android/src/newarch/com/reactnativecommunity/webview/RNCWebViewManager.java
 @@ -21,6 +21,7 @@ import com.reactnativecommunity.webview.events.TopLoadingErrorEvent;
@@ -213,7 +338,7 @@ index fa8efb88e2b7c09afbfe473363cdb29af964563c..b2294267a3e41ccbad4da157bb97f9fd
  import com.reactnativecommunity.webview.events.TopMessageEvent;
  import com.reactnativecommunity.webview.events.TopOpenWindowEvent;
  import com.reactnativecommunity.webview.events.TopRenderProcessGoneEvent;
-@@ -214,6 +215,12 @@ public class RNCWebViewManager extends ViewGroupManager<RNCWebViewWrapper>
+@@ -214,6 +215,18 @@ public class RNCWebViewManager extends ViewGroupManager<RNCWebViewWrapper>
          mRNCWebViewManagerImpl.setHasOnOpenWindowEvent(view, hasEvent);
      }
  
@@ -223,10 +348,16 @@ index fa8efb88e2b7c09afbfe473363cdb29af964563c..b2294267a3e41ccbad4da157bb97f9fd
 +        view.getWebView().hasOnMediaCaptureRequest = hasEvent;
 +    }
 +
++    @Override
++    @ReactProp(name = "clipsInsetsToBounds")
++    public void setClipsInsetsToBounds(RNCWebViewWrapper view, boolean value) {
++        view.getWebView().setClipsInsetsToBounds(value);
++    }
++
      @Override
      @ReactProp(name = "mediaPlaybackRequiresUserAction")
      public void setMediaPlaybackRequiresUserAction(RNCWebViewWrapper view, boolean value) {
-@@ -539,6 +546,7 @@ public class RNCWebViewManager extends ViewGroupManager<RNCWebViewWrapper>
+@@ -539,6 +552,7 @@ public class RNCWebViewManager extends ViewGroupManager<RNCWebViewWrapper>
          export.put(TopRenderProcessGoneEvent.EVENT_NAME, MapBuilder.of("registrationName", "onRenderProcessGone"));
          export.put(TopCustomMenuSelectionEvent.EVENT_NAME, MapBuilder.of("registrationName", "onCustomMenuSelection"));
          export.put(TopOpenWindowEvent.EVENT_NAME, MapBuilder.of("registrationName", "onOpenWindow"));
@@ -235,7 +366,7 @@ index fa8efb88e2b7c09afbfe473363cdb29af964563c..b2294267a3e41ccbad4da157bb97f9fd
      }
  
 diff --git a/src/RNCWebViewNativeComponent.ts b/src/RNCWebViewNativeComponent.ts
-index ca3af151a378c516266ae965a44898920e831172..5027e6ae6a1ece481d95c51910bfdb95a985f99d 100644
+index ca3af151a378c516266ae965a44898920e831172..f17f25750e551acb73164392bbb454129b7f2151 100644
 --- a/src/RNCWebViewNativeComponent.ts
 +++ b/src/RNCWebViewNativeComponent.ts
 @@ -33,6 +33,13 @@ export type WebViewMessageEvent = Readonly<{
@@ -252,12 +383,13 @@ index ca3af151a378c516266ae965a44898920e831172..5027e6ae6a1ece481d95c51910bfdb95
  export type WebViewHttpErrorEvent = Readonly<{
    url: string;
    loading: boolean;
-@@ -254,6 +261,8 @@ export interface NativeProps extends ViewProps {
+@@ -254,6 +261,9 @@ export interface NativeProps extends ViewProps {
    onMessage: DirectEventHandler<WebViewMessageEvent>;
    onOpenWindow?: DirectEventHandler<WebViewOpenWindowEvent>;
    hasOnOpenWindowEvent?: boolean;
 +  onMediaCaptureRequest?: DirectEventHandler<WebViewMediaCaptureRequestEvent>;
 +  hasOnMediaCaptureRequest?: boolean;
++  clipsInsetsToBounds?: boolean;
    onScroll?: DirectEventHandler<ScrollEvent>;
    onShouldStartLoadWithRequest: DirectEventHandler<ShouldStartLoadRequestEvent>;
    showsHorizontalScrollIndicator?: WithDefault<boolean, true>;
