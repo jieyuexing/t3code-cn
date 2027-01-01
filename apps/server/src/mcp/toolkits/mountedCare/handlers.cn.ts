@@ -10,7 +10,7 @@ import type * as Tool from "effect/ai/Tool";
 
 import {
   actorFence,
-  changesBetween,
+  hiddenByMode,
   inverseOperation,
   listMounted,
   recipientModels,
@@ -18,8 +18,8 @@ import {
   MountedCare,
   mountedExcerpt,
   mountedRefusal,
+  mountedReport,
   narrowestModes,
-  snapshotOf,
   type MountedViewer,
   MOUNTED_EXCERPT_CHARS,
   type MountedCareCommand,
@@ -111,6 +111,16 @@ const callerContext = Effect.fn("mcp.mountedCare.caller")(function* () {
 });
 
 const notMounted = "That session is not mounted under this thread or accessible to it.";
+const modeNotice =
+  "Some sessions mounted under this thread are left out: they run with broader permissions, or outside plan mode, than this turn. Match the modes to see them.";
+
+const modeHidden = (viewer: MountedViewer, since: number, threadId?: ThreadId) =>
+  hiddenByMode(viewer, since, threadId).pipe(Effect.mapError(unavailable));
+
+const refuseUnlisted = (viewer: MountedViewer, since: number, threadId: ThreadId) =>
+  modeHidden(viewer, since, threadId).pipe(
+    Effect.flatMap((hidden) => invalid(hidden ? `${notMounted} ${modeNotice}` : notMounted)),
+  );
 
 const stateOperation = (thread: OrchestrationV2ThreadShell): MountedOperation =>
   thread.settledOverride === "settled" ? "restore" : "settle";
@@ -122,24 +132,31 @@ const readProgress = Effect.fn("mcp.mountedCare.progress")(function* (input: Inp
   const mounted = (yield* listMounted(viewer).pipe(Effect.mapError(unavailable))).filter(
     ({ thread }) => input.threadId === undefined || thread.id === input.threadId,
   );
-  if (input.threadId !== undefined && mounted.length === 0) return yield* invalid(notMounted);
+  if (input.threadId !== undefined && mounted.length === 0) {
+    return yield* refuseUnlisted(viewer, since, input.threadId);
+  }
   const offset = input.cursor ?? 0;
-  const page = mounted
-    .toSorted(
-      (left, right) =>
-        DateTime.toEpochMillis(right.thread.updatedAt) -
-        DateTime.toEpochMillis(left.thread.updatedAt),
-    )
-    .slice(offset, offset + PAGE);
   const now = yield* Clock.currentTimeMillis;
-  const sessions = yield* Effect.gen(function* () {
+  const { sessions, related } = yield* Effect.gen(function* () {
     const cursors = yield* care.cursors(caller.id);
-    return yield* Effect.forEach(page, ({ thread, sequence }) =>
+    const reports = yield* Effect.forEach(mounted, ({ thread, sequence }) =>
+      mountedReport(viewer, thread, cursors.get(thread.id)).pipe(
+        Effect.map((report) => ({ thread, sequence, ...report })),
+      ),
+    );
+    // 要决定、失败和等用户的排前面，其余按最近更新。
+    const page = reports
+      .toSorted(
+        (left, right) =>
+          Number(right.urgent || right.waitsForUser) - Number(left.urgent || left.waitsForUser) ||
+          DateTime.toEpochMillis(right.thread.updatedAt) -
+            DateTime.toEpochMillis(left.thread.updatedAt),
+      )
+      .slice(offset, offset + PAGE);
+    const sessions = yield* Effect.forEach(page, (report) =>
       Effect.gen(function* () {
-        const run = yield* care.finishedRun(thread.id);
+        const { thread, sequence, run, snapshot, changes, background } = report;
         const touchedAt = yield* care.touchedAt(thread.id);
-        const snapshot = snapshotOf(thread, run);
-        const changes = changesBetween(cursors.get(thread.id), snapshot);
         const excerpt =
           input.threadId !== undefined ||
           changes.includes("round_finished") ||
@@ -163,6 +180,7 @@ const readProgress = Effect.fn("mcp.mountedCare.progress")(function* (input: Inp
           latestRound: run?.status ?? null,
           changes,
           version: yield* care.issueVersion(caller.id, thread.id, sequence),
+          ...(background === undefined ? {} : { background }),
           blocked: {
             ...(rename === null ? {} : { rename }),
             ...(state === null ? {} : { [operation]: state }),
@@ -171,15 +189,20 @@ const readProgress = Effect.fn("mcp.mountedCare.progress")(function* (input: Inp
         };
       }),
     );
+    return { sessions, related: new Map(page.map((item) => [item.thread.id, item.related])) };
   }).pipe(Effect.mapError(unavailable));
+  const hidden = input.threadId === undefined && (yield* modeHidden(viewer, since));
   const visible = yield* releasable(
     viewer,
     since,
     sessions.map((session) => session.threadId),
+    false,
+    related,
   ).pipe(Effect.mapError(unavailable));
   return {
     sessions: sessions.filter((session) => visible.has(session.threadId)),
     nextCursor: offset + PAGE < mounted.length ? offset + PAGE : null,
+    ...(hidden ? { notice: modeNotice } : {}),
   };
 });
 
@@ -192,12 +215,14 @@ const readHistory = Effect.fn("mcp.mountedCare.history")(function* (input: Input
     .listRecords(caller.id, input.threadId, offset)
     .pipe(Effect.mapError(unavailable));
   const page = rows.slice(0, PAGE);
+  const hidden = yield* modeHidden(viewer, since, input.threadId);
   const visible = yield* releasable(viewer, since, [
     ...new Set(page.map((record) => record.threadId)),
   ]).pipe(Effect.mapError(unavailable));
   return {
     records: page.filter((record) => visible.has(record.threadId)).map(recordView),
     nextCursor: rows.length > PAGE ? offset + PAGE : null,
+    ...(hidden ? { notice: modeNotice } : {}),
   };
 });
 
@@ -223,7 +248,9 @@ const mountedTarget = Effect.fn("mcp.mountedCare.target")(function* (threadId: T
   const context = yield* callerContext();
   const mounted = yield* listMounted(context.viewer).pipe(Effect.mapError(unavailable));
   const target = mounted.find(({ thread }) => thread.id === threadId)?.thread;
-  if (target === undefined) return yield* invalid(notMounted);
+  if (target === undefined) {
+    return yield* refuseUnlisted(context.viewer, context.since, threadId);
+  }
   return { ...context, target };
 });
 

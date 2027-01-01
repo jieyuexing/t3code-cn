@@ -9,6 +9,7 @@ import {
   ProviderThreadId,
   RunAttemptId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -58,6 +59,14 @@ import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as Ws from "../ws.ts";
 import * as EffectWorker from "./EffectWorker.ts";
+import * as EventSink from "./EventSink.ts";
+import {
+  addedUrgentBackground,
+  backgroundSnapshot,
+  collectBackground,
+  type DelegatedSession,
+  type DelegatedTaskRow,
+} from "./mountedBackground.cn.ts";
 import {
   collectMountedUpdates,
   MountedCare,
@@ -212,6 +221,7 @@ interface Session {
   readonly settled: boolean;
   readonly blocked: { readonly rename?: string; readonly settle?: string };
   readonly untrustedExcerpt?: string;
+  readonly background?: Record<string, number | boolean>;
 }
 
 interface RecordView {
@@ -248,6 +258,7 @@ const succeed = (args: Record<string, unknown>, caller?: ThreadId) =>
         readonly sessions: ReadonlyArray<Session>;
         readonly records: ReadonlyArray<RecordView>;
         readonly record: RecordView;
+        readonly notice?: string;
       };
     }),
   );
@@ -906,7 +917,7 @@ describe("mounted session care", () => {
         yield* awaitRun(started, "completed");
         yield* drain;
 
-        // 客户端的直接操作（ws 入口记录）算人工活动；已读水位回执不算。
+        // 客户端的直接操作（ws 入口记录）算人工活动；打开查看、挂载和摘挂不算。
         const care = yield* MountedCare;
         const visit = (opened: boolean) =>
           noteHumanCommand(care, {
@@ -916,9 +927,20 @@ describe("mounted session care", () => {
             visitedAt: "1970-01-02T00:00:00.000Z",
             ...(opened ? { opened } : {}),
           });
+        const clientTag = (value: string) =>
+          noteHumanCommand(care, {
+            type: "thread.tag.set",
+            commandId: commandId(),
+            threadId: child,
+            tag: value,
+            tagged: true,
+          });
         yield* visit(false);
-        assert.isUndefined((yield* sessionOf(child)).blocked.rename);
         yield* visit(true);
+        yield* clientTag(researchTagFor(main));
+        assert.isNull(yield* care.touchedAt(child));
+        assert.isUndefined((yield* sessionOf(child)).blocked.rename);
+        yield* clientTag("mine");
         yield* attempt("rename", /active in it within the last 30 minutes/);
         yield* TestClock.adjust("31 minutes");
 
@@ -1195,6 +1217,22 @@ describe("mounted session care", () => {
           threadId: child,
           visitedAt: "1970-01-02T00:00:00.000Z",
           opened: true,
+        });
+        for (const tagged of [false, true]) {
+          yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+            type: "thread.tag.set",
+            commandId: commandId(),
+            threadId: child,
+            tag: researchTagFor(main),
+            tagged,
+          });
+        }
+        assert.isUndefined((yield* sessionOf(child)).blocked.rename);
+        yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+          type: "thread.metadata.update",
+          commandId: commandId(),
+          threadId: child,
+          title: "人改的",
         });
         assert.match((yield* sessionOf(child)).blocked.rename!, /last 30 minutes/);
       }).pipe(during(hold, main)),
@@ -2507,5 +2545,355 @@ describe("mounted session care", () => {
         assert.isNull(yield* care.touchedAt(child));
       }).pipe(during(hold, main)),
     ),
+  );
+
+  it.effect("lets a look pass but never undoes over a person's action", () =>
+    withSetup(({ hold }) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const care = yield* MountedCare;
+        const open = Effect.gen(function* () {
+          const command = {
+            type: "thread.visit",
+            commandId: commandId(),
+            threadId: child,
+            visitedAt: DateTime.formatIso(yield* DateTime.now),
+            opened: true,
+          } as const;
+          yield* noteHumanCommand(care, command);
+          yield* orchestrator.dispatch(command);
+        });
+
+        // 读进度之后只是被打开过，版本仍然有效。
+        const { version } = yield* sessionOf(child);
+        yield* open;
+        const renamed = (yield* succeed({
+          action: "maintain_mounted",
+          threadId: child,
+          operation: "rename",
+          title: "看过之后改名",
+          reason: "测试整理",
+          version,
+        })).record;
+        yield* open;
+        yield* succeed(undoRecord(renamed));
+
+        const settled = yield* maintain("settle");
+        yield* open;
+        yield* succeed(undoRecord(settled));
+
+        const again = yield* maintain("rename", { title: "再改一次" });
+        yield* noteHumanCommand(care, {
+          type: "thread.pin",
+          commandId: commandId(),
+          threadId: child,
+        });
+        yield* TestClock.adjust("31 minutes");
+        yield* refused(undoRecord(again), /A person acted in the session after this record/);
+        assert.equal((yield* threadOf(child)).title, "再改一次");
+      }).pipe(during(hold, main)),
+    ),
+  );
+
+  it.effect("says a session is left out only for the modes, never for company data", () =>
+    withSetup(({ hold }) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        yield* Effect.gen(function* () {
+          const narrow = yield* orchestrator.dispatch({
+            type: "thread.runtime-mode.set",
+            commandId: commandId(),
+            threadId: main,
+            runtimeMode: "approval-required",
+          });
+          assert.isDefined(narrow);
+          const listed = yield* succeed({ action: "mounted_progress" });
+          assert.deepEqual(listed.sessions, []);
+          assert.match(listed.notice!, /broader permissions, or outside plan mode/);
+          assert.notInclude(JSON.stringify(listed), child);
+          yield* refused({ action: "mounted_progress", threadId: child }, /broader permissions/);
+          const unknown = yield* call({ action: "mounted_progress", threadId: other });
+          assert.notInclude(JSON.stringify(unknown.content), "broader permissions");
+          yield* tag(child, COMPANY_MARKER_TAG);
+          assert.isUndefined((yield* succeed({ action: "mounted_progress" })).notice);
+        }).pipe(during(hold, main));
+      }),
+    ),
+  );
+
+  it.effect("reports the work a mounted session delegated, and only what may be seen", () =>
+    withSetup(({ captured, hold }) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const lastPrompt = promptsOf(captured, main).pipe(Effect.map((prompts) => prompts.at(-1)!));
+        const counts = (values: Partial<Record<string, number | boolean>>) =>
+          JSON.stringify({
+            running: 0,
+            waitingForUser: 0,
+            blocked: 0,
+            failed: 0,
+            unreceived: 0,
+            ...values,
+          });
+        yield* send(main, "开始", "user");
+
+        // 子会话在自己的一轮里派出任务，任务停在运行中。
+        const childGate = yield* Deferred.make<void>();
+        const taskGate = yield* Deferred.make<void>();
+        hold.gate = childGate;
+        const started = yield* dispatchMessage(child, "派出去", "agent");
+        yield* awaitRun(started, "running");
+        hold.gate = taskGate;
+        yield* drain;
+        const run = (yield* orchestrator.getThreadProjection(child)).runs.at(-1)!;
+        yield* orchestrator.dispatch({
+          type: "delegated_task.request",
+          createdBy: "agent",
+          creationSource: "mcp",
+          commandId: commandId(),
+          parentThreadId: child,
+          parentRunId: run.id,
+          parentNodeId: run.rootNodeId!,
+          task: "机密任务正文",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          completionWake: "always",
+        });
+        yield* drain;
+        const task = (yield* orchestrator.getThreadProjection(child)).subagents[0]!;
+        const grandchild = task.childThreadId!;
+        const [taskRun] = (yield* orchestrator.getThreadProjection(grandchild)).runs;
+        yield* awaitRun({ threadId: grandchild, sequence: 1, runId: taskRun!.id }, "running");
+        hold.gate = undefined;
+        yield* Deferred.succeed(childGate, undefined);
+        yield* awaitRun(started, "completed");
+        yield* drain;
+
+        yield* send(main, "进展", "user");
+        assert.include(yield* lastPrompt, `"background":${counts({ running: 1 })}`);
+        assert.notInclude(yield* lastPrompt, grandchild);
+        assert.notInclude(yield* lastPrompt, "机密任务正文");
+        yield* send(main, "没有变化", "user");
+        assert.notInclude(yield* lastPrompt, UPDATES);
+
+        // 原生子代理不算后台任务。
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("event:mounted:native"),
+              type: "subagent.updated",
+              threadId: child,
+              runId: run.id,
+              occurredAt: yield* DateTime.now,
+              payload: {
+                ...task,
+                id: `${task.id}:native` as typeof task.id,
+                origin: "provider_native",
+                childThreadId: null,
+                status: "running",
+              },
+            },
+          ],
+        });
+
+        // 只有任务在等审批，子会话自己没有新轮次。
+        const now = yield* DateTime.now;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("event:mounted:approval"),
+              type: "runtime-request.updated",
+              threadId: grandchild,
+              runId: taskRun!.id,
+              occurredAt: now,
+              payload: {
+                id: RuntimeRequestId.make("request:mounted:approval"),
+                nodeId: taskRun!.rootNodeId!,
+                providerTurnId: null,
+                nativeRequestRef: null,
+                kind: "command",
+                status: "pending",
+                responseCapability: { type: "message" },
+                createdAt: now,
+                resolvedAt: null,
+              },
+            },
+          ],
+        });
+        yield* Effect.gen(function* () {
+          const session = yield* sessionOf(child);
+          assert.equal(JSON.stringify(session.background), counts({ waitingForUser: 1 }));
+          assert.deepEqual(session.changes, ["background"]);
+          yield* refused(
+            {
+              action: "maintain_mounted",
+              threadId: child,
+              operation: "settle",
+              reason: "不该成功",
+              version: session.version,
+            },
+            /it is running, queued, or waiting/,
+          );
+        }).pipe(during(hold, main));
+        // 上面整理用的那一轮已把这次变化带走。
+        const reported = (yield* promptsOf(captured, main)).at(-1)!;
+        assert.include(reported, '"changes":["background"]');
+        assert.include(reported, `"background":${counts({ waitingForUser: 1 })}`);
+
+        // 任务会话超出主会话本轮模式：不计数，只说明有没计的。
+        const narrow = (threadId: ThreadId, runtimeMode: "approval-required" | "full-access") =>
+          orchestrator.dispatch({
+            type: "thread.runtime-mode.set",
+            commandId: commandId(),
+            threadId,
+            runtimeMode,
+          });
+        yield* narrow(main, "approval-required");
+        yield* narrow(child, "approval-required");
+        yield* Effect.gen(function* () {
+          const session = yield* sessionOf(child);
+          assert.equal(JSON.stringify(session.background), counts({ partial: true }));
+        }).pipe(during(hold, main));
+        yield* narrow(main, "full-access");
+
+        // 公司资料挡住的任务连有无都不说。
+        yield* tag(grandchild, COMPANY_MARKER_TAG);
+        yield* Effect.gen(function* () {
+          const session = yield* sessionOf(child);
+          assert.notEqual(session.background?.partial, true);
+          assert.equal(session.background?.waitingForUser ?? 0, 0);
+          assert.equal(session.background?.running ?? 0, 0);
+        }).pipe(during(hold, main));
+        assert.equal(yield* runsOf(main), (yield* promptsOf(captured, main)).length);
+        yield* Deferred.succeed(taskGate, undefined);
+      }),
+    ),
+  );
+
+  it.effect("puts a failed session ahead of the ordinary eight", () =>
+    withSetup(({ captured, hold }) =>
+      Effect.gen(function* () {
+        for (let index = 0; index < 8; index++) {
+          const id = ThreadId.make(`thread:ordinary:${index}`);
+          yield* create(id, `普通 ${index}`);
+          yield* tag(id, researchTagFor(main));
+        }
+        const failed = ThreadId.make("thread:failed");
+        yield* create(failed, "失败的");
+        yield* tag(failed, researchTagFor(main));
+        yield* TestClock.adjust("1 minute");
+        hold.refuse = true;
+        yield* dispatchMessage(failed, "会失败", "agent");
+        yield* drain;
+
+        yield* send(main, "进展", "user");
+        const [prompt] = yield* promptsOf(captured, main);
+        assert.include(prompt!, failed);
+        assert.include(prompt!, '"moreLater":2');
+        yield* Effect.gen(function* () {
+          assert.equal((yield* progress())[0]!.threadId, failed);
+        }).pipe(during(hold, main));
+      }),
+    ),
+  );
+});
+
+describe("mounted background", () => {
+  const row = (
+    child: string,
+    status: DelegatedTaskRow["status"],
+    extra: Partial<DelegatedTaskRow> = {},
+  ): DelegatedTaskRow => ({
+    childThreadId: ThreadId.make(child),
+    remoteKey: null,
+    status,
+    delivery: "delivered",
+    cancelled: false,
+    openQuestions: false,
+    ...extra,
+  });
+  const visible: DelegatedSession = { access: "visible", waitsForUser: false, stalled: false };
+
+  it.effect("counts each task session once and stops at a layer that may not be seen", () =>
+    Effect.gen(function* () {
+      const tasks = new Map<string, ReadonlyArray<DelegatedTaskRow>>([
+        [
+          "root",
+          [
+            row("again", "failed"),
+            row("again", "completed"),
+            row("resumed", "completed"),
+            row("resumed", "running"),
+            row("failed", "failed"),
+            row("stopped", "cancelled"),
+            row("stopped-after-start", "interrupted", { cancelled: true, delivery: "disposed" }),
+            row("broken", "interrupted"),
+            row("stopping", "running", { cancelled: true }),
+            row("unread", "completed", { delivery: "pending" }),
+            row("asking", "completed", { openQuestions: true }),
+            row("held", "idle"),
+            row("hidden", "running"),
+            row("denied", "running"),
+          ],
+        ],
+        ["resumed", [row("nested", "running")]],
+        ["hidden", [row("under-hidden", "failed")]],
+      ]);
+      const read: Array<string> = [];
+      const background = yield* collectBackground({
+        root: ThreadId.make("root"),
+        tasks: (id) => Effect.succeed(tasks.get(id) ?? []),
+        session: (id) =>
+          Effect.sync((): DelegatedSession => {
+            read.push(id);
+            if (id === "hidden") return { access: "mode" };
+            if (id === "denied") return { access: "denied" };
+            return visible;
+          }),
+        remote: "visible",
+      });
+      assert.deepEqual(background.entries.toSorted(), [
+        "blocked:asking",
+        "blocked:held",
+        "failed:broken",
+        "failed:failed",
+        "running:nested",
+        "running:resumed",
+        "unreceived:unread",
+      ]);
+      assert.isTrue(background.partial);
+      assert.deepEqual([...background.hidden].toSorted(), ["denied", "hidden"]);
+      assert.notInclude(read, "under-hidden");
+
+      const previous = ["failed:hidden", "running:gone"];
+      const snapshot = backgroundSnapshot(background, previous);
+      assert.include(snapshot, "failed:hidden");
+      assert.notInclude(snapshot, "running:gone");
+      assert.isTrue(addedUrgentBackground(previous, snapshot));
+      assert.isFalse(addedUrgentBackground(snapshot, snapshot));
+      assert.isFalse(addedUrgentBackground(undefined, ["running:a"]));
+    }),
+  );
+
+  it.effect("counts linked environment tasks only for a caller with nothing narrowed", () =>
+    Effect.gen(function* () {
+      const collect = (remote: "visible" | "mode" | "denied") =>
+        collectBackground({
+          root: ThreadId.make("root"),
+          tasks: () =>
+            Effect.succeed([
+              row("unused", "running", { childThreadId: null, remoteKey: "env:thread" }),
+            ]),
+          session: () => Effect.succeed(visible),
+          remote,
+        });
+      assert.deepEqual((yield* collect("visible")).entries, ["running:env:thread"]);
+      const narrowed = yield* collect("mode");
+      assert.deepEqual([narrowed.entries, narrowed.partial], [[], true]);
+      const fenced = yield* collect("denied");
+      assert.deepEqual([fenced.entries, fenced.partial], [[], false]);
+    }),
   );
 });
