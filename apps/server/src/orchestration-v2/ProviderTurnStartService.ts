@@ -162,6 +162,8 @@ class WorktreeSetupScriptFailedError extends Schema.TaggedError<WorktreeSetupScr
   }
 }
 
+const CHILD_ROLE_RUN_LIMIT = 5;
+
 // 三种手动新建共用首轮提示。只读本会话元数据，空白会话不回读主会话。
 function childRoleContext(thread: OrchestrationV2ThreadProjection["thread"]) {
   const { lineage, tags } = thread;
@@ -2606,10 +2608,32 @@ export const layer: Layer.Layer<
           ),
           Effect.orElseSucceed(() => false),
         ));
-      const turnContext = [
-        run.ordinal === 1 && carriesMountedUpdates && providerMessage.createdBy === "user"
+      // 职责跟第一条普通请求走：之前只发过命令或没送达提供方时，仍算第一条。
+      // 只看开头几轮，长会话不为此多读历史。
+      let childRole =
+        run.ordinal <= CHILD_ROLE_RUN_LIMIT &&
+        carriesMountedUpdates &&
+        providerMessage.createdBy === "user"
           ? childRoleContext(projection.thread)
-          : "",
+          : "";
+      if (childRole !== "" && run.ordinal > 1) {
+        const records = yield* fullTurnRecords;
+        const sentAttempts = new Set(
+          records.providerTurns
+            .filter((turn) => isDeliveredProviderTurn(turn) && turn.contextDeferred !== true)
+            .map((turn) => turn.runAttemptId),
+        );
+        for (const source of records.runs) {
+          if (source.ordinal >= run.ordinal || !sentAttempts.has(source.activeAttemptId)) continue;
+          const sent = yield* projectionStore.getRunMessage(threadId, source.id);
+          if (sent?.createdBy === "user" && !isSlashCommandMessage(sent)) {
+            childRole = "";
+            break;
+          }
+        }
+      }
+      const turnContext = [
+        childRole,
         !compactionMessageIds().has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
           ? SERVER_FAILURE_INTERRUPT_NOTE

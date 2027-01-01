@@ -107,14 +107,35 @@ describe("researchLinks", () => {
     expect(pairs([thread("main", { mains: ["main"] })])).toEqual([]);
   });
 
-  it("drops the same half of a cycle or chain whatever order threads arrive in", () => {
+  it("refuses both halves of a mutual link and the lower half of a chain in any order", () => {
     const a = thread("a", { mains: ["b"] });
     const b = thread("b", { mains: ["a"] });
-    expect(pairs([a, b])).toEqual([["env:a", "b"]]);
-    expect(pairs([b, a])).toEqual([["env:a", "b"]]);
-    const chain = [a, thread("b", { mains: ["c"] }), thread("c")];
-    expect(pairs(chain)).toEqual(pairs(chain.toReversed()));
-    expect(pairs(chain)).toEqual([["env:a", "b"]]);
+    expect(pairs([a, b])).toEqual([]);
+    expect(pairs([b, a])).toEqual([]);
+    // c → b → a：只有 b → a 算数。两种 key 顺序结果一样。
+    for (const [top, middle, bottom] of [
+      ["a", "b", "c"],
+      ["c", "b", "a"],
+    ] as const) {
+      const chain = [
+        thread(top),
+        thread(middle, { mains: [top] }),
+        thread(bottom, { mains: [middle] }),
+      ];
+      expect(pairs(chain)).toEqual([[`env:${middle}`, top]]);
+      expect(pairs(chain.toReversed())).toEqual([[`env:${middle}`, top]]);
+    }
+  });
+
+  it("keeps old conflicts unusable for new links until one side is released", () => {
+    const a = thread("a", { mains: ["b"] });
+    const b = thread("b", { mains: ["a"] });
+    const free = thread("free");
+    const all = [a, b, free];
+    expect(problem(all, free, a)).toBe("main-is-child");
+    expect(problem(all, a, free)).toBe("has-children");
+    expect(problem(all, a, b)).toBe("main-is-child");
+    expect(pairs([thread("a"), b, free])).toEqual([["env:b", "a"]]);
   });
 
   it("follows the newest tag, and moves by adding before removing", () => {
@@ -130,7 +151,12 @@ describe("researchLinks", () => {
 
   it("lets go while the main thread is archived", () => {
     const child = thread("a", { mains: ["main"] });
-    expect(pairs([thread("main", { archivedAt: v2ThreadShell.createdAt }), child])).toEqual([]);
+    const archived = thread("main", { archivedAt: v2ThreadShell.createdAt });
+    expect(pairs([archived, child])).toEqual([]);
+    // 主会话归档期间子会话又带上了别人，恢复后只认上面那一层。
+    const grandchild = thread("b", { mains: ["a"] });
+    expect(pairs([archived, child, grandchild])).toEqual([["env:b", "a"]]);
+    expect(pairs([thread("main"), child, grandchild])).toEqual([["env:a", "main"]]);
   });
 });
 

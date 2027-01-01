@@ -119,16 +119,11 @@ export const waitForResearchThread = (
 
 // 会话列表没变就是同一个数组，渲染、拖动和弹窗共用一份索引，不必每次扫全表。
 const linksByThreads = new WeakMap<object, ResearchLinks<unknown>>();
-const mainKeysByLinks = new WeakMap<object, ReadonlySet<string>>();
-
-function mainKeysOf(links: ResearchLinks<Linkable>): ReadonlySet<string> {
-  let keys = mainKeysByLinks.get(links);
-  if (keys === undefined) {
-    keys = new Set(Array.from(links.values(), keyOf));
-    mainKeysByLinks.set(links, keys);
-  }
-  return keys;
-}
+/** 不算数的旧关联也占位置：`mounted` 是自己挂着别人的会话，`followed` 是名下挂着会话的。 */
+const occupiedByLinks = new WeakMap<
+  object,
+  { readonly mounted: ReadonlySet<string>; readonly followed: ReadonlySet<string> }
+>();
 
 export function researchLinks<T extends Linkable>(threads: readonly T[]): ResearchLinks<T> {
   const known = linksByThreads.get(threads);
@@ -139,33 +134,37 @@ export function researchLinks<T extends Linkable>(threads: readonly T[]): Resear
 }
 
 /**
- * 只有一层：主会话和它的研究线。两台设备同时互挂时，按子会话 key 的顺序先到先得，
- * 每个客户端丢掉的是同一条。主会话归档或不在本环境时，子会话当普通会话。
+ * 只有一层，和服务端照看同一条规则：主会话自己还挂着某条未归档会话时，挂在它下面的关联不算。
+ * 所以互挂两边都不认，C→B→A 只认 B→A，和到达顺序无关。主会话归档或不在本环境时同样当普通会话。
  */
 function resolveLinks<T extends Linkable>(threads: readonly T[]): ResearchLinks<T> {
+  const links = new Map<string, T>();
+  const mounted = new Set<string>();
+  const followed = new Set<string>();
+  occupiedByLinks.set(links, { mounted, followed });
   const tagged: { readonly key: string; readonly thread: T; readonly tag: string }[] = [];
   for (const thread of threads) {
     // 换主会话时先加新的，再删旧的。
     const tag = researchTagOf(thread);
     if (tag !== null && canLink(thread)) tagged.push({ key: keyOf(thread), thread, tag });
   }
-  const links = new Map<string, T>();
   if (tagged.length === 0) return links;
-  const mainByTag = new Map<string, T>();
+  const liveByTag = new Map<string, T>();
   for (const thread of threads) {
-    if (canLink(thread)) {
-      mainByTag.set(`${thread.environmentId}:${researchTagFor(thread.id)}`, thread);
+    if (thread.archivedAt === null) {
+      liveByTag.set(`${thread.environmentId}:${researchTagFor(thread.id)}`, thread);
     }
   }
-  const mains = new Set<string>();
-  tagged.sort((left, right) => (left.key < right.key ? -1 : 1));
+  const found: { readonly key: string; readonly main: T }[] = [];
   for (const { key, thread, tag } of tagged) {
-    const main = mainByTag.get(`${thread.environmentId}:${tag}`);
+    const main = liveByTag.get(`${thread.environmentId}:${tag}`);
     if (main === undefined) continue;
-    const mainKey = keyOf(main);
-    if (mainKey === key || links.has(mainKey) || mains.has(key)) continue;
-    links.set(key, main);
-    mains.add(mainKey);
+    mounted.add(key);
+    followed.add(keyOf(main));
+    found.push({ key, main });
+  }
+  for (const { key, main } of found) {
+    if (canLink(main) && !mounted.has(keyOf(main))) links.set(key, main);
   }
   return links;
 }
@@ -300,8 +299,9 @@ export function researchLinkProblem<T extends Linkable>(
   const mainKey = keyOf(main);
   if (childKey === mainKey) return "self";
   if (!canLink(child) || !canLink(main)) return "unavailable";
-  if (links.has(mainKey)) return "main-is-child";
-  if (mainKeysOf(links).has(childKey)) return "has-children";
+  const occupied = occupiedByLinks.get(links);
+  if (occupied?.mounted.has(mainKey)) return "main-is-child";
+  if (occupied?.followed.has(childKey)) return "has-children";
   const current = links.get(childKey);
   return current !== undefined && keyOf(current) === mainKey ? "linked" : null;
 }

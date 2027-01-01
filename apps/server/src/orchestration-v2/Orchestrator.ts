@@ -354,6 +354,7 @@ import {
   type MountedCareCommand,
   type MountedFields,
 } from "./mountedCare.cn.ts";
+import { addsResearchTag, canMountResearch } from "./researchMount.cn.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
@@ -5456,36 +5457,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return { lead, group: lead.group };
   });
 
-  const ensureGroupLeadAssociation = Effect.fn("Orchestrator.ensureGroupLeadAssociation")(
-    function* (
-      command: OrchestrationV2Command,
-      lead: OrchestrationV2AppThread,
-      memberId: ThreadId,
-    ) {
-      const savedParent = (lead.tags ?? []).findLast((tag) => tag.startsWith(RESEARCH_TAG_PREFIX));
-      const memberTag = researchTagFor(memberId);
-      const { threads } = yield* projectionStore
-        .getShellSnapshot({ location: "active" })
-        .pipe(mapDispatchError(command));
-      if (
-        threads.some(
-          (item) =>
-            canBeGroupMember(item) &&
-            ((item.id !== lead.id && savedParent === researchTagFor(item.id)) ||
-              (item.id !== memberId &&
-                (item.tags ?? []).findLast((tag) => tag.startsWith(RESEARCH_TAG_PREFIX)) ===
-                  memberTag)),
-        )
-      ) {
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause:
-            "Manual associations have one level. Review the existing links before changing this association.",
-        });
-      }
-    },
-  );
+  const requireResearchMount = Effect.fn("Orchestrator.requireResearchMount")(function* (
+    command: OrchestrationV2Command,
+    childId: ThreadId,
+    tag: string,
+  ) {
+    const allowed = yield* canMountResearch(childId, tag).pipe(
+      Effect.provideService(MountedCare, mountedCareStore),
+      Effect.provideService(ProjectionStoreV2, projectionStore),
+      mapDispatchError(command),
+    );
+    if (!allowed) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause:
+          "Manual associations have one level. Review the existing links before changing this association.",
+      });
+    }
+  });
 
   const groupWakeTime = Effect.fnUntraced(function* (
     command: OrchestrationV2Command,
@@ -5536,7 +5526,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? undefined
         : yield* requireGroupLead(command, command.groupLeadLaunch);
     if (leadLaunch !== undefined && command.groupLeadLaunch?.associate === true) {
-      yield* ensureGroupLeadAssociation(command, leadLaunch.lead, command.threadId);
+      yield* requireResearchMount(command, command.threadId, researchTagFor(leadLaunch.lead.id));
     }
     const tags =
       leadLaunch === undefined
@@ -6124,11 +6114,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               cause: "Remove the saved manual association before linking to a different thread.",
             });
           }
-          yield* ensureGroupLeadAssociation(command, lead, thread.id);
         } else if (!tags.includes(command.tag)) {
           return;
         }
       }
+    }
+    // 已有的标签重发不改变关系，不再校验。
+    if (
+      command.type === "thread.tag.set" &&
+      addsResearchTag(command) &&
+      !(thread.tags ?? []).includes(command.tag)
+    ) {
+      yield* requireResearchMount(command, thread.id, command.tag);
     }
     const mountedScope = mountedCareOf(command);
     let mountedRestore: MountedFields | undefined;
@@ -21893,6 +21890,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (actorThreadId !== undefined && actorThreadId !== commandThreadId(command)) {
       return yield* groupNesting.withPermit(threadDispatch.withLock(actorThreadId, dispatch));
     }
+    // 两条会话互挂各拿各的会话锁，新增关联要排同一道队。
+    if (addsResearchTag(command)) return yield* groupNesting.withPermit(dispatch);
     if (command.type === "thread.group.set") {
       return yield* groupNesting.withPermit(
         Effect.gen(function* () {

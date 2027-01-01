@@ -25,6 +25,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -579,6 +580,114 @@ describe("mounted session care", () => {
           assert.notInclude((yield* promptsOf(captured, child))[0], "User-created child thread");
         }),
       ),
+  );
+
+  it.effect("keeps the child role for the first ordinary request that reaches the provider", () =>
+    withSetup(({ captured, hold }) =>
+      Effect.gen(function* () {
+        const commandFirst = ThreadId.make("manual-command-first");
+        const refusedFirst = ThreadId.make("manual-refused-first");
+        for (const id of [commandFirst, refusedFirst]) {
+          yield* create(id, id, null, "user");
+          yield* tag(id, researchTagFor(main));
+        }
+
+        yield* send(commandFirst, "/review this", "user");
+        yield* send(commandFirst, "My task", "user");
+        yield* send(commandFirst, "continue", "user");
+        const [command, first, next] = yield* promptsOf(captured, commandFirst);
+        assert.notInclude(command, "User-created child thread");
+        assert.include(first, "User-created child thread");
+        assert.notInclude(next, "User-created child thread");
+
+        hold.refuse = true;
+        yield* dispatchMessage(refusedFirst, "My task", "user");
+        yield* drain;
+        assert.lengthOf(yield* promptsOf(captured, refusedFirst), 0);
+        yield* send(refusedFirst, "again", "user");
+        yield* send(refusedFirst, "continue", "user");
+        const [retry, later] = yield* promptsOf(captured, refusedFirst);
+        assert.include(retry, "User-created child thread");
+        assert.notInclude(later, "User-created child thread");
+      }),
+    ),
+  );
+
+  it.effect("keeps manual associations one level deep under the write lock", () =>
+    Effect.gen(function* () {
+      // 内存库上两条派发天然串行；带读连接的文件库才会在检查和写入之间交错。
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mounted-care-db-" });
+      const captured = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const layer = makeLayer(captured, { gate: undefined }, path.join(directory, "state.sqlite"));
+      const body = Effect.gen(function* () {
+        const host = yield* Orchestrator.OrchestratorV2;
+        const [x, y, z] = ["link-x", "link-y", "link-z"].map((id) => ThreadId.make(id));
+        for (const id of [x!, y!, z!]) yield* create(id, id);
+        const refusedLink = (childId: ThreadId, mainId: ThreadId) =>
+          tag(childId, researchTagFor(mainId)).pipe(
+            Effect.flip,
+            Effect.map((error) => assert.include(String(error.cause), "one level")),
+          );
+        const tagsOf = (id: ThreadId) => threadOf(id).pipe(Effect.map(({ tags }) => tags ?? []));
+
+        // 两台设备同时互挂，只成一边。
+        for (let round = 0; round < 10; round += 1) {
+          const pair = [`race-a-${round}`, `race-b-${round}`].map((id) => ThreadId.make(id));
+          for (const id of pair) yield* create(id, id);
+          const raced = yield* Effect.all(
+            [
+              Effect.result(tag(pair[0]!, researchTagFor(pair[1]!))),
+              Effect.result(tag(pair[1]!, researchTagFor(pair[0]!))),
+            ],
+            { concurrency: "unbounded" },
+          );
+          assert.lengthOf(raced.filter(Result.isSuccess), 1);
+        }
+
+        yield* refusedLink(x!, x!);
+        // seed 里 child 已挂在 main 下。
+        yield* refusedLink(x!, child);
+        yield* refusedLink(main, x!);
+
+        // 改挂先加后删；已有标签重发不算新关联。
+        yield* tag(child, researchTagFor(other));
+        yield* tag(child, researchTagFor(other));
+        yield* tag(child, researchTagFor(main), false);
+        assert.deepEqual(yield* tagsOf(child), [researchTagFor(other)]);
+
+        // 指向不存在会话的旧标签不形成关系，也不挡别的关联。
+        yield* tag(z!, researchTagFor(ThreadId.make("missing-main")));
+        yield* tag(x!, researchTagFor(z!));
+
+        // 主会话归档期间子会话带上了别人；恢复后留下两层旧数据，只能解不能加。
+        yield* host.dispatch({ type: "thread.archive", commandId: commandId(), threadId: other });
+        yield* tag(y!, researchTagFor(child));
+        yield* host.dispatch({ type: "thread.unarchive", commandId: commandId(), threadId: other });
+        yield* refusedLink(z!, child);
+        yield* refusedLink(child, main);
+        yield* tag(y!, researchTagFor(child), false);
+        yield* tag(child, researchTagFor(main));
+
+        // 分叉不带走关联，原生子代理那样的继承标签不在这里产生新关系。
+        const forked = ThreadId.make("link-fork");
+        yield* send(child, "做一步");
+        yield* host.dispatch({
+          type: "thread.fork",
+          commandId: commandId(),
+          sourceThreadId: child,
+          targetThreadId: forked,
+          sourcePoint: { type: "latest_stable" },
+          createdBy: "user",
+          creationSource: "web",
+          keepSourceGrouping: true,
+        });
+        assert.deepEqual(yield* tagsOf(forked), []);
+        yield* tag(forked, researchTagFor(main));
+      });
+      yield* seed.pipe(Effect.andThen(body), Effect.provide(layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("reports only mounted sessions, once, on turns the main session already runs", () =>
