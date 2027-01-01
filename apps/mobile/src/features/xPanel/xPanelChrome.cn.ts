@@ -5,6 +5,8 @@ export type ScrollSample = {
   readonly y: number;
   readonly contentHeight: number;
   readonly viewportHeight: number;
+  /** 手指是否按着网页。 */
+  readonly touching?: boolean;
 };
 
 export type BarScroll = {
@@ -19,7 +21,7 @@ export const INITIAL_BAR_SCROLL: BarScroll = { collapsed: false, y: 0, travel: 0
 
 const TOGGLE_TRAVEL = 24;
 const TOP_SLACK = 4;
-// 收起或展开会改 WebView 高度，系统随之夹取滚动位置；这段时间的滚动不算用户的。
+// 收起或展开会改 WebView 高度，系统随之夹取滚动位置；这段时间里没按着手指的滚动不算用户的。
 const SETTLE_MS = 350;
 // 顶栏加底部导航约让出 140dp；可滚距离不到两倍时收起会让页面又滚得回顶部，来回抖。
 const MIN_SCROLLABLE = 320;
@@ -35,7 +37,8 @@ export function nextBarScroll(state: BarScroll, sample: ScrollSample, now: numbe
   const y = Math.max(0, sample.y);
   const toggle = (collapsed: boolean) => settleBarScroll({ ...state, collapsed, y }, now);
   if (y <= TOP_SLACK) return state.collapsed ? toggle(false) : { ...state, y, travel: 0 };
-  if (now < state.lockedUntil) return { ...state, y, travel: 0 };
+  // 版面只在抬手后变，按着时的滚动一定是用户的，不受锁定限制。
+  if (!sample.touching && now < state.lockedUntil) return { ...state, y, travel: 0 };
   const delta = y - state.y;
   const travel = Math.sign(delta) === Math.sign(state.travel) ? state.travel + delta : delta;
   if (state.collapsed) {
