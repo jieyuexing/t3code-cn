@@ -3,6 +3,7 @@ import type { ResearchLinkProblem } from "../state/researchThreads.cn.ts";
 
 export interface ResearchCopy {
   readonly menu: string;
+  readonly view: string;
   readonly createInherit: string;
   readonly createBrief: string;
   readonly createBlank: string;
@@ -67,6 +68,7 @@ const quote = (text: string) =>
 
 const localizedCopy = (resolve: M): ResearchCopy => ({
   menu: resolve(msg("Child threads")),
+  view: resolve(msg("View child threads…")),
   createInherit: resolve(msg("New with this thread's context")),
   createBrief: resolve(msg("New with a brief only")),
   createBlank: resolve(msg("New blank")),
@@ -174,6 +176,7 @@ const localizedCopy = (resolve: M): ResearchCopy => ({
 /* oxlint-disable t3code/no-untranslated-copy -- Nitro 旧调用与发给模型的中文提示词。 */
 const ZH: ResearchCopy = {
   menu: "子会话",
+  view: "查看子会话…",
   createInherit: "新建：继承当前上下文",
   createBrief: "新建：仅带摘要",
   createBlank: "新建：空白",

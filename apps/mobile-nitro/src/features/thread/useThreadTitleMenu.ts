@@ -31,7 +31,30 @@ export function useThreadTitleMenu(
   const listNow = useThreadListNow(thread ? [thread] : []);
   const gateNow = useNowAfter(threadTitleDeadline(thread));
   const now = new Date(Math.max(Date.parse(listNow), gateNow)).toISOString();
-  if (!thread || denied || !config) return undefined;
+  if (!thread || !config) return undefined;
+  const research = { id: "research", title: researchCopy(locale, m).menu };
+  const researchChoices = () =>
+    readResearchMenu(thread).filter(
+      ({ disabled, action }) =>
+        !disabled && (!denied || action === "view" || action === "open-main"),
+    );
+  const openResearch = async () => {
+    const choices = researchChoices();
+    const picked = await chooseOption(
+      research.title,
+      choices.map(({ title }) => ({ title, selected: false })),
+    );
+    const choice = choices[picked];
+    if (choice) void researchActions.run(choice.action, thread);
+  };
+  if (denied) {
+    return researchChoices().length > 0
+      ? {
+          items: [{ ...research, group: "thread", on: false }],
+          onSelect: openResearch,
+        }
+      : undefined;
+  }
   const menu = threadTitleActions(thread, now);
   if (!menu) return undefined;
   const pin = {
@@ -55,7 +78,6 @@ export function useThreadTitleMenu(
           : settle.title,
   };
   const snooze = { id: "snooze", title: m(msg("Snooze until")) };
-  const research = { id: "research", title: researchCopy(locale).menu };
   const lead =
     config.settings.threadGroupsEnabled && config.environment.capabilities.threadGroupLead
       ? threadGroupLeadMenuItem(thread, m)
@@ -75,16 +97,7 @@ export function useThreadTitleMenu(
       if (id === primary.id) return void Actions[primary.id](thread);
       if (id === settle.id) return void Actions.settleThread(thread);
       if (lead && id === lead.id) return void setThreadGroupLead(thread, lead.id === "group:lead");
-      if (id === research.id) {
-        const choices = readResearchMenu(thread).filter((item) => !item.disabled);
-        const picked = await chooseOption(
-          research.title,
-          choices.map(({ title }) => ({ title, selected: false })),
-        );
-        const choice = choices[picked];
-        if (choice) researchActions.run(choice.action, thread);
-        return;
-      }
+      if (id === research.id) return openResearch();
       if (id !== snooze.id || !menu.snooze) return;
       const choices = threadTitleSnoozes(new Date(), config.settings.snoozePresets, m);
       const index = await chooseOption(snooze.title, [

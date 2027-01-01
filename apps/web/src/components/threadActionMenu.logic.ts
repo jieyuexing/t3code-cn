@@ -183,6 +183,7 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "hand-off",
     "research",
     "research:open-main",
+    "research:view",
     "popout",
     "new-thread-on-branch",
     "project-settings",

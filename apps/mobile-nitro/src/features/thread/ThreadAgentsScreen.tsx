@@ -1,3 +1,12 @@
+import {
+  childThreadCopy,
+  delegatedChildActivity,
+} from "@t3tools/client-runtime/state/child-threads-cn";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { researchHiddenKeysAtom } from "../../state/researchVisibility.cn.ts";
+import { MountedChildren } from "../research/MountedChildren.cn.tsx";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { scopeThreadShell, type EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -13,6 +22,7 @@ import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/base
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
+  OrchestrationV2Run,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
@@ -30,7 +40,11 @@ import { useInspectorPane } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
-import { serverEnvironment } from "../../state/server.ts";
+import {
+  serverEnvironment,
+  useEnvironmentScope,
+  useEnvironmentScopeDenied,
+} from "../../state/server.ts";
 import {
   environmentProjects,
   environmentThreadDetails,
@@ -218,6 +232,8 @@ function agentSections(rows: ReadonlyArray<ThreadSubagentOverviewRow>): AgentSec
 }
 
 type AgentTreeContext = {
+  readonly canOperate: boolean;
+  readonly runs: readonly OrchestrationV2Run[];
   readonly environmentId: EnvironmentId;
   readonly reach: ReturnType<typeof useLinkedThreadReach>;
   readonly providerLookup: SubagentProviderLookup;
@@ -346,6 +362,12 @@ function AgentRowBody(props: {
         ? { environmentId, threadId: row.childThreadId }
         : null;
   const presentation = resolveSubagentRowPresentation(displaySubagent, target !== null, m);
+  const activity = delegatedChildActivity(
+    { environmentId, threadId: row.parentThreadId },
+    row,
+    tree.runs,
+    m,
+  );
   // fork: only the child's own stored marker. A row without a child shell here stays unmarked.
   const protection = companyProtectionNote(childShell === null ? null : { source: childShell }, m);
 
@@ -394,20 +416,20 @@ function AgentRowBody(props: {
         </>
       }
       footer={
-        presentation.detail ? (
+        activity || presentation.detail ? (
           <Text
             fontSize={13}
             color={presentation.tone === "failed" ? theme.closed : theme.muted}
             numberOfLines={3}
           >
-            {presentation.detail}
+            {[activity, presentation.detail].filter(Boolean).join("\n")}
           </Text>
         ) : null
       }
       onPress={target === null ? undefined : () => tree.onOpen(target, presentation.title)}
       stop={props.stop}
       onDelete={
-        childShell === null || row.subtreeActive
+        childShell === null || row.subtreeActive || !tree.canOperate
           ? null
           : {
               label: m(msg({ context: "verb, thread action" })`Delete`),
@@ -427,6 +449,34 @@ export interface ThreadAgentsInspectorProps {
 export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsInspectorProps }) {
   const theme = useTheme();
   const m = useMessages();
+  const copy = childThreadCopy(m);
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const route = useRoute().params as DetailRoutes["ThreadAgents"];
+  const ref = props?.inspector ?? route;
+  const canRead = useEnvironmentScope(ref.environmentId, AuthOrchestrationReadScope);
+  const denied = useEnvironmentScopeDenied(ref.environmentId, AuthOrchestrationReadScope);
+  const hidden = useAtomValue(researchHiddenKeysAtom, (keys) => keys.has(threadKey(ref)));
+  if (canRead && !hidden) return <VisibleThreadAgentsScreen {...props} />;
+  return (
+    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      <NavigationBar
+        actions={{
+          items: [{ id: "inspector-close", title: m(msg("Close")), systemImage: "xmark" }],
+          onSelect: () => navigation.goBack(),
+        }}
+        title={{ text: copy.title }}
+      />
+      <Text fontSize={14} color={theme.muted} textAlign="center" layout={{ padding: 24 }}>
+        {denied ? copy.denied : hidden ? copy.unavailable : copy.loading}
+      </Text>
+    </View>
+  );
+}
+
+function VisibleThreadAgentsScreen(props: { readonly inspector?: ThreadAgentsInspectorProps }) {
+  const theme = useTheme();
+  const m = useMessages();
+  const copy = childThreadCopy(m);
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const routeParams = useRoute().params as DetailRoutes["ThreadAgents"];
   const inspector = props?.inspector;
@@ -439,7 +489,10 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     threadId,
   }));
 
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   useMountThreadFamily(threadRef, "sheet");
+  const read = threadFamilyRead(useAtomValue(threadFamilies.familyAtom(environmentId, threadId)));
+  const hidden = useAtomValue(researchHiddenKeysAtom);
   const excludedChildIds = useAtomValue(environmentThreadShells.excludedSubagentIdsAtom(threadRef));
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
@@ -475,9 +528,19 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
         projection: subagentsSource,
         shells: descendantShells,
         excludedChildIds,
+        isThreadHidden: (id) => hidden.has(threadKey({ environmentId, threadId: id })),
+        isRemoteThreadHidden: (ref) => hidden.has(threadKey(ref)),
         resolve: m,
       }),
-    [descendantShells, excludedChildIds, m, subagentsSource, threadRef.threadId],
+    [
+      descendantShells,
+      environmentId,
+      excludedChildIds,
+      hidden,
+      m,
+      subagentsSource,
+      threadRef.threadId,
+    ],
   );
   const sections = useMemo(() => agentSections(overview.rows), [overview.rows]);
   const deliveries = useThreadAgentDeliveries(threadRef, overview.rows);
@@ -552,7 +615,9 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   };
 
   const tree: AgentTreeContext = {
+    canOperate,
     environmentId: threadRef.environmentId,
+    runs: subagentsSource?.runs ?? [],
     reach,
     providerLookup,
     parentShell,
@@ -570,7 +635,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
           onSelect: () => navigation.goBack(),
         }}
         title={{
-          text: m(msg("Agents")),
+          text: copy.title,
           ...(running > 0
             ? {
                 subtitle: m(
@@ -583,6 +648,24 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
       {/* A thread keeps every agent it ever started. Each top-level agent is a List cell of its
         own, so only the ones on screen are mounted; a card's cells join into one card. */}
       <ScrollPage lazy paddingHorizontal={20} paddingTop={8} paddingBottom={24}>
+        <MountedChildren
+          key="mounted"
+          threadRef={threadRef}
+          read={read}
+          onOpen={(threadId, title) => open({ environmentId, threadId }, title)}
+        />
+        <View key="delegated" layout={{ gap: 4, paddingBottom: 8 }}>
+          <Text fontSize={14} fontWeight="medium">
+            {copy.delegated}
+          </Text>
+          {sections.length > 0 ? (
+            <Text fontSize={13} color={theme.muted} numberOfLines={0}>
+              {read === "failed"
+                ? `${copy.delegatedHelp}\n${copy.unavailable}`
+                : copy.delegatedHelp}
+            </Text>
+          ) : null}
+        </View>
         {deliveries.entries.length > 0 ? (
           <ThreadAgentDeliveries key="deliveries" state={deliveries} onOpen={open} />
         ) : null}
@@ -594,7 +677,11 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
             textAlign="center"
             layout={{ paddingTop: 24 }}
           >
-            {m(msg("No agents yet"))}
+            {read === "pending"
+              ? copy.loading
+              : read === "failed"
+                ? copy.unavailable
+                : copy.noDelegated}
           </Text>
         ) : (
           sections.flatMap((section, sectionIndex) => {

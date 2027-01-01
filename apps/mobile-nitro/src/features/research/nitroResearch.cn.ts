@@ -42,7 +42,7 @@ export const readResearchMenu = (thread: Thread) =>
   researchMenu(
     thread,
     researchRoles(readThreads(), readListed()).get(keyOf(thread)),
-    researchCopy(currentLocale()),
+    researchCopy(currentLocale(), m),
   );
 
 const shownPage = () => {
@@ -70,6 +70,7 @@ export const researchActions = createResearchActions({
     return () => shownPage() === shown;
   },
   open: ({ environmentId, threadId }) => openAppLink({ kind: "thread", environmentId, threadId }),
+  openOverview: (ref) => openTabDetail(chatsTab(), "ThreadAgents", ref),
   pick: ({ kind, threadRef }) =>
     openTabDetail(chatsTab(), "ResearchThreads", {
       kind,

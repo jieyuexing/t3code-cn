@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
-import { NodeId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, NodeId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2Subagent,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
+import { mSource } from "gt-i18n";
+import { childStopScope, delegatedChildActivity } from "./childThreads.cn.ts";
 
+import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { deriveThreadSubagentsOverview, resolveSubagentStopTarget } from "./threadSubagents.ts";
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
@@ -347,4 +350,127 @@ describe("deriveThreadSubagentsOverview", () => {
     expect(overview.totalCount).toBe(5);
     expect(overview.settledCount).toBe(4);
   });
+});
+
+it.each([
+  ["always", "creation", "The parent receives a notice when results arrive."],
+  ["always", "other-task", "The parent receives a notice when results arrive."],
+  [
+    "settled_only",
+    "other-task",
+    "The parent waits for results in its current turn or receives a notice after it ends.",
+  ],
+  [
+    "settled_only",
+    null,
+    "The parent waits for results in its current turn or receives a notice after it ends.",
+  ],
+  [
+    undefined,
+    "creation",
+    "The parent waits for results in its current turn or receives a notice after it ends.",
+  ],
+  [undefined, "other-task", "Quiet follow-up. Open this child to check the result."],
+  [undefined, null, "Completion notices are unknown. Check this row for updates."],
+] as const)("describes wake policy %s with fork source %s", (completionWake, source, text) => {
+  const worker = subagent({
+    id: "creation",
+    ...(completionWake === undefined ? {} : { completionWake }),
+  });
+  const shell: OrchestrationV2ThreadShell = {
+    ...v2ThreadShell,
+    id: worker.childThreadId!,
+    lineage: {
+      rootThreadId: worker.threadId,
+      parentThreadId: worker.threadId,
+      relationshipToParent: "subagent",
+    },
+    forkedFrom: source === null ? null : { type: "node", nodeId: NodeId.make(source) },
+    createdBy: "agent",
+    creationSource: "mcp",
+  };
+  const rows = deriveThreadSubagentsOverview({
+    currentThreadId: worker.threadId,
+    projection: { runs: [run("run-1", "running")], subagents: [worker] },
+    shells: source === null ? [] : [shell],
+  }).rows;
+  const ref = { environmentId: EnvironmentId.make("local"), threadId: worker.threadId };
+  expect(delegatedChildActivity(ref, rows[0]!, [], mSource)).toBe(text);
+});
+
+it("describes the scope of the available Stop command", () => {
+  const threadId = stopAgent.childThreadId;
+  const thread = { kind: "thread", input: { threadId } } as const;
+  const subagent = { kind: "subagent", input: { threadId, subagentId: stopAgent.id } } as const;
+  const workflow = { ...subagent, kind: "workflow" } as const;
+  expect(childStopScope(thread, undefined, true, mSource)).toBe(
+    "Stops this child and its delegated work, and holds queued turns.",
+  );
+  expect(childStopScope(subagent, "app_owned", false, mSource)).toBe(
+    "Interrupts the current work in this child.",
+  );
+  expect(childStopScope(subagent, "provider_native", true, mSource)).toBe(
+    "Stops the selected provider agent.",
+  );
+  expect(childStopScope(workflow, "provider_native", true, mSource)).toBe(
+    "Stops the entire workflow.",
+  );
+});
+
+it.each(["interrupted", "cancelled", "failed"] as const)(
+  "keeps a visible delegated result reviewable when its receiving run ended as %s",
+  (status) => {
+    const id = ThreadId.make("thread-1");
+    const environmentId = EnvironmentId.make("local");
+    const received = RunId.make("run-2");
+    const worker = subagent({
+      id: "worker",
+      status: "completed",
+      completionDelivery: { state: "acknowledged", observedByRunId: received },
+    });
+    const row = deriveThreadSubagentsOverview({
+      currentThreadId: id,
+      projection: { runs: [run("run-1", "completed")], subagents: [worker] },
+      shells: [],
+    }).rows[0]!;
+    expect(delegatedChildActivity({ environmentId, threadId: id }, row, [], mSource)).toBe("");
+    expect(
+      delegatedChildActivity(
+        { environmentId, threadId: id },
+        row,
+        [{ id: received, status }],
+        mSource,
+      ),
+    ).toBe("Receipt interrupted. Open the child to review its result.");
+  },
+);
+
+it("hides delegated target records by their full remote reference", () => {
+  const parent = ThreadId.make("thread-1");
+  const sharedId = ThreadId.make("same-child-id");
+  const hidden = EnvironmentId.make("hidden-environment");
+  const allowed = EnvironmentId.make("allowed-environment");
+  const projection = {
+    runs: [run("run-1", "running")],
+    subagents: [
+      subagent({
+        id: "hidden",
+        childThreadId: null,
+        remoteChild: { environmentId: hidden, threadId: sharedId, label: "Hidden" },
+      }),
+      subagent({
+        id: "visible",
+        childThreadId: null,
+        remoteChild: { environmentId: allowed, threadId: sharedId, label: "Allowed" },
+      }),
+    ],
+  };
+  const overview = deriveThreadSubagentsOverview({
+    currentThreadId: parent,
+    projection,
+    shells: [],
+    isRemoteThreadHidden: (ref) => ref.environmentId === hidden && ref.threadId === sharedId,
+  });
+  expect(overview.totalCount).toBe(1);
+  expect(overview.rows[0]?.subagent?.remoteChild?.environmentId).toBe(allowed);
 });

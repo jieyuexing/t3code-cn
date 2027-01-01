@@ -1,3 +1,12 @@
+import {
+  childThreadCopy,
+  delegatedChildActivity,
+} from "@t3tools/client-runtime/state/child-threads-cn";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
+import { MountedChildren } from "../research/MountedChildren.cn";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { LegendList } from "@legendapp/list/react-native";
@@ -14,6 +23,7 @@ import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/base
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
   isOrchestrationV2WorkActive,
+  type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
@@ -278,6 +288,34 @@ export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
 }
 
 export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
+  const { environmentId } = props.route.params;
+  const copy = childThreadCopy(useMessages());
+  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationReadScope);
+  const navigation = useNavigation();
+  const hidden = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom, (keys) =>
+    keys.has(threadKey(props.route.params)),
+  );
+  if (canRead && !hidden) return <VisibleThreadAgentsSheet {...props} />;
+  const body = (
+    <Text className="p-6 text-center text-sm text-foreground-muted">
+      {denied ? copy.denied : hidden ? copy.unavailable : copy.loading}
+    </Text>
+  );
+  return props.presentation === "inspector" ? (
+    <SheetPane surface="screen">
+      <AppBar title={copy.title} />
+      <ScreenContent insetHorizontal>{body}</ScreenContent>
+    </SheetPane>
+  ) : (
+    <View className="flex-1 bg-sheet">
+      <SheetHeader closeOnRight title={copy.title} onClose={() => navigation.goBack()} />
+      <ScreenContent>{body}</ScreenContent>
+    </View>
+  );
+}
+
+function VisibleThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const target = props.route.params;
   const isInspector = props.presentation === "inspector";
   const navigation = useNavigation();
@@ -287,9 +325,15 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const insets = useSafeAreaInsets();
   const gt = useGT();
   const messages = useMessages();
+  const copy = childThreadCopy(messages);
+  const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const { confirmDeleteThread } = useThreadListActions();
 
   useMountThreadFamily(target, "sheet");
+  const read = threadFamilyRead(
+    useAtomValue(threadFamilies.familyAtom(target.environmentId, target.threadId)),
+  );
+  const hidden = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const excludedChildIds = useAtomValue(environmentThreadShells.excludedSubagentIdsAtom(target));
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(target));
@@ -316,6 +360,9 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     projection: subagentsSource,
     shells: descendantShells,
     excludedChildIds,
+    isThreadHidden: (threadId) =>
+      hidden.has(threadKey({ environmentId: target.environmentId, threadId })),
+    isRemoteThreadHidden: (ref) => hidden.has(threadKey(ref)),
     resolve: messages,
   });
   const reachSubagents = [
@@ -384,6 +431,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
 
   const tree: AgentTreeContext = {
     environmentId: target.environmentId,
+    runs: subagentsSource?.runs ?? [],
     reach,
     tickSeconds: hasLiveAgent,
     providerLookup,
@@ -391,7 +439,9 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     shellsById,
     projectsById,
     onOpen: openChildThread,
-    onDelete: (child) => confirmDeleteThread(scopeThreadShell(target.environmentId, child)),
+    onDelete: canOperate
+      ? (child) => confirmDeleteThread(scopeThreadShell(target.environmentId, child))
+      : null,
   };
 
   const listItems: AgentsListItem[] = flattenOverviewToListItems(overview.rows, false);
@@ -402,16 +452,36 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       nestedScrollEnabled
       data={listItems}
       ListHeaderComponent={
-        <ThreadAgentDeliveries
-          key={JSON.stringify([target.environmentId, target.threadId])}
-          target={target}
-          rows={overview.rows}
-          onOpen={openChildThread}
-        />
+        <>
+          <MountedChildren
+            threadRef={target}
+            read={read}
+            onOpen={(threadId) =>
+              openChildThread({ environmentId: target.environmentId, threadId })
+            }
+          />
+          <Text className="px-2 text-sm font-t3-medium">{copy.delegated}</Text>
+          {listItems.length > 0 ? (
+            <Text className="mb-2 px-2 text-sm text-foreground-muted">
+              {copy.delegatedHelp}
+              {read === "failed" ? `\n${copy.unavailable}` : null}
+            </Text>
+          ) : null}
+          <ThreadAgentDeliveries
+            key={JSON.stringify([target.environmentId, target.threadId])}
+            target={target}
+            rows={overview.rows}
+            onOpen={openChildThread}
+          />
+        </>
       }
       ListEmptyComponent={
         <Text className="pt-6 text-center text-sm text-foreground-muted">
-          <T>No agents yet</T>
+          {read === "pending"
+            ? copy.loading
+            : read === "failed"
+              ? copy.unavailable
+              : copy.noDelegated}
         </Text>
       }
       extraData={{ tree, selectedPhaseByWorkflow }}
@@ -483,7 +553,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   if (isInspector) {
     return (
       <SheetPane surface="screen">
-        <AppBar title={gt`Agents`} subtitle={subtitle} />
+        <AppBar title={copy.title} subtitle={subtitle} />
         <ScreenContent insetHorizontal>{content}</ScreenContent>
       </SheetPane>
     );
@@ -493,7 +563,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     <View collapsable={false} className="flex-1 bg-sheet">
       <SheetHeader
         closeOnRight
-        title={gt`Agents`}
+        title={copy.title}
         subtitle={subtitle}
         onClose={() => navigation.goBack()}
       />
@@ -503,6 +573,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
 }
 
 type AgentTreeContext = {
+  readonly runs: readonly OrchestrationV2Run[];
   readonly environmentId: EnvironmentId;
   readonly reach: ReturnType<typeof useLinkedThreadReach>;
   readonly tickSeconds: boolean;
@@ -511,7 +582,7 @@ type AgentTreeContext = {
   readonly shellsById: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>;
   readonly projectsById: ReadonlyMap<ProjectId, OrchestrationProjectShell>;
   readonly onOpen: (child: SubagentThreadTarget, title: string | null) => void;
-  readonly onDelete: (child: OrchestrationV2ThreadShell) => void;
+  readonly onDelete: ((child: OrchestrationV2ThreadShell) => void) | null;
 };
 
 function AgentSubtree(props: {
@@ -642,6 +713,12 @@ function AgentRowBody(props: {
         ? { environmentId: tree.environmentId, threadId: row.childThreadId }
         : null;
   const presentation = resolveSubagentRowPresentation(displaySubagent, target !== null, messages);
+  const activity = delegatedChildActivity(
+    { environmentId: tree.environmentId, threadId: row.parentThreadId },
+    row,
+    tree.runs,
+    messages,
+  );
 
   return (
     <TreeRow
@@ -699,7 +776,7 @@ function AgentRowBody(props: {
         </>
       }
       footer={
-        presentation.detail ? (
+        activity || presentation.detail ? (
           <Text
             textRole="label"
             numberOfLines={3}
@@ -708,7 +785,7 @@ function AgentRowBody(props: {
               presentation.tone === "failed" && SUBAGENT_TONE_TEXT_CLASS.failed,
             )}
           >
-            {presentation.detail}
+            {[activity, presentation.detail].filter(Boolean).join("\n")}
           </Text>
         ) : null
       }
@@ -722,11 +799,11 @@ function AgentRowBody(props: {
       }
       stop={props.stop}
       onDelete={
-        childShell === null || row.subtreeActive
+        childShell === null || row.subtreeActive || tree.onDelete === null
           ? null
           : {
               label: gt({ context: "verb, thread action" })`Delete`,
-              onPress: () => tree.onDelete(childShell),
+              onPress: () => tree.onDelete?.(childShell),
             }
       }
     />

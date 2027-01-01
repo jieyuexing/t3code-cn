@@ -15,6 +15,7 @@ import { useMessages } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { useComposerDraftStore } from "~/composerDraftStore";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { readThreadShells, readVisibleThreadShells } from "~/state/entities";
 import { readEnvironmentScope } from "~/state/session";
@@ -121,6 +122,14 @@ export function useResearchActions() {
 
   const run = (action: ResearchMenuId, thread: Thread) => {
     switch (action) {
+      case "research:view": {
+        if (!readVisibleThreadShells().some((other) => keyOf(other) === keyOf(thread))) {
+          return fail(copy.listChanged);
+        }
+        const ref = refOf(thread);
+        useRightPanelStore.getState().open(ref, "subagents");
+        return open(ref);
+      }
       case "research:inherit":
       case "research:brief":
       case "research:blank":

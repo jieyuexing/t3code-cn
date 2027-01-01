@@ -31,23 +31,29 @@ const other = thread("other");
 it("puts attaching on the first level, directly above the child threads submenu", () => {
   expect(shape(other, [main, child, other])).toEqual([
     "research:attach",
-    "research[inherit brief blank add]",
+    "research[view inherit brief blank add]",
   ]);
   // 子会话用它换主会话。
-  expect(shape(child, [main, child])).toEqual(["research:attach", "research[open-main unlink]"]);
+  expect(shape(child, [main, child])).toEqual([
+    "research:attach",
+    "research[view open-main unlink]",
+  ]);
 });
 
 it("does not offer attaching to a thread that has child threads of its own", () => {
-  expect(shape(main, [main, child])).toEqual(["research[inherit brief blank add summary]"]);
+  expect(shape(main, [main, child])).toEqual(["research[view inherit brief blank add summary]"]);
   // 子会话被隐藏时，这里沿用原判断：只按看得见的子会话决定。
   expect(shape(main, [main, child], [main])).toEqual([
     "research:attach",
-    "research[inherit brief blank add]",
+    "research[view inherit brief blank add]",
   ]);
 });
 
 it("does not hint at hidden threads", () => {
-  expect(shape(child, [main, child], [child])).toEqual(["research:attach", "research[unlink]"]);
+  expect(shape(child, [main, child], [child])).toEqual([
+    "research:attach",
+    "research[view unlink]",
+  ]);
   // 直接打开的隐藏会话不能再当主会话，只能解除关联。
   expect(shape(child, [main, child], [main])).toEqual(["research[unlink]"]);
   expect(shape(main, [main, child], [child])).toEqual([]);

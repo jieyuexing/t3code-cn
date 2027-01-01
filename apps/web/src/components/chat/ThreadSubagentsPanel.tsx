@@ -6,6 +6,11 @@ import {
   sideThreadKindOf,
   type SideThreadOpenIntent,
 } from "@t3tools/client-runtime/side-thread";
+import {
+  childStopScope,
+  childThreadCopy,
+  delegatedChildActivity,
+} from "@t3tools/client-runtime/state/child-threads-cn";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   formatSubagentDisplayTitle,
@@ -25,10 +30,11 @@ import {
   type ThreadSubagentOverviewRow,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { subagentRequest, threadFamilyRead } from "@t3tools/client-runtime/state/threads";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
+  OrchestrationV2Run,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
@@ -49,6 +55,7 @@ import {
 import { createContext, Fragment, use, useState, type ReactNode } from "react";
 
 import { CompanyShieldMark, CompanyShieldNote } from "~/cn/companyShield/CompanyShield.cn";
+import { MountedChildren } from "~/cn/researchThreads/MountedChildren.cn";
 import { SubagentDeliveries } from "~/cn/subagentDeliveries/SubagentDeliveries.cn";
 import { RelativeTime } from "~/components/RelativeTime";
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
@@ -73,7 +80,8 @@ import {
 import { useLinkedThreadOpener } from "~/state/linkedThreadView";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { useEnvironmentQuery } from "~/state/query";
-import { useEnvironmentScope } from "~/state/session";
+import { serverEnvironment } from "~/state/server";
+import { useEnvironmentScope, useEnvironmentScopeDenied } from "~/state/session";
 import { environmentThreadShells, threadEnvironment, threadFamilies } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
@@ -111,6 +119,7 @@ const TRIGGER_CLASS =
 
 interface PanelCtxValue {
   readonly threadRef: ScopedThreadRef;
+  readonly runs: readonly OrchestrationV2Run[];
   readonly currentThread: Pick<
     OrchestrationV2ThreadShell,
     "projectId" | "worktreePath" | "branch"
@@ -132,6 +141,7 @@ interface PanelCtxValue {
   readonly setPhaseOpen: (rowKey: string, phaseIndex: number, open: boolean) => void;
   readonly canOperate: boolean;
   readonly canOperateWorkflow: boolean;
+  readonly threadStop: boolean;
   readonly openSideThread: (threadId: ThreadId, intent: SideThreadOpenIntent) => void;
   readonly openInMain: (threadId: ThreadId) => void;
   readonly stopTarget: (stopKey: string, target: PanelSubagentStopTarget) => void;
@@ -369,12 +379,14 @@ function RemoteSubagentRow(props: {
   const gt = useGT();
   const trigger = useSideThreadTrigger();
   const { row, subagent } = props;
+  const activity = delegatedChildActivity(ctx.threadRef, row, ctx.runs, useMessages());
   const { remoteChild } = subagent;
   const childRef = scopeThreadRef(remoteChild.environmentId, remoteChild.threadId);
-  const childShell = useQuietThreadShell(childRef);
+  const canReadChild = useEnvironmentScope(childRef.environmentId, AuthOrchestrationReadScope);
+  const childShell = useQuietThreadShell(canReadChild ? childRef : null);
   const connected = useEnvironmentConnected(remoteChild.environmentId);
   const titles = useEnvironmentQuery(
-    connected && childShell === null
+    connected && canReadChild && childShell === null
       ? orchestrationEnvironment.threadTitles({
           environmentId: childRef.environmentId,
           input: { threadIds: [childRef.threadId] },
@@ -453,6 +465,7 @@ function RemoteSubagentRow(props: {
           </TooltipPopup>
         }
       />
+      {activity ? <p className="px-3 pb-1 text-xs text-muted-foreground">{activity}</p> : null}
     </div>
   );
 }
@@ -466,6 +479,7 @@ function SubagentRowItem(props: {
   const m = useMessages();
   const trigger = useSideThreadTrigger();
   const { row } = props;
+  const activity = delegatedChildActivity(ctx.threadRef, row, ctx.runs, m);
   const { subagent, rawSubagent, childShell, childThreadId, workflowGroup, status, active } = row;
   const depth = props.depthOverride ?? row.depth;
   const workflowExpanded =
@@ -806,13 +820,12 @@ function SubagentRowItem(props: {
                       ? gt`Stop entire workflow`
                       : gt`Stop subagent ${{ threadTitle: title }}`
                   }
-                  tooltip={
-                    stopTarget.kind === "workflow" ? (
-                      <T>Stop entire workflow</T>
-                    ) : (
-                      <T>Stop subagent</T>
-                    )
-                  }
+                  tooltip={childStopScope(
+                    stopTarget,
+                    (rawSubagent ?? subagent)?.origin,
+                    ctx.threadStop,
+                    m,
+                  )}
                   disabled={ctx.stoppingId !== null}
                   onClick={() => ctx.stopTarget(stopKey, stopTarget)}
                 >
@@ -835,6 +848,7 @@ function SubagentRowItem(props: {
           ) : null
         }
       />
+      {activity ? <p className="px-3 pb-1 text-xs text-muted-foreground">{activity}</p> : null}
 
       {workflowGroup !== null && workflowExpanded && providerInstanceId ? (
         <div className="flex flex-col">
@@ -882,8 +896,22 @@ function SubagentRowItem(props: {
 }
 
 export function ThreadSubagentsPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  const copy = childThreadCopy(useMessages());
+  const canRead = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationReadScope);
+  const denied = useEnvironmentScopeDenied(threadRef.environmentId, AuthOrchestrationReadScope);
+  return canRead ? (
+    <VisibleChildThreads threadRef={threadRef} />
+  ) : (
+    <p className="p-6 text-center text-xs text-muted-foreground">
+      {denied ? copy.denied : copy.loading}
+    </p>
+  );
+}
+
+function VisibleChildThreads({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const gt = useGT();
   const m = useMessages();
+  const copy = childThreadCopy(m);
   const navigate = useNavigate();
   const { environmentId, threadId } = threadRef;
 
@@ -907,6 +935,9 @@ export function ThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   const canOperateWorkflow = useAtomValue(
     orchestrationEnvironment.stopWorkflow.permissionAtom(environmentId),
   );
+  const threadStop =
+    useAtomValue(serverEnvironment.configValueAtom(environmentId))?.environment.capabilities
+      .threadStop === true;
   const [stoppingId, setStoppingId] = useState<string | null>(null);
   // Rows unmount as they scroll out of view, so what the user opened and closed is kept here.
   const [expandedWorkflows, setExpandedWorkflows] = useState<ReadonlyMap<string, boolean>>(
@@ -924,6 +955,7 @@ export function ThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     shells: descendantShells,
     reopenedRemoteTaskIds: reopenedRemoteTasks,
     isThreadHidden: (targetId) => hiddenKeys.has(threadKey({ environmentId, threadId: targetId })),
+    isRemoteThreadHidden: (ref) => hiddenKeys.has(threadKey(ref)),
     excludedChildIds: useAtomValue(environmentThreadShells.excludedSubagentIdsAtom(threadRef)),
     resolve: m,
   });
@@ -974,43 +1006,41 @@ export function ThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
 
   if (hiddenKeys.has(threadKey(threadRef))) return null;
   if (overview.rows.length === 0) {
-    const loadingEmpty =
-      familyReadState === "pending" ||
-      (familyReadState !== "failed" &&
-        ((currentShell?.runningSubagentCount ?? 0) > 0 ||
-          (currentShell?.pendingBackgroundTasks.some((task) => task.kind === "subagent") ??
-            false)));
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
-        {loadingEmpty ? (
-          <>
-            <Spinner size="sm" />
-            <p className="text-xs text-muted-foreground">
-              <T>Loading…</T>
-            </p>
-          </>
-        ) : (
-          <>
-            <BotIcon aria-hidden className="size-6 text-muted-foreground/60" />
-            <p className="text-sm font-medium">
-              {familyReadState === "failed" ? (
-                <T>Could not load subagents</T>
-              ) : (
-                <T>No subagents yet</T>
-              )}
-            </p>
-            {familyReadState === "failed" ? (
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() => threadFamilies.refresh(appAtomRegistry, environmentId, threadId)}
-              >
-                <T>Retry</T>
-              </Button>
-            ) : null}
-          </>
-        )}
-      </div>
+      <ScrollArea scrollFade className="min-h-0 flex-1">
+        <div data-testid="thread-subagents-panel" className="p-1.5">
+          <MountedChildren threadRef={threadRef} read={familyReadState} onOpen={openInMain} />
+          <h3 className="px-2 text-xs font-medium">{copy.delegated}</h3>
+          <div className="flex flex-col items-center gap-2 p-6 text-center">
+            {familyReadState === "pending" ? (
+              <>
+                <Spinner size="sm" />
+                <p className="text-xs text-muted-foreground">{copy.loading}</p>
+              </>
+            ) : (
+              <>
+                <BotIcon aria-hidden className="size-6 text-muted-foreground/60" />
+                <p className="text-sm font-medium">
+                  {familyReadState === "failed" ? (
+                    <T>Could not load subagents</T>
+                  ) : (
+                    copy.noDelegated
+                  )}
+                </p>
+                {familyReadState === "failed" ? (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={() => threadFamilies.refresh(appAtomRegistry, environmentId, threadId)}
+                  >
+                    <T>Retry</T>
+                  </Button>
+                ) : null}
+              </>
+            )}
+          </div>
+        </div>
+      </ScrollArea>
     );
   }
 
@@ -1019,6 +1049,7 @@ export function ThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
       <PanelCtx
         value={{
           threadRef,
+          runs: projection?.runs ?? [],
           currentThread,
           currentProject:
             currentThread?.projectId !== undefined
@@ -1041,6 +1072,7 @@ export function ThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
             ),
           canOperate,
           canOperateWorkflow,
+          threadStop,
           openSideThread: (targetThreadId, intent) => {
             const target = openSideThread({
               threadRef: scopeThreadRef(environmentId, targetThreadId),
@@ -1068,6 +1100,11 @@ export function ThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
               }
               className="flex flex-col p-1.5"
             >
+              <MountedChildren threadRef={threadRef} read={familyReadState} onOpen={openInMain} />
+              <div className="mb-1 px-2 text-xs">
+                <h3 className="font-medium">{copy.delegated}</h3>
+                <p className="text-muted-foreground">{copy.delegatedHelp}</p>
+              </div>
               <SubagentDeliveries
                 key={threadKey(threadRef)}
                 threadRef={threadRef}

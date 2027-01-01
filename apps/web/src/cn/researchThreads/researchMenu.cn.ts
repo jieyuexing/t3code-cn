@@ -12,6 +12,7 @@ import type { ResearchCopy } from "./copy.cn";
 
 export type ResearchMenuId =
   | "research"
+  | "research:view"
   | "research:inherit"
   | "research:brief"
   | "research:blank"
@@ -56,6 +57,7 @@ export function researchMenuItems(
   ) {
     return hasSavedLink ? [submenu([unlink])] : [];
   }
+  const view = { id: "research:view" as const, label: copy.view };
   const attach = { id: "research:attach" as const, label: copy.attach, icon: "list-tree" };
   if (main) {
     return [
@@ -63,10 +65,11 @@ export function researchMenuItems(
       submenu(
         mainShown
           ? [
+              view,
               { id: "research:open-main", label: copy.openMain },
               { ...unlink, separatorBefore: true },
             ]
-          : [unlink],
+          : [view, unlink],
       ),
     ];
   }
@@ -74,6 +77,7 @@ export function researchMenuItems(
   return [
     ...(hasChildren ? [] : [attach]),
     submenu([
+      view,
       { id: "research:inherit", label: copy.createInherit, disabled: thread.latestRun === null },
       { id: "research:brief", label: copy.createBrief, disabled: thread.latestRun === null },
       { id: "research:blank", label: copy.createBlank },

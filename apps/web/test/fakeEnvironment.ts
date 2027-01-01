@@ -5,6 +5,7 @@ import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import {
   EnvironmentId,
   MessageId,
+  NodeId,
   ProjectId,
   RunId,
   ThreadId,
@@ -242,6 +243,11 @@ export interface FakeThread {
   readonly sideChatOf?: ThreadId;
   /** Makes this a subagent the provider started under that thread, which takes no messages. */
   readonly providerSubagentOf?: ThreadId;
+  /** Makes this a T3 delegate and identifies the task that created it. */
+  readonly appSubagentOf?: { readonly threadId: ThreadId; readonly nodeId: NodeId };
+  readonly subagents?: OrchestrationV2ThreadProjection["subagents"];
+  readonly blockedOnThreadWait?: true;
+  readonly runningSubagentCount?: number;
   /** Makes this an older settled thread the shell leaves out; only its family read returns it. */
   readonly olderSettled?: true;
   /** Makes this a thread whose snooze has ended, which the sidebar marks Woke until it is visited. */
@@ -295,7 +301,8 @@ export function threadWithHistory(
   return { id, title: `Thread ${name}`, modelSelection, runs, items };
 }
 
-const parentOf = (thread: FakeThread) => thread.sideChatOf ?? thread.providerSubagentOf;
+const parentOf = (thread: FakeThread) =>
+  thread.sideChatOf ?? thread.providerSubagentOf ?? thread.appSubagentOf?.threadId;
 
 function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
   const latest = thread.runs.at(-1);
@@ -323,16 +330,25 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     lineage: {
       rootThreadId: parentOf(thread) ?? thread.id,
       parentThreadId: parentOf(thread) ?? null,
-      relationshipToParent: thread.providerSubagentOf ? "subagent" : null,
+      relationshipToParent: thread.providerSubagentOf || thread.appSubagentOf ? "subagent" : null,
       ...(thread.sideChatOf ? { sideChat: true } : {}),
     },
-    forkedFrom: null,
-    createdBy: thread.providerSubagentOf ? "agent" : "user",
-    creationSource: thread.providerSubagentOf ? "provider" : "web",
+    forkedFrom: thread.appSubagentOf ? { type: "node", nodeId: thread.appSubagentOf.nodeId } : null,
+    createdBy: thread.providerSubagentOf || thread.appSubagentOf ? "agent" : "user",
+    creationSource: thread.providerSubagentOf ? "provider" : thread.appSubagentOf ? "mcp" : "web",
     latestRunId: latest?.id ?? null,
-    activeRunId: null,
+    activeRunId: thread.appSubagentOf && latest?.status === "running" ? latest.id : null,
     // Idle reads as waiting on the user, which shows a per-second duration in the sidebar.
-    status: latest ? "completed" : "idle",
+    status:
+      thread.appSubagentOf !== undefined
+        ? (latest?.status ?? "idle")
+        : latest
+          ? "completed"
+          : "idle",
+    ...(thread.blockedOnThreadWait === true ? { blockedOnThreadWait: true } : {}),
+    ...(thread.runningSubagentCount === undefined
+      ? {}
+      : { runningSubagentCount: thread.runningSubagentCount }),
     pendingRuntimeRequest: null,
     latestVisibleMessage: null,
     latestUserMessageAt: AT,
@@ -374,7 +390,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       worktreePath: shell.worktreePath,
       activeProviderThreadId: shell.activeProviderThreadId,
       lineage: shell.lineage,
-      forkedFrom: null,
+      forkedFrom: shell.forkedFrom,
       ...(shell.linkOrigin === undefined ? {} : { linkOrigin: shell.linkOrigin }),
       ...(shell.delegatedFrom === undefined ? {} : { delegatedFrom: shell.delegatedFrom }),
       createdBy: shell.createdBy,
@@ -390,7 +406,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
     runs: [...thread.runs],
     attempts: [],
     nodes: [],
-    subagents: [],
+    subagents: [...(thread.subagents ?? [])],
     providerSessions: [],
     providerThreads: [...(thread.providerThreads ?? [])],
     providerTurns: [],

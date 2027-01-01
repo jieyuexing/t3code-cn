@@ -16,6 +16,7 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
+  NodeId,
   ProjectId,
   ProviderThreadId,
   RunId,
@@ -24,12 +25,14 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2Subagent,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ThreadLaunchInput,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { ThreadTag } from "@t3tools/contracts/threadTags";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   decodeComposerContextFragment,
@@ -45,6 +48,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -93,6 +97,7 @@ import {
   rejectPendingCommand,
   threadWithHistory,
   type FakeDriver,
+  type FakeThread,
 } from "../../test/fakeEnvironment";
 import { openApp } from "../../test/openApp";
 import { trackPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
@@ -2230,3 +2235,192 @@ it("keeps an unused side chat with an unsent draft when closing its tab", async 
     expect(dispatchedCommands().map((command) => command.type)).toContain("thread.delete"),
   );
 });
+
+async function openChildThreadsMenu(thread: FakeThread) {
+  const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const row = await vi.waitFor(() => {
+    const element = document.querySelector(`[data-sidebar-row="${scopedThreadKey(ref)}"]`);
+    expect(element).not.toBeNull();
+    return element!;
+  });
+  const sidebar = page.elementLocator(row);
+  await userEvent.click(sidebar, { button: "right" });
+  await userEvent.hover(page.getByRole("menuitem", { name: "Child threads", exact: true }));
+  await userEvent.click(page.getByRole("menuitem", { name: "View child threads…" }));
+}
+
+function delegatedFixture(
+  id: NodeId,
+  parent: FakeThread,
+  child: FakeThread,
+  prompt: string,
+  status: "running" | "waiting",
+  completionWake?: "settled_only",
+): OrchestrationV2Subagent {
+  const parentRun = parent.runs[0]!;
+  const childRun = child.runs[0]!;
+  return OrchestrationV2Subagent.make({
+    id,
+    threadId: parent.id,
+    runId: parentRun.id,
+    parentNodeId: parentRun.rootNodeId ?? NodeId.make(`${parent.id}-root`),
+    origin: "app_owned",
+    createdBy: "agent",
+    driver: ProviderDriverKind.make("codex"),
+    providerInstanceId: ProviderInstanceId.make(CODEX_PROVIDER.instanceId),
+    providerThreadId: childRun.providerThreadId,
+    childThreadId: child.id,
+    nativeTaskRef: null,
+    prompt,
+    title: child.title,
+    model: child.modelSelection?.model ?? null,
+    ...(completionWake === undefined ? {} : { completionWake }),
+    completionDelivery: { state: "pending", observedByRunId: null },
+    status,
+    result: null,
+    startedAt: childRun.startedAt,
+    completedAt: null,
+    updatedAt: childRun.requestedAt,
+  });
+}
+
+class FamilyUnavailable extends Schema.TaggedError<FamilyUnavailable>()("FamilyUnavailable", {}) {}
+
+it("shows a quiet T3 follow-up and the work of a directly attached child in one panel", async () => {
+  const parent = { ...threadWithHistory("child-panel-parent", 1), title: "Release notes" };
+  const mounted = {
+    ...threadWithHistory("child-panel-mounted", 1),
+    title: "Verify breaking changes",
+    tags: [ThreadTag.make(researchTagFor(parent.id))],
+    pendingBackgroundTasks: [{ kind: "command", taskId: "background-1" }],
+  } as const;
+  const initialTask = NodeId.make("delegate-initial-review");
+  const quietId = NodeId.make("delegate-peer-follow-up");
+  const quietSeed = threadWithHistory("child-panel-reviewer", 1);
+  const quiet = {
+    ...quietSeed,
+    title: "Review migration notes",
+    appSubagentOf: { threadId: parent.id, nodeId: initialTask },
+    runs: quietSeed.runs.map((run) => ({
+      ...run,
+      status: "running" as const,
+      completedAt: null,
+      delegatedTaskId: quietId,
+    })),
+  };
+  const native = {
+    ...threadWithHistory("child-panel-native", 0),
+    title: "Provider review",
+    providerSubagentOf: parent.id,
+  };
+  const lowerAgent = {
+    ...threadWithHistory("child-panel-lower-agent", 1),
+    title: "Check migration logs",
+    appSubagentOf: { threadId: mounted.id, nodeId: NodeId.make("delegate-lower-check") },
+    blockedOnThreadWait: true,
+  } as const;
+  const quietTask = delegatedFixture(
+    quietId,
+    parent,
+    quiet,
+    "Check the new migration examples.",
+    "running",
+  );
+  const lowerTask = delegatedFixture(
+    lowerAgent.appSubagentOf.nodeId,
+    mounted,
+    lowerAgent,
+    "Wait for the migration log checker.",
+    "waiting",
+    "settled_only",
+  );
+  using _environment = installFakeEnvironment([
+    { ...parent, subagents: [quietTask] },
+    { ...mounted, subagents: [lowerTask] },
+    lowerAgent,
+    quiet,
+    native,
+  ]);
+  await page.viewport(1400, 900);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+  await openChildThreadsMenu(parent);
+
+  const panel = page.getByTestId("thread-subagents-panel");
+  await expect.element(panel.getByText("Directly attached")).toBeVisible();
+  await expect
+    .element(
+      panel.getByText(
+        "Visible active agents: 1 · Agents waiting on background work: 1 · Visible background tasks: 1",
+      ),
+    )
+    .toBeVisible();
+  await expect.element(panel.getByText("Delegated agents")).toBeVisible();
+  await expect
+    .element(panel.getByText("Quiet follow-up. Open this child to check the result."))
+    .toBeVisible();
+  await expect.element(panel.getByText("Provider-managed · Read only")).toBeVisible();
+
+  const quietTitle = panel.getByText(quiet.title, { exact: true });
+  await expect.element(quietTitle).toBeVisible();
+  const quietRow = page.elementLocator(quietTitle.element().closest("[data-subagent-panel-row]")!);
+  await userEvent.hover(quietRow);
+  await userEvent.click(quietRow.getByRole("button", { name: "Open in main view" }));
+  await vi.waitFor(() => expect(app.router.state.location.pathname).toContain(quiet.id));
+  await expect.element(page.getByText(`Answer 0 for ${quiet.id}.`)).toBeVisible();
+  await app.router.navigate({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: ENVIRONMENT_ID, threadId: parent.id },
+  });
+  await expect.element(panel.getByText("Directly attached")).toBeVisible();
+  await userEvent.click(panel.getByRole("button", { name: mounted.title, exact: true }));
+  await expect.element(page.getByText(`Answer 0 for ${mounted.id}.`)).toBeVisible();
+  await openChildThreadsMenu(mounted);
+  await expect.element(panel.getByText(lowerAgent.title, { exact: true })).toBeVisible();
+  await expect
+    .element(panel.getByText(/Waiting on background work · The parent waits for results/))
+    .toBeVisible();
+});
+
+it.each(["settled", "failed"] as const)(
+  "handles an empty child threads panel with a %s family read",
+  async (outcome) => {
+    const parent = {
+      ...threadWithHistory("child-panel-announced", 1),
+      runningSubagentCount: 1,
+      pendingBackgroundTasks: [{ kind: "subagent", taskId: "not-in-visible-family" }],
+    } as const;
+    using _environment = installFakeEnvironment([
+      parent,
+      {
+        ...threadWithHistory("family-only-agent", 0),
+        providerSubagentOf: parent.id,
+        olderSettled: true,
+      },
+    ]);
+    const family = Deferred.makeUnsafe<
+      { snapshotSequence: number; threads: [] },
+      FamilyUnavailable
+    >();
+    using _family = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, () =>
+      Deferred.await(family),
+    );
+    await page.viewport(1400, 900);
+    await using _app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`);
+    await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+    await openChildThreadsMenu(parent);
+
+    const panel = page.getByTestId("thread-subagents-panel");
+    await expect.element(panel.getByText("Loading child threads…").last()).toBeVisible();
+    if (outcome === "failed") {
+      Deferred.doneUnsafe(family, Effect.fail(new FamilyUnavailable()));
+      await expect.element(panel.getByText("Could not load subagents")).toBeVisible();
+      await expect.element(panel.getByRole("button", { name: "Retry" })).toBeVisible();
+    } else {
+      Deferred.doneUnsafe(family, Effect.succeed({ snapshotSequence: 0, threads: [] }));
+      await expect.element(panel.getByText("No visible agent details.")).toBeVisible();
+    }
+    await expect.element(panel.getByText("Loading child threads…")).not.toBeInTheDocument();
+    await expect.element(panel.getByText("1 running")).not.toBeInTheDocument();
+  },
+);

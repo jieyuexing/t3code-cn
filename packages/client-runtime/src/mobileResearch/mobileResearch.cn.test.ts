@@ -8,9 +8,11 @@ import {
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
+import { mSource } from "gt-i18n";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
 
+import { mountedChildActivity, visibleMountedChildren } from "../state/childThreads.cn.ts";
 import { type EnvironmentThreadShell, presentThreadShell } from "../state/models.ts";
 import { v2ThreadShell } from "../state/orchestrationV2TestFixtures.ts";
 import { researchTagFor, researchTagsOf } from "../state/researchThreads.cn.ts";
@@ -104,6 +106,7 @@ function world(
   const registry = AtomRegistry.make();
   const actions = createResearchActions({
     registry,
+    openOverview: (ref) => opened.push(ref.threadId),
     commands: {
       createResearch: {
         label: "create",
@@ -728,6 +731,7 @@ it("keeps manually linked rows within their own group, settlement shelf and envi
 it("lets a member remove its saved link when the source is unavailable", () => {
   const orphan = thread("orphan", { main: "missing" });
   expect(researchMenu(orphan, undefined, copy).map(({ action }) => action)).toEqual([
+    "view",
     "attach",
     "unlink",
   ]);
@@ -765,8 +769,102 @@ it("offers a research thread no way back to a main thread this client hides", ()
     researchMenu(shell, researchRoles([main, child], listed).get(keyOf(shell)), copy).map(
       ({ action }) => action,
     );
-  expect(menu(main, [main, child])).toEqual(["inherit", "brief", "blank", "add", "summary"]);
-  expect(menu(main, [main])).toEqual(["inherit", "brief", "blank", "add", "attach"]);
-  expect(menu(child, [main, child])).toEqual(["open-main", "attach", "unlink"]);
-  expect(menu(child, [child])).toEqual(["attach", "unlink"]);
+  expect(menu(main, [main, child])).toEqual([
+    "view",
+    "inherit",
+    "brief",
+    "blank",
+    "add",
+    "summary",
+  ]);
+  expect(menu(main, [main])).toEqual(["view", "inherit", "brief", "blank", "add", "attach"]);
+  expect(menu(child, [main, child])).toEqual(["view", "open-main", "attach", "unlink"]);
+  expect(menu(child, [child])).toEqual(["view", "attach", "unlink"]);
+});
+
+it("lists only directly attached visible children in the selected environment", () => {
+  const main = thread("overview-main");
+  const child = thread("overview-child", { main: main.id });
+  const hidden = thread("overview-hidden", { main: main.id });
+  const otherEnvironment = { ...child, environmentId: EnvironmentId.make("another") };
+  const native = thread("overview-native", {
+    main: main.id,
+    lineage: { ...main.lineage, relationshipToParent: "subagent", parentThreadId: main.id },
+  });
+  const all = [main, child, hidden, otherEnvironment, native];
+  expect(visibleMountedChildren(refOf(main), all, [main, child, otherEnvironment, native])).toEqual(
+    [child],
+  );
+  expect(visibleMountedChildren(refOf(main), all, [child])).toEqual([]);
+});
+
+it("shows known background work, blocked delegates and user action after the mounted thread's turn", () => {
+  const mounted = thread("mounted-activity", {
+    pendingBackgroundTasks: [
+      { kind: "command", taskId: "seen" },
+      { kind: "command", taskId: "seen" },
+      { kind: "command", taskId: "hidden", sourceThreadId: ThreadId.make("hidden") },
+      {
+        kind: "subagent",
+        taskId: "already-counted",
+        childThreadId: ThreadId.make("visible-agent"),
+      },
+    ],
+  });
+  const ownRun = RunId.make("child-run");
+  const visibleDelegate = presentThreadShell(env, {
+    ...v2ThreadShell,
+    id: ThreadId.make("visible-agent"),
+    lineage: {
+      ...mounted.source.lineage,
+      parentThreadId: mounted.id,
+      relationshipToParent: "subagent",
+    },
+    latestRunId: ownRun,
+    activeRunId: ownRun,
+    status: "running",
+    blockedOnThreadWait: true,
+  });
+  const waiting = {
+    ...visibleDelegate,
+    id: ThreadId.make("approval-agent"),
+    hasPendingApprovals: true,
+  };
+  const plan = {
+    ...visibleDelegate,
+    id: ThreadId.make("plan-agent"),
+    runtime: null,
+    blockedOnThreadWait: false,
+    hasActionableProposedPlan: true,
+  };
+  const userInput = {
+    ...plan,
+    id: ThreadId.make("input-agent"),
+    hasActionableProposedPlan: false,
+    pendingSubagentRequest: "user_input",
+  } as const;
+  const backgroundOnly = { ...visibleDelegate, runtime: null };
+  const visible = [mounted, backgroundOnly, waiting, plan, userInput];
+  expect(mountedChildActivity(mounted, visible, mSource)).toBe(
+    "Visible active agents: 4 · Agents waiting for attention: 3 · Agents waiting on background work: 1 · Visible background tasks: 1",
+  );
+  expect(mountedChildActivity(mounted, [mounted], mSource)).toBe("Visible background tasks: 1");
+  expect(mountedChildActivity({ ...mounted, runtime: visibleDelegate.runtime }, [], mSource)).toBe(
+    "Running · Background task details are unavailable during this turn.",
+  );
+  expect(mountedChildActivity({ ...mounted, connectionPhase: "offline" }, [], mSource)).toBe(
+    "Live activity is unavailable.",
+  );
+});
+
+it("opens the overview from a read-only menu, then rejects a stale hidden source", async () => {
+  const main = thread("view-only");
+  const state = world([main]);
+  state.revoke();
+  await state.actions.run("view", main);
+  expect(state.opened).toEqual([main.id]);
+  state.hide(main.id);
+  await state.actions.run("view", main);
+  expect(state.opened).toEqual([main.id]);
+  expect(state.reasons).toEqual([copy.listChanged]);
 });

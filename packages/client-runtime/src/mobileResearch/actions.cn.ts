@@ -86,6 +86,7 @@ export interface ResearchHost {
   /** 记下当前页面，返回的函数说明用户是否还停在这里。 */
   readonly watchPage: () => () => boolean;
   readonly open: (ref: ThreadRef, title: string) => void;
+  readonly openOverview: (ref: ThreadRef) => void;
   readonly pick: (request: ResearchRequest) => void;
   readonly readDraft: (
     ref: ThreadRef,
@@ -412,6 +413,9 @@ export function createResearchActions(host: ResearchHost) {
   const run = async (action: ResearchAction, thread: Thread) => {
     const copy = await host.copy();
     switch (action) {
+      case "view":
+        if (!visible(refOf(thread))) return host.alert(copy.menu, copy.listChanged);
+        return host.openOverview(refOf(thread));
       case "inherit":
       case "brief":
       case "blank":

@@ -1,7 +1,11 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- fork(cn): the real agents screen, tree row, linked-thread screen and shield render; only native modules and app state are stood in.
 // fork: 子智能体子行和跨机只读页的盾牌。只看该行子会话、或对端发来的会话上存的标记。
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { presentThreadShell } from "@t3tools/client-runtime/state/models";
+import { researchTagFor } from "@t3tools/client-runtime/state/research-threads";
+import { ThreadTag } from "@t3tools/contracts/threadTags";
 import { previewThreads } from "@t3tools/client-runtime/thread-row-preview-threads";
 import { createElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -13,6 +17,8 @@ const spies = vi.hoisted(() => ({
   push: vi.fn(),
   descendants: { v: [] as unknown[] },
   parent: { v: null as unknown },
+  visible: { v: [] as unknown[] },
+  read: true,
   linked: { v: null as unknown },
 }));
 
@@ -96,6 +102,9 @@ vi.mock("../../state/peerLinks.ts", () => ({
 }));
 vi.mock("../../state/server.ts", () => ({
   serverEnvironment: { configValueAtom: () => ({ v: null }) },
+  useEnvironmentScope: (_id: string, scope: string) =>
+    scope === AuthOrchestrationReadScope && spies.read,
+  useEnvironmentScopeDenied: () => !spies.read,
 }));
 vi.mock("../../state/threads.ts", () => ({
   environmentProjects: { projectsAtom: { v: [] } },
@@ -104,8 +113,13 @@ vi.mock("../../state/threads.ts", () => ({
     descendantSubagentsAtom: () => spies.descendants,
     excludedSubagentIdsAtom: () => ({ v: new Set() }),
     quietThreadShellAtom: () => spies.parent,
+    threadShellsAtom: spies.visible,
   },
   threadFamilies: { familyAtom: () => ({ v: null }), mountAtom: () => ({ v: null }) },
+}));
+vi.mock("../../state/researchVisibility.cn.ts", () => ({
+  researchHiddenKeysAtom: { v: new Set() },
+  researchListedAtom: spies.visible,
 }));
 vi.mock("@t3tools/client-runtime/state/threads", () => ({ threadFamilyRead: () => "settled" }));
 vi.mock("../home/threadListActions.ts", () => ({ confirmDeleteThread: vi.fn() }));
@@ -163,6 +177,8 @@ const titleNode = (root: Host, title: string) =>
 beforeEach(() => {
   vi.clearAllMocks();
   spies.linked.v = null;
+  spies.read = true;
+  spies.visible.v = [];
 });
 
 describe("子智能体子行", () => {
@@ -194,6 +210,33 @@ describe("子智能体子行", () => {
   it("没有受保护的子会话就没有盾牌", () => {
     spies.descendants.v = [child("ordinary", "Ordinary child", [])];
     expect(shields(screen())).toHaveLength(0);
+  });
+
+  it("从同一面板打开挂载会话，读取授权撤销后隐藏两类子会话", () => {
+    const parentId = ThreadId.make("parent");
+    const environmentId = EnvironmentId.make("env-1");
+    const main = presentThreadShell(environmentId, { ...source, id: parentId });
+    const mounted = presentThreadShell(environmentId, {
+      ...source,
+      id: ThreadId.make("mounted"),
+      title: "Direct mount",
+      tags: [ThreadTag.make(researchTagFor(parentId))],
+    });
+    spies.visible.v = [main, mounted];
+    spies.descendants.v = [child("native", "Provider child", [])];
+    const root = screen();
+    expect(titleNode(root, "Provider child")).toBeDefined();
+    touch(titleNode(root, mounted.title));
+    expect(spies.replace).toHaveBeenCalledWith(
+      "Thread",
+      expect.objectContaining({ threadId: mounted.id }),
+    );
+
+    spies.read = false;
+    const denied = screen();
+    expect(titleNode(denied, "This connection cannot read child threads.")).toBeDefined();
+    expect(titleNode(denied, mounted.title)).toBeUndefined();
+    expect(titleNode(denied, "Provider child")).toBeUndefined();
   });
 });
 

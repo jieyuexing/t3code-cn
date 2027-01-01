@@ -84,7 +84,8 @@ export function ThreadHeader(props: {
   );
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
-  const thread = !denied && serverConfig ? props.thread : undefined;
+  const researchThread = serverConfig ? props.thread : undefined;
+  const thread = denied ? undefined : researchThread;
   const triage = useThreadListActions();
   const [customFor, setCustomFor] = useState<string | null>(null);
   const listNow = useThreadListNow(thread ? [thread] : []);
@@ -95,7 +96,7 @@ export function ThreadHeader(props: {
   if (customFor !== null && customFor !== snoozeKey) setCustomFor(null);
   const research = researchCopy(useLocale(), m);
   const researchRole = useAtomValue(researchRolesAtom, (roles) =>
-    thread ? roles.get(keyOf(thread)) : undefined,
+    researchThread ? roles.get(keyOf(researchThread)) : undefined,
   );
   const titleMenu: AppBarMenuItem[] = [];
   if (thread && menu && serverConfig) {
@@ -168,7 +169,11 @@ export function ThreadHeader(props: {
         });
       }
     }
-    const researchItems = researchMenu(thread, researchRole, research);
+  }
+  if (researchThread) {
+    const researchItems = researchMenu(researchThread, researchRole, research).filter(
+      ({ action }) => !denied || action === "view" || action === "open-main",
+    );
     if (researchItems.length > 0) {
       titleMenu.push({
         id: "research-menu",
@@ -177,7 +182,7 @@ export function ThreadHeader(props: {
         items: researchItems.map(({ action, image, ...item }) => ({
           ...item,
           icon: image,
-          onPress: () => researchActions.run(action, thread),
+          onPress: () => researchActions.run(action, researchThread),
         })),
       });
     }

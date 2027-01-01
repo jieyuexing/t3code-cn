@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { childStopScope } from "@t3tools/client-runtime/state/child-threads-cn";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   resolveOverviewSubagentStopTarget,
@@ -16,7 +17,7 @@ import { msg } from "gt-i18n";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { useEnvironmentScope } from "../../state/server.ts";
+import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { threadEnvironment } from "../../state/threads.ts";
 import type { TreeRowStop } from "../../ui/TreeRow.tsx";
 import { confirmAction, showAlert } from "../../ui/uikit.ts";
@@ -53,6 +54,9 @@ export function useSubagentStop(props: {
   const canStopWorkflow = useAtomValue(
     orchestrationEnvironment.stopWorkflow.permissionAtom(props.environmentId),
   );
+  const threadStop =
+    useAtomValue(serverEnvironment.configValueAtom(props.environmentId))?.environment.capabilities
+      .threadStop === true;
   const canInterrupt = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
   const stopKey =
     target === null
@@ -76,10 +80,10 @@ export function useSubagentStop(props: {
     setStopPending(stopKey, true);
     try {
       const confirmed = await confirmAction({
-        title: workflow ? m(msg("Stop workflow?")) : m(msg("Stop agent?")),
+        title: workflow ? m(msg("Stop workflow?")) : m(msg`Stop ${{ label }}?`),
         message: workflow
           ? m(msg`Every running agent in ${{ label }} stops.`)
-          : m(msg`Stop ${{ label }}?`),
+          : childStopScope(target, props.subagent?.origin, threadStop, m),
         actionTitle: m(msg({ context: "verb, confirm button" })`Stop`),
         destructive: true,
       });

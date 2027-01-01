@@ -3,6 +3,7 @@ import { msg, part, plural, useLocale, useMessages, type M } from "gt-react";
 
 export interface ResearchCopy {
   readonly menu: string;
+  readonly view: string;
   readonly createInherit: string;
   readonly createBrief: string;
   readonly createBlank: string;
@@ -120,6 +121,7 @@ export function resolveResearchCopy(resolve: M, locale: string | undefined): Res
   const prompts = locale?.toLowerCase().startsWith("zh") ? ZH : EN;
   return {
     menu: resolve(msg("Child threads")),
+    view: resolve(msg("View child threads…")),
     createInherit: resolve(msg("New with this thread's context")),
     createBrief: resolve(msg("New with a brief only")),
     createBlank: resolve(msg("New blank")),

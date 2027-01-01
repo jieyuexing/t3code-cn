@@ -29,6 +29,7 @@ export const keyOf = (thread: Pick<Thread, "environmentId" | "id">) =>
   scopedThreadKey(refOf(thread));
 
 export type ResearchAction =
+  | "view"
   | "inherit"
   | "brief"
   | "blank"
@@ -56,6 +57,7 @@ export interface ResearchMenuItem {
 }
 
 const ACTIONS: ReadonlySet<string> = new Set<ResearchAction>([
+  "view",
   "inherit",
   "brief",
   "blank",
@@ -109,6 +111,7 @@ export function researchMenu(
     image,
     disabled,
   });
+  const view = item("view", copy.view, "list.bullet");
   const attach = item("attach", copy.attach, "link");
   if (
     role === "child" ||
@@ -116,6 +119,7 @@ export function researchMenu(
     (role !== "main" && researchTagsOf(thread).length > 0)
   ) {
     return [
+      view,
       ...(role === "child" ? [item("open-main", copy.openMain, "arrow.uturn.backward")] : []),
       attach,
       item("unlink", copy.unlink, "minus"),
@@ -123,6 +127,7 @@ export function researchMenu(
   }
   const unfinished = thread.latestRun === null;
   return [
+    view,
     item("inherit", copy.createInherit, "arrow.triangle.branch", unfinished),
     item("brief", copy.createBrief, "text.bubble", unfinished),
     item("blank", copy.createBlank, "square.and.pencil"),

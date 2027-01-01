@@ -77,6 +77,9 @@ export const researchActions = createResearchActions({
       selectWorkspaceDetail({ name: "Thread", params: { environmentId, threadId } }),
     );
   },
+  openOverview: (ref) => {
+    if (rootNavigationRef.isReady()) rootNavigationRef.navigate("ThreadAgents", ref);
+  },
   pick: (request) => appAtomRegistry.set(researchRequestAtom, request),
   readDraft: async (ref) => {
     await waitForComposerDraftsLoaded();

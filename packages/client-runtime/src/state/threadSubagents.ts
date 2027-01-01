@@ -1,3 +1,4 @@
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as DateTime from "effect/DateTime";
 import type { EnvironmentId, NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -489,6 +490,7 @@ export function deriveThreadSubagentsOverview(input: {
   readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly reopenedRemoteTaskIds?: ReadonlySet<NodeId> | undefined;
   readonly isThreadHidden?: ((threadId: ThreadId) => boolean) | undefined;
+  readonly isRemoteThreadHidden?: (ref: ScopedThreadRef) => boolean;
   readonly excludedChildIds?: ReadonlySet<ThreadId> | null;
   readonly resolve?: M;
 }): ThreadSubagentsOverview {
@@ -535,12 +537,12 @@ export function deriveThreadSubagentsOverview(input: {
 
   const activeSubtreeThreadIds = new Set<ThreadId>();
   for (const shell of shellsById.values()) {
-    if (!isSubagentShellActive(shell)) continue;
+    if (isHidden(shell.id) || !isSubagentShellActive(shell)) continue;
     let current: OrchestrationV2ThreadShell | undefined = shell;
     while (current !== undefined && !activeSubtreeThreadIds.has(current.id)) {
       activeSubtreeThreadIds.add(current.id);
       const parentId: ThreadId | null = current.lineage.parentThreadId;
-      if (parentId === null || parentId === input.currentThreadId) break;
+      if (parentId === null || parentId === input.currentThreadId || isHidden(parentId)) break;
       const parentShell = shellsById.get(parentId);
       if (parentShell === undefined) {
         activeSubtreeThreadIds.add(parentId);
@@ -555,6 +557,7 @@ export function deriveThreadSubagentsOverview(input: {
   for (const subagent of eligible) {
     if (subagent.childThreadId !== null) continue;
     if (subagent.remoteChild !== undefined) {
+      if (input.isRemoteThreadHidden?.(subagent.remoteChild)) continue;
       let candidate: Subagent = subagent;
       if (input.reopenedRemoteTaskIds?.has(subagent.id) === true) {
         const { progress: _progress, ...rest } = subagent;
