@@ -1,39 +1,39 @@
-import { getMessages, msg, part, plural, useGT, useMessages } from "gt-react-native";
+import { getMessages, msg, useGT, useMessages } from "gt-react-native";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { StackActions, useIsFocused, useNavigation } from "@react-navigation/native";
 import * as Clipboard from "expo-clipboard";
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import { Pressable, Share, TextInput, View } from "react-native";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Pressable, Share, View, type GestureResponderEvent } from "react-native";
 import Animated, { FadeOut } from "react-native-reanimated";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
+import type { WebViewScrollEvent } from "react-native-webview/lib/WebViewTypes";
 import RNCWebViewModule from "react-native-webview/lib/NativeRNCWebViewModule";
 
-import { AndroidAnchoredMenu } from "../../components/ui/AndroidAnchoredMenu.android";
-import { AndroidHeaderIconButton } from "../../components/ui/AndroidScreenHeader.android";
-import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { IconButton } from "../../components/ui/IconButton";
+import {
+  useHasWorkspaceAppBar,
+  WorkspaceAppBar,
+} from "../../components/ui/WorkspaceAppBar.android";
 import { useAppForeground } from "../../lib/appState";
 import { useHardwareBack } from "../../lib/backHandler";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { uuidv4 } from "../../lib/uuid";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 import { useSuppressAndroidHomeFab } from "../home/FabScrollContext";
-import { WorkspaceConnectionTitle } from "../home/WorkspaceConnectionTitle";
-import { SharedSlotTitle } from "../layout/workspace/SharedSlotTitle";
 import { useWorkspaceTabsSelector } from "../layout/workspace/WorkspaceTabsContext";
 import { useEnabledNavigationTabs } from "../layout/workspace/navigation-tabs";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { openSettings } from "../settings/settings-navigation";
 import { useOpenThread } from "../threads/thread-inspector-navigation";
+import { NativeStackScreenOptions } from "../../native/StackHeader";
 import {
   BrowserAiSheet,
   BrowserBookmarksSheet,
   BrowserContextSheet,
-  OPEN_IN_SYSTEM_BROWSER,
   BrowserTabsSheet,
   type ContextAction,
 } from "./BrowserSheets.cn";
@@ -69,6 +69,14 @@ import { hubJson, hubRequest, useBrowserHubEnvironment } from "./browserHub.cn";
 import { parsePageQuote, type PageQuote } from "./browserQuote.cn";
 import { readStoredJson, writeStoredJson } from "./browserStorage.cn";
 import { createMediaCaptureGate, type MediaCaptureProps } from "./mediaCapture.cn";
+import { BrowserTopBar, type BrowserMenuAction } from "./BrowserTopBar.cn";
+import {
+  INITIAL_BAR_SCROLL,
+  nextBarScroll,
+  pageOf,
+  setXPanelNavigationHidden,
+  settleBarScroll,
+} from "./xPanelChrome.cn";
 import {
   activeTab,
   closeTab,
@@ -150,8 +158,7 @@ const QUOTE_TIMEOUT_MS = 3000;
 // 页面加载时连发同一个外部地址（自动拉起应用）只问一次。
 const EXTERNAL_PROMPT_DEDUPE_MS = 3000;
 const SCRIPT_NOTICE_MS = 5000;
-// 共享顶栏尾部留两个 48dp 空槽，顶栏三个按钮多出的一格从标题区让出。
-const BAR_EXTRA_ACTION_WIDTH = 48;
+const PULL_TO_REVEAL = 48;
 
 /** 补丁版 react-native-webview 独有的属性，见 fork-notes/x-panel.md。 */
 type BrowserWebViewProps = MediaCaptureProps & { readonly clipsInsetsToBounds: boolean };
@@ -238,6 +245,12 @@ export function XPanelScreen() {
   // 系统 WebView 的默认 UA，由页面上报；桌面版标签据此换算，拿到之前用固定值。
   const [mobileUserAgent, setMobileUserAgent] = useState<string | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
+  // 向下滚网页时收起顶栏与底部导航。
+  const [scrolledDown, setScrolledDown] = useState(false);
+  const barScroll = useRef(INITIAL_BAR_SCROLL);
+  const touching = useRef(false);
+  const touchStartY = useRef(0);
+  const sharedBar = useHasWorkspaceAppBar();
   // 同一次运行里用户允许过的站点不再问摄像头、麦克风。
   // 允许过的网站与设备记在闸门里，本次运行内有效。
   const [mediaGate] = useState(() =>
@@ -289,6 +302,54 @@ export function XPanelScreen() {
   const focused = useIsFocused();
   const foreground = useAppForeground();
   const visible = tabSelected && focused && foreground;
+  // 编辑地址、开着面板或离开这一页时顶栏和底部导航必须在。
+  const barPinned = !visible || sheet !== null || address !== null;
+  if (barPinned && scrolledDown) setScrolledDown(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 底部导航画在根屏上，经面板外的开关同步
+  useLayoutEffect(() => {
+    setXPanelNavigationHidden(scrolledDown);
+    return () => setXPanelNavigationHidden(false);
+  }, [scrolledDown]);
+  // 换页、换标签时回到展开状态。滚动位置接着记，否则下一次上报会被当成向下滚了很远，马上又收起。
+  const resetBar = () => {
+    barScroll.current = { ...INITIAL_BAR_SCROLL, y: barScroll.current.y };
+    setScrolledDown(false);
+  };
+  const onScroll = ({ nativeEvent }: WebViewScrollEvent) => {
+    const y = nativeEvent.contentOffset.y;
+    // 键盘弹着时网页高度本来就在变，收起状态保持不动。
+    if (barPinned || fullscreen || keyboardHeight > 0) {
+      barScroll.current = { ...barScroll.current, y, travel: 0 };
+      return;
+    }
+    barScroll.current = nextBarScroll(
+      // 没按着时以界面上的状态为准：上一次可能是别处直接展开的。
+      touching.current ? barScroll.current : { ...barScroll.current, collapsed: scrolledDown },
+      {
+        y,
+        contentHeight: nativeEvent.contentSize.height,
+        viewportHeight: nativeEvent.layoutMeasurement.height,
+      },
+      Date.now(),
+    );
+    if (!touching.current) setScrolledDown(barScroll.current.collapsed);
+  };
+  // 手指按着时只记判定，抬手才动版面：网页在手指下换高度会被当成往回拖，顶栏跟着来回闪。
+  const onTouchStart = ({ nativeEvent }: GestureResponderEvent) => {
+    if (!touching.current) touchStartY.current = nativeEvent.pageY;
+    touching.current = true;
+    barScroll.current = { ...barScroll.current, collapsed: scrolledDown };
+  };
+  const onTouchEnd = ({ nativeEvent }: GestureResponderEvent) => {
+    touching.current = nativeEvent.touches.length > 0;
+    if (touching.current) return;
+    // 页面锁住滚动或短得滚不动时没有滚动上报，靠手指向下拖把顶栏叫回来。
+    const pulled = nativeEvent.pageY - touchStartY.current > PULL_TO_REVEAL;
+    const collapsed = !pulled && barScroll.current.collapsed;
+    if (collapsed === scrolledDown) return;
+    barScroll.current = settleBarScroll({ ...barScroll.current, collapsed }, Date.now());
+    setScrolledDown(collapsed);
+  };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 面板不可见时暂停 WebView 媒体，切走 tab 时清空一次性返回原页面记录
   useEffect(() => {
     webView.current?.injectJavaScript(
@@ -319,6 +380,7 @@ export function XPanelScreen() {
     );
     setNav({ canGoBack: false, canGoForward: false });
     setSelection(null);
+    resetBar();
   };
   const openExternalTab = useEffectEvent((url: string) => {
     showTab(openTab(tabsRef.current, url, uuidv4()));
@@ -754,6 +816,35 @@ export function XPanelScreen() {
   };
 
   const bookmarked = findBookmark(bookmarks, current.url) !== undefined;
+  const submitAddress = () => {
+    const url = address === null ? null : resolveBrowserAddress(address);
+    setAddress(null);
+    if (url !== null) navigate(url);
+  };
+  const onMenuAction = (action: BrowserMenuAction) => {
+    switch (action) {
+      case "back":
+        return webView.current?.goBack();
+      case "forward":
+        return webView.current?.goForward();
+      case "reload":
+        return webView.current?.reload();
+      case "bookmark":
+        return void changeBookmarks((doc) =>
+          toggleBookmark(doc, { url: current.url, title: current.title }, uuidv4()),
+        );
+      case "bookmarks":
+        setSheet("bookmarks");
+        return void refreshBookmarks();
+      case "scripts":
+        return setSheet("scripts");
+      case "desktop":
+        commitTabs((prev) => updateTab(prev, current.id, { desktop: !desktop }));
+        return setSource({ tabId: current.id, url: current.url });
+      case "external":
+        return void tryOpenExternalUrl(current.url);
+    }
+  };
   const openStudy = (mode: StudyRequest["mode"]) => {
     if (selection === null) return;
     setStudyRequest({
@@ -771,125 +862,35 @@ export function XPanelScreen() {
       className="flex-1 bg-screen"
       style={{ paddingBottom: Math.max(insets.bottom, keyboardHeight) }}
     >
-      <AppBar
-        title={m(X_PANEL_TAB_LABELS.x)}
-        titleContent={
-          // 标题用 grow（flex: 1），包裹层也要 flex: 1，否则在不定高的父级里塌成 0 高。
-          <View style={{ flex: 1, paddingRight: BAR_EXTRA_ACTION_WIDTH }}>
-            <WorkspaceConnectionTitle
-              grow
-              onPress={() => openSettings(navigation, "SettingsEnvironments")}
-              brand={<SharedSlotTitle tab="x" />}
-            />
-          </View>
-        }
-        // 安卓共享顶栏不接 actions，按钮由这里自己画；它叠在栏尾，比两个空槽多占一格。
-        trailing={
-          <>
-            <AndroidHeaderIconButton
-              accessibilityLabel={bookmarked ? gt`Remove bookmark` : gt`Bookmark this page`}
-              icon={bookmarked ? "star.fill" : "star"}
-              disabled={!isWebUrl(current.url)}
-              onPress={() =>
-                void changeBookmarks((doc) =>
-                  toggleBookmark(doc, { url: current.url, title: current.title }, uuidv4()),
-                )
-              }
-            />
-            <AndroidHeaderIconButton
-              accessibilityLabel="AI"
-              icon="robot"
-              disabled={!isWebUrl(current.url)}
-              onPress={openAiSheet}
-            />
-            <AndroidAnchoredMenu
-              actions={[
-                { id: "bookmarks", title: gt`Bookmarks` },
-                { id: "scripts", title: gt`Userscripts` },
-                {
-                  id: "desktop",
-                  title: desktop ? gt`Request mobile site` : gt`Request desktop site`,
-                },
-                { id: "external", title: m(OPEN_IN_SYSTEM_BROWSER) },
-              ]}
-              onPressAction={({ nativeEvent }) => {
-                if (nativeEvent.event === "bookmarks") {
-                  setSheet("bookmarks");
-                  void refreshBookmarks();
-                } else if (nativeEvent.event === "scripts") {
-                  setSheet("scripts");
-                } else if (nativeEvent.event === "desktop") {
-                  commitTabs((prev) => updateTab(prev, current.id, { desktop: !desktop }));
-                  setSource({ tabId: current.id, url: current.url });
-                } else if (nativeEvent.event === "external") {
-                  void tryOpenExternalUrl(current.url);
-                }
-              }}
-            >
-              {(open) => (
-                <AndroidHeaderIconButton
-                  accessibilityLabel={gt({ context: "more browser actions" })`More`}
-                  icon="ellipsis"
-                  onPress={open}
-                />
-              )}
-            </AndroidAnchoredMenu>
-          </>
-        }
+      {sharedBar ? null : (
+        <NativeStackScreenOptions
+          options={{ headerShown: false, title: m(X_PANEL_TAB_LABELS.x) }}
+        />
+      )}
+      {/* 面板画自己的单行顶栏，让共享顶栏让位。 */}
+      <WorkspaceAppBar title={m(X_PANEL_TAB_LABELS.x)} hidden />
+      <BrowserTopBar
+        collapsed={scrolledDown}
+        url={current.url}
+        address={address}
+        canGoBack={nav.canGoBack}
+        canGoForward={nav.canGoForward}
+        bookmarked={bookmarked}
+        desktop={desktop}
+        tabCount={tabs.tabs.length}
+        onChangeAddress={setAddress}
+        onSubmitAddress={submitAddress}
+        onShowTabs={() => setSheet("tabs")}
+        onShowAi={openAiSheet}
+        onMenuAction={onMenuAction}
+        onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
       />
-      <View className="flex-row items-center gap-1 border-b border-border px-2 py-1.5">
-        <IconButton
-          accessibilityLabel={gt`Go back`}
-          icon="chevron.left"
-          disabled={!nav.canGoBack}
-          onPress={() => webView.current?.goBack()}
-        />
-        <IconButton
-          accessibilityLabel={gt`Go forward`}
-          icon="chevron.right"
-          disabled={!nav.canGoForward}
-          onPress={() => webView.current?.goForward()}
-        />
-        <TextInput
-          value={address ?? current.url}
-          onFocus={() => setAddress(current.url)}
-          onBlur={() => setAddress(null)}
-          onChangeText={setAddress}
-          onSubmitEditing={() => {
-            const url = address === null ? null : resolveBrowserAddress(address);
-            setAddress(null);
-            if (url !== null) navigate(url);
-          }}
-          selectTextOnFocus
-          autoCapitalize="none"
-          autoCorrect={false}
-          keyboardType="url"
-          returnKeyType="go"
-          placeholder={gt`Search or enter a URL`}
-          numberOfLines={1}
-          className="h-9 min-w-0 flex-1 rounded-full bg-secondary px-3 text-sm text-foreground"
-        />
-        <IconButton
-          accessibilityLabel={gt`Reload`}
-          icon="arrow.clockwise"
-          onPress={() => webView.current?.reload()}
-        />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt`${plural(
-            { count: tabs.tabs.length },
-            {
-              one: part`Tabs, ${{ count: tabs.tabs.length }} tab`,
-              other: part`Tabs, ${{ count: tabs.tabs.length }} tabs`,
-            },
-          )}`}
-          onPress={() => setSheet("tabs")}
-          className="h-7 min-w-7 items-center justify-center rounded-md border-2 border-foreground px-1"
-        >
-          <Text className="text-xs font-semibold text-foreground">{tabs.tabs.length}</Text>
-        </Pressable>
-      </View>
-      <View style={{ flex: 1 }}>
+      <View
+        style={{ flex: 1 }}
+        onTouchStart={onTouchStart}
+        onTouchEnd={onTouchEnd}
+        onTouchCancel={onTouchEnd}
+      >
         <WebView<BrowserWebViewProps>
           // 桌面版切换要换 UA，重挂 WebView 重新加载。
           key={webViewKey}
@@ -918,6 +919,8 @@ export function XPanelScreen() {
               clearVideoContext();
               stopDubScope(webViewKey);
             }
+            // 有些网页边滚边改网址里的参数和锚点，那不算换页。
+            if (state.loading || pageOf(state.url) !== pageOf(current.url)) resetBar();
             commitTabs((prev) =>
               updateTab(prev, source.tabId, {
                 url: state.url,
@@ -926,6 +929,7 @@ export function XPanelScreen() {
             );
           }}
           onMessage={onMessage}
+          onScroll={onScroll}
           hasOnMediaCaptureRequest
           onMediaCaptureRequest={({ nativeEvent }) => mediaGate(nativeEvent)}
           onLoadEnd={({ nativeEvent }) => reveal(nativeEvent.url)}

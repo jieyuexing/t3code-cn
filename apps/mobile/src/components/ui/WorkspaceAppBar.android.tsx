@@ -30,8 +30,8 @@ const ACTION_END_INSET = 4;
 export interface WorkspaceAppBarProps {
   readonly title: string;
   readonly titleContent?: ReactNode;
-  /** Buttons over the bar's end, left of the filter; they cover the search slot, so not with search. */
-  readonly trailing?: ReactNode;
+  /** fork: the shown tab draws its own header, so the shared bar takes no room. */
+  readonly hidden?: boolean;
   readonly search?: {
     readonly accessibilityLabel: string;
     readonly active: boolean;
@@ -103,6 +103,7 @@ export function WorkspaceAppBarScope(props: {
 function WorkspaceAppBarHost() {
   const store = use(WorkspaceAppBarStoreContext)!;
   const content = useSyncExternalStore(store.subscribe, store.get, store.get);
+  if (content?.hidden) return null;
   return <WorkspaceAppBarView {...(content ?? { title: "" })} />;
 }
 
@@ -125,7 +126,7 @@ export function WorkspaceAppBar(props: WorkspaceAppBarProps) {
     () => (store && tabActive ? () => store.clear(owner) : undefined),
     [store, owner, tabActive],
   );
-  return store ? null : <WorkspaceAppBarView {...props} />;
+  return store || props.hidden ? null : <WorkspaceAppBarView {...props} />;
 }
 
 /**
@@ -239,12 +240,11 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
               }}
             />
           ) : null}
-          {filter || props.trailing ? (
+          {filter ? (
             <View
-              className="absolute flex-row"
+              className="absolute"
               style={{ right: ACTION_END_INSET, top: (height - ACTION_SIZE) / 2 }}
             >
-              {props.trailing}
               {filterMenu}
             </View>
           ) : null}
