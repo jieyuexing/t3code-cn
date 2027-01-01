@@ -2208,9 +2208,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     const statusIconOnly = outline || (inFolder && folderStatusIconOnly);
     // fork: a one-line row with a date line stacks like a multiline one.
     const stacked = multiline || hasDateLine;
-    // content-visibility clips a box's contents to that box, and an outline row's connector crosses
-    // the 1px gap above the row. So an outline row skips its surface, not the whole item. The hint
-    // sizes the content box, so the surface's hint leaves out its own block padding.
+    // 连接线由列表项承载，预留整行高度，包含行面上下的内边距。
     const linesUnderTitle = multiline
       ? (metaLine === null ? 0 : 1) + (captainLine === null ? 0 : 1)
       : hasDateLine
@@ -2222,17 +2220,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         ? stacked && metaLine !== null
           ? rowSize.stackedIntrinsic
           : rowSize.intrinsic
-        : outline
-          ? [
-              "[contain-intrinsic-size:auto_--spacing(6)]",
-              "[contain-intrinsic-size:auto_--spacing(10.5)]",
-              "[contain-intrinsic-size:auto_--spacing(15)]",
-            ][linesUnderTitle]
-          : [
-              "[contain-intrinsic-size:auto_--spacing(9)]",
-              "[contain-intrinsic-size:auto_--spacing(13.5)]",
-              "[contain-intrinsic-size:auto_--spacing(18)]",
-            ][linesUnderTitle],
+        : [
+            "[contain-intrinsic-size:auto_--spacing(9)]",
+            "[contain-intrinsic-size:auto_--spacing(13.5)]",
+            "[contain-intrinsic-size:auto_--spacing(18)]",
+          ][linesUnderTitle],
     );
     // 紧凑行的行尾给时间：默认布局放最后推进日期；改过布局且没摆日期时放相对时间。
     const relativeTime = (

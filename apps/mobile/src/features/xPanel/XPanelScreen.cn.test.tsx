@@ -1,4 +1,5 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- fork(cn): the point is the real screen's click-to-delivery wiring; only native views, stores and the server are stood in.
+import { threadRowPermissionsAtom } from "../../state/thread-row-permissions-atom";
 import { RegistryContext } from "@effect/atom-react";
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import { researchTagFor } from "@t3tools/client-runtime/state/research-threads";
@@ -374,6 +375,7 @@ const reply = (requestId: string, kind = "selection", pageUrl = "https://x.com/h
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   app.operable = true;
+  appAtomRegistry.refresh(threadRowPermissionsAtom);
   app.drafts.clear();
   app.replies.clear();
   app.requests = [];
@@ -532,6 +534,7 @@ it("offers no child button without permission, and ignores it while the sheet is
   expect(quoteRequests()).toHaveLength(1);
 
   app.operable = false;
+  act(() => appAtomRegistry.refresh(threadRowPermissionsAtom));
   await reply(quoteRequests()[0]!);
   await press("AI");
   expect(button("Create a child thread under “a”")).toBeUndefined();

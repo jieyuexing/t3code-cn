@@ -100,6 +100,9 @@ vi.mock("../../state/peerLinks.ts", () => ({
     lastThreadView: () => spies.linked,
   },
 }));
+vi.mock("../../state/registry.ts", () => ({ appAtomRegistry: {} }));
+vi.mock("../home/ThreadListRow.tsx", () => ({ prColor: vi.fn() }));
+vi.mock("./threadCaptainActions.ts", () => ({ moveThreadToCaptain: vi.fn() }));
 vi.mock("../../state/server.ts", () => ({
   serverEnvironment: { configValueAtom: () => ({ v: null }) },
   useEnvironmentScope: (_id: string, scope: string) =>

@@ -19,6 +19,7 @@ const CREATED_AT = "2026-11-23T10:00:00.000Z";
 
 function makeTimelineCtx(threadRef: TimelineRowSharedState["threadRef"]): TimelineRowSharedState {
   return {
+    stale: false,
     pendingApprovals: new Map(),
     respondingRequestIds: [],
     canOperateThread: true,

@@ -192,6 +192,16 @@ describe("hiddenThreadKeys with a hidden ETECH tag", () => {
     expect(ids([thread("cased", ["Private"])], ["private", "ETECH"])).toEqual([]);
   });
 
+  it("标签设置尚未加载时隐藏带公司标记的子会话，保留无标记的父会话", () => {
+    const threads = [
+      thread("plain", []),
+      thread("child", ["cn:company"], { id: "plain", relationship: "subagent" }),
+    ];
+    expect([
+      ...hiddenThreadKeys([{ environmentId: local, threads, hiddenTags: "unread" }]),
+    ]).toEqual([key(local, "child")]);
+  });
+
   it("keeps a company child hidden under a visible parent, live or archived", () => {
     const parent = { id: "plain", relationship: "subagent" } as const;
     const children = [

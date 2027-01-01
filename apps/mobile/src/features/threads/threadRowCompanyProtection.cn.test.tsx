@@ -59,7 +59,7 @@ vi.mock("@react-navigation/native", () => ({
 }));
 vi.mock("@effect/atom-react", () => ({
   useAtomValue: (_atom: unknown, select?: (value: ReadonlyMap<string, unknown>) => unknown) =>
-    select ? select(new Map()) : new Map(),
+    select ? select(new Map()) : [],
 }));
 vi.mock("../../components/ui/RowPressable", () => ({ RowPressable: DomPressable }));
 vi.mock("../../components/ui/AppText", () => ({
@@ -114,8 +114,14 @@ vi.mock("./thread-list-row-appearance", () => ({
   getThreadListRowAppearance: () => ({}),
 }));
 vi.mock("../../state/atom-registry", () => ({ appAtomRegistry: { set: vi.fn() } }));
+vi.mock("../../state/launch-fresh", () => ({ useLaunchFresh: () => true }));
+vi.mock("./threadCaptainActions", () => ({
+  moveThreadToCaptain: vi.fn(),
+  setThreadCaptain: vi.fn(),
+}));
 vi.mock("../../state/thread-order", () => ({ threadArrangementOpenAtom: {} }));
 vi.mock("../../state/threads", () => ({
+  environmentThreadShells: { listedCaptainsAtom: {} },
   staleThreadRowEnvironmentIdsAtom: {},
   threadEnvironment: { pendingSyncAtom: () => ({}), visit: {}, markUnread: {} },
 }));

@@ -64,6 +64,7 @@ const BASE_MS = Date.parse("2026-12-03T08:00:00.000Z");
 
 function makeTimelineCtx(threadRef: TimelineRowSharedState["threadRef"]): TimelineRowSharedState {
   return {
+    stale: false,
     pendingApprovals: new Map(),
     respondingRequestIds: [],
     canOperateThread: true,

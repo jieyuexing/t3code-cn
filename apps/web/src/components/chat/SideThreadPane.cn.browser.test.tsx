@@ -83,6 +83,7 @@ describe("SideThreadPane", () => {
           hostRef: parentRef,
           openToolDiff: () => {},
           runShellCommand: () => {},
+          focusComposer: () => {},
         }}
         onClose={() => {}}
       />,
@@ -118,6 +119,7 @@ describe("SideThreadPane", () => {
           hostRef: parentRef,
           openToolDiff: () => {},
           runShellCommand: () => {},
+          focusComposer: () => {},
         }}
         onClose={() => {}}
       />,
