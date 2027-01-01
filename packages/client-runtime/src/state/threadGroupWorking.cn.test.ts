@@ -92,6 +92,20 @@ describe("分组跟着在跑的成员整组进出 Working", () => {
     expect(busy.working).toEqual(idle.active.filter((id) => id !== "solo"));
   });
 
+  it("子组里的 Captain 提到前面时保留整个外层组的顺序", () => {
+    const threads = [
+      thread("other", 1, { group: { id: "other", name: "Other" }, activeOrderKey: "a0" }),
+      thread("outer", 2, { group, activeOrderKey: "a1" }),
+      thread("captain", 3, {
+        group: { id: "sub", name: "Sub", parents: [group] },
+        activeOrderKey: "a2",
+        captain: { promotedAt: NOW },
+      }),
+    ];
+    const result = partitionThreadList({ threads, now: NOW, nestGroups: true });
+    expect(result.activeThreads.map((entry) => entry.id)).toEqual(["outer", "captain", "other"]);
+  });
+
   it("嵌套分组按最外层整组走，每个组的成员各自相邻", () => {
     const sub = { id: "sub", name: "Sub", parents: [group] };
     const other = { id: "other", name: "Other" };

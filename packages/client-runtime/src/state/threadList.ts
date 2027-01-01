@@ -24,7 +24,7 @@ import {
   type EnvironmentThreadSearchMatch,
 } from "./threadSearch.ts";
 import { adjacentGroupMembers } from "./threadGroups.ts";
-import { threadGroupTree, type ThreadGroupTree } from "./threadGroupTree.cn.ts";
+import { threadGroupRootIds, threadGroupTree, type ThreadGroupTree } from "./threadGroupTree.cn.ts";
 import { adjacentWorkingGroups, placeWorkingGroups } from "./threadGroupWorking.cn.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 import { isShownUnderParent, movedThreadCopyKeys } from "./threadShell.ts";
@@ -262,12 +262,16 @@ export interface ThreadListPartition<T> {
 const captainsFirst = <T extends PartitionableThread>(
   threads: readonly T[],
   showsGroups: boolean,
+  tree: ThreadGroupTree,
 ): readonly T[] => {
   const captains = threads.filter((thread) => thread.captain);
   if (captains.length === 0) return threads;
-  const groupIds = new Set(showsGroups ? captains.flatMap(({ group }) => group?.id ?? []) : []);
+  const rootId = threadGroupRootIds(threads, tree);
+  const groupIds = new Set(
+    showsGroups ? captains.flatMap(({ group }) => (group ? [rootId(group)] : [])) : [],
+  );
   const leads = (thread: T) =>
-    Boolean(thread.captain) || (thread.group != null && groupIds.has(thread.group.id));
+    Boolean(thread.captain) || (thread.group != null && groupIds.has(rootId(thread.group)));
   return [...threads.filter(leads), ...threads.filter((thread) => !leads(thread))];
 };
 
@@ -342,7 +346,7 @@ export function partitionThreadList<T extends PartitionableThread>(
         true,
         nesting,
       );
-  const activeThreads = captainsFirst(sortedActiveThreads, !input.sortActiveBySend);
+  const activeThreads = captainsFirst(sortedActiveThreads, !input.sortActiveBySend, groupTree);
   // fork(cn): groups move into Working whole; upstream still lists groups first.
   const workingThreads = adjacentGroupMembers(
     adjacentWorkingGroups(
