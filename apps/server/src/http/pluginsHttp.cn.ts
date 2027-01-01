@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import -- installs need lstat to refuse links, which FileSystem lacks; same as browserUserscriptsHttp.cn.ts.
+// oxlint-disable effecttsgo/node-builtin-import -- installs need lstat to refuse links and flushed exclusive writes, which FileSystem lacks; same as browserUserscriptsHttp.cn.ts.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -49,24 +49,32 @@ const PluginManifest = Schema.Struct({
   }),
 });
 
+const Sha256 = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
+
 const PluginAction = Schema.Union([
   Schema.Struct({ action: Schema.Literal("install"), directory: Schema.String }),
-  Schema.Struct({ action: Schema.Literal("enable"), id: PluginId, sha256: Schema.String }),
+  // `sha256` is what the user saw when confirming.
+  Schema.Struct({ action: Schema.Literal("enable"), id: PluginId, sha256: Sha256 }),
   Schema.Struct({ action: Schema.Literal("disable"), id: PluginId }),
-  // The contents the user saw when confirming; null when they saw a damaged plugin.
-  Schema.Struct({
-    action: Schema.Literal("uninstall"),
-    id: PluginId,
-    sha256: Schema.NullOr(Schema.String),
-  }),
+  Schema.Struct({ action: Schema.Literal("uninstall"), id: PluginId, sha256: Sha256 }),
 ]);
 
+const InstalledPlugin = Schema.Struct({
+  id: PluginId,
+  sha256: Sha256,
+  name: Schema.String,
+  version: Schema.String,
+  description: Schema.String,
+  enabled: Schema.Boolean,
+});
+type InstalledPlugin = typeof InstalledPlugin.Type;
 const PluginState = Schema.Struct({
   version: Schema.Literal(1),
-  enabled: Schema.Array(Schema.String),
+  plugins: Schema.Array(InstalledPlugin),
 });
 
 const isPluginId = Schema.is(PluginId);
+const isSha256 = Schema.is(Sha256);
 const decodeManifest = Schema.decodeUnknownSync(Schema.fromJsonString(PluginManifest));
 const decodeAction = Schema.decodeUnknownOption(PluginAction);
 const decodeState = Schema.decodeUnknownSync(Schema.fromJsonString(PluginState));
@@ -78,6 +86,8 @@ class PluginFailure extends Schema.TaggedError<PluginFailure>()("PluginFailure",
 }) {}
 
 const isPluginFailure = Schema.is(PluginFailure);
+
+const conflict = (message: string) => new PluginFailure({ status: 409, message });
 
 const reasonOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
@@ -98,6 +108,8 @@ async function readRegularFile(file: string, limit: number): Promise<string> {
   return NodeFSP.readFile(file, "utf8");
 }
 
+const hashOf = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
+
 /** The bundle is what a client confirms by hash and then runs, so both files are in it verbatim. */
 async function readPlugin(directory: string) {
   const manifestText = await readRegularFile(
@@ -110,159 +122,128 @@ async function readPlugin(directory: string) {
     MAX_PLUGIN_CODE_BYTES,
   );
   const bundle = JSON.stringify({ manifest: manifestText, code });
-  const sha256 = NodeCrypto.createHash("sha256").update(bundle).digest("hex");
-  return { manifest, manifestText, code, bundle, sha256 };
+  return { manifest, bundle, sha256: hashOf(bundle) };
 }
 
+/** Readers see the old or the new contents, never part of them, even after a crash. */
+async function replaceFile(file: string, text: string) {
+  const temporary = `${file}.tmp`;
+  await NodeFSP.rm(temporary, { force: true });
+  await NodeFSP.writeFile(temporary, text, { flag: "wx", flush: true });
+  await NodeFSP.rename(temporary, file);
+}
+
+/** Through a link, every change would land wherever it points. */
+async function makeOwnFolder(directory: string) {
+  await NodeFSP.mkdir(directory).catch(() => undefined);
+  if (!(await NodeFSP.lstat(directory)).isDirectory()) {
+    throw conflict(`${directory} must be a regular folder, not a link or file.`);
+  }
+}
+
+/**
+ * The state file alone says what is installed. Code lives in `cn-plugins/<id>/<sha256>/`, is
+ * written before the record that names it, and is never changed afterwards. So an operation that
+ * stops anywhere leaves the old version or the new one, and at worst a folder nothing names.
+ */
 const makePluginStore = (stateDir: string) => {
-  // Not upstream's `plugins/`: everything in here was put here by this host, so it may replace it.
   const pluginsDir = NodePath.join(stateDir, "cn-plugins");
   const stateFile = NodePath.join(stateDir, PLUGINS_STATE_FILE);
+  const bundleFile = (id: string, sha256: string) =>
+    NodePath.join(pluginsDir, id, sha256, "bundle.json");
 
-  /** A missing or unreadable file enables nothing: the user turns plugins on again. */
-  const readEnabled = async (): Promise<ReadonlySet<string>> => {
-    const text = await NodeFSP.readFile(stateFile, "utf8").catch(() => null);
+  const list = async (): Promise<ReadonlyArray<InstalledPlugin>> => {
     try {
-      return new Set(text === null ? [] : decodeState(text).enabled);
-    } catch {
-      return new Set();
-    }
-  };
-  const setEnabled = async (id: string, enabled: boolean) => {
-    const ids = new Set(await readEnabled());
-    if (enabled) ids.add(id);
-    else ids.delete(id);
-    const temporary = `${stateFile}.tmp`;
-    await NodeFSP.writeFile(temporary, `${JSON.stringify({ version: 1, enabled: [...ids] })}\n`);
-    await NodeFSP.rename(temporary, stateFile);
-  };
-
-  const readInstalled = async (id: string) => {
-    const directory = NodePath.join(pluginsDir, id);
-    if (!(await NodeFSP.lstat(directory)).isDirectory()) {
-      throw new Error("The plugin folder must not be a link.");
-    }
-    const plugin = await readPlugin(directory);
-    if (plugin.manifest.id !== id) {
-      throw new Error(`plugin.json names ${plugin.manifest.id}, not this folder.`);
-    }
-    return plugin;
-  };
-
-  /** Through a link, every change would land wherever it points. */
-  const requireOwnFolder = async () => {
-    const stat = await NodeFSP.lstat(pluginsDir).catch(() => null);
-    if (stat !== null && !stat.isDirectory()) {
+      return decodeState(await NodeFSP.readFile(stateFile, "utf8")).plugins;
+    } catch (cause) {
+      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return [];
+      // Taken for "nothing installed", the next change would delete every plugin's code.
       throw new PluginFailure({
-        status: 409,
-        message: `${pluginsDir} must be a regular folder, not a link or file.`,
+        status: 500,
+        message: `${stateFile} is damaged, so nothing was changed. Repair it, or remove it to start over.`,
+        cause,
       });
     }
   };
 
-  const list = async () => {
-    const entries = await NodeFSP.readdir(pluginsDir, { withFileTypes: true }).catch(() => []);
-    const enabled = await readEnabled();
-    const ids = entries
-      .filter((entry) => !entry.isFile() && isPluginId(entry.name))
-      .map((entry) => entry.name)
-      .toSorted();
-    return Promise.all(
-      ids.map(async (id) => {
-        try {
-          const { manifest, sha256 } = await readInstalled(id);
-          const { name, version, description = "" } = manifest;
-          return { id, name, version, description, enabled: enabled.has(id), sha256, error: null };
-        } catch (cause) {
-          return {
-            id,
-            name: id,
-            version: "",
-            description: "",
-            enabled: enabled.has(id),
-            sha256: null,
-            error: reasonOf(cause),
-          };
-        }
-      }),
-    );
+  /** Removes code nothing names any more. What cannot be removed waits for the next change. */
+  const cleanUp = async (plugins: ReadonlyArray<InstalledPlugin>) => {
+    const foldersIn = async (directory: string, isOurs: (name: string) => boolean) =>
+      (await NodeFSP.lstat(directory)).isDirectory()
+        ? (await NodeFSP.readdir(directory, { withFileTypes: true }))
+            .filter((entry) => entry.isDirectory() && isOurs(entry.name))
+            .map((entry) => entry.name)
+        : [];
+    for (const id of await foldersIn(pluginsDir, isPluginId)) {
+      const directory = NodePath.join(pluginsDir, id);
+      const named = plugins.find((plugin) => plugin.id === id)?.sha256;
+      for (const sha256 of await foldersIn(directory, isSha256)) {
+        if (sha256 !== named)
+          await NodeFSP.rm(NodePath.join(directory, sha256), { recursive: true });
+      }
+      if (named === undefined) await NodeFSP.rmdir(directory).catch(() => undefined);
+    }
   };
 
-  const readBundle = async (id: string, sha256: string) => {
-    const plugin = (await readEnabled()).has(id) ? await readInstalled(id).catch(() => null) : null;
-    if (plugin?.sha256 !== sha256) {
-      throw new PluginFailure({
-        status: 409,
-        message: "The plugin is disabled or its contents changed.",
-      });
-    }
-    return plugin.bundle;
+  const commit = async (plugins: ReadonlyArray<InstalledPlugin>) => {
+    await replaceFile(stateFile, `${JSON.stringify({ version: 1, plugins }, null, 2)}\n`);
+    await cleanUp(plugins).catch(() => undefined);
+    return plugins;
   };
 
   const install = async (source: string) => {
     if (!NodePath.isAbsolute(source)) {
       throw new PluginFailure({ status: 400, message: "Enter the folder's absolute path." });
     }
-    const plugin = await readPlugin(source).catch((cause: unknown) => {
+    const { manifest, bundle, sha256 } = await readPlugin(source).catch((cause: unknown) => {
       throw new PluginFailure({ status: 400, message: reasonOf(cause) });
     });
-    const { id, entries } = plugin.manifest;
-    const target = NodePath.join(pluginsDir, id);
-    const staging = NodePath.join(pluginsDir, `.staging-${id}`);
-    const previous = NodePath.join(pluginsDir, `.previous-${id}`);
-    await NodeFSP.rm(staging, { recursive: true, force: true });
-    await NodeFSP.rm(previous, { recursive: true, force: true });
-    await NodeFSP.mkdir(staging, { recursive: true });
-    await NodeFSP.writeFile(NodePath.join(staging, "plugin.json"), plugin.manifestText);
-    await NodeFSP.writeFile(NodePath.join(staging, entries.web), plugin.code);
-    const replaces = await NodeFSP.lstat(target).catch(() => null);
-    if (replaces !== null) await NodeFSP.rename(target, previous);
-    try {
-      await NodeFSP.rename(staging, target);
-    } catch (cause) {
-      if (replaces !== null) await NodeFSP.rename(previous, target);
-      throw cause;
+    const { id, name, version, description = "" } = manifest;
+    const plugins = await list();
+    const file = bundleFile(id, sha256);
+    const folder = NodePath.dirname(file);
+    for (const directory of [pluginsDir, NodePath.dirname(folder), folder]) {
+      await makeOwnFolder(directory);
     }
-    await NodeFSP.rm(previous, { recursive: true, force: true });
+    await replaceFile(file, bundle);
+    const enabled = plugins.find((plugin) => plugin.id === id)?.enabled ?? false;
+    return commit(
+      [
+        ...plugins.filter((plugin) => plugin.id !== id),
+        { id, sha256, name, version, description, enabled },
+      ].toSorted((a, b) => (a.id < b.id ? -1 : 1)),
+    );
   };
 
-  const requireReviewed = (reviewed: string | null, current: string | null) => {
-    if (reviewed === current) return;
-    throw new PluginFailure({ status: 409, message: "The plugin changed after you reviewed it." });
+  const readBundle = async (id: string, sha256: string) => {
+    const plugin = (await list()).find((installed) => installed.id === id);
+    if (!plugin?.enabled || plugin.sha256 !== sha256) {
+      throw conflict("The plugin is disabled or its contents changed.");
+    }
+    const bundle = await NodeFSP.readFile(bundleFile(id, sha256), "utf8").catch(() => null);
+    if (bundle === null || hashOf(bundle) !== sha256) {
+      throw conflict("The installed copy is damaged. Install the plugin again.");
+    }
+    return bundle;
   };
 
   const run = async (action: typeof PluginAction.Type) => {
-    switch (action.action) {
-      case "install":
-        await install(action.directory);
-        break;
-      case "enable": {
-        const plugin = await readInstalled(action.id).catch((cause: unknown) => {
-          throw new PluginFailure({ status: 400, message: reasonOf(cause) });
-        });
-        requireReviewed(action.sha256, plugin.sha256);
-        await setEnabled(action.id, true);
-        break;
+    if (action.action === "install") return install(action.directory);
+    const plugins = await list();
+    if (action.action !== "disable") {
+      const installed = plugins.find(({ id }) => id === action.id);
+      if (installed?.sha256 !== action.sha256) {
+        throw conflict("The plugin changed after you reviewed it.");
       }
-      case "disable":
-        await setEnabled(action.id, false);
-        break;
-      case "uninstall":
-        requireReviewed(
-          action.sha256,
-          await readInstalled(action.id).then(
-            (plugin) => plugin.sha256,
-            () => null,
-          ),
-        );
-        await setEnabled(action.id, false);
-        await NodeFSP.rm(NodePath.join(pluginsDir, action.id), { recursive: true, force: true });
-        break;
     }
-    return list();
+    if (action.action === "uninstall") return commit(plugins.filter(({ id }) => id !== action.id));
+    const enabled = action.action === "enable";
+    return commit(
+      plugins.map((plugin) => (plugin.id === action.id ? { ...plugin, enabled } : plugin)),
+    );
   };
 
-  return { requireOwnFolder, list, readBundle, run };
+  return { list, readBundle, run };
 };
 
 const refusal = (status: number, error: string) =>
@@ -272,7 +253,7 @@ export const pluginsRouteLayer = Layer.unwrap(
   Effect.gen(function* () {
     const { stateDir } = yield* ServerConfig.ServerConfig;
     const store = makePluginStore(stateDir);
-    // Reads wait too, so none sees a folder halfway through being replaced.
+    // Reads wait too, so none looks for code that an update is just removing.
     const lock = yield* Semaphore.make(1);
     const respond = <A>(
       operation: () => Promise<A>,
@@ -281,7 +262,7 @@ export const pluginsRouteLayer = Layer.unwrap(
       lock
         .withPermits(1)(
           Effect.tryPromise({
-            try: () => store.requireOwnFolder().then(operation),
+            try: operation,
             catch: (cause) =>
               isPluginFailure(cause)
                 ? cause

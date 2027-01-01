@@ -21,9 +21,8 @@ const InstalledPlugin = Schema.Struct({
   version: Schema.String,
   description: Schema.String,
   enabled: Schema.Boolean,
-  /** Names the exact manifest and code; null when the folder is not a usable plugin. */
-  sha256: Schema.NullOr(Schema.String),
-  error: Schema.NullOr(Schema.String),
+  /** Names the exact manifest and code. */
+  sha256: Schema.String,
 });
 export type InstalledPlugin = typeof InstalledPlugin.Type;
 const decodePlugins = Schema.decodeUnknownOption(
@@ -34,7 +33,7 @@ export type PluginAction =
   | { readonly action: "install"; readonly directory: string }
   | { readonly action: "enable"; readonly id: string; readonly sha256: string }
   | { readonly action: "disable"; readonly id: string }
-  | { readonly action: "uninstall"; readonly id: string; readonly sha256: string | null };
+  | { readonly action: "uninstall"; readonly id: string; readonly sha256: string };
 
 const accessAtom = Atom.family((environmentId: EnvironmentId) =>
   connectionAtomRuntime

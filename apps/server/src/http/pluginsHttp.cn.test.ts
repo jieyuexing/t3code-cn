@@ -36,13 +36,13 @@ import {
 
 const OPERATE = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
 const CODE = "exports.activate = () => {};";
+const ZERO = "0".repeat(64);
 
 interface Listed {
   readonly id: string;
   readonly version: string;
   readonly enabled: boolean;
-  readonly sha256: string | null;
-  readonly error: string | null;
+  readonly sha256: string;
 }
 
 const setup = (scopes: ReadonlyArray<AuthEnvironmentScope> | null = OPERATE) =>
@@ -118,7 +118,13 @@ const setup = (scopes: ReadonlyArray<AuthEnvironmentScope> | null = OPERATE) =>
       if (code !== null) NodeFS.writeFileSync(NodePath.join(directory, "web.js"), code);
       return directory;
     };
-    return { root, stateDir, pluginsDir, get, post, list, source };
+    /** What is left of every installed version, whether recorded or not. */
+    const codeFiles = () =>
+      NodeFS.readdirSync(pluginsDir, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => NodePath.join(entry.parentPath, entry.name));
+    const copies = () => new Set(codeFiles().map((file) => NodePath.dirname(file))).size;
+    return { root, stateDir, pluginsDir, get, post, list, source, codeFiles, copies };
   });
 
 const provide = Effect.provide(NodeServices.layer);
@@ -130,8 +136,8 @@ it.effect("installs disabled, serves only confirmed contents, and uninstalls", (
     const installed = yield* host.post({ action: "install", directory: host.source("v1") });
     expect(installed.status).toBe(200);
     const [v1] = yield* host.list;
-    expect(v1).toMatchObject({ id: "local.notes", version: "1.0.0", enabled: false, error: null });
-    const bundle = (sha: string | null) => host.get(`/bundle?id=local.notes&sha256=${sha}`);
+    expect(v1).toMatchObject({ id: "local.notes", version: "1.0.0", enabled: false });
+    const bundle = (sha: string) => host.get(`/bundle?id=local.notes&sha256=${sha}`);
     expect((yield* bundle(v1!.sha256)).status).toBe(409);
 
     yield* host.post({ action: "enable", id: "local.notes", sha256: v1!.sha256 });
@@ -156,10 +162,8 @@ it.effect("installs disabled, serves only confirmed contents, and uninstalls", (
     expect((yield* bundle(v2!.sha256)).status).toBe(409);
     yield* host.post({ action: "enable", id: "local.notes", sha256: v2!.sha256 });
     // A confirmation given while another version was shown removes nothing.
-    for (const sha256 of [v1!.sha256, null]) {
-      const late = yield* host.post({ action: "uninstall", id: "local.notes", sha256 });
-      expect(late.status).toBe(409);
-    }
+    const late = yield* host.post({ action: "uninstall", id: "local.notes", sha256: v1!.sha256 });
+    expect(late.status).toBe(409);
     expect((yield* host.list)[0]).toEqual({ ...v2, enabled: true });
     yield* host.post({ action: "uninstall", id: "local.notes", sha256: v2!.sha256 });
     expect(yield* host.list).toEqual([]);
@@ -206,32 +210,35 @@ it.effect("refuses folders that are not one packed, regular plugin", () =>
       expect(JSON.parse(result.text).error).toMatch(/\w/);
     }
     for (const id of ["../sources", "..", "", "a/b", "A"]) {
-      expect((yield* host.post({ action: "uninstall", id, sha256: null })).status).toBe(400);
+      expect((yield* host.post({ action: "uninstall", id, sha256: ZERO })).status).toBe(400);
     }
     expect(NodeFS.existsSync(NodePath.join(host.root, "sources", "api"))).toBe(true);
     expect(yield* host.list).toEqual([]);
   }).pipe(provide),
 );
 
-it.effect("lists a damaged plugin with its reason beside working ones", () =>
+it.effect("never serves a lost or altered copy, which can be uninstalled or installed again", () =>
   Effect.gen(function* () {
     const host = yield* setup();
-    yield* host.post({ action: "install", directory: host.source("good") });
-    const broken = NodePath.join(host.pluginsDir, "local.broken");
-    NodeFS.mkdirSync(broken);
-    NodeFS.writeFileSync(NodePath.join(broken, "plugin.json"), "{}");
-    NodeFS.symlinkSync(NodePath.join(host.root, "sources"), NodePath.join(host.pluginsDir, "link"));
-    const plugins = yield* host.list;
-    expect(plugins.map(({ id, error }) => [id, error === null])).toEqual([
-      ["link", false],
-      ["local.broken", false],
-      ["local.notes", true],
-    ]);
-    // Removing a linked folder removes the link, never what it points at.
-    yield* host.post({ action: "uninstall", id: "link", sha256: null });
-    yield* host.post({ action: "uninstall", id: "local.broken", sha256: null });
-    expect(NodeFS.existsSync(NodePath.join(host.root, "sources", "good"))).toBe(true);
-    expect((yield* host.list).map(({ id }) => id)).toEqual(["local.notes"]);
+    const directory = host.source("v1");
+    const spoil = {
+      lost: (file: string) => NodeFS.rmSync(file),
+      altered: (file: string) => NodeFS.appendFileSync(file, " "),
+    };
+    for (const [name, damage] of Object.entries(spoil)) {
+      yield* host.post({ action: "install", directory });
+      const [plugin] = yield* host.list;
+      yield* host.post({ action: "enable", id: plugin!.id, sha256: plugin!.sha256 });
+      const bundle = host.get(`/bundle?id=${plugin!.id}&sha256=${plugin!.sha256}`);
+      for (const file of host.codeFiles()) damage(file);
+      expect([name, (yield* bundle).status]).toEqual([name, 409]);
+      expect(yield* host.list).toEqual([{ ...plugin, enabled: true }]);
+      yield* host.post({ action: "install", directory });
+      expect([name, (yield* bundle).status]).toEqual([name, 200]);
+      for (const file of host.codeFiles()) damage(file);
+      yield* host.post({ action: "uninstall", id: plugin!.id, sha256: plugin!.sha256 });
+      expect(yield* host.list).toEqual([]);
+    }
   }).pipe(provide),
 );
 
@@ -246,52 +253,175 @@ it.effect("touches nothing outside its own folder", () =>
     for (const id of ["rail.json", "backup"]) {
       yield* host.post({ action: "install", directory: host.source(id, { id }) });
       const installed = (yield* host.list).find((plugin) => plugin.id === id);
-      yield* host.post({ action: "uninstall", id, sha256: installed?.sha256 ?? null });
+      yield* host.post({ action: "uninstall", id, sha256: installed!.sha256 });
     }
     expect(
       files.map((file) => NodeFS.existsSync(file) && NodeFS.readFileSync(file, "utf8")),
     ).toEqual(files.map((file) => `kept ${file}`));
 
+    // Cleaning up after an update removes only folders this host named, and no link's target.
+    const unrelated = NodePath.join(host.root, "unrelated", ZERO);
+    NodeFS.mkdirSync(unrelated, { recursive: true });
+    yield* host.post({ action: "install", directory: host.source("v1") });
+    const kept = ["Mine", "local.notes/mine", `local.other/${ZERO.slice(1)}`].map((name) =>
+      NodePath.join(host.pluginsDir, name),
+    );
+    for (const directory of kept) NodeFS.mkdirSync(directory, { recursive: true });
+    const links = [NodePath.join(host.pluginsDir, "link"), NodePath.join(kept[2]!, "..", ZERO)];
+    NodeFS.symlinkSync(NodePath.dirname(unrelated), links[0]!);
+    NodeFS.symlinkSync(unrelated, links[1]!);
+    yield* host.post({ action: "install", directory: host.source("v2", { version: "2.0.0" }) });
+    expect(host.copies()).toBe(1);
+    expect([unrelated, ...kept].filter((directory) => !NodeFS.existsSync(directory))).toEqual([]);
+    // Nor does an install write through a link where its own folder belongs.
+    const linked = host.source("link", { id: "link" });
+    expect((yield* host.post({ action: "install", directory: linked })).status).toBe(409);
+    expect(NodeFS.readdirSync(NodePath.dirname(unrelated))).toEqual([ZERO]);
+
     // A linked plugin folder would send every change to wherever it points.
     const outside = NodePath.join(host.root, "outside");
-    NodeFS.mkdirSync(NodePath.join(outside, "local.notes"), { recursive: true });
+    NodeFS.mkdirSync(NodePath.join(outside, "local.notes", ZERO), { recursive: true });
     NodeFS.rmSync(host.pluginsDir, { recursive: true, force: true });
     NodeFS.symlinkSync(outside, host.pluginsDir);
-    for (const body of [
-      { action: "install", directory: host.source("v1") },
-      { action: "uninstall", id: "local.notes", sha256: null },
-    ]) {
-      expect((yield* host.post(body)).status).toBe(409);
-    }
-    expect((yield* host.get()).status).toBe(409);
-    expect(NodeFS.readdirSync(outside, { recursive: true })).toEqual(["local.notes"]);
+    expect(
+      (yield* host.post({ action: "install", directory: host.source("v3", { version: "3" }) }))
+        .status,
+    ).toBe(409);
+    const [current] = yield* host.list;
+    yield* host.post({ action: "uninstall", id: current!.id, sha256: current!.sha256 });
+    expect(yield* host.list).toEqual([]);
+    expect(NodeFS.readdirSync(outside, { recursive: true })).toEqual([
+      "local.notes",
+      `local.notes/${ZERO}`,
+    ]);
   }).pipe(provide),
 );
 
-it.effect("keeps the installed version when an update cannot be put in place", () =>
-  Effect.gen(function* () {
-    const host = yield* setup();
-    yield* host.post({ action: "install", directory: host.source("v1") });
-    const before = yield* host.list;
-    const rename = NodeFS.promises.rename;
-    yield* Effect.acquireRelease(
+/** From the `first`th write on, nothing reaches the disk; that write itself may stop halfway. */
+const failWritesFrom = (first: number, torn: boolean) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const { mkdir, writeFile, rename, rm, rmdir } = NodeFS.promises;
+      const original = { mkdir, writeFile, rename, rm, rmdir };
+      const seen = { writes: 0 };
+      for (const [name, run] of Object.entries(original)) {
+        Object.assign(NodeFS.promises, {
+          [name]: async (...args: ReadonlyArray<never>) => {
+            if (seen.writes++ < first) return Reflect.apply(run, NodeFS.promises, args);
+            if (torn && name === "writeFile" && seen.writes === first + 1) {
+              const [file, text] = args as unknown as [string, string];
+              await writeFile(file, text.slice(0, text.length / 2));
+            }
+            throw new Error(`${name} refused`);
+          },
+        });
+      }
+      NodeModule.syncBuiltinESMExports();
+      return { original, seen };
+    }),
+    ({ original }) =>
       Effect.sync(() => {
-        NodeFS.promises.rename = async (from, to) => {
-          if (String(from).includes(".staging-")) throw new Error("rename refused");
-          return rename(from, to);
-        };
+        Object.assign(NodeFS.promises, original);
         NodeModule.syncBuiltinESMExports();
       }),
-      () =>
-        Effect.sync(() => {
-          NodeFS.promises.rename = rename;
-          NodeModule.syncBuiltinESMExports();
-        }),
-    );
-    const update = host.source("v2", { version: "2.0.0" });
-    expect((yield* host.post({ action: "install", directory: update })).status).toBe(500);
-    expect(yield* host.list).toEqual(before);
-  }).pipe(Effect.scoped, provide),
+  );
+
+it.effect("leaves the old or the new version whole wherever an operation stops", () =>
+  Effect.gen(function* () {
+    const host = yield* setup();
+    yield* host.post({ action: "install", directory: host.source("v0", { version: "0" }) });
+    const only = Effect.map(host.list, ([plugin]) => plugin!);
+    const first = yield* only;
+    yield* host.post({ action: "enable", id: first.id, sha256: first.sha256 });
+    const isServed = ({ id, sha256 }: Listed) =>
+      Effect.map(
+        host.get(`/bundle?id=${id}&sha256=${sha256}`),
+        ({ status, text }) =>
+          status === 200 && NodeCrypto.createHash("sha256").update(text).digest("hex") === sha256,
+      );
+    const interrupted = (body: unknown, step: number, torn: boolean) =>
+      Effect.gen(function* () {
+        const { seen } = yield* failWritesFrom(step, torn);
+        const { status } = yield* host.post(body);
+        return { status, reached: seen.writes > step };
+      }).pipe(Effect.scoped);
+
+    const outcomes = new Set<string>();
+    for (const torn of [false, true]) {
+      for (let step = 0, reached = true; reached; step++) {
+        const before = yield* only;
+        const version = `${step + 1}${torn ? "-torn" : ""}`;
+        const update = {
+          action: "install",
+          directory: host.source(version, { version }),
+        };
+        // Twice in a row, as when the user tries again before the cause is gone.
+        for (const attempt of [1, 2]) {
+          const result = yield* interrupted(update, step, torn);
+          if (attempt === 1) reached = result.reached;
+          const after = yield* only;
+          const outcome = after.version === version ? "new" : "old";
+          outcomes.add(outcome);
+          if (outcome === "old") expect(after).toEqual(before);
+          expect([step, outcome, result.status]).toEqual([
+            step,
+            outcome,
+            outcome === "new" && result.status === 200 ? 200 : 500,
+          ]);
+          expect([step, attempt, yield* isServed(after)]).toEqual([step, attempt, true]);
+        }
+        expect((yield* host.post(update)).status).toBe(200);
+        expect(yield* only).toMatchObject({ version, enabled: true });
+        expect(yield* isServed(yield* only)).toBe(true);
+        // Whatever the failures left behind is gone again.
+        expect(host.copies()).toBe(1);
+      }
+    }
+    expect(outcomes).toEqual(new Set(["old", "new"]));
+
+    const installed = yield* only;
+    const removal = { action: "uninstall", id: installed.id, sha256: installed.sha256 };
+    for (let step = 0, reached = true; reached; step++) {
+      reached = (yield* interrupted(removal, step, true)).reached;
+      const [left] = yield* host.list;
+      if (left) expect([left, yield* isServed(left)]).toEqual([installed, true]);
+      else {
+        yield* host.post({
+          action: "install",
+          directory: host.source("again", { version: installed.version }),
+        });
+        yield* host.post({ ...removal, action: "enable" });
+      }
+    }
+  }).pipe(provide),
+);
+
+it.effect("reports a damaged record and leaves everything in place", () =>
+  Effect.gen(function* () {
+    const host = yield* setup();
+    const directory = host.source("v1");
+    yield* host.post({ action: "install", directory });
+    const [plugin] = yield* host.list;
+    yield* host.post({ action: "disable", id: plugin!.id });
+    const state = NodePath.join(host.stateDir, PLUGINS_STATE_FILE);
+    const good = NodeFS.readFileSync(state, "utf8");
+    for (const bad of ["", "{", good.replace(plugin!.sha256, "../../x")]) {
+      NodeFS.writeFileSync(state, bad);
+      const refused = [
+        yield* host.get(),
+        yield* host.post({ action: "install", directory }),
+        yield* host.post({ action: "uninstall", id: plugin!.id, sha256: plugin!.sha256 }),
+        yield* host.post({ action: "disable", id: plugin!.id }),
+      ];
+      for (const { status, text } of refused) {
+        expect([status, text]).toEqual([500, expect.stringContaining(PLUGINS_STATE_FILE)]);
+      }
+      expect(NodeFS.readFileSync(state, "utf8")).toBe(bad);
+      expect(host.copies()).toBe(1);
+    }
+    NodeFS.writeFileSync(state, good);
+    expect(yield* host.list).toEqual([plugin]);
+  }).pipe(provide),
 );
 
 it.effect("keeps every change when requests overlap", () =>
@@ -312,11 +442,6 @@ it.effect("keeps every change when requests overlap", () =>
     expect((yield* host.list).map(({ id, enabled }) => [id, enabled])).toEqual(
       ids.map((id) => [id, true]),
     );
-    const state = NodePath.join(host.stateDir, PLUGINS_STATE_FILE);
-    expect(JSON.parse(NodeFS.readFileSync(state, "utf8")).enabled.toSorted()).toEqual(ids);
-    // An unreadable state file starts nothing.
-    NodeFS.writeFileSync(state, "{");
-    expect((yield* host.list).some(({ enabled }) => enabled)).toBe(false);
   }).pipe(provide),
 );
 
@@ -327,9 +452,9 @@ it.effect("needs the operate scope to change plugins and a session to read them"
     const directory = reader.source("v1");
     for (const body of [
       { action: "install", directory },
-      { action: "enable", id: "local.notes", sha256: "0".repeat(64) },
+      { action: "enable", id: "local.notes", sha256: ZERO },
       { action: "disable", id: "local.notes" },
-      { action: "uninstall", id: "local.notes", sha256: null },
+      { action: "uninstall", id: "local.notes", sha256: ZERO },
     ]) {
       expect((yield* reader.post(body)).status).toBe(403);
     }

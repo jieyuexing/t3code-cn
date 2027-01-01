@@ -66,8 +66,6 @@ function EnvironmentPlugins(props: {
     setError(null);
     const failure = await operation().then(() => null, pluginErrorText);
     setError(failure);
-    // The machine may have refused because what this page shows is out of date.
-    if (failure !== null) await refreshPlugins(environmentId);
     setBusy(false);
     return failure === null;
   };
@@ -160,8 +158,8 @@ function PluginRow(props: {
   const gt = useGT();
   const key = pluginKey(environmentId, id);
   const instance = usePluginStore((state) => state.instances[key]);
-  const approved = usePluginStore((state) => sha256 !== null && state.approvals[key] === sha256);
-  const error = plugin.error ?? instance?.error ?? null;
+  const approved = usePluginStore((state) => state.approvals[key] === sha256);
+  const error = instance?.error ?? null;
 
   const confirm = async () =>
     approved ||
@@ -169,7 +167,7 @@ function PluginRow(props: {
       `${gt`Run ${{ name }} ${{ version }} from ${{ machine }}?`}\n${gt`Plugins are not sandboxed. This one will have the same access as T3 Code: it can read your conversations and act on every machine you are connected to. Only continue if you trust it.`}`,
     );
   const enable = async () => {
-    if (sha256 === null || !(await confirm())) return;
+    if (!(await confirm())) return;
     await run(() =>
       enabled
         ? approvePlugin(environmentId, id, sha256)
@@ -214,9 +212,7 @@ function PluginRow(props: {
       description={plugin.description}
       status={
         <>
-          <span className="font-mono">
-            {[id, version, sha256?.slice(0, 12)].filter(Boolean).join(" · ")}
-          </span>
+          <span className="font-mono">{[id, version, sha256.slice(0, 12)].join(" · ")}</span>
           {error === null ? null : (
             <>
               <br />
@@ -227,7 +223,7 @@ function PluginRow(props: {
       }
       control={
         <>
-          {enabled && sha256 !== null && !approved ? (
+          {enabled && !approved ? (
             <Button size="xs" onClick={() => void enable()}>
               <T>Review…</T>
             </Button>
@@ -237,7 +233,7 @@ function PluginRow(props: {
           </Button>
           <Switch
             checked={enabled}
-            disabled={disabled || (sha256 === null && !enabled)}
+            disabled={disabled}
             aria-label={gt`Enable ${{ name }}`}
             onCheckedChange={(next) =>
               void (next

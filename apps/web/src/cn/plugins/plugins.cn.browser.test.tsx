@@ -113,7 +113,6 @@ window.fetch = async (input, init) => {
       description: "",
       enabled: plugin.enabled,
       sha256: hash(bundleOf(id, plugin)),
-      error: null,
     })),
   });
 };
@@ -154,7 +153,7 @@ function machine(plugins: Record<string, string>) {
   const settled = (id: string) =>
     vi.waitFor(() => expect(instance(id)?.phase).toMatch(/active|failed/));
   const enable = async (id: string) => {
-    await changePlugins(environmentId, { action: "enable", id, sha256: installed(id).sha256! });
+    await changePlugins(environmentId, { action: "enable", id, sha256: installed(id).sha256 });
     await settled(id);
   };
   const uninstall = (id: string) =>
@@ -215,7 +214,7 @@ it("runs, updates, stops and removes a plugin in an open tab", async () => {
   await refreshPlugins(host.environmentId);
   expect([host.instance("notes"), view.disposed]).toEqual([undefined, 1]);
   await expect.element(screen.getByText("Close tab")).toBeVisible();
-  await approvePlugin(host.environmentId, "notes", host.installed("notes").sha256!);
+  await approvePlugin(host.environmentId, "notes", host.installed("notes").sha256);
   await expect.element(screen.getByRole("button", { name: "two thread 0" })).toBeVisible();
 
   await host.uninstall("notes");
@@ -277,7 +276,7 @@ it("keeps machines apart and runs nothing whose contents were not confirmed", as
   expect(first.instance("notes")?.phase).toBe("active");
 
   // A download that differs from the confirmed contents is refused.
-  const reviewed = second.installed("notes").sha256!;
+  const reviewed = second.installed("notes").sha256;
   const approval = approvePlugin(second.environmentId, "notes", reviewed);
   second.http.reply = (path) =>
     path === "/bundle"
@@ -300,7 +299,7 @@ it("discards a plugin that was stopped while it was still starting", async () =>
   await changePlugins(host.environmentId, {
     action: "enable",
     id: "slow",
-    sha256: host.installed("slow").sha256!,
+    sha256: host.installed("slow").sha256,
   });
   await vi.waitFor(() => expect(view.finish).toBeTypeOf("function"));
   await changePlugins(host.environmentId, { action: "disable", id: "slow" });
@@ -326,8 +325,11 @@ it("stops an uninstalled plugin and frees the settings page when storage refuses
   }
   expect([host.instance("notes"), view.disposed]).toEqual([undefined, 1]);
 
-  // Enabled by another client. A confirmation that cannot be kept runs nothing.
-  host.install("notes", panelCode("two"), true);
+  // The same contents, enabled by another client. The confirmation that could not be deleted does
+  // not count any more, and one that cannot be kept runs nothing.
+  host.install("notes", code, true);
+  await refreshPlugins(host.environmentId);
+  expect(host.instance("notes")).toBeUndefined();
   settingsMachine = { environmentId: host.environmentId, label: "m" };
   await using screen = await render(<PluginsSettings />, { router: "/" });
   const review = screen.getByRole("button", { name: "Review…" });
@@ -349,8 +351,7 @@ it("refuses a malformed list from one machine and leaves the others working", as
     version: "1",
     description: "",
     enabled: true,
-    sha256: null,
-    error: null,
+    sha256: "0",
   };
   for (const plugins of [[null], [{ ...row, id: 1 }], [row, row], {}]) {
     bad.http.reply = () => json({ plugins });
@@ -402,6 +403,47 @@ it("ignores a list that arrives after its machine was removed", async () => {
   expect(host.http.requests).toEqual(["/"]);
   expect(host.instance("notes")).toBeUndefined();
   expect(usePluginStore.getState().environments[host.environmentId]).toBeUndefined();
+});
+
+it("leaves a removed machine alone when a change to it fails late", async () => {
+  const host = machine({ notes: panelCode("notes"), other: panelCode("other") });
+  const { environmentId } = host;
+  setMachines([environmentId]);
+  await refreshPlugins(environmentId);
+  settingsMachine = { environmentId, label: "m" };
+  const gone = () => {
+    expect(host.instance("other")).toBeUndefined();
+    expect(usePluginStore.getState().environments[environmentId]).toBeUndefined();
+  };
+  {
+    await using screen = await render(<PluginsSettings />, { router: "/" });
+    const idle = screen.getByRole("button", { name: "Refresh" });
+    await expect.element(screen.getByText("other", { exact: true })).toBeVisible();
+    await refreshPlugins(environmentId);
+    const answer = Promise.withResolvers<Response>();
+    host.http.reply = () => answer.promise;
+    await screen.getByRole("button", { name: "Uninstall" }).first().click();
+    await expect.element(idle).toBeDisabled();
+    await vi.waitFor(() => expect(host.http.requests.at(-1)).toBe("/"));
+    setMachines([]);
+    host.http.reply = null;
+    const before = host.http.requests.length;
+    answer.resolve(json({ error: "late" }, 409));
+    await expect.element(idle).toBeEnabled();
+    expect(host.http.requests.length).toBe(before);
+    gone();
+  }
+
+  // Removed while this client fails to record the confirmation.
+  setMachines([environmentId]);
+  await refreshPlugins(environmentId);
+  await host.enable("other");
+  using _refused = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    queueMicrotask(() => setMachines([]));
+    throw new Error("storage denied");
+  });
+  await expect(host.enable("notes")).rejects.toThrow();
+  gone();
 });
 
 it("contains a cleanup that rejects and runs one registered after the stop", async () => {
@@ -525,9 +567,41 @@ it("names an open tab after the running version and the app's language", async (
   await refreshPlugins(host.environmentId);
   // While nothing runs, the tab keeps the name it was opened with.
   await expect.element(tab("Old en")).toBeVisible();
-  await approvePlugin(host.environmentId, "notes", host.installed("notes").sha256!);
+  await approvePlugin(host.environmentId, "notes", host.installed("notes").sha256);
   await expect.element(tab("New en")).toBeVisible();
   document.documentElement.lang = "zh";
   await expect.element(tab("New zh")).toBeVisible();
   document.documentElement.lang = "en";
+});
+
+it("keeps the right panel working whatever a plugin's title does", async () => {
+  const view = window as unknown as { reads: number };
+  view.reads = 0;
+  const titled = (getter: string) => `exports.activate = (host) => host.panels.register([{
+    id: "main", component: () => null, get title() { ${getter} },
+  }]);`;
+  const host = machine({
+    restless: titled("return 'Read ' + ++window.reads;"),
+    throws: titled("throw new Error('no title');"),
+    number: titled("return 7;"),
+  });
+  await refreshPlugins(host.environmentId);
+  const ref = threadOf(host.environmentId, "odd-titles");
+  for (const id of ["restless", "throws", "number"]) {
+    await host.enable(id);
+    useRightPanelStore.getState().openPlugin(ref, id, "main", "saved");
+  }
+  await using screen = await render(tabs(ref, surfacesOf(ref)), { router: "/" });
+  const names = () =>
+    screen
+      .getByRole("button", { name: /^(Read \d+|main)$/ })
+      .elements()
+      .map((element) => element.textContent);
+  await vi.waitFor(() => expect(names()).toEqual([`Read ${view.reads}`, "main", "main"]));
+  // Only a change of language asks for the title again.
+  const before = view.reads;
+  document.documentElement.lang = "fr";
+  await vi.waitFor(() => expect(names()).toEqual([`Read ${before + 1}`, "main", "main"]));
+  document.documentElement.lang = "en";
+  await vi.waitFor(() => expect(view.reads).toBe(before + 2));
 });

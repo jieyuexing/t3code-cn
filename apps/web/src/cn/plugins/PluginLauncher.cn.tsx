@@ -1,30 +1,14 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { PuzzleIcon } from "lucide-react";
-import { useSyncExternalStore } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { MenuItem } from "~/components/ui/menu";
 import { type RightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 
-import { pluginKey, type PluginPanelRegistration, usePluginStore } from "./pluginRuntime.cn";
+import { pluginKey, usePluginStore } from "./pluginRuntime.cn";
 
 export const PluginTabIcon = () => <PuzzleIcon className="size-3 shrink-0" />;
-
-function titleOf(panel: PluginPanelRegistration): string {
-  try {
-    return panel.title;
-  } catch {
-    return panel.id;
-  }
-}
-
-function watchLanguage(onChange: () => void) {
-  const observer = new MutationObserver(onChange);
-  observer.observe(document.documentElement, { attributeFilter: ["lang"] });
-  return () => observer.disconnect();
-}
-const readLanguage = () => document.documentElement.lang;
 
 /** Names open plugin tabs as their running version does now. Others keep their saved name. */
 export function usePluginTitles<
@@ -34,14 +18,12 @@ export function usePluginTitles<
   },
 >(props: P): P {
   const { environmentId, surfaces } = props;
-  useSyncExternalStore(watchLanguage, readLanguage);
   const titles = usePluginStore(
     useShallow(({ instances }) =>
       surfaces.map((surface) => {
         if (surface.kind !== "plugin" || environmentId === null) return null;
         const panels = instances[pluginKey(environmentId, surface.pluginId)]?.panels;
-        const panel = panels?.find(({ id }) => id === surface.panelId);
-        return panel ? titleOf(panel) : surface.title;
+        return panels?.find(({ id }) => id === surface.panelId)?.title ?? surface.title;
       }),
     ),
   );
@@ -65,15 +47,13 @@ function usePluginPanels(ref: PluginThreadRef) {
   const instances = usePluginStore((state) => state.instances);
   if (!ref || !plugins) return [];
   return plugins.flatMap(({ id }) =>
-    (instances[pluginKey(ref.environmentId, id)]?.panels ?? []).map((panel) => {
-      const title = titleOf(panel);
-      return { key: `${id}:${panel.id}`, title, open: () => open(ref, id, panel.id, title) };
-    }),
+    (instances[pluginKey(ref.environmentId, id)]?.panels ?? []).map((panel) => ({
+      key: `${id}:${panel.id}`,
+      title: panel.title,
+      open: () => useRightPanelStore.getState().openPlugin(ref, id, panel.id, panel.title),
+    })),
   );
 }
-
-const open = (ref: ScopedThreadRef, pluginId: string, panelId: string, title: string) =>
-  useRightPanelStore.getState().openPlugin(ref, pluginId, panelId, title);
 
 /** Rows under the empty right panel's "Open a surface" list. */
 export function PluginRows(props: { readonly threadRef: PluginThreadRef }) {

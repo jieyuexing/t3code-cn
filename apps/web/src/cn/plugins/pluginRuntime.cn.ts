@@ -29,13 +29,16 @@ export interface PluginPanelRegistration {
   readonly title: string;
   readonly component: React.ComponentType<PluginPanelProps>;
 }
+interface PluginPanel extends PluginPanelRegistration {
+  readonly registration: PluginPanelRegistration;
+}
 type Disposer = () => unknown;
 
 export interface PluginInstance {
   readonly phase: "loading" | "active" | "failed";
   /** Why it failed, or what one of its panels last threw. */
   readonly error: string | null;
-  readonly panels: ReadonlyArray<PluginPanelRegistration>;
+  readonly panels: ReadonlyArray<PluginPanel>;
 }
 
 interface PluginStore {
@@ -63,19 +66,23 @@ export const pluginErrorText = (cause: unknown) =>
   cause instanceof Error ? cause.message : String(cause);
 
 const APPROVALS_KEY = "t3code:cn-plugin-approvals:v1";
+/** Confirmations withdrawn in this window that storage may still hold, having refused the change. */
+const withdrawn = new Set<string>();
 
 function readApprovals(): Record<string, string> {
   try {
     const value: unknown = JSON.parse(window.localStorage.getItem(APPROVALS_KEY) ?? "{}");
-    return typeof value === "object" && value !== null ? (value as Record<string, string>) : {};
+    if (typeof value !== "object" || value === null) return {};
+    return Object.fromEntries(Object.entries(value).filter(([key]) => !withdrawn.has(key)));
   } catch {
     return {};
   }
 }
 
-/** Withdraws the old confirmation in this window first, which holds even when storage refuses. */
+/** Takes effect at once; the promise only reports whether storage kept it. */
 async function writeApproval(key: string, hash: string | null) {
-  const { [key]: _previous, ...others } = readApprovals();
+  withdrawn.add(key);
+  const others = readApprovals();
   usePluginStore.setState({ approvals: others });
   const approvals = hash === null ? others : { ...others, [key]: hash };
   try {
@@ -84,6 +91,7 @@ async function writeApproval(key: string, hash: string | null) {
     const m = await getMessages();
     throw new Error(m(msg("This device could not save your confirmation.")));
   }
+  withdrawn.clear();
   usePluginStore.setState({ approvals });
 }
 
@@ -167,7 +175,30 @@ function stop(key: string) {
   dispose(run);
 }
 
-async function activate(run: Run): Promise<ReadonlyArray<PluginPanelRegistration>> {
+/** Reads the plugin's own title once. Rendering uses the copy, so a getter cannot disturb it. */
+function readPanel(registration: PluginPanelRegistration): PluginPanel {
+  const { id, component } = registration;
+  let title: unknown;
+  try {
+    title = registration.title;
+  } catch {
+    // Named by its id instead.
+  }
+  return { id, component, registration, title: typeof title === "string" ? title : id };
+}
+
+/** Called when the app's language changes. */
+const readPanelsAgain = () =>
+  usePluginStore.setState(({ instances }) => ({
+    instances: Object.fromEntries(
+      Object.entries(instances).map(([key, instance]) => [
+        key,
+        { ...instance, panels: instance.panels.map((panel) => readPanel(panel.registration)) },
+      ]),
+    ),
+  }));
+
+async function activate(run: Run): Promise<ReadonlyArray<PluginPanel>> {
   run.retry = true;
   const bundle = await requestPluginBundle(run.environmentId, run.pluginId, run.sha256);
   run.retry = false;
@@ -178,7 +209,7 @@ async function activate(run: Run): Promise<ReadonlyArray<PluginPanelRegistration
   const { manifest, code } = JSON.parse(bundle) as { manifest: string; code: string };
   const plugin = evaluate(run.pluginId, code);
   if (typeof plugin.activate !== "function") throw new Error("The plugin exports no activate().");
-  const panels = new Map<string, PluginPanelRegistration>();
+  const panels = new Map<string, PluginPanel>();
   const disposer: unknown = await plugin.activate({
     React,
     environmentId: run.environmentId,
@@ -189,10 +220,8 @@ async function activate(run: Run): Promise<ReadonlyArray<PluginPanelRegistration
         for (const panel of registrations) {
           if (!/^[\w.-]{1,128}$/.test(panel.id)) throw new Error(`Invalid panel id "${panel.id}".`);
           if (panels.has(panel.id)) throw new Error(`Panel id "${panel.id}" is registered twice.`);
-          if (typeof panel.title !== "string" || !panel.component) {
-            throw new Error(`Panel "${panel.id}" needs a title and a component.`);
-          }
-          panels.set(panel.id, panel);
+          if (!panel.component) throw new Error(`Panel "${panel.id}" needs a component.`);
+          panels.set(panel.id, readPanel(panel));
         }
       },
     },
@@ -221,7 +250,7 @@ function reconcile(environmentId: EnvironmentId, plugins: ReadonlyArray<Installe
   const wanted = new Map<string, Run>();
   for (const { id, enabled, sha256: hash } of plugins) {
     const key = pluginKey(environmentId, id);
-    if (enabled && hash !== null && approvals[key] === hash) {
+    if (enabled && approvals[key] === hash) {
       wanted.set(key, {
         environmentId,
         pluginId: id,
@@ -280,49 +309,56 @@ const setEnvironment = (
     },
   }));
 
+async function look(environmentId: EnvironmentId, isCurrent: () => boolean, retry = false) {
+  usePluginStore.setState({ approvals: readApprovals() });
+  try {
+    const plugins = await requestPlugins(environmentId);
+    if (!isCurrent()) return;
+    setEnvironment(environmentId, { plugins, error: null });
+    if (retry) {
+      const { instances } = usePluginStore.getState();
+      for (const { id } of plugins) {
+        const key = pluginKey(environmentId, id);
+        if (instances[key]?.error) stop(key);
+      }
+    }
+    reconcile(environmentId, plugins);
+  } catch (cause) {
+    if (isCurrent()) setEnvironment(environmentId, { error: pluginErrorText(cause) });
+  }
+}
+
 /** Reads a machine's plugins and applies them. `retry` also restarts the ones that failed. */
 export const refreshPlugins = (environmentId: EnvironmentId, retry = false) =>
-  enqueue(environmentId, async (isCurrent) => {
-    usePluginStore.setState({ approvals: readApprovals() });
-    try {
-      const plugins = await requestPlugins(environmentId);
-      if (!isCurrent()) return;
-      setEnvironment(environmentId, { plugins, error: null });
-      if (retry) {
-        const { instances } = usePluginStore.getState();
-        for (const { id } of plugins) {
-          const key = pluginKey(environmentId, id);
-          if (instances[key]?.error) stop(key);
-        }
-      }
-      reconcile(environmentId, plugins);
-    } catch (cause) {
-      if (isCurrent()) setEnvironment(environmentId, { error: pluginErrorText(cause) });
-    }
-  });
+  enqueue(environmentId, (isCurrent) => look(environmentId, isCurrent, retry));
 
 /** Changes a machine's plugins. Enabling also records that this client's user confirmed `sha256`. */
 export const changePlugins = (environmentId: EnvironmentId, action: PluginAction) =>
   enqueue(environmentId, async (isCurrent) => {
-    const plugins = await requestPlugins(environmentId, action);
+    const plugins = await requestPlugins(environmentId, action).catch(async (cause: unknown) => {
+      // The machine may have refused because what this window shows is out of date.
+      if (isCurrent()) await look(environmentId, isCurrent);
+      throw cause;
+    });
     if (!isCurrent()) return;
     setEnvironment(environmentId, { plugins, error: null });
-    try {
-      if (action.action === "enable") {
-        await writeApproval(pluginKey(environmentId, action.id), action.sha256);
-      } else if (action.action === "uninstall") {
-        await writeApproval(pluginKey(environmentId, action.id), null);
-      }
-    } finally {
-      reconcile(environmentId, plugins);
-    }
+    const recorded =
+      action.action === "enable" || action.action === "uninstall"
+        ? writeApproval(
+            pluginKey(environmentId, action.id),
+            action.action === "enable" ? action.sha256 : null,
+          )
+        : null;
+    reconcile(environmentId, plugins);
+    await recorded;
   });
 
 /** Confirms contents another client already enabled, which needs no change on the machine. */
-export async function approvePlugin(environmentId: EnvironmentId, pluginId: string, hash: string) {
-  await writeApproval(pluginKey(environmentId, pluginId), hash);
-  await refreshPlugins(environmentId);
-}
+export const approvePlugin = (environmentId: EnvironmentId, pluginId: string, hash: string) =>
+  enqueue(environmentId, async (isCurrent) => {
+    await writeApproval(pluginKey(environmentId, pluginId), hash);
+    if (isCurrent()) await look(environmentId, isCurrent);
+  });
 
 export function reportPanelError(key: string, cause: unknown) {
   const instance = usePluginStore.getState().instances[key];
@@ -345,6 +381,9 @@ export function startPlugins() {
   appAtomRegistry.subscribe(environmentSummaries.environmentIdsAtom, (known) => {
     for (const environmentId of queues.keys())
       if (!known.includes(environmentId)) forget(environmentId);
+  });
+  new MutationObserver(readPanelsAgain).observe(document.documentElement, {
+    attributeFilter: ["lang"],
   });
   const looking = new Set<EnvironmentId>();
   window.addEventListener("focus", () => {
