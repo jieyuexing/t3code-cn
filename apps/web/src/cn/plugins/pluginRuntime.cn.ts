@@ -67,21 +67,27 @@ export const pluginErrorText = (cause: unknown) =>
 
 const APPROVALS_KEY = "t3code:cn-plugin-approvals:v1";
 /** Confirmations withdrawn in this window that storage may still hold, having refused the change. */
-const withdrawn = new Set<string>();
+const withdrawn = new Map<string, string>();
 
-function readApprovals(): Record<string, string> {
+function storedApprovals(): Record<string, string> {
   try {
     const value: unknown = JSON.parse(window.localStorage.getItem(APPROVALS_KEY) ?? "{}");
-    if (typeof value !== "object" || value === null) return {};
-    return Object.fromEntries(Object.entries(value).filter(([key]) => !withdrawn.has(key)));
+    return typeof value === "object" && value !== null ? (value as Record<string, string>) : {};
   } catch {
     return {};
   }
 }
 
+/** Another window may since have confirmed other contents, which count. */
+const readApprovals = () =>
+  Object.fromEntries(
+    Object.entries(storedApprovals()).filter(([key, hash]) => withdrawn.get(key) !== hash),
+  );
+
 /** Takes effect at once; the promise only reports whether storage kept it. */
 async function writeApproval(key: string, hash: string | null) {
-  withdrawn.add(key);
+  const stored = storedApprovals()[key];
+  if (stored !== undefined) withdrawn.set(key, stored);
   const others = readApprovals();
   usePluginStore.setState({ approvals: others });
   const approvals = hash === null ? others : { ...others, [key]: hash };

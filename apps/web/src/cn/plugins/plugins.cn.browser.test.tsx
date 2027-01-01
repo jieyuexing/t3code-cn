@@ -341,6 +341,28 @@ it("stops an uninstalled plugin and frees the settings page when storage refuses
   expect(host.instance("notes")).toBeUndefined();
 });
 
+it("keeps what another window confirmed after this one could not store its withdrawal", async () => {
+  const key = "t3code:cn-plugin-approvals:v1";
+  const host = machine({ notes: panelCode("one"), other: panelCode("other") });
+  await refreshPlugins(host.environmentId);
+  await host.enable("notes");
+  const notes = pluginKey(host.environmentId, "notes");
+  {
+    using _refused = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("storage denied");
+    });
+    await expect(host.uninstall("notes")).rejects.toThrow();
+  }
+  const theirs = "a".repeat(64);
+  const stored = JSON.parse(localStorage.getItem(key)!) as Record<string, string>;
+  localStorage.setItem(key, JSON.stringify({ ...stored, [notes]: theirs }));
+  await host.enable("other");
+  expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({
+    [notes]: theirs,
+    [pluginKey(host.environmentId, "other")]: host.installed("other").sha256,
+  });
+});
+
 it("refuses a malformed list from one machine and leaves the others working", async () => {
   const good = machine({ notes: panelCode("good") });
   const bad = machine({});

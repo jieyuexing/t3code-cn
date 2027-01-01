@@ -1,7 +1,9 @@
 // oxlint-disable effecttsgo/node-builtin-import -- builds hostile folders (links, oversized files) and checks hashes independently.
 // oxlint-disable t3code/no-mock-soup-in-tests -- fork(cn): same single auth mock as cnRailHttp.cn.test.ts.
 import * as NodeCrypto from "node:crypto";
+import * as NodeDiagnosticsChannel from "node:diagnostics_channel";
 import * as NodeFS from "node:fs";
+import type * as NodeHttp from "node:http";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 
@@ -16,6 +18,7 @@ import {
 import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -405,7 +408,8 @@ it.effect("reports a damaged record and leaves everything in place", () =>
     yield* host.post({ action: "disable", id: plugin!.id });
     const state = NodePath.join(host.stateDir, PLUGINS_STATE_FILE);
     const good = NodeFS.readFileSync(state, "utf8");
-    for (const bad of ["", "{", good.replace(plugin!.sha256, "../../x")]) {
+    const twice = JSON.stringify({ version: 1, plugins: [{ ...plugin, sha256: ZERO }, plugin] });
+    for (const bad of ["", "{", good.replace(plugin!.sha256, "../../x"), twice]) {
       NodeFS.writeFileSync(state, bad);
       const refused = [
         yield* host.get(),
@@ -419,6 +423,12 @@ it.effect("reports a damaged record and leaves everything in place", () =>
       expect(NodeFS.readFileSync(state, "utf8")).toBe(bad);
       expect(host.copies()).toBe(1);
     }
+    // One wrong digit cannot be told from a real record, so other plugins' changes leave it alone.
+    NodeFS.writeFileSync(state, good.replace(plugin!.sha256, ZERO));
+    const other = host.source("other", { id: "other" });
+    expect((yield* host.post({ action: "install", directory: other })).status).toBe(200);
+    expect((yield* host.post({ action: "disable", id: plugin!.id })).status).toBe(200);
+    expect(host.copies()).toBe(2);
     NodeFS.writeFileSync(state, good);
     expect(yield* host.list).toEqual([plugin]);
   }).pipe(provide),
@@ -442,6 +452,63 @@ it.effect("keeps every change when requests overlap", () =>
     expect((yield* host.list).map(({ id, enabled }) => [id, enabled])).toEqual(
       ids.map((id) => [id, true]),
     );
+  }).pipe(provide),
+);
+
+it.effect("finishes a change whose request was cancelled before starting the next one", () =>
+  Effect.gen(function* () {
+    const host = yield* setup();
+    const install = (version: string) =>
+      host.post({ action: "install", directory: host.source(version, { version }) });
+    yield* install("1");
+    yield* host.post({ action: "install", directory: host.source("other", { id: "other" }) });
+
+    const paused = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const { readFile } = NodeFS.promises;
+    const restore = () => {
+      Object.assign(NodeFS.promises, { readFile });
+      NodeModule.syncBuiltinESMExports();
+    };
+    yield* Effect.addFinalizer(() => Effect.sync(restore));
+    // The first change stops after reading the record, holding what is soon an old copy of it.
+    Object.assign(NodeFS.promises, {
+      readFile: async (...args: Parameters<typeof readFile>) => {
+        const text = await readFile(...args);
+        restore();
+        paused.resolve();
+        await resume.promise;
+        return text;
+      },
+    });
+    NodeModule.syncBuiltinESMExports();
+    const closed = Promise.withResolvers<void>();
+    const started = "http.server.request.start";
+    const watch = (message: unknown) => {
+      NodeDiagnosticsChannel.unsubscribe(started, watch);
+      (message as { response: NodeHttp.ServerResponse }).response.once("close", closed.resolve);
+    };
+    NodeDiagnosticsChannel.subscribe(started, watch);
+    const cancelled = yield* Effect.forkChild(host.post({ action: "disable", id: "other" }));
+    yield* Effect.promise(() => paused.promise);
+    yield* Fiber.interrupt(cancelled);
+    yield* Effect.promise(() => closed.promise);
+
+    let updated = false;
+    const update = yield* Effect.forkChild(
+      Effect.tap(install("2"), () => Effect.sync(() => (updated = true))),
+    );
+    // Requests refused before the lock show the server had ample time to run the update.
+    for (let request = 0; request < 500 && !updated; request++) {
+      yield* host.post({}, "text/plain");
+    }
+    expect(updated).toBe(false);
+    resume.resolve();
+    expect((yield* Fiber.join(update)).status).toBe(200);
+    const [notes] = yield* host.list;
+    expect(notes).toMatchObject({ id: "local.notes", version: "2" });
+    yield* host.post({ action: "enable", id: notes!.id, sha256: notes!.sha256 });
+    expect((yield* host.get(`/bundle?id=${notes!.id}&sha256=${notes!.sha256}`)).status).toBe(200);
   }).pipe(provide),
 );
 

@@ -73,7 +73,6 @@ const PluginState = Schema.Struct({
   plugins: Schema.Array(InstalledPlugin),
 });
 
-const isPluginId = Schema.is(PluginId);
 const isSha256 = Schema.is(Sha256);
 const decodeManifest = Schema.decodeUnknownSync(Schema.fromJsonString(PluginManifest));
 const decodeAction = Schema.decodeUnknownOption(PluginAction);
@@ -154,7 +153,11 @@ const makePluginStore = (stateDir: string) => {
 
   const list = async (): Promise<ReadonlyArray<InstalledPlugin>> => {
     try {
-      return decodeState(await NodeFSP.readFile(stateFile, "utf8")).plugins;
+      const { plugins } = decodeState(await NodeFSP.readFile(stateFile, "utf8"));
+      if (new Set(plugins.map(({ id }) => id)).size < plugins.length) {
+        throw new Error("It lists a plugin twice.");
+      }
+      return plugins;
     } catch (cause) {
       if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return [];
       // Taken for "nothing installed", the next change would delete every plugin's code.
@@ -166,29 +169,26 @@ const makePluginStore = (stateDir: string) => {
     }
   };
 
-  /** Removes code nothing names any more. What cannot be removed waits for the next change. */
-  const cleanUp = async (plugins: ReadonlyArray<InstalledPlugin>) => {
-    const foldersIn = async (directory: string, isOurs: (name: string) => boolean) =>
-      (await NodeFSP.lstat(directory)).isDirectory()
-        ? (await NodeFSP.readdir(directory, { withFileTypes: true }))
-            .filter((entry) => entry.isDirectory() && isOurs(entry.name))
-            .map((entry) => entry.name)
-        : [];
-    for (const id of await foldersIn(pluginsDir, isPluginId)) {
-      const directory = NodePath.join(pluginsDir, id);
-      const named = plugins.find((plugin) => plugin.id === id)?.sha256;
-      for (const sha256 of await foldersIn(directory, isSha256)) {
-        if (sha256 !== named)
-          await NodeFSP.rm(NodePath.join(directory, sha256), { recursive: true });
-      }
-      if (named === undefined) await NodeFSP.rmdir(directory).catch(() => undefined);
-    }
-  };
-
   const commit = async (plugins: ReadonlyArray<InstalledPlugin>) => {
     await replaceFile(stateFile, `${JSON.stringify({ version: 1, plugins }, null, 2)}\n`);
-    await cleanUp(plugins).catch(() => undefined);
     return plugins;
+  };
+
+  /**
+   * Removes the code of one plugin that was just updated or uninstalled. Other plugins' code stays,
+   * whatever the record says. What cannot be removed waits for this plugin's next install.
+   */
+  const removeCode = async (id: string, kept: string | null) => {
+    const directory = NodePath.join(pluginsDir, id);
+    for (const folder of [pluginsDir, directory]) {
+      if (!(await NodeFSP.lstat(folder)).isDirectory()) return;
+    }
+    for (const entry of await NodeFSP.readdir(directory, { withFileTypes: true })) {
+      if (entry.isDirectory() && isSha256(entry.name) && entry.name !== kept) {
+        await NodeFSP.rm(NodePath.join(directory, entry.name), { recursive: true });
+      }
+    }
+    if (kept === null) await NodeFSP.rmdir(directory);
   };
 
   const install = async (source: string) => {
@@ -207,12 +207,14 @@ const makePluginStore = (stateDir: string) => {
     }
     await replaceFile(file, bundle);
     const enabled = plugins.find((plugin) => plugin.id === id)?.enabled ?? false;
-    return commit(
+    const installed = await commit(
       [
         ...plugins.filter((plugin) => plugin.id !== id),
         { id, sha256, name, version, description, enabled },
       ].toSorted((a, b) => (a.id < b.id ? -1 : 1)),
     );
+    await removeCode(id, sha256).catch(() => undefined);
+    return installed;
   };
 
   const readBundle = async (id: string, sha256: string) => {
@@ -236,7 +238,11 @@ const makePluginStore = (stateDir: string) => {
         throw conflict("The plugin changed after you reviewed it.");
       }
     }
-    if (action.action === "uninstall") return commit(plugins.filter(({ id }) => id !== action.id));
+    if (action.action === "uninstall") {
+      const left = await commit(plugins.filter(({ id }) => id !== action.id));
+      await removeCode(action.id, null).catch(() => undefined);
+      return left;
+    }
     const enabled = action.action === "enable";
     return commit(
       plugins.map((plugin) => (plugin.id === action.id ? { ...plugin, enabled } : plugin)),
@@ -253,7 +259,8 @@ export const pluginsRouteLayer = Layer.unwrap(
   Effect.gen(function* () {
     const { stateDir } = yield* ServerConfig.ServerConfig;
     const store = makePluginStore(stateDir);
-    // Reads wait too, so none looks for code that an update is just removing.
+    // Reads wait too, so none looks for code that an update is just removing. A cancelled request
+    // keeps the lock until its file operations end, as nothing else stops those.
     const lock = yield* Semaphore.make(1);
     const respond = <A>(
       operation: () => Promise<A>,
@@ -261,17 +268,19 @@ export const pluginsRouteLayer = Layer.unwrap(
     ) =>
       lock
         .withPermits(1)(
-          Effect.tryPromise({
-            try: operation,
-            catch: (cause) =>
-              isPluginFailure(cause)
-                ? cause
-                : new PluginFailure({
-                    status: 500,
-                    message: "Could not update the plugins on this machine.",
-                    cause,
-                  }),
-          }),
+          Effect.uninterruptible(
+            Effect.tryPromise({
+              try: operation,
+              catch: (cause) =>
+                isPluginFailure(cause)
+                  ? cause
+                  : new PluginFailure({
+                      status: 500,
+                      message: "Could not update the plugins on this machine.",
+                      cause,
+                    }),
+            }),
+          ),
         )
         .pipe(
           Effect.map(render),
