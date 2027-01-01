@@ -1,0 +1,303 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
+import * as React from "react";
+import * as JsxRuntime from "react/jsx-runtime";
+import { create } from "zustand";
+
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentSummaries } from "~/state/presentation";
+
+import {
+  type InstalledPlugin,
+  type PluginAction,
+  requestPluginBundle,
+  requestPlugins,
+} from "./pluginClient.cn";
+
+// The host API is a subset of pingdotgg/t3code#40222's `@t3tools/plugin-sdk/web`.
+export interface PluginPanelProps {
+  readonly threadRef: ScopedThreadRef;
+  readonly surface: { readonly id: string; readonly kind: string };
+  readonly visible: boolean;
+}
+export interface PluginPanelRegistration {
+  readonly id: string;
+  /** May be a getter, so a plugin can follow the app's language. */
+  readonly title: string;
+  readonly component: React.ComponentType<PluginPanelProps>;
+}
+type Disposer = () => unknown;
+
+export interface PluginInstance {
+  readonly phase: "loading" | "active" | "failed";
+  /** Why it failed, or what one of its panels last threw. */
+  readonly error: string | null;
+  readonly panels: ReadonlyArray<PluginPanelRegistration>;
+}
+
+interface PluginStore {
+  readonly environments: Readonly<
+    Record<
+      string,
+      { readonly plugins: ReadonlyArray<InstalledPlugin> | null; readonly error: string | null }
+    >
+  >;
+  /** Plugins running in this window, by `pluginKey`. */
+  readonly instances: Readonly<Record<string, PluginInstance>>;
+  /** The contents this client's user confirmed, by `pluginKey`. */
+  readonly approvals: Readonly<Record<string, string>>;
+}
+
+export const usePluginStore = create<PluginStore>()(() => ({
+  environments: {},
+  instances: {},
+  approvals: {},
+}));
+
+export const pluginKey = (environmentId: EnvironmentId, pluginId: string) =>
+  `${environmentId}\n${pluginId}`;
+export const pluginErrorText = (cause: unknown) =>
+  cause instanceof Error ? cause.message : String(cause);
+
+const APPROVALS_KEY = "t3code:cn-plugin-approvals:v1";
+
+function readApprovals(): Record<string, string> {
+  try {
+    const value: unknown = JSON.parse(window.localStorage.getItem(APPROVALS_KEY) ?? "{}");
+    return typeof value === "object" && value !== null ? (value as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeApproval(key: string, hash: string | null) {
+  const { [key]: _previous, ...approvals } = readApprovals();
+  if (hash !== null) approvals[key] = hash;
+  window.localStorage.setItem(APPROVALS_KEY, JSON.stringify(approvals));
+  usePluginStore.setState({ approvals });
+}
+
+/** Runs packed CommonJS. Inline scripts are what the desktop app's CSP allows; eval and blob: are not. */
+function evaluate(pluginId: string, code: string): Record<string, unknown> {
+  const slot = "__t3RunPlugin";
+  const modules: Record<string, unknown> = { react: React, "react/jsx-runtime": JsxRuntime };
+  const module = { exports: {} as Record<string, unknown> };
+  let failure: { readonly cause: unknown } | null = { cause: "The plugin's script did not run." };
+  const host = window as unknown as Record<string, unknown>;
+  host[slot] = (run: (...args: ReadonlyArray<unknown>) => void) => {
+    try {
+      run(module, module.exports, (name: string) => {
+        if (modules[name] === undefined) throw new Error(`Plugins cannot import "${name}".`);
+        return modules[name];
+      });
+      failure = null;
+    } catch (cause) {
+      failure = { cause };
+    }
+  };
+  // A syntax error is reported only to the window.
+  const onError = (event: ErrorEvent) => {
+    event.preventDefault();
+    failure = { cause: event.error ?? event.message };
+  };
+  const script = document.createElement("script");
+  script.textContent = `${slot}(function (module, exports, require) {${code}\n});\n//# sourceURL=t3-plugin/${pluginId}.js`;
+  window.addEventListener("error", onError);
+  document.head.append(script);
+  window.removeEventListener("error", onError);
+  script.remove();
+  delete host[slot];
+  if (failure !== null) throw failure.cause;
+  return module.exports;
+}
+
+interface Run {
+  readonly environmentId: EnvironmentId;
+  readonly pluginId: string;
+  readonly sha256: string;
+  readonly disposers: Array<Disposer>;
+  stopped: boolean;
+}
+const runs = new Map<string, Run>();
+
+function setInstance(key: string, instance: PluginInstance | null) {
+  usePluginStore.setState(({ instances: { [key]: _previous, ...instances } }) => ({
+    instances: instance === null ? instances : { ...instances, [key]: instance },
+  }));
+}
+
+function dispose(run: Run) {
+  for (const disposer of run.disposers.splice(0).reverse()) {
+    try {
+      disposer();
+    } catch (cause) {
+      console.error(`Plugin ${run.pluginId} failed to clean up`, cause);
+    }
+  }
+}
+
+function stop(key: string) {
+  const run = runs.get(key);
+  if (!run) return;
+  runs.delete(key);
+  run.stopped = true;
+  setInstance(key, null);
+  dispose(run);
+}
+
+async function activate(run: Run): Promise<ReadonlyArray<PluginPanelRegistration>> {
+  const bundle = await requestPluginBundle(run.environmentId, run.pluginId, run.sha256);
+  if (run.stopped) return [];
+  if (bytesToHex(sha256(utf8ToBytes(bundle))) !== run.sha256) {
+    throw new Error("The machine sent other contents than the ones you confirmed.");
+  }
+  const { manifest, code } = JSON.parse(bundle) as { manifest: string; code: string };
+  const plugin = evaluate(run.pluginId, code);
+  if (typeof plugin.activate !== "function") throw new Error("The plugin exports no activate().");
+  const panels = new Map<string, PluginPanelRegistration>();
+  const disposer: unknown = await plugin.activate({
+    React,
+    environmentId: run.environmentId,
+    manifest: JSON.parse(manifest) as unknown,
+    onDispose: (callback: Disposer) => void run.disposers.push(callback),
+    panels: {
+      register: (registrations: ReadonlyArray<PluginPanelRegistration>) => {
+        for (const panel of registrations) {
+          if (!/^[\w.-]{1,128}$/.test(panel.id)) throw new Error(`Invalid panel id "${panel.id}".`);
+          if (panels.has(panel.id)) throw new Error(`Panel id "${panel.id}" is registered twice.`);
+          if (typeof panel.title !== "string" || !panel.component) {
+            throw new Error(`Panel "${panel.id}" needs a title and a component.`);
+          }
+          panels.set(panel.id, panel);
+        }
+      },
+    },
+  });
+  if (typeof disposer === "function") run.disposers.push(disposer as Disposer);
+  return [...panels.values()];
+}
+
+async function start(key: string, run: Run) {
+  runs.set(key, run);
+  setInstance(key, { phase: "loading", error: null, panels: [] });
+  try {
+    const panels = await activate(run);
+    if (!run.stopped) setInstance(key, { phase: "active", error: null, panels });
+  } catch (cause) {
+    if (!run.stopped) {
+      setInstance(key, { phase: "failed", error: pluginErrorText(cause), panels: [] });
+      dispose(run);
+    }
+  }
+  if (run.stopped) dispose(run);
+}
+
+/** Starts and stops plugins until this window runs exactly what is enabled and confirmed. */
+function reconcile(environmentId: EnvironmentId, plugins: ReadonlyArray<InstalledPlugin>) {
+  const { approvals } = usePluginStore.getState();
+  const wanted = new Map<string, Run>();
+  for (const { id, enabled, sha256: hash } of plugins) {
+    const key = pluginKey(environmentId, id);
+    if (enabled && hash !== null && approvals[key] === hash) {
+      wanted.set(key, { environmentId, pluginId: id, sha256: hash, disposers: [], stopped: false });
+    }
+  }
+  for (const [key, run] of runs) {
+    if (run.environmentId === environmentId && wanted.get(key)?.sha256 !== run.sha256) stop(key);
+  }
+  for (const [key, run] of wanted) if (!runs.has(key)) void start(key, run);
+}
+
+const queues = new Map<EnvironmentId, Promise<void>>();
+
+/** One request per machine at a time, so an older answer never replaces a newer one. */
+function enqueue(environmentId: EnvironmentId, task: () => Promise<void>): Promise<void> {
+  const result = (queues.get(environmentId) ?? Promise.resolve()).then(task);
+  queues.set(
+    environmentId,
+    result.catch(() => undefined),
+  );
+  return result;
+}
+
+const setEnvironment = (
+  environmentId: EnvironmentId,
+  next: Partial<PluginStore["environments"][string]>,
+) =>
+  usePluginStore.setState(({ environments }) => ({
+    environments: {
+      ...environments,
+      [environmentId]: { plugins: null, error: null, ...environments[environmentId], ...next },
+    },
+  }));
+
+/** Reads a machine's plugins and applies them. `retry` also restarts the ones that failed. */
+export const refreshPlugins = (environmentId: EnvironmentId, retry = false) =>
+  enqueue(environmentId, async () => {
+    usePluginStore.setState({ approvals: readApprovals() });
+    try {
+      const plugins = await requestPlugins(environmentId);
+      setEnvironment(environmentId, { plugins, error: null });
+      if (retry) {
+        const { instances } = usePluginStore.getState();
+        for (const { id } of plugins) {
+          const key = pluginKey(environmentId, id);
+          if (instances[key]?.error) stop(key);
+        }
+      }
+      reconcile(environmentId, plugins);
+    } catch (cause) {
+      setEnvironment(environmentId, { error: pluginErrorText(cause) });
+    }
+  });
+
+/** Changes a machine's plugins. Enabling also records that this client's user confirmed `sha256`. */
+export const changePlugins = (environmentId: EnvironmentId, action: PluginAction) =>
+  enqueue(environmentId, async () => {
+    const plugins = await requestPlugins(environmentId, action);
+    if (action.action === "enable") {
+      writeApproval(pluginKey(environmentId, action.id), action.sha256);
+    } else if (action.action === "uninstall") {
+      writeApproval(pluginKey(environmentId, action.id), null);
+    }
+    setEnvironment(environmentId, { plugins, error: null });
+    reconcile(environmentId, plugins);
+  });
+
+/** Confirms contents another client already enabled, which needs no change on the machine. */
+export const approvePlugin = (environmentId: EnvironmentId, pluginId: string, hash: string) => {
+  writeApproval(pluginKey(environmentId, pluginId), hash);
+  return refreshPlugins(environmentId);
+};
+
+export function reportPanelError(key: string, cause: unknown) {
+  const instance = usePluginStore.getState().instances[key];
+  if (instance) setInstance(key, { ...instance, error: pluginErrorText(cause) });
+}
+
+/** Loads each machine's plugins once it connects, and looks again when the user returns. */
+export function startPlugins() {
+  let connected: ReadonlyArray<EnvironmentId> = [];
+  appAtomRegistry.subscribe(
+    environmentSummaries.connectedEnvironmentIdsAtom,
+    (next) => {
+      for (const environmentId of next) {
+        if (!connected.includes(environmentId)) void refreshPlugins(environmentId);
+      }
+      connected = next;
+    },
+    { immediate: true },
+  );
+  // A machine the user removed must not keep code running here.
+  appAtomRegistry.subscribe(environmentSummaries.environmentIdsAtom, (known) => {
+    for (const [key, run] of runs) if (!known.includes(run.environmentId)) stop(key);
+  });
+  window.addEventListener("focus", () => {
+    const { environments } = usePluginStore.getState();
+    for (const environmentId of connected) {
+      if (environments[environmentId]?.plugins?.length) void refreshPlugins(environmentId);
+    }
+  });
+}

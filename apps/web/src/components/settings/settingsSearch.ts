@@ -39,6 +39,7 @@ export type SettingsPath =
   | "/settings/devices"
   | "/settings/scheduled-tasks"
   | "/settings/assistant"
+  | "/settings/plugins"
   | "/settings/haken"
   | "/settings/source-control"
   | "/settings/worktrees"
@@ -127,6 +128,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
   "/settings/tools": msg("Tools"),
   "/settings/assistant": msg("Assistant"),
+  "/settings/plugins": msg("Plugins"),
   "/settings/haken": msg("Meetings & Translation"),
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
@@ -180,6 +182,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/devices",
       "/settings/scheduled-tasks",
       "/settings/assistant",
+      "/settings/plugins",
       ...(isHakenDesktopSupported() ? ["/settings/haken" as const] : []),
     ],
   },
@@ -2116,6 +2119,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/scheduled-tasks": null,
   "/settings/tools": null,
   "/settings/assistant": "environment",
+  "/settings/plugins": "environment",
   "/settings/haken": null,
   "/settings/maintenance": null,
   "/settings/labs": null,

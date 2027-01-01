@@ -125,6 +125,7 @@ import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { PluginMenuItems, PluginRows, PluginTabIcon } from "~/cn/plugins/PluginLauncher.cn";
 
 export interface RightPanelTabsHandle {
   closeSelectedTabs: () => boolean;
@@ -660,6 +661,7 @@ function RightPanelEmptyState(props: {
               />
             ),
           )}
+          <PluginRows />
         </div>
       </div>
     </div>
@@ -700,6 +702,7 @@ function surfaceTitle(
     case "thread":
       // Until the thread's own title loads.
       return resolve(msg("Thread"));
+    case "plugin":
     case "workflow-run":
       return surface.title;
     case "linked-thread":
@@ -815,6 +818,8 @@ function SurfaceIcon({
       return <SideChatTabIcon environmentId={environmentId} threadId={surface.threadId} />;
     case "linked-thread":
       return <MessagesSquare className="size-3 shrink-0" />;
+    case "plugin":
+      return <PluginTabIcon />;
     case "workflow-run":
       return <WorkflowIcon className="size-3 shrink-0" />;
     case "device":
@@ -2001,6 +2006,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         </SurfaceMenuItem>
                       );
                     })}
+                    <PluginMenuItems />
                     {props.onAddThreadBrowser ? (
                       <MenuItem onClick={props.onAddThreadBrowser}>
                         <T>New browser tab for this chat</T>

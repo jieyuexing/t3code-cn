@@ -34,6 +34,7 @@ import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
+import { PluginPanel } from "../../cn/plugins/PluginPanel.cn";
 import { isOfficeDocumentSurface, keptDocumentSurfaceIds } from "./rightPanelKeptDocuments.logic";
 import {
   IssueDetailPanel,
@@ -252,6 +253,8 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
   const gt = useGT();
   if (surface === null) return null;
   switch (surface.kind) {
+    case "plugin":
+      return <PluginPanel {...props} surface={surface} />;
     case "preview":
       return (
         <Suspense fallback={null}>

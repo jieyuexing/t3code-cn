@@ -28,6 +28,7 @@ import { startSshPasswordPromptQueue } from "./components/desktop/SshPasswordPro
 import { startKeybindingsUpdateToasts } from "./components/KeybindingsUpdateToast";
 import { startThreadNotifications } from "./components/ThreadNotificationCoordinator";
 import { startGitHubStarPromptSync } from "./components/GitHubStarPrompt";
+import { startPlugins } from "./cn/plugins/pluginRuntime.cn";
 import { startAgentOpenedPreviews } from "./components/preview/agentOpenedPreviews";
 import {
   getAppModalReturnThreadTarget,
@@ -359,6 +360,7 @@ export function startAppServices(): AppRouter {
     const mounted = readMountedThreadRef(router);
     return mounted === null || scopedThreadKey(mounted) !== scopedThreadKey(host);
   });
+  startPlugins();
   if (isElectron) startElectronBrowserHost();
   startPreviewTitleRecording();
   startBrowserProfileReporting();

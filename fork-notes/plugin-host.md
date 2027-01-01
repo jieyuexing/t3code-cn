@@ -1,6 +1,67 @@
-# 内置定制模块与上游接入点
+# 插件与内置定制模块
 
-原自建插件宿主运行时（子进程、服务转发、视图沙箱 iframe、Agent `plugin_services`/`plugin_call` 工具、插件安装/同意/缓存管理）已在 `cn/remove-plugin-host` 分支彻底拆除，同时保留并解耦了此前寄居在其目录下的非插件功能：
+## 插件
+
+设置 → 插件可以安装、启用、停用和卸载插件，全程不重启、不刷新。插件只能向线程的右侧面板加标签页。需要别的位置时，等第二个真实插件用到再加。
+
+### 结构
+
+| 位置                                                          | 内容                                                                                                                                                                              |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/server/src/http/pluginsHttp.cn.ts`                      | `GET/POST /api/cn/plugins` 与 `GET /api/cn/plugins/bundle`。插件在 `<stateDir>/plugins/<id>/`，启用名单在 `<stateDir>/cn-plugins.json`。同目录旧的 `rail.json` 归应用栏，不算插件 |
+| `apps/web/src/cn/plugins/pluginRuntime.cn.ts`                 | 每台机器一份列表，加载、释放与确认记录                                                                                                                                            |
+| `apps/web/src/cn/plugins/PluginsSettings.cn.tsx`              | 设置页                                                                                                                                                                            |
+| `apps/web/src/cn/plugins/{PluginLauncher,PluginPanel}.cn.tsx` | 新建菜单入口、面板外壳与错误边界                                                                                                                                                  |
+| `scripts/pack-plugin-cn.mjs`                                  | 打包                                                                                                                                                                              |
+
+- 插件归安装它的机器，只出现在这台机器的线程里。启用名单存在机器上，确认记录存在每个客户端上。
+- 确认按清单与代码的摘要记录。内容一变，旧版立即停下，等用户重新确认。别的程序改了机器上的文件，也不能让新代码悄悄在客户端运行。
+- 插件不在沙箱里，权限与 T3 Code 相同，所以启用前必须确认。
+- 代码用同步的内联 `<script>` 执行。桌面 CSP 允许内联，不允许 `eval` 和 `blob:`，不要为插件放宽它。
+- 卸载只删安装目录，不动插件在客户端保存的内容。
+- 其他窗口或设备改了启用状态后，本窗口在重新获得焦点、重连或打开设置页时更新。
+- 手机端没有插件。
+
+### 写一个插件
+
+源码目录放 `plugin.json` 和入口文件：
+
+```json
+{
+  "id": "local.example",
+  "apiVersion": 1,
+  "name": "Example",
+  "version": "0.1.0",
+  "entries": { "web": "web.tsx" }
+}
+```
+
+```tsx
+export function activate(host) {
+  host.panels.register([{ id: "main", title: "Example", component: Panel }]);
+}
+```
+
+面板组件收到 `threadRef`（`environmentId`、`threadId`）、`surface` 和 `visible`。`host` 另有 `React`、`environmentId`、`manifest` 和 `onDispose`。可以直接 `import` React，打包后用宿主的那一份，其他依赖会打进产物。
+
+```sh
+node scripts/pack-plugin-cn.mjs <源码目录> <输出目录>
+```
+
+在设置 → 插件填输出目录的绝对路径来安装。更新就是用新的产物再装一次。第一个插件是 [线程笔记](https://github.com/jieyuexing/pluginradar/tree/main/examples/thread-notes)。它沿用 `thread-notes:v1:` 存储键，内置版在网页和桌面写过的笔记会直接出现。内置版在手机应用文档目录留下的 `thread-notes-v1-<摘要>.txt` 现版本不读取。
+
+### 换到上游插件系统
+
+清单和 `activate(host)` 沿用上游 [#40222](https://github.com/pingdotgg/t3code/pull/40222) 在 `892e3afb827` 的格式。它合入后：
+
+1. 对照最终的清单、`host` 接口和插件目录。上游自己编译 TypeScript 入口，插件直接装源码目录，不再需要打包。
+2. 删除上表的文件、`/api/cn/plugins` 路由和下文「插件」一行的挂载点。
+3. 右侧面板里保存的 `plugin` 标签若与上游格式不同，在 `rightPanelStore.ts` 的迁移里丢弃。
+4. 用户在上游的设置页重新启用并确认一次。笔记存在客户端，不用迁移。
+
+## 内置定制模块
+
+2026-12 拆除的旧插件宿主（子进程、服务转发、视图沙箱 iframe、Agent `plugin_services`/`plugin_call` 工具、插件安装/同意/缓存管理）不再恢复。此前寄居在其目录下的非插件功能保留为内置模块：
 
 | 模块             | 现行路径                                                                                             | 说明                                                                                                                                                                                     |
 | ---------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -13,14 +74,15 @@
 
 ## 同步上游时
 
-先对照本轮上游实际提供的接口。现有定制随客户端和服务端构建，不依赖插件安装目录。上游 [实验插件分支](https://github.com/pingdotgg/t3code/pull/40222) 的清单和生命周期仍可能变化。[自定义前端](../docs/user/custom-frontends.md) 替换整套 Web 界面，使用内置功能无须切换前端。
+先对照本轮上游实际提供的接口。内置模块随客户端和服务端构建，不依赖插件安装目录。[自定义前端](../docs/user/custom-frontends.md) 替换整套 Web 界面，使用内置功能无须切换前端。
 
 - 侧栏分组、研究会话与组主菜单由 `apps/web/src/components/sidebar/threadMenuExtras.cn.ts` 组合。上游入口保留权限和可见性判断。更新菜单时同时检查行菜单和会话操作菜单，避免只留一个入口。回归可运行 `vp run scenarios --target web research-threads-stay-with-their-main-thread research-follows-changes-from-another-device research-drag-yields-to-other-drops`。
 - 固定浏览器的关闭与悬浮逻辑归 `apps/web/src/browser/pin/usePinnedBrowserHost.cn.ts`，聊天视图只调用它。
-- 线程笔记已于 2027-01-01 按用户要求移除。此前写下的内容仍留在各客户端本机：Web 与桌面在 localStorage 的 `thread-notes:v1:` 键，手机在应用文档目录的 `thread-notes-v1-<摘要>.txt`，现版本不再读取。
+- 右侧面板的标签类型、新建菜单或设置导航变了，就按「上游挂载点」的「插件」一行逐个核对，再跑 `vp test run apps/web/src/cn/plugins apps/server/src/http/pluginsHttp.cn.test.ts`。
 
 ## 上游挂载点
 
+- 插件：`apps/web/src/{appInit.tsx,rightPanelStore.ts,closedViewStore.ts,reopenClosedView.ts}`、`apps/web/src/components/{RightPanelTabs.tsx,chat/RightPanelSurfaceContent.tsx,chat/composerFocusRedirect.ts}`、`apps/web/src/components/settings/{SettingsSidebarNav.tsx,settingsSearch.ts}`、`apps/web/src/routes/_chat.settings.plugins.tsx`、`apps/web/src/routeTree.gen.ts`
 - 应用栏：`apps/web/src/components/ChatView.tsx`
 - 详情卡 Plan：`apps/web/src/components/chat/{threadDetailsItems.ts,ThreadDetailsPanel.tsx,ThreadDetailsCard.tsx,TimelineWorkGroupRows.tsx}`
 - 网页引文：`apps/web/src/lib/composerContextRecords.ts`、`apps/web/src/components/composerContextPresentation.tsx`、`apps/web/src/components/chat/UserMessageContextChips.tsx`、`packages/shared/{package.json,src/composerContextReferences.ts,src/composerContextReferences.test.ts}`

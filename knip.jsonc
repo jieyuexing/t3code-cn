@@ -56,6 +56,7 @@
         // spawns the intrusion report by path.
         "build-cli-cn.mjs",
         "check-upstream-intrusion-cn.mjs",
+        "pack-plugin-cn.mjs",
         "verify-release-candidate-cn.mjs",
         // Upstream catalog check, kept as shipped; the fork runs i18n-cn.mjs (translation overlay).
         "i18n-check.ts",

@@ -174,6 +174,9 @@ function reopenPanelTab(
     case "linked-thread":
       panels.openLinkedThread(ref, surface);
       break;
+    case "plugin":
+      panels.openPlugin(ref, surface.pluginId, surface.panelId, surface.title);
+      break;
     case "workflow-run":
       return false;
     default:
