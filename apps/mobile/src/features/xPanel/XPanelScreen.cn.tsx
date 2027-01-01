@@ -2,7 +2,15 @@ import { getMessages, msg, useGT, useMessages } from "gt-react-native";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { StackActions, useIsFocused, useNavigation } from "@react-navigation/native";
 import * as Clipboard from "expo-clipboard";
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Pressable, Share, View, type GestureResponderEvent } from "react-native";
 import Animated, { FadeOut } from "react-native-reanimated";
 import { useKeyboardState } from "react-native-keyboard-controller";
@@ -159,6 +167,8 @@ const QUOTE_TIMEOUT_MS = 3000;
 const EXTERNAL_PROMPT_DEDUPE_MS = 3000;
 const SCRIPT_NOTICE_MS = 5000;
 const PULL_TO_REVEAL = 48;
+// 一分钟内渲染进程第二次退出就不再自动重挂，免得页面反复崩溃时没完没了地重载。
+const CRASH_RETRY_MS = 60_000;
 
 /** 补丁版 react-native-webview 独有的属性，见 fork-notes/x-panel.md。 */
 type BrowserWebViewProps = MediaCaptureProps & { readonly clipsInsetsToBounds: boolean };
@@ -247,9 +257,15 @@ export function XPanelScreen() {
   const [fullscreen, setFullscreen] = useState(false);
   // 向下滚网页时收起顶栏与底部导航。
   const [scrolledDown, setScrolledDown] = useState(false);
+  // 收起还是展开只由它决定，scrolledDown 是画到版面上的那一份，不反写回来。
   const barScroll = useRef(INITIAL_BAR_SCROLL);
   const touching = useRef(false);
   const touchStartY = useRef(0);
+  // 手指最后碰的是顶栏（可能正开着菜单），再碰网页之前两栏不动。
+  const barHeld = useRef(false);
+  // 渲染进程退出且不再自动重挂时记下当时的 WebView key，等用户点刷新。
+  const [goneKey, setGoneKey] = useState<string | null>(null);
+  const lastCrash = useRef(Number.NEGATIVE_INFINITY);
   const sharedBar = useHasWorkspaceAppBar();
   // 同一次运行里用户允许过的站点不再问摄像头、麦克风。
   // 允许过的网站与设备记在闸门里，本次运行内有效。
@@ -310,25 +326,38 @@ export function XPanelScreen() {
     setXPanelNavigationHidden(scrolledDown);
     return () => setXPanelNavigationHidden(false);
   }, [scrolledDown]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 固定展开时丢掉还没画上去的收起决定
+  useLayoutEffect(() => {
+    if (barPinned) barScroll.current = { ...barScroll.current, collapsed: false, travel: 0 };
+  }, [barPinned]);
+  // 每个新挂的 WebView 从头算：旧页的滚动位置、触摸和锁定不能带过来。
+  const attachWebView = useCallback((instance: WebView<BrowserWebViewProps> | null) => {
+    webView.current = instance;
+    if (instance === null) return;
+    barScroll.current = INITIAL_BAR_SCROLL;
+    touching.current = false;
+    setScrolledDown(false);
+  }, []);
   // 换页、换标签时回到展开状态。滚动位置接着记，否则下一次上报会被当成向下滚了很远，马上又收起。
   const resetBar = () => {
     barScroll.current = { ...INITIAL_BAR_SCROLL, y: barScroll.current.y };
     setScrolledDown(false);
   };
+  // 键盘弹着时网页高度本来就在变；和全屏、固定展开一样，滚动和抬手都不改两栏。
+  const barFrozen = () => barPinned || fullscreen || keyboardHeight > 0 || barHeld.current;
   const onScroll = ({ nativeEvent }: WebViewScrollEvent) => {
     const y = nativeEvent.contentOffset.y;
-    // 键盘弹着时网页高度本来就在变，收起状态保持不动。
-    if (barPinned || fullscreen || keyboardHeight > 0) {
+    if (barFrozen()) {
       barScroll.current = { ...barScroll.current, y, travel: 0 };
       return;
     }
     barScroll.current = nextBarScroll(
-      // 没按着时以界面上的状态为准：上一次可能是别处直接展开的。
-      touching.current ? barScroll.current : { ...barScroll.current, collapsed: scrolledDown },
+      barScroll.current,
       {
         y,
         contentHeight: nativeEvent.contentSize.height,
         viewportHeight: nativeEvent.layoutMeasurement.height,
+        touching: touching.current,
       },
       Date.now(),
     );
@@ -338,16 +367,18 @@ export function XPanelScreen() {
   const onTouchStart = ({ nativeEvent }: GestureResponderEvent) => {
     if (!touching.current) touchStartY.current = nativeEvent.pageY;
     touching.current = true;
-    barScroll.current = { ...barScroll.current, collapsed: scrolledDown };
+    barHeld.current = false;
   };
   const onTouchEnd = ({ nativeEvent }: GestureResponderEvent) => {
     touching.current = nativeEvent.touches.length > 0;
-    if (touching.current) return;
+    if (touching.current || barFrozen()) return;
     // 页面锁住滚动或短得滚不动时没有滚动上报，靠手指向下拖把顶栏叫回来。
     const pulled = nativeEvent.pageY - touchStartY.current > PULL_TO_REVEAL;
-    const collapsed = !pulled && barScroll.current.collapsed;
-    if (collapsed === scrolledDown) return;
-    barScroll.current = settleBarScroll({ ...barScroll.current, collapsed }, Date.now());
+    if (pulled) barScroll.current = { ...barScroll.current, collapsed: false };
+    const { collapsed } = barScroll.current;
+    if (collapsed !== scrolledDown) {
+      barScroll.current = settleBarScroll(barScroll.current, Date.now());
+    }
     setScrolledDown(collapsed);
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 面板不可见时暂停 WebView 媒体，切走 tab 时清空一次性返回原页面记录
@@ -398,7 +429,23 @@ export function XPanelScreen() {
     if (extra !== null) openExternalTab(extra);
     return subscribeXPanelOpen((url) => openExternalTab(url));
   }, [initial]);
+  const gone = goneKey === webViewKey;
+  const remount = () => setMountNonce((nonce) => nonce + 1);
+  // 退出过的 WebView 实例不能再用，只能换一个；先把两栏叫回来。
+  const onRenderProcessGone = () => {
+    resetBar();
+    setFullscreen(false);
+    setSelection(null);
+    setNav({ canGoBack: false, canGoForward: false });
+    stopDubScope(webViewKey);
+    setSource({ tabId: current.id, url: current.url });
+    const now = Date.now();
+    if (now - lastCrash.current > CRASH_RETRY_MS) remount();
+    else setGoneKey(webViewKey);
+    lastCrash.current = now;
+  };
   const navigate = (url: string) => {
+    if (gone) remount();
     if (url === source.url && source.tabId === current.id) webView.current?.reload();
     else setSource({ tabId: current.id, url });
     commitTabs((prev) => updateTab(prev, current.id, { url }));
@@ -828,7 +875,7 @@ export function XPanelScreen() {
       case "forward":
         return webView.current?.goForward();
       case "reload":
-        return webView.current?.reload();
+        return gone ? remount() : webView.current?.reload();
       case "bookmark":
         return void changeBookmarks((doc) =>
           toggleBookmark(doc, { url: current.url, title: current.title }, uuidv4()),
@@ -883,6 +930,9 @@ export function XPanelScreen() {
         onShowTabs={() => setSheet("tabs")}
         onShowAi={openAiSheet}
         onMenuAction={onMenuAction}
+        onHold={() => {
+          barHeld.current = true;
+        }}
         onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
       />
       <View
@@ -891,71 +941,82 @@ export function XPanelScreen() {
         onTouchEnd={onTouchEnd}
         onTouchCancel={onTouchEnd}
       >
-        <WebView<BrowserWebViewProps>
-          // 桌面版切换要换 UA，重挂 WebView 重新加载。
-          key={webViewKey}
-          ref={webView}
-          style={{ flex: 1 }}
-          // 网页的安全区只算实际压住 WebView 的系统栏；不开时 V2EX 这类页头会空一截、叠字。
-          clipsInsetsToBounds
-          source={{ uri: source.url }}
-          // 只有用户在这个标签点了「桌面版网站」才换 UA，默认 UA 不动。
-          {...(desktop ? { userAgent: desktopUserAgent(mobileUserAgent) } : {})}
-          // 不在白名单的地址库会直接交给系统打开（会拉起 X 客户端），所以放开后自己判断。
-          originWhitelist={["*"]}
-          onShouldStartLoadWithRequest={(request) => {
-            if (xPanelAllowsLoad(request.url)) return true;
-            promptExternal(request.url);
-            return false;
-          }}
-          onOpenWindow={({ nativeEvent }) => {
-            if (xPanelNewWindowAction(nativeEvent.targetUrl) === "tab") {
-              openInNewTab(nativeEvent.targetUrl);
-            }
-          }}
-          onNavigationStateChange={(state) => {
-            setNav({ canGoBack: state.canGoBack, canGoForward: state.canGoForward });
-            if (state.url !== current.url) {
+        {gone ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={remount}
+            className="flex-1 items-center justify-center active:opacity-75"
+          >
+            <Text className="text-sm text-foreground">{gt`Reload`}</Text>
+          </Pressable>
+        ) : (
+          <WebView<BrowserWebViewProps>
+            // 桌面版切换要换 UA，重挂 WebView 重新加载。
+            key={webViewKey}
+            ref={attachWebView}
+            style={{ flex: 1 }}
+            // 网页的安全区只算实际压住 WebView 的系统栏；不开时 V2EX 这类页头会空一截、叠字。
+            clipsInsetsToBounds
+            source={{ uri: source.url }}
+            // 只有用户在这个标签点了「桌面版网站」才换 UA，默认 UA 不动。
+            {...(desktop ? { userAgent: desktopUserAgent(mobileUserAgent) } : {})}
+            // 不在白名单的地址库会直接交给系统打开（会拉起 X 客户端），所以放开后自己判断。
+            originWhitelist={["*"]}
+            onShouldStartLoadWithRequest={(request) => {
+              if (xPanelAllowsLoad(request.url)) return true;
+              promptExternal(request.url);
+              return false;
+            }}
+            onOpenWindow={({ nativeEvent }) => {
+              if (xPanelNewWindowAction(nativeEvent.targetUrl) === "tab") {
+                openInNewTab(nativeEvent.targetUrl);
+              }
+            }}
+            onNavigationStateChange={(state) => {
+              setNav({ canGoBack: state.canGoBack, canGoForward: state.canGoForward });
+              if (state.url !== current.url) {
+                clearVideoContext();
+                stopDubScope(webViewKey);
+              }
+              // 有些网页边滚边改网址里的参数和锚点，那不算换页。
+              if (state.loading || pageOf(state.url) !== pageOf(current.url)) resetBar();
+              commitTabs((prev) =>
+                updateTab(prev, source.tabId, {
+                  url: state.url,
+                  ...(state.title && !state.loading ? { title: state.title } : {}),
+                }),
+              );
+            }}
+            onMessage={onMessage}
+            onScroll={onScroll}
+            onRenderProcessGone={onRenderProcessGone}
+            hasOnMediaCaptureRequest
+            onMediaCaptureRequest={({ nativeEvent }) => mediaGate(nativeEvent)}
+            onLoadEnd={({ nativeEvent }) => reveal(nativeEvent.url)}
+            onLoadStart={() => {
               clearVideoContext();
               stopDubScope(webViewKey);
-            }
-            // 有些网页边滚边改网址里的参数和锚点，那不算换页。
-            if (state.loading || pageOf(state.url) !== pageOf(current.url)) resetBar();
-            commitTabs((prev) =>
-              updateTab(prev, source.tabId, {
-                url: state.url,
-                ...(state.title && !state.loading ? { title: state.title } : {}),
-              }),
-            );
-          }}
-          onMessage={onMessage}
-          onScroll={onScroll}
-          hasOnMediaCaptureRequest
-          onMediaCaptureRequest={({ nativeEvent }) => mediaGate(nativeEvent)}
-          onLoadEnd={({ nativeEvent }) => reveal(nativeEvent.url)}
-          onLoadStart={() => {
-            clearVideoContext();
-            stopDubScope(webViewKey);
-            setSelection(null);
-            setFullscreen(false);
-            setMenuCommands([]);
-          }}
-          injectedJavaScriptBeforeContentLoaded={injected}
-          // 安卓的文档开始注入在 onPageStarted 里补跑，偶尔赶不上；加载完再注入一次，脚本自己去重。
-          injectedJavaScript={injected}
-          thirdPartyCookiesEnabled
-          sharedCookiesEnabled
-          domStorageEnabled
-          // 不传时系统 WebView 按系统字号放大网页文字，定高布局（如 V2EX 顶栏）会叠字；同 Fulguris 默认 100，靠双指缩放。
-          textZoom={100}
-          allowsFullscreenVideo
-          // 与 Chrome、Fulguris 一致：https 页里的 http 图片、媒体可加载或自动升级，脚本仍拦。
-          mixedContentMode="compatibility"
-          downloadingMessage={gt`Download started. Check notifications for progress.`}
-          lackPermissionToDownloadMessage={gt`Storage permission is required to download.`}
-          decelerationRate={webViewDecelerationRate}
-        />
-        {revealedKey === webViewKey ? null : (
+              setSelection(null);
+              setFullscreen(false);
+              setMenuCommands([]);
+            }}
+            injectedJavaScriptBeforeContentLoaded={injected}
+            // 安卓的文档开始注入在 onPageStarted 里补跑，偶尔赶不上；加载完再注入一次，脚本自己去重。
+            injectedJavaScript={injected}
+            thirdPartyCookiesEnabled
+            sharedCookiesEnabled
+            domStorageEnabled
+            // 不传时系统 WebView 按系统字号放大网页文字，定高布局（如 V2EX 顶栏）会叠字；同 Fulguris 默认 100，靠双指缩放。
+            textZoom={100}
+            allowsFullscreenVideo
+            // 与 Chrome、Fulguris 一致：https 页里的 http 图片、媒体可加载或自动升级，脚本仍拦。
+            mixedContentMode="compatibility"
+            downloadingMessage={gt`Download started. Check notifications for progress.`}
+            lackPermissionToDownloadMessage={gt`Storage permission is required to download.`}
+            decelerationRate={webViewDecelerationRate}
+          />
+        )}
+        {gone || revealedKey === webViewKey ? null : (
           // WebView 自身底色就是网页的基底色，设成深色会让没写背景的网页变成深底黑字，所以只盖不改。
           <Animated.View
             exiting={FadeOut.duration(150)}

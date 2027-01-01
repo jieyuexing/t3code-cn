@@ -42,6 +42,8 @@ export function BrowserTopBar(props: {
   readonly onShowTabs: () => void;
   readonly onShowAi: () => void;
   readonly onMenuAction: (action: BrowserMenuAction) => void;
+  /** 手指碰了顶栏（可能要开菜单）。 */
+  readonly onHold: () => void;
   readonly onOpenEnvironments: () => void;
 }) {
   const gt = useGT();
@@ -54,7 +56,10 @@ export function BrowserTopBar(props: {
   return (
     <View className="bg-header" style={{ paddingTop }}>
       {props.collapsed ? null : (
-        <View className="min-h-13 flex-row items-center border-b border-header-border px-1 py-1">
+        <View
+          className="min-h-13 flex-row items-center border-b border-header-border px-1 py-1"
+          onTouchStart={props.onHold}
+        >
           {sidebarToggle ? (
             <AndroidHeaderIconButton
               accessibilityLabel={sidebarToggle.accessibilityLabel}

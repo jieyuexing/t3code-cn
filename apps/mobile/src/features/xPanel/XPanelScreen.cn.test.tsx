@@ -31,13 +31,20 @@ const app = vi.hoisted(() => ({
   injected: [] as string[],
   web: undefined as unknown,
   surface: undefined as unknown,
+  bar: undefined as undefined | { readonly onTouchStart: () => void },
+  mounts: 0,
+  live: false,
+  keyboard: 0,
 }));
 
 vi.mock("react-native", () => {
   const Box = (props: Children) => <div>{props.children}</div>;
   return {
-    View: (props: Children & { readonly onTouchEnd?: unknown }) => {
+    View: (
+      props: Children & { readonly onTouchStart?: () => void; readonly onTouchEnd?: unknown },
+    ) => {
       if (props.onTouchEnd) app.surface = props;
+      else if (props.onTouchStart) app.bar = { onTouchStart: props.onTouchStart };
       return <div>{props.children}</div>;
     },
     ScrollView: Box,
@@ -52,14 +59,25 @@ vi.mock("react-native", () => {
   };
 });
 vi.mock("react-native-webview", async () => {
-  const { useImperativeHandle } = await import("react");
+  const { useEffect, useImperativeHandle } = await import("react");
   return {
     WebView: (props: { readonly ref: React.Ref<unknown> }) => {
       app.web = props;
-      useImperativeHandle(props.ref, () => ({
-        injectJavaScript: (script: string) => app.injected.push(script),
-        reload: () => {},
-      }));
+      useEffect(() => {
+        app.mounts += 1;
+        app.live = true;
+        return () => {
+          app.live = false;
+        };
+      }, []);
+      useImperativeHandle(
+        props.ref,
+        () => ({
+          injectJavaScript: (script: string) => app.injected.push(script),
+          reload: () => {},
+        }),
+        [],
+      );
       return null;
     },
   };
@@ -69,7 +87,7 @@ vi.mock("react-native-reanimated", () => ({
   default: { View: () => null },
   FadeOut: { duration: () => undefined },
 }));
-vi.mock("react-native-keyboard-controller", () => ({ useKeyboardState: () => 0 }));
+vi.mock("react-native-keyboard-controller", () => ({ useKeyboardState: () => app.keyboard }));
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
@@ -387,6 +405,9 @@ beforeEach(() => {
   app.dispatched = [];
   app.alerts = [];
   app.injected = [];
+  app.bar = undefined;
+  app.mounts = 0;
+  app.keyboard = 0;
   container = document.createElement("div");
   const root = createRoot(container);
   roots.push(root);
@@ -405,6 +426,7 @@ afterEach(() => {
   act(() => dismissResearchNotice());
   for (const root of roots.splice(0)) act(() => root.unmount());
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 it("closes the panel at once, writes the new child's draft unsent, and only opens it on request", async () => {
@@ -564,22 +586,34 @@ it("浏览器标题、系统浏览器菜单和查词工具提示使用英文源�
   expect(translated(notice)).toEqual(["电脑上没装 ", ["tool"], "，划词学英语不可用"]);
 });
 
+const emitTouch = (phase: "onTouchStart" | "onTouchEnd", pageY: number) =>
+  (app.surface as Record<typeof phase, (event: unknown) => void>)[phase]({
+    nativeEvent: { pageY, touches: phase === "onTouchStart" ? [{}] : [] },
+  });
+const emitScroll = (y: number) =>
+  (app.web as { onScroll: (event: unknown) => void }).onScroll({
+    nativeEvent: {
+      contentOffset: { y },
+      contentSize: { height: 3000 },
+      layoutMeasurement: { height: 700 },
+    },
+  });
 const touch = (phase: "onTouchStart" | "onTouchEnd", pageY: number) =>
-  act(async () =>
-    (app.surface as Record<typeof phase, (event: unknown) => void>)[phase]({
-      nativeEvent: { pageY, touches: phase === "onTouchStart" ? [{}] : [] },
-    }),
-  );
-const scrollTo = (y: number) =>
-  act(async () =>
-    (app.web as { onScroll: (event: unknown) => void }).onScroll({
-      nativeEvent: {
-        contentOffset: { y },
-        contentSize: { height: 3000 },
-        layoutMeasurement: { height: 700 },
-      },
-    }),
-  );
+  act(async () => emitTouch(phase, pageY));
+const scrollTo = (y: number) => act(async () => emitScroll(y));
+/** 抬手和下一条惯性滚动在同一批里送到，中间没有重渲染。 */
+const liftWithScroll = (pageY: number, y: number) =>
+  act(async () => {
+    emitTouch("onTouchEnd", pageY);
+    emitScroll(y);
+  });
+/** 不经手指滚到 800 收起两栏；返回拨表用的函数。 */
+const collapse = async () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(10_000);
+  await scrollTo(800);
+  expect(button("AI")).toBeUndefined();
+  return (elapsed: number) => clock.mockReturnValue(10_000 + elapsed);
+};
 
 it("手指按着滚动时顶栏不动，抬手才收起", async () => {
   await touch("onTouchStart", 600);
@@ -602,4 +636,83 @@ it("页面滚不动时向下拖一下也能叫回顶栏", async () => {
   await touch("onTouchStart", 300);
   await touch("onTouchEnd", 500);
   expect(button("AI")).toBeDefined();
+});
+
+it("抬手和惯性滚动同批到达时，刚决定的收起不被盖掉", async () => {
+  await touch("onTouchStart", 600);
+  await scrollTo(70);
+  await liftWithScroll(530, 80);
+  expect(button("AI")).toBeUndefined();
+});
+
+it("抬手和惯性滚动同批到达时，刚决定的展开不被盖掉", async () => {
+  (await collapse())(1000);
+  await touch("onTouchStart", 300);
+  await scrollTo(770);
+  await liftWithScroll(330, 765);
+  expect(button("AI")).toBeDefined();
+});
+
+it("抬手和惯性滚动同批到达时，向下拖的兜底不被盖掉", async () => {
+  (await collapse())(1000);
+  await touch("onTouchStart", 300);
+  await liftWithScroll(420, 790);
+  expect(button("AI")).toBeDefined();
+});
+
+it("换了 WebView 后第一次下滑就能收起", async () => {
+  await collapse();
+  await act(async () =>
+    web().onOpenWindow({ nativeEvent: { targetUrl: "https://example.com/new" } }),
+  );
+  expect(button("AI")).toBeDefined();
+  await scrollTo(70);
+  expect(button("AI")).toBeUndefined();
+});
+
+it("刚收起就反向拖，不被锁定期吞掉", async () => {
+  (await collapse())(100);
+  await touch("onTouchStart", 300);
+  await scrollTo(770);
+  await touch("onTouchEnd", 340);
+  expect(button("AI")).toBeDefined();
+});
+
+it("键盘弹着时抬手不改两栏", async () => {
+  await collapse();
+  app.keyboard = 300;
+  await act(async () =>
+    web().onNavigationStateChange({
+      url: (app.web as { source: { uri: string } }).source.uri,
+      loading: false,
+    }),
+  );
+  await touch("onTouchStart", 300);
+  await touch("onTouchEnd", 500);
+  expect(button("AI")).toBeUndefined();
+});
+
+it("在顶栏上开着菜单时网页自己滚动不收起，再碰网页才恢复判定", async () => {
+  await act(async () => app.bar?.onTouchStart());
+  await scrollTo(800);
+  expect(button("AI")).toBeDefined();
+
+  await touch("onTouchStart", 300);
+  await touch("onTouchEnd", 300);
+  await scrollTo(900);
+  expect(button("AI")).toBeUndefined();
+});
+
+it("渲染进程退出后两栏回来并重挂一次，接着再退就停下等人点刷新", async () => {
+  const gone = () =>
+    act(async () => (app.web as { onRenderProcessGone?: () => void }).onRenderProcessGone?.());
+  await collapse();
+  await gone();
+  expect([button("AI") !== undefined, app.mounts, app.live]).toEqual([true, 2, true]);
+
+  await gone();
+  expect([app.mounts, app.live]).toEqual([2, false]);
+
+  await press("Reload");
+  expect([app.mounts, app.live]).toEqual([3, true]);
 });
