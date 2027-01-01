@@ -153,6 +153,9 @@ const SCRIPT_NOTICE_MS = 5000;
 // 共享顶栏尾部留两个 48dp 空槽，顶栏三个按钮多出的一格从标题区让出。
 const BAR_EXTRA_ACTION_WIDTH = 48;
 
+/** 补丁版 react-native-webview 独有的属性，见 fork-notes/x-panel.md。 */
+type BrowserWebViewProps = MediaCaptureProps & { readonly clipsInsetsToBounds: boolean };
+
 type SheetName = "tabs" | "bookmarks" | "ai" | "study" | "scripts" | "context" | null;
 
 function loadTabs(): BrowserTabsState {
@@ -179,7 +182,7 @@ export function XPanelScreen() {
   const insets = useSafeAreaInsets();
   // KeyboardProvider 让窗口不随键盘缩小，登录框要自己让出键盘高度。
   const keyboardHeight = useKeyboardState((keyboard) => keyboard.height);
-  const webView = useRef<WebView<MediaCaptureProps>>(null);
+  const webView = useRef<WebView<BrowserWebViewProps>>(null);
   const hubEnvironment = useBrowserHubEnvironment();
   const openThread = useOpenThread();
   const selectTab = useSelectWorkspaceTab();
@@ -887,11 +890,13 @@ export function XPanelScreen() {
         </Pressable>
       </View>
       <View style={{ flex: 1 }}>
-        <WebView<MediaCaptureProps>
+        <WebView<BrowserWebViewProps>
           // 桌面版切换要换 UA，重挂 WebView 重新加载。
           key={webViewKey}
           ref={webView}
           style={{ flex: 1 }}
+          // 网页的安全区只算实际压住 WebView 的系统栏；不开时 V2EX 这类页头会空一截、叠字。
+          clipsInsetsToBounds
           source={{ uri: source.url }}
           // 只有用户在这个标签点了「桌面版网站」才换 UA，默认 UA 不动。
           {...(desktop ? { userAgent: desktopUserAgent(mobileUserAgent) } : {})}
