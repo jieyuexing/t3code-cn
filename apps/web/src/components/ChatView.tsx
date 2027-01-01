@@ -5078,6 +5078,7 @@ export default function ChatView(props: ChatViewProps) {
               : activeThreadKey
           }
           environmentId={effectivePanelThreadRef.environmentId}
+          pluginThreadRef={isServerThread ? activeThreadRef : null}
           activeSurfaceId={renderedRightPanelSurface?.id ?? null}
           pendingSurfaceIds={pendingFileSurfaceIds}
           terminalLabelsById={activeTerminalLabelsById}

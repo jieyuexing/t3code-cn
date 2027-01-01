@@ -125,7 +125,13 @@ import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
-import { PluginMenuItems, PluginRows, PluginTabIcon } from "~/cn/plugins/PluginLauncher.cn";
+import {
+  PluginMenuItems,
+  PluginRows,
+  PluginTabIcon,
+  type PluginThreadRef,
+  usePluginTitles,
+} from "~/cn/plugins/PluginLauncher.cn";
 
 export interface RightPanelTabsHandle {
   closeSelectedTabs: () => boolean;
@@ -146,6 +152,7 @@ export interface RightPanelTabsProps {
   selectionScope?: string | null;
   surfaces: readonly RightPanelSurface[];
   environmentId: EnvironmentId | null;
+  pluginThreadRef?: PluginThreadRef;
   activeSurfaceId: string | null;
   pendingSurfaceIds: ReadonlySet<string>;
   previewSessions: Readonly<Record<string, PreviewSessionSnapshot>>;
@@ -368,6 +375,7 @@ function SurfaceMenuItem(props: {
 
 function RightPanelEmptyState(props: {
   open: boolean;
+  pluginThreadRef: PluginThreadRef;
   onAddBrowser: () => void;
   onAddBrowserInProfile: (profileId: string) => void;
   browserProfiles: ReadonlyArray<{ readonly id: string; readonly name: string }>;
@@ -661,7 +669,7 @@ function RightPanelEmptyState(props: {
               />
             ),
           )}
-          <PluginRows />
+          <PluginRows threadRef={props.pluginThreadRef} />
         </div>
       </div>
     </div>
@@ -1342,7 +1350,8 @@ function RightPanelTab(
   );
 }
 
-export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+export function RightPanelTabs({ ref, ...input }: RightPanelTabsProps) {
+  const props = usePluginTitles(input);
   const gt = useGT();
   const messages = useMessages();
   const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
@@ -2006,7 +2015,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         </SurfaceMenuItem>
                       );
                     })}
-                    <PluginMenuItems />
+                    <PluginMenuItems threadRef={props.pluginThreadRef} />
                     {props.onAddThreadBrowser ? (
                       <MenuItem onClick={props.onAddThreadBrowser}>
                         <T>New browser tab for this chat</T>
@@ -2081,6 +2090,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       <div className="relative flex min-h-0 flex-1 flex-col" data-right-panel-surface-content>
         {props.activeSurfaceId === null ? (
           <RightPanelEmptyState
+            pluginThreadRef={props.pluginThreadRef}
             open={props.open ?? true}
             onAddBrowser={props.onAddBrowser}
             onAddBrowserInProfile={props.onAddBrowserInProfile}

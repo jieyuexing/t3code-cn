@@ -2,6 +2,7 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- fork(cn): same single auth mock as cnRailHttp.cn.test.ts.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -50,7 +51,7 @@ const setup = (scopes: ReadonlyArray<AuthEnvironmentScope> | null = OPERATE) =>
     const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cn-plugins-" });
     const config = yield* Layer.build(ServerConfig.layerTest(root, { prefix: "state-" }));
     const { stateDir } = Context.get(config, ServerConfig.ServerConfig);
-    const pluginsDir = NodePath.join(stateDir, "plugins");
+    const pluginsDir = NodePath.join(stateDir, "cn-plugins");
     const services = yield* Layer.build(
       HttpRouter.serve(pluginsRouteLayer, { disableListenLog: true }).pipe(
         Layer.provideMerge(NodeHttpServer.layerTest),
@@ -154,7 +155,13 @@ it.effect("installs disabled, serves only confirmed contents, and uninstalls", (
     yield* host.post({ action: "disable", id: "local.notes" });
     expect((yield* bundle(v2!.sha256)).status).toBe(409);
     yield* host.post({ action: "enable", id: "local.notes", sha256: v2!.sha256 });
-    yield* host.post({ action: "uninstall", id: "local.notes" });
+    // A confirmation given while another version was shown removes nothing.
+    for (const sha256 of [v1!.sha256, null]) {
+      const late = yield* host.post({ action: "uninstall", id: "local.notes", sha256 });
+      expect(late.status).toBe(409);
+    }
+    expect((yield* host.list)[0]).toEqual({ ...v2, enabled: true });
+    yield* host.post({ action: "uninstall", id: "local.notes", sha256: v2!.sha256 });
     expect(yield* host.list).toEqual([]);
     expect(NodeFS.readdirSync(host.pluginsDir)).toEqual([]);
     yield* host.post({ action: "install", directory: host.source("v1") });
@@ -199,7 +206,7 @@ it.effect("refuses folders that are not one packed, regular plugin", () =>
       expect(JSON.parse(result.text).error).toMatch(/\w/);
     }
     for (const id of ["../sources", "..", "", "a/b", "A"]) {
-      expect((yield* host.post({ action: "uninstall", id })).status).toBe(400);
+      expect((yield* host.post({ action: "uninstall", id, sha256: null })).status).toBe(400);
     }
     expect(NodeFS.existsSync(NodePath.join(host.root, "sources", "api"))).toBe(true);
     expect(yield* host.list).toEqual([]);
@@ -214,8 +221,6 @@ it.effect("lists a damaged plugin with its reason beside working ones", () =>
     NodeFS.mkdirSync(broken);
     NodeFS.writeFileSync(NodePath.join(broken, "plugin.json"), "{}");
     NodeFS.symlinkSync(NodePath.join(host.root, "sources"), NodePath.join(host.pluginsDir, "link"));
-    // The retired host left this file here; it is not a plugin.
-    NodeFS.writeFileSync(NodePath.join(host.pluginsDir, "rail.json"), "{}");
     const plugins = yield* host.list;
     expect(plugins.map(({ id, error }) => [id, error === null])).toEqual([
       ["link", false],
@@ -223,11 +228,70 @@ it.effect("lists a damaged plugin with its reason beside working ones", () =>
       ["local.notes", true],
     ]);
     // Removing a linked folder removes the link, never what it points at.
-    yield* host.post({ action: "uninstall", id: "link" });
-    yield* host.post({ action: "uninstall", id: "local.broken" });
+    yield* host.post({ action: "uninstall", id: "link", sha256: null });
+    yield* host.post({ action: "uninstall", id: "local.broken", sha256: null });
     expect(NodeFS.existsSync(NodePath.join(host.root, "sources", "good"))).toBe(true);
     expect((yield* host.list).map(({ id }) => id)).toEqual(["local.notes"]);
   }).pipe(provide),
+);
+
+it.effect("touches nothing outside its own folder", () =>
+  Effect.gen(function* () {
+    const host = yield* setup();
+    // The app rail's old file and a user's backup, both at names a plugin may have.
+    const shared = NodePath.join(host.stateDir, "plugins");
+    NodeFS.mkdirSync(NodePath.join(shared, "backup"), { recursive: true });
+    const files = ["rail.json", "backup/plugin.json"].map((name) => NodePath.join(shared, name));
+    for (const file of files) NodeFS.writeFileSync(file, `kept ${file}`);
+    for (const id of ["rail.json", "backup"]) {
+      yield* host.post({ action: "install", directory: host.source(id, { id }) });
+      const installed = (yield* host.list).find((plugin) => plugin.id === id);
+      yield* host.post({ action: "uninstall", id, sha256: installed?.sha256 ?? null });
+    }
+    expect(
+      files.map((file) => NodeFS.existsSync(file) && NodeFS.readFileSync(file, "utf8")),
+    ).toEqual(files.map((file) => `kept ${file}`));
+
+    // A linked plugin folder would send every change to wherever it points.
+    const outside = NodePath.join(host.root, "outside");
+    NodeFS.mkdirSync(NodePath.join(outside, "local.notes"), { recursive: true });
+    NodeFS.rmSync(host.pluginsDir, { recursive: true, force: true });
+    NodeFS.symlinkSync(outside, host.pluginsDir);
+    for (const body of [
+      { action: "install", directory: host.source("v1") },
+      { action: "uninstall", id: "local.notes", sha256: null },
+    ]) {
+      expect((yield* host.post(body)).status).toBe(409);
+    }
+    expect((yield* host.get()).status).toBe(409);
+    expect(NodeFS.readdirSync(outside, { recursive: true })).toEqual(["local.notes"]);
+  }).pipe(provide),
+);
+
+it.effect("keeps the installed version when an update cannot be put in place", () =>
+  Effect.gen(function* () {
+    const host = yield* setup();
+    yield* host.post({ action: "install", directory: host.source("v1") });
+    const before = yield* host.list;
+    const rename = NodeFS.promises.rename;
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        NodeFS.promises.rename = async (from, to) => {
+          if (String(from).includes(".staging-")) throw new Error("rename refused");
+          return rename(from, to);
+        };
+        NodeModule.syncBuiltinESMExports();
+      }),
+      () =>
+        Effect.sync(() => {
+          NodeFS.promises.rename = rename;
+          NodeModule.syncBuiltinESMExports();
+        }),
+    );
+    const update = host.source("v2", { version: "2.0.0" });
+    expect((yield* host.post({ action: "install", directory: update })).status).toBe(500);
+    expect(yield* host.list).toEqual(before);
+  }).pipe(Effect.scoped, provide),
 );
 
 it.effect("keeps every change when requests overlap", () =>
@@ -265,7 +329,7 @@ it.effect("needs the operate scope to change plugins and a session to read them"
       { action: "install", directory },
       { action: "enable", id: "local.notes", sha256: "0".repeat(64) },
       { action: "disable", id: "local.notes" },
-      { action: "uninstall", id: "local.notes" },
+      { action: "uninstall", id: "local.notes", sha256: null },
     ]) {
       expect((yield* reader.post(body)).status).toBe(403);
     }

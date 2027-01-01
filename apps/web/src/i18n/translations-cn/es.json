@@ -1675,5 +1675,6 @@
   "bbb5aeb870fd7ff4": "Se eliminará la copia instalada. Lo que hayas guardado con el plugin se conserva.",
   "ebf33274ee2bbd52": "Plugins",
   "9353c0cceb066e73": "Elige una máquina para ver sus plugins.",
-  "6990c30690a64691": "Los plugins pertenecen a esta máquina. Cada dispositivo que se conecta a ella debe confirmarlos por separado."
+  "6990c30690a64691": "Los plugins pertenecen a esta máquina. Cada dispositivo que se conecta a ella debe confirmarlos por separado.",
+  "686b739001f441f4": "Este dispositivo no pudo guardar tu confirmación."
 }

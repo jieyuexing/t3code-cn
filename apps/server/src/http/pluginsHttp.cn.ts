@@ -52,7 +52,13 @@ const PluginManifest = Schema.Struct({
 const PluginAction = Schema.Union([
   Schema.Struct({ action: Schema.Literal("install"), directory: Schema.String }),
   Schema.Struct({ action: Schema.Literal("enable"), id: PluginId, sha256: Schema.String }),
-  Schema.Struct({ action: Schema.Literals(["disable", "uninstall"]), id: PluginId }),
+  Schema.Struct({ action: Schema.Literal("disable"), id: PluginId }),
+  // The contents the user saw when confirming; null when they saw a damaged plugin.
+  Schema.Struct({
+    action: Schema.Literal("uninstall"),
+    id: PluginId,
+    sha256: Schema.NullOr(Schema.String),
+  }),
 ]);
 
 const PluginState = Schema.Struct({
@@ -60,6 +66,7 @@ const PluginState = Schema.Struct({
   enabled: Schema.Array(Schema.String),
 });
 
+const isPluginId = Schema.is(PluginId);
 const decodeManifest = Schema.decodeUnknownSync(Schema.fromJsonString(PluginManifest));
 const decodeAction = Schema.decodeUnknownOption(PluginAction);
 const decodeState = Schema.decodeUnknownSync(Schema.fromJsonString(PluginState));
@@ -108,7 +115,8 @@ async function readPlugin(directory: string) {
 }
 
 const makePluginStore = (stateDir: string) => {
-  const pluginsDir = NodePath.join(stateDir, "plugins");
+  // Not upstream's `plugins/`: everything in here was put here by this host, so it may replace it.
+  const pluginsDir = NodePath.join(stateDir, "cn-plugins");
   const stateFile = NodePath.join(stateDir, PLUGINS_STATE_FILE);
 
   /** A missing or unreadable file enables nothing: the user turns plugins on again. */
@@ -141,11 +149,22 @@ const makePluginStore = (stateDir: string) => {
     return plugin;
   };
 
+  /** Through a link, every change would land wherever it points. */
+  const requireOwnFolder = async () => {
+    const stat = await NodeFSP.lstat(pluginsDir).catch(() => null);
+    if (stat !== null && !stat.isDirectory()) {
+      throw new PluginFailure({
+        status: 409,
+        message: `${pluginsDir} must be a regular folder, not a link or file.`,
+      });
+    }
+  };
+
   const list = async () => {
     const entries = await NodeFSP.readdir(pluginsDir, { withFileTypes: true }).catch(() => []);
     const enabled = await readEnabled();
     const ids = entries
-      .filter((entry) => !entry.isFile() && !entry.name.startsWith("."))
+      .filter((entry) => !entry.isFile() && isPluginId(entry.name))
       .map((entry) => entry.name)
       .toSorted();
     return Promise.all(
@@ -188,13 +207,28 @@ const makePluginStore = (stateDir: string) => {
       throw new PluginFailure({ status: 400, message: reasonOf(cause) });
     });
     const { id, entries } = plugin.manifest;
+    const target = NodePath.join(pluginsDir, id);
     const staging = NodePath.join(pluginsDir, `.staging-${id}`);
+    const previous = NodePath.join(pluginsDir, `.previous-${id}`);
     await NodeFSP.rm(staging, { recursive: true, force: true });
+    await NodeFSP.rm(previous, { recursive: true, force: true });
     await NodeFSP.mkdir(staging, { recursive: true });
     await NodeFSP.writeFile(NodePath.join(staging, "plugin.json"), plugin.manifestText);
     await NodeFSP.writeFile(NodePath.join(staging, entries.web), plugin.code);
-    await NodeFSP.rm(NodePath.join(pluginsDir, id), { recursive: true, force: true });
-    await NodeFSP.rename(staging, NodePath.join(pluginsDir, id));
+    const replaces = await NodeFSP.lstat(target).catch(() => null);
+    if (replaces !== null) await NodeFSP.rename(target, previous);
+    try {
+      await NodeFSP.rename(staging, target);
+    } catch (cause) {
+      if (replaces !== null) await NodeFSP.rename(previous, target);
+      throw cause;
+    }
+    await NodeFSP.rm(previous, { recursive: true, force: true });
+  };
+
+  const requireReviewed = (reviewed: string | null, current: string | null) => {
+    if (reviewed === current) return;
+    throw new PluginFailure({ status: 409, message: "The plugin changed after you reviewed it." });
   };
 
   const run = async (action: typeof PluginAction.Type) => {
@@ -206,12 +240,7 @@ const makePluginStore = (stateDir: string) => {
         const plugin = await readInstalled(action.id).catch((cause: unknown) => {
           throw new PluginFailure({ status: 400, message: reasonOf(cause) });
         });
-        if (plugin.sha256 !== action.sha256) {
-          throw new PluginFailure({
-            status: 409,
-            message: "The plugin changed after you reviewed it.",
-          });
-        }
+        requireReviewed(action.sha256, plugin.sha256);
         await setEnabled(action.id, true);
         break;
       }
@@ -219,6 +248,13 @@ const makePluginStore = (stateDir: string) => {
         await setEnabled(action.id, false);
         break;
       case "uninstall":
+        requireReviewed(
+          action.sha256,
+          await readInstalled(action.id).then(
+            (plugin) => plugin.sha256,
+            () => null,
+          ),
+        );
         await setEnabled(action.id, false);
         await NodeFSP.rm(NodePath.join(pluginsDir, action.id), { recursive: true, force: true });
         break;
@@ -226,7 +262,7 @@ const makePluginStore = (stateDir: string) => {
     return list();
   };
 
-  return { list, readBundle, run };
+  return { requireOwnFolder, list, readBundle, run };
 };
 
 const refusal = (status: number, error: string) =>
@@ -245,7 +281,7 @@ export const pluginsRouteLayer = Layer.unwrap(
       lock
         .withPermits(1)(
           Effect.tryPromise({
-            try: operation,
+            try: () => store.requireOwnFolder().then(operation),
             catch: (cause) =>
               isPluginFailure(cause)
                 ? cause

@@ -66,6 +66,8 @@ function EnvironmentPlugins(props: {
     setError(null);
     const failure = await operation().then(() => null, pluginErrorText);
     setError(failure);
+    // The machine may have refused because what this page shows is out of date.
+    if (failure !== null) await refreshPlugins(environmentId);
     setBusy(false);
     return failure === null;
   };
@@ -179,7 +181,8 @@ function PluginRow(props: {
       `${gt`Uninstall ${{ name }} from ${{ machine }}?`}\n${gt`Its installed copy is deleted. Anything you saved with it stays.`}`,
       { variant: "destructive" },
     );
-    if (confirmed) await run(() => changePlugins(environmentId, { action: "uninstall", id }));
+    if (confirmed)
+      await run(() => changePlugins(environmentId, { action: "uninstall", id, sha256 }));
   };
 
   return (

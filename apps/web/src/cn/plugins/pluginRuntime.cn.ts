@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
+import { getMessages, msg } from "gt-react";
 import * as React from "react";
 import * as JsxRuntime from "react/jsx-runtime";
 import { create } from "zustand";
@@ -72,10 +73,17 @@ function readApprovals(): Record<string, string> {
   }
 }
 
-function writeApproval(key: string, hash: string | null) {
-  const { [key]: _previous, ...approvals } = readApprovals();
-  if (hash !== null) approvals[key] = hash;
-  window.localStorage.setItem(APPROVALS_KEY, JSON.stringify(approvals));
+/** Withdraws the old confirmation in this window first, which holds even when storage refuses. */
+async function writeApproval(key: string, hash: string | null) {
+  const { [key]: _previous, ...others } = readApprovals();
+  usePluginStore.setState({ approvals: others });
+  const approvals = hash === null ? others : { ...others, [key]: hash };
+  try {
+    window.localStorage.setItem(APPROVALS_KEY, JSON.stringify(approvals));
+  } catch {
+    const m = await getMessages();
+    throw new Error(m(msg("This device could not save your confirmation.")));
+  }
   usePluginStore.setState({ approvals });
 }
 
@@ -119,6 +127,9 @@ interface Run {
   readonly sha256: string;
   readonly disposers: Array<Disposer>;
   stopped: boolean;
+  disposed: boolean;
+  /** Its download failed, which the next look at the machine tries again. */
+  retry: boolean;
 }
 const runs = new Map<string, Run>();
 
@@ -128,14 +139,23 @@ function setInstance(key: string, instance: PluginInstance | null) {
   }));
 }
 
-function dispose(run: Run) {
-  for (const disposer of run.disposers.splice(0).reverse()) {
-    try {
-      disposer();
-    } catch (cause) {
-      console.error(`Plugin ${run.pluginId} failed to clean up`, cause);
-    }
+async function cleanUp(run: Run, disposer: Disposer) {
+  try {
+    await disposer();
+  } catch (cause) {
+    console.error(`Plugin ${run.pluginId} failed to clean up`, cause);
   }
+}
+
+function dispose(run: Run) {
+  run.disposed = true;
+  for (const disposer of run.disposers.splice(0).reverse()) void cleanUp(run, disposer);
+}
+
+/** A plugin can register one after it was stopped, from work it had already started. */
+function onDispose(run: Run, disposer: Disposer) {
+  if (run.disposed) void cleanUp(run, disposer);
+  else run.disposers.push(disposer);
 }
 
 function stop(key: string) {
@@ -148,7 +168,9 @@ function stop(key: string) {
 }
 
 async function activate(run: Run): Promise<ReadonlyArray<PluginPanelRegistration>> {
+  run.retry = true;
   const bundle = await requestPluginBundle(run.environmentId, run.pluginId, run.sha256);
+  run.retry = false;
   if (run.stopped) return [];
   if (bytesToHex(sha256(utf8ToBytes(bundle))) !== run.sha256) {
     throw new Error("The machine sent other contents than the ones you confirmed.");
@@ -161,7 +183,7 @@ async function activate(run: Run): Promise<ReadonlyArray<PluginPanelRegistration
     React,
     environmentId: run.environmentId,
     manifest: JSON.parse(manifest) as unknown,
-    onDispose: (callback: Disposer) => void run.disposers.push(callback),
+    onDispose: (callback: Disposer) => onDispose(run, callback),
     panels: {
       register: (registrations: ReadonlyArray<PluginPanelRegistration>) => {
         for (const panel of registrations) {
@@ -175,7 +197,7 @@ async function activate(run: Run): Promise<ReadonlyArray<PluginPanelRegistration
       },
     },
   });
-  if (typeof disposer === "function") run.disposers.push(disposer as Disposer);
+  if (typeof disposer === "function") onDispose(run, disposer as Disposer);
   return [...panels.values()];
 }
 
@@ -191,7 +213,6 @@ async function start(key: string, run: Run) {
       dispose(run);
     }
   }
-  if (run.stopped) dispose(run);
 }
 
 /** Starts and stops plugins until this window runs exactly what is enabled and confirmed. */
@@ -201,25 +222,51 @@ function reconcile(environmentId: EnvironmentId, plugins: ReadonlyArray<Installe
   for (const { id, enabled, sha256: hash } of plugins) {
     const key = pluginKey(environmentId, id);
     if (enabled && hash !== null && approvals[key] === hash) {
-      wanted.set(key, { environmentId, pluginId: id, sha256: hash, disposers: [], stopped: false });
+      wanted.set(key, {
+        environmentId,
+        pluginId: id,
+        sha256: hash,
+        disposers: [],
+        stopped: false,
+        disposed: false,
+        retry: false,
+      });
     }
   }
   for (const [key, run] of runs) {
-    if (run.environmentId === environmentId && wanted.get(key)?.sha256 !== run.sha256) stop(key);
+    if (run.environmentId !== environmentId) continue;
+    const failedDownload =
+      run.retry && usePluginStore.getState().instances[key]?.phase === "failed";
+    if (failedDownload || wanted.get(key)?.sha256 !== run.sha256) stop(key);
   }
   for (const [key, run] of wanted) if (!runs.has(key)) void start(key, run);
 }
 
-const queues = new Map<EnvironmentId, Promise<void>>();
+const queues = new Map<EnvironmentId, { tail: Promise<void> }>();
 
-/** One request per machine at a time, so an older answer never replaces a newer one. */
-function enqueue(environmentId: EnvironmentId, task: () => Promise<void>): Promise<void> {
-  const result = (queues.get(environmentId) ?? Promise.resolve()).then(task);
-  queues.set(
-    environmentId,
-    result.catch(() => undefined),
-  );
+/**
+ * One request per machine at a time, so an older answer never replaces a newer one. `isCurrent`
+ * turns false when the machine is removed while the task waits for its answer.
+ */
+function enqueue(
+  environmentId: EnvironmentId,
+  task: (isCurrent: () => boolean) => Promise<void>,
+): Promise<void> {
+  const queue = queues.get(environmentId) ?? { tail: Promise.resolve() };
+  queues.set(environmentId, queue);
+  const isCurrent = () => queues.get(environmentId) === queue;
+  const result = queue.tail.then(() => (isCurrent() ? task(isCurrent) : undefined));
+  queue.tail = result.catch(() => undefined);
   return result;
+}
+
+/** A machine the user removed must not keep code running here, nor start any with a late answer. */
+function forget(environmentId: EnvironmentId) {
+  queues.delete(environmentId);
+  for (const [key, run] of runs) if (run.environmentId === environmentId) stop(key);
+  usePluginStore.setState(({ environments: { [environmentId]: _removed, ...environments } }) => ({
+    environments,
+  }));
 }
 
 const setEnvironment = (
@@ -235,10 +282,11 @@ const setEnvironment = (
 
 /** Reads a machine's plugins and applies them. `retry` also restarts the ones that failed. */
 export const refreshPlugins = (environmentId: EnvironmentId, retry = false) =>
-  enqueue(environmentId, async () => {
+  enqueue(environmentId, async (isCurrent) => {
     usePluginStore.setState({ approvals: readApprovals() });
     try {
       const plugins = await requestPlugins(environmentId);
+      if (!isCurrent()) return;
       setEnvironment(environmentId, { plugins, error: null });
       if (retry) {
         const { instances } = usePluginStore.getState();
@@ -249,28 +297,32 @@ export const refreshPlugins = (environmentId: EnvironmentId, retry = false) =>
       }
       reconcile(environmentId, plugins);
     } catch (cause) {
-      setEnvironment(environmentId, { error: pluginErrorText(cause) });
+      if (isCurrent()) setEnvironment(environmentId, { error: pluginErrorText(cause) });
     }
   });
 
 /** Changes a machine's plugins. Enabling also records that this client's user confirmed `sha256`. */
 export const changePlugins = (environmentId: EnvironmentId, action: PluginAction) =>
-  enqueue(environmentId, async () => {
+  enqueue(environmentId, async (isCurrent) => {
     const plugins = await requestPlugins(environmentId, action);
-    if (action.action === "enable") {
-      writeApproval(pluginKey(environmentId, action.id), action.sha256);
-    } else if (action.action === "uninstall") {
-      writeApproval(pluginKey(environmentId, action.id), null);
-    }
+    if (!isCurrent()) return;
     setEnvironment(environmentId, { plugins, error: null });
-    reconcile(environmentId, plugins);
+    try {
+      if (action.action === "enable") {
+        await writeApproval(pluginKey(environmentId, action.id), action.sha256);
+      } else if (action.action === "uninstall") {
+        await writeApproval(pluginKey(environmentId, action.id), null);
+      }
+    } finally {
+      reconcile(environmentId, plugins);
+    }
   });
 
 /** Confirms contents another client already enabled, which needs no change on the machine. */
-export const approvePlugin = (environmentId: EnvironmentId, pluginId: string, hash: string) => {
-  writeApproval(pluginKey(environmentId, pluginId), hash);
-  return refreshPlugins(environmentId);
-};
+export async function approvePlugin(environmentId: EnvironmentId, pluginId: string, hash: string) {
+  await writeApproval(pluginKey(environmentId, pluginId), hash);
+  await refreshPlugins(environmentId);
+}
 
 export function reportPanelError(key: string, cause: unknown) {
   const instance = usePluginStore.getState().instances[key];
@@ -290,14 +342,16 @@ export function startPlugins() {
     },
     { immediate: true },
   );
-  // A machine the user removed must not keep code running here.
   appAtomRegistry.subscribe(environmentSummaries.environmentIdsAtom, (known) => {
-    for (const [key, run] of runs) if (!known.includes(run.environmentId)) stop(key);
+    for (const environmentId of queues.keys())
+      if (!known.includes(environmentId)) forget(environmentId);
   });
+  const looking = new Set<EnvironmentId>();
   window.addEventListener("focus", () => {
-    const { environments } = usePluginStore.getState();
     for (const environmentId of connected) {
-      if (environments[environmentId]?.plugins?.length) void refreshPlugins(environmentId);
+      if (looking.has(environmentId)) continue;
+      looking.add(environmentId);
+      void refreshPlugins(environmentId).finally(() => looking.delete(environmentId));
     }
   });
 }

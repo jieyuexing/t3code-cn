@@ -1675,5 +1675,6 @@
   "bbb5aeb870fd7ff4": "Its installed copy is deleted. Anything you saved with it stays.",
   "ebf33274ee2bbd52": "Plugins",
   "9353c0cceb066e73": "Choose a machine to see its plugins.",
-  "6990c30690a64691": "Plugins belong to this machine. Each device that connects to it confirms them separately."
+  "6990c30690a64691": "Plugins belong to this machine. Each device that connects to it confirms them separately.",
+  "686b739001f441f4": "This device could not save your confirmation."
 }

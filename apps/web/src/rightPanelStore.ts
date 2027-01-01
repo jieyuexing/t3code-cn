@@ -1193,10 +1193,16 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       openPlugin: (ref, pluginId, panelId, title) =>
         set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) => {
-            const id = `plugin:${pluginId}:${panelId}` as const;
-            return upsertSurface(current, { id, kind: "plugin", pluginId, panelId, title });
-          }),
+          // Not through a side chat's host: the panel shows the thread it is opened for.
+          userActionOnThread(
+            state,
+            scopedThreadKey(ref),
+            (current) => {
+              const id = `plugin:${pluginId}:${panelId}` as const;
+              return upsertSurface(current, { id, kind: "plugin", pluginId, panelId, title });
+            },
+            false,
+          ),
         ),
       openDevice: (ref, target, automatic = false) =>
         set((state) =>
@@ -1898,6 +1904,7 @@ useRightPanelStore.subscribe((next, previous) => {
     for (const surface of closedInOrder.map(withoutReveal)) {
       if (
         surface.kind === "terminal" ||
+        surface.kind === "plugin" ||
         (surface.kind === "preview" && surface.resourceId !== null)
       )
         continue;

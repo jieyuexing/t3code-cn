@@ -1675,5 +1675,6 @@
   "bbb5aeb870fd7ff4": "La copie installée est supprimée. Ce que vous avez enregistré avec ce plugin est conservé.",
   "ebf33274ee2bbd52": "Plugins",
   "9353c0cceb066e73": "Choisissez une machine pour voir ses plugins.",
-  "6990c30690a64691": "Les plugins appartiennent à cette machine. Chaque appareil qui s’y connecte doit les confirmer séparément."
+  "6990c30690a64691": "Les plugins appartiennent à cette machine. Chaque appareil qui s’y connecte doit les confirmer séparément.",
+  "686b739001f441f4": "Cet appareil n’a pas pu enregistrer votre confirmation."
 }

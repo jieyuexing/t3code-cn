@@ -6,6 +6,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { getMessages, msg } from "gt-react";
@@ -14,21 +15,26 @@ import { connectionAtomRuntime } from "~/connection/runtime";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentSession } from "~/state/session";
 
-export interface InstalledPlugin {
-  readonly id: string;
-  readonly name: string;
-  readonly version: string;
-  readonly description: string;
-  readonly enabled: boolean;
+const InstalledPlugin = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  version: Schema.String,
+  description: Schema.String,
+  enabled: Schema.Boolean,
   /** Names the exact manifest and code; null when the folder is not a usable plugin. */
-  readonly sha256: string | null;
-  readonly error: string | null;
-}
+  sha256: Schema.NullOr(Schema.String),
+  error: Schema.NullOr(Schema.String),
+});
+export type InstalledPlugin = typeof InstalledPlugin.Type;
+const decodePlugins = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ plugins: Schema.Array(InstalledPlugin) })),
+);
 
 export type PluginAction =
   | { readonly action: "install"; readonly directory: string }
   | { readonly action: "enable"; readonly id: string; readonly sha256: string }
-  | { readonly action: "disable" | "uninstall"; readonly id: string };
+  | { readonly action: "disable"; readonly id: string }
+  | { readonly action: "uninstall"; readonly id: string; readonly sha256: string | null };
 
 const accessAtom = Atom.family((environmentId: EnvironmentId) =>
   connectionAtomRuntime
@@ -53,6 +59,10 @@ const readAccess = (environmentId: EnvironmentId): Promise<DeviceHubAccess | nul
     ),
   );
 
+const decodeRefusal = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ error: Schema.String })),
+);
+
 /** Resolves with the response text, or throws an error whose message can be shown. */
 async function request(environmentId: EnvironmentId, path: string, body?: PluginAction) {
   const m = await getMessages();
@@ -72,23 +82,12 @@ async function request(environmentId: EnvironmentId, path: string, body?: Plugin
     if (response.status === 401 && !renew) continue;
     const text = await response.text();
     if (response.ok) return text;
-    const error = parseObject(text)?.error;
     throw new Error(
-      typeof error === "string"
-        ? error
-        : m(msg`The machine refused the request (${{ status: response.status }}).`),
+      Option.getOrNull(decodeRefusal(text))?.error ??
+        m(msg`The machine refused the request (${{ status: response.status }}).`),
     );
   }
   throw new Error(m(msg("This machine is not connected.")));
-}
-
-function parseObject(text: string): Record<string, unknown> | null {
-  try {
-    const value: unknown = JSON.parse(text);
-    return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
-  } catch {
-    return null;
-  }
 }
 
 /** Reads the installed plugins, after applying `action` when there is one. */
@@ -96,8 +95,10 @@ export async function requestPlugins(
   environmentId: EnvironmentId,
   action?: PluginAction,
 ): Promise<ReadonlyArray<InstalledPlugin>> {
-  const plugins = parseObject(await request(environmentId, "", action))?.plugins;
-  if (Array.isArray(plugins)) return plugins as ReadonlyArray<InstalledPlugin>;
+  const reply = Option.getOrNull(decodePlugins(await request(environmentId, "", action)));
+  if (reply && new Set(reply.plugins.map(({ id }) => id)).size === reply.plugins.length) {
+    return reply.plugins;
+  }
   // A server without this route answers with the web app's page.
   const m = await getMessages();
   throw new Error(m(msg("Update T3 Code on this machine to use plugins.")));
