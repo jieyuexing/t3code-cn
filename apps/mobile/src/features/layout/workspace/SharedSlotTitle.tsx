@@ -20,7 +20,11 @@ const TITLES = {
 } as const;
 
 /** The header title of the tab pull requests and issues share: names the list and switches it. */
-export function SharedSlotTitle(props: { readonly tab: SharedSlotTab | XPanelTab }) {
+export function SharedSlotTitle(props: {
+  readonly tab: SharedSlotTab | XPanelTab;
+  /** fork: only an icon and the chevron, for the browser panel's one-row bar. */
+  readonly compact?: boolean;
+}) {
   const gt = useGT();
   const messages = useMessages();
   const selectTab = useSelectWorkspaceTab();
@@ -29,7 +33,14 @@ export function SharedSlotTitle(props: { readonly tab: SharedSlotTab | XPanelTab
   const hidden = sharedSlotMenuHidden(
     AsyncResult.isSuccess(preferences) ? preferences.value.hiddenNavigationTabs : undefined,
   );
-  const title = (
+  const title = props.compact ? (
+    <SymbolView
+      name="globe"
+      size={Math.round(22 * scale)}
+      tintColorClassName="accent-header-foreground"
+      type="monochrome"
+    />
+  ) : (
     <Text
       allowFontScaling={Platform.OS === "ios"}
       maxFontSizeMultiplier={1.4}
@@ -40,7 +51,9 @@ export function SharedSlotTitle(props: { readonly tab: SharedSlotTab | XPanelTab
       {messages(TITLES[props.tab])}
     </Text>
   );
-  if (Object.keys(TITLES).filter((id) => !hidden.includes(id)).length < 2) return title;
+  if (Object.keys(TITLES).filter((id) => !hidden.includes(id)).length < 2) {
+    return props.compact ? null : title;
+  }
   return (
     <Menu
       actions={Object.entries(TITLES)
@@ -59,7 +72,11 @@ export function SharedSlotTitle(props: { readonly tab: SharedSlotTab | XPanelTab
         accessibilityRole="button"
         accessibilityLabel={gt`${{ list: messages(TITLES[props.tab]) }}, switch list`}
         hitSlop={8}
-        className="flex-row items-center gap-1.5"
+        className={
+          props.compact
+            ? "min-h-[44px] min-w-[44px] flex-row items-center justify-center gap-1"
+            : "flex-row items-center gap-1.5"
+        }
       >
         {title}
         <SymbolView

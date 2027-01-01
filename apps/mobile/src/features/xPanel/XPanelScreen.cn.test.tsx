@@ -29,12 +29,16 @@ const app = vi.hoisted(() => ({
   alerts: [] as string[],
   injected: [] as string[],
   web: undefined as unknown,
+  surface: undefined as unknown,
 }));
 
 vi.mock("react-native", () => {
   const Box = (props: Children) => <div>{props.children}</div>;
   return {
-    View: Box,
+    View: (props: Children & { readonly onTouchEnd?: unknown }) => {
+      if (props.onTouchEnd) app.surface = props;
+      return <div>{props.children}</div>;
+    },
     ScrollView: Box,
     TextInput: () => null,
     Share: { share: () => {} },
@@ -78,14 +82,15 @@ vi.mock("expo-clipboard", () => ({ setStringAsync: async () => {} }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: (props: Children) => <p>{props.children}</p>,
 }));
-vi.mock("../../components/ui/AppBar", () => ({
-  AppBar: (props: { readonly title?: string; readonly trailing?: ReactNode }) => (
-    <div>
-      <h1>{props.title}</h1>
-      {props.trailing}
-    </div>
-  ),
+vi.mock("../../components/ui/WorkspaceAppBar.android", () => ({
+  useHasWorkspaceAppBar: () => true,
+  WorkspaceAppBar: (props: { readonly title?: string }) => <h1>{props.title}</h1>,
 }));
+vi.mock("../../components/ui/useToolbarLayout", () => ({
+  useToolbarLayout: () => ({ height: 48, paddingTop: 0, paddingBottom: 0 }),
+}));
+vi.mock("../layout/useSidebarToggle", () => ({ useSidebarToggle: () => null }));
+vi.mock("../../native/StackHeader", () => ({ NativeStackScreenOptions: () => null }));
 vi.mock("../../components/ui/AndroidScreenHeader.android", () => ({
   AndroidHeaderIconButton: (props: Press) => (
     <button type="button" aria-label={props.accessibilityLabel} onClick={props.onPress} />
@@ -554,4 +559,44 @@ it("浏览器标题、系统浏览器菜单和查词工具提示使用英文源�
     "Language tools are unavailable because haken isn’t installed on the computer",
   );
   expect(translated(notice)).toEqual(["电脑上没装 ", ["tool"], "，划词学英语不可用"]);
+});
+
+const touch = (phase: "onTouchStart" | "onTouchEnd", pageY: number) =>
+  act(async () =>
+    (app.surface as Record<typeof phase, (event: unknown) => void>)[phase]({
+      nativeEvent: { pageY, touches: phase === "onTouchStart" ? [{}] : [] },
+    }),
+  );
+const scrollTo = (y: number) =>
+  act(async () =>
+    (app.web as { onScroll: (event: unknown) => void }).onScroll({
+      nativeEvent: {
+        contentOffset: { y },
+        contentSize: { height: 3000 },
+        layoutMeasurement: { height: 700 },
+      },
+    }),
+  );
+
+it("手指按着滚动时顶栏不动，抬手才收起", async () => {
+  await touch("onTouchStart", 600);
+  await scrollTo(200);
+  expect(button("AI")).toBeDefined();
+
+  await touch("onTouchEnd", 400);
+  expect(button("AI")).toBeUndefined();
+});
+
+it("页面滚不动时向下拖一下也能叫回顶栏", async () => {
+  await scrollTo(200);
+  expect(button("AI")).toBeUndefined();
+
+  // 点一下不算。
+  await touch("onTouchStart", 300);
+  await touch("onTouchEnd", 310);
+  expect(button("AI")).toBeUndefined();
+
+  await touch("onTouchStart", 300);
+  await touch("onTouchEnd", 500);
+  expect(button("AI")).toBeDefined();
 });

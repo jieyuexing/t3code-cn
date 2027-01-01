@@ -35,6 +35,8 @@ import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { useHardwareBack } from "../../../lib/backHandler";
 import { XPanelScreen } from "../../xPanel/XPanelScreen.cn";
 import { withXPanelTab } from "../../xPanel/xPanelNavigation.cn";
+import { useXPanelNavigationHidden } from "../../xPanel/xPanelChrome.cn";
+import { useSoftKeyboardShowing } from "../../keyboard/useSoftKeyboardShowing";
 
 const TABS: readonly WorkspaceTab[] = withXPanelTab(NAVIGATION_TAB_ORDER);
 
@@ -52,6 +54,8 @@ function WorkspaceRoot() {
     (state) => state.tabs[state.selectedTab].searchMode === "resting",
   );
   const enabled = useEnabledNavigationTabs();
+  const navigationHidden = useXPanelNavigationHidden() && tab === "x";
+  const keyboardShowing = useSoftKeyboardShowing();
   const insets = useSafeAreaInsets();
   const { fabClearance, fabSize } = useAndroidControlSizing();
   const paneInsets = useMemo(
@@ -140,7 +144,9 @@ function WorkspaceRoot() {
                   <WorkspaceTabsContext value={paneContext}>
                     <AndroidHomeFabLayout
                       disabled={layout.usesSplitView}
-                      reserveSafeAreaBottom={!workspaceUsesColumns(tab)}
+                      reserveSafeAreaBottom={
+                        !workspaceUsesColumns(tab) && !(tab === "x" && navigationHidden)
+                      }
                       onStartNewTask={startNewTask}
                     >
                       {renderPane(tab)}
@@ -151,7 +157,12 @@ function WorkspaceRoot() {
             </SafeAreaInsetsContext>
           </WorkspaceAppBarScope>
         )}
-        {layout.usesSplitView ? null : floatingTabsEnabled ? (
+        {layout.usesSplitView ? null : navigationHidden ? (
+          // The browser panel scrolled its navigation away; keep the system bar clear.
+          floatingTabsEnabled || keyboardShowing ? null : (
+            <View style={{ height: insets.bottom }} />
+          )
+        ) : floatingTabsEnabled ? (
           <FloatingWorkspaceTabs fillWidth onNewThread={startNewTask} />
         ) : (
           <AndroidWorkspaceNavigation onNewThread={startNewTask} />

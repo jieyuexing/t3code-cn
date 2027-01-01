@@ -70,7 +70,7 @@ vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () =
   useAppearancePreferences: () => ({ themeVariables: {} }),
 }));
 
-import { WorkspaceAppBarScope } from "./WorkspaceAppBar.android";
+import { WorkspaceAppBar, WorkspaceAppBarScope } from "./WorkspaceAppBar.android";
 import { AppBar } from "./AppBar.android";
 import { BottomSheetContext } from "./BottomSheetContext";
 
@@ -114,15 +114,14 @@ it("keeps the refresh button while searching in a bottom sheet", () => {
   expect(refresh?.disabled).toBe(true);
 });
 
-it("共享栏画出 tab 传来的 trailing 按钮", () => {
+it("自己画顶栏的 tab 让共享栏让位", () => {
   const container = render(
     <WorkspaceAppBarScope>
-      <AppBar title="浏览器" trailing={<button aria-label="AI" />} />
+      <WorkspaceAppBar title="浏览器" hidden />
     </WorkspaceAppBarScope>,
   );
 
-  expect(container.querySelector("header")?.textContent).toBe("浏览器");
-  expect(container.querySelector('[aria-label="AI"]')).not.toBeNull();
+  expect(container.querySelector("header")).toBeNull();
 });
 
 it("tab 内弹层的栏不改写共享栏，关掉弹层后标题仍在", () => {
