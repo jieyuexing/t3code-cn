@@ -633,26 +633,24 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     return yield* httpEffect.pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, {
         ...admitted,
-        afterResponseSent: (work) =>
+        afterResponseSent: (work, onDropped = Effect.void) =>
           Effect.withFiber((fiber) => {
             const id = Context.getOrUndefined(
               fiber.context,
               McpSchema.McpRequestContext,
             )?.requestId;
-            if (id === undefined) return Effect.void;
+            if (id === undefined) return onDropped;
             pending.add(id);
             return Scope.addFinalizerExit(requestScope, (exit) => {
-              if (exit._tag === "Failure" || pending.has(id)) return Effect.void;
+              if (exit._tag === "Failure" || pending.has(id)) return onDropped;
               const response = NodeHttpServerRequest.toServerResponse(request);
-              if (response.statusCode !== 200 || !response.writableEnded) {
-                return Effect.void;
-              }
+              if (response.statusCode !== 200 || !response.writableEnded) return onDropped;
               // Node can still be flushing a small response when the HTTP request scope closes.
               if (response.writableFinished) return work;
-              if (response.destroyed) return Effect.void;
+              if (response.destroyed) return onDropped;
               return Effect.callback<void>((resume) => {
                 response.once("finish", () => resume(work));
-                response.once("close", () => resume(Effect.void));
+                response.once("close", () => resume(onDropped));
               });
             });
           }),

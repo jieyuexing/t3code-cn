@@ -310,7 +310,7 @@ describe("orchestrator MCP toolkit", () => {
             );
 
         const delegationStartSequence = yield* orchestrator.getThreadEventSequence(parentThreadId);
-        const delegatedCall = yield* invoke("delegate_task", {
+        const delegation = {
           task: delegatedPrompt,
           target: {
             providerInstanceId: codexInstanceId,
@@ -318,11 +318,31 @@ describe("orchestrator MCP toolkit", () => {
           },
           mode: "async",
           clientRequestId: "delegate-codex-replay-1",
-        });
+        };
+        const droppedReplies: Array<Effect.Effect<void>> = [];
+        const delegatedCall = yield* invoke(
+          "delegate_task",
+          { ...delegation, mode: "wait" },
+          {
+            ...invocation,
+            afterResponseSent: (_work, onDropped) =>
+              Effect.sync(() => {
+                if (onDropped !== undefined) droppedReplies.push(onDropped);
+              }),
+          },
+        );
         const delegatedStart = yield* decodeDelegateTaskResult(
           delegatedCall.structuredContent,
         ).pipe(Effect.orDie);
         expect(delegatedStart.childRunId).not.toBeNull();
+        expect(delegatedStart.status).toBe("completed");
+        const taskBeforeWrite = (yield* orchestrator.getThreadProjection(
+          parentThreadId,
+        )).subagents.find((task) => task.id === delegatedStart.taskId);
+        expect(taskBeforeWrite?.completionWake).toBe("settled_only");
+        expect(taskBeforeWrite?.completionDelivery?.state).toBeUndefined();
+        expect(droppedReplies).toHaveLength(1);
+        yield* droppedReplies[0]!;
         yield* orchestrator
           .streamStoredEventsFrom({
             threadId: parentThreadId,
@@ -344,6 +364,41 @@ describe("orchestrator MCP toolkit", () => {
               }),
             ),
           );
+        const taskAfterDrop = (yield* orchestrator.getThreadProjection(
+          parentThreadId,
+        )).subagents.find((task) => task.id === delegatedStart.taskId);
+        expect(taskAfterDrop?.completionWake).toBe("always");
+        const terminalReplyWrites: Array<Effect.Effect<void>> = [];
+        for (const mode of ["async", "wait"]) {
+          const terminalReply = yield* invoke(
+            "delegate_task",
+            { ...delegation, mode },
+            {
+              ...invocation,
+              afterResponseSent: (work) =>
+                Effect.sync(() => {
+                  terminalReplyWrites.push(work);
+                }),
+            },
+          );
+          expect(yield* decodeDelegateTaskResult(terminalReply.structuredContent)).toMatchObject({
+            taskId: delegatedStart.taskId,
+            status: "completed",
+            summary: delegatedResult,
+          });
+          expect(
+            (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+              (task) => task.id === delegatedStart.taskId,
+            )?.completionDelivery?.state,
+          ).toBe("claimed");
+        }
+        expect(terminalReplyWrites).toHaveLength(2);
+        yield* Effect.forEach(terminalReplyWrites, (write) => write, { discard: true });
+        expect(
+          (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+            (task) => task.id === delegatedStart.taskId,
+          )?.completionDelivery?.state,
+        ).toBe("acknowledged");
         const delegatedStatusCall = yield* invoke("task_status", {
           taskId: delegatedStart.taskId,
         });
@@ -700,10 +755,22 @@ describe("orchestrator MCP toolkit", () => {
             ?.completionDelivery?.state,
         ).toBe("claimed");
 
-        const read = yield* invoke("t3_thread_read", {
-          threadId: delegated.childThreadId,
-          limit: 100,
-        }).pipe(Effect.withTracer(tracer));
+        const afterResponse: Array<Effect.Effect<void>> = [];
+        const tracked = {
+          ...invocation,
+          afterResponseSent: (work: Effect.Effect<void>) =>
+            Effect.sync(() => {
+              afterResponse.push(work);
+            }),
+        };
+        const read = yield* invoke(
+          "t3_thread_read",
+          {
+            threadId: delegated.childThreadId,
+            limit: 100,
+          },
+          tracked,
+        ).pipe(Effect.withTracer(tracer));
         expect(read.isError).not.toBe(true);
         expect(transferReads.length).toBeGreaterThan(0);
         const firstPage = yield* decodeThreadRead(read.structuredContent);
@@ -721,25 +788,50 @@ describe("orchestrator MCP toolkit", () => {
             parentlessPage.items.map((item) => [item.itemId, item.text]),
           );
         }
+        // A suffix borrowed from a dropped response cannot acknowledge a prefix it never sent.
+        yield* invoke(
+          "t3_thread_read",
+          {
+            threadId: delegated.childThreadId,
+            itemId: finalItem!.itemId,
+            textOffset: result.length - 8,
+          },
+          tracked,
+        );
+        expect(afterResponse).toHaveLength(1);
         let text = finalItem!.text ?? "";
         let nextTextOffset = finalItem?.nextTextOffset ?? null;
         while (nextTextOffset !== null) {
+          yield* afterResponse.shift()!;
           const beforeContinuation = yield* orchestrator.getThreadProjection(parentThreadId);
           expect(
             beforeContinuation.subagents.find((task) => task.id === queuedFollowup.taskId)
               ?.completionDelivery?.state,
           ).toBe("claimed");
-          const continuation = yield* invoke("t3_thread_read", {
-            threadId: delegated.childThreadId,
-            itemId: finalItem!.itemId,
-            textOffset: nextTextOffset,
-            maxCharsPerItem: 50_000,
-          }).pipe(Effect.withTracer(tracer));
+          const continuation = yield* invoke(
+            "t3_thread_read",
+            {
+              threadId: delegated.childThreadId,
+              itemId: finalItem!.itemId,
+              textOffset: nextTextOffset,
+              maxCharsPerItem: 50_000,
+            },
+            tracked,
+          ).pipe(Effect.withTracer(tracer));
           const nextPage = yield* decodeThreadRead(continuation.structuredContent);
           text += nextPage.items[0]?.text ?? "";
           nextTextOffset = nextPage.items[0]?.nextTextOffset ?? null;
+          if (nextTextOffset === null) {
+            expect(
+              (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+                (task) => task.id === queuedFollowup.taskId,
+              )?.completionDelivery?.state,
+            ).toBe("claimed");
+          }
         }
         expect(text).toBe(result);
+        expect(afterResponse).toHaveLength(1);
+        yield* afterResponse.shift()!.pipe(Effect.withTracer(tracer));
         // The acknowledgement reads the task and its spawning run by id, not the parent's history.
         expect(acknowledgementReads.length).toBeGreaterThan(0);
         expect(

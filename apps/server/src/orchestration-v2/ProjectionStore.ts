@@ -139,6 +139,7 @@ import {
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
+import { INTERRUPTED_RESULT_RECEIVER_STATUSES } from "./delegatedResultReceipt.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
 import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
@@ -760,6 +761,8 @@ export interface ProjectionRecordFilter {
   readonly subagentRunIds?: ReadonlyArray<RunId>;
   readonly subagentStatuses?: ReadonlyArray<OrchestrationV2Subagent["status"]>;
   readonly subagentChildThreadIds?: ReadonlyArray<ThreadId>;
+  /** Recent local results whose receiving turn ended before it could carry them forward. */
+  readonly interruptedSubagentResultsLimit?: number;
   readonly subagentRemoteResult?: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
@@ -6797,7 +6800,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     : sql``
               }
               ${filter?.archiveWorkOnly ? sql`AND origin = 'app_owned'` : sql``}
-            ORDER BY COALESCE(started_at, ''), subagent_id ASC
+              ${
+                filter?.interruptedSubagentResultsLimit === undefined
+                  ? sql`ORDER BY COALESCE(started_at, ''), subagent_id ASC`
+                  : sql`AND origin = 'app_owned' AND child_thread_id IS NOT NULL
+                  AND completion_delivery_state IN ('acknowledged', 'delivered', 'disposed')
+                  AND json_extract(subagent.payload_json, '$.result') IS NOT NULL
+                  AND EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_runs AS receiver
+                    WHERE receiver.thread_id = subagent.thread_id
+                      AND receiver.run_id = json_extract(subagent.payload_json, '$.completionDelivery.observedByRunId')
+                      AND receiver.status IN (SELECT value FROM json_each(${encodeIdList(INTERRUPTED_RESULT_RECEIVER_STATUSES)}))
+                  )
+                  ORDER BY json_extract(subagent.payload_json, '$.completedAt') DESC, subagent_id ASC
+                  LIMIT ${filter.interruptedSubagentResultsLimit}`
+              }
           `
               : sql<PayloadRow>`
             SELECT payload_json FROM orchestration_v2_projection_subagents

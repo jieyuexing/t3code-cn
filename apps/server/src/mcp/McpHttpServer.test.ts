@@ -1138,6 +1138,7 @@ it.effect("runs work after a written tool reply, never after a cancelled call's 
       });
       const held = yield* Deferred.make<void>();
       const written = yield* Deferred.make<void>();
+      const dropped = yield* Deferred.make<void>();
       const ran: Array<{ hold: boolean; replyWritten: boolean }> = [];
       const ProbeToolkit = Toolkit.make(
         Tool.make("probe", {
@@ -1163,6 +1164,7 @@ it.effect("runs work after a written tool reply, never after a cancelled call's 
                     Effect.andThen(Deferred.succeed(written, undefined)),
                     Effect.asVoid,
                   ),
+                  Deferred.succeed(dropped, undefined).pipe(Effect.asVoid),
                 );
                 if (hold) {
                   yield* Deferred.succeed(held, undefined);
@@ -1218,6 +1220,8 @@ it.effect("runs work after a written tool reply, never after a cancelled call's 
       yield* Deferred.await(held);
       yield* post({ method: "notifications/cancelled", params: { requestId: 2 } }, session);
       expect(yield* Fiber.join(cancelled)).toEqual({ status: 200, text: "" });
+      yield* Deferred.await(dropped);
+      expect(ran).toEqual([]);
 
       expect((yield* call(3, false)).text).toContain('"ok":true');
       yield* Deferred.await(written);

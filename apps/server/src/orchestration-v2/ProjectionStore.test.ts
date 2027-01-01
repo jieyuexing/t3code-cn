@@ -9176,6 +9176,33 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.deepEqual(projection.runs[0]?.delegatedCompletion, run.delegatedCompletion);
       assert.deepEqual(projection.runs[0]?.output, output);
       assert.deepEqual(projection.subagents[0]?.completionDelivery, task.completionDelivery);
+      const recoveryRows = projectionStore.getThreadRecords(threadId, ["subagents"], {
+        interruptedSubagentResultsLimit: 10,
+      });
+      assert.deepEqual((yield* recoveryRows).subagents, []);
+      yield* projectionStore.apply({
+        id: EventId.make("event:projection-delegated-completion:observed-task"),
+        type: "subagent.updated",
+        threadId,
+        runId,
+        nodeId: taskId,
+        driver,
+        providerInstanceId,
+        occurredAt: later,
+        payload: {
+          ...task,
+          childThreadId: ThreadId.make("thread:projection-delegated-completion-child"),
+          status: "completed",
+          result: "Review complete.",
+          completedAt: later,
+          updatedAt: later,
+          completionDelivery: { state: "disposed", observedByRunId: runId },
+        },
+      });
+      assert.deepEqual(
+        (yield* recoveryRows).subagents.map(({ id }) => id),
+        [taskId],
+      );
       assert.deepEqual(
         (yield* projectionStore.getThreadRecords(threadId, ["subagents"], {
           omitSettledSubagents: true,

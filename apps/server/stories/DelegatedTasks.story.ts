@@ -454,7 +454,9 @@ describe("Spec: Delegated Completion Delivery", () => {
           assert.equal(p.runs[0]?.delegatedCompletion?.disposition, "stopped");
           assert.equal(p.runs[1]?.delegatedCompletion?.disposition, "stopped");
           assert.equal(p.subagents[0]?.completionDelivery?.state, "disposed");
+          assert.equal(p.subagents[0]?.completionDelivery?.observedByRunId, p.runs[1]?.id);
           assert.equal(p.subagents[1]?.completionDelivery?.state, "disposed");
+          assert.isNull(p.subagents[1]?.completionDelivery?.observedByRunId);
         }),
 
         // Round 2 finishes later -> records result while staying disposed and never wakes parent.
@@ -466,6 +468,16 @@ describe("Spec: Delegated Completion Delivery", () => {
           assert.equal(late?.status, "completed");
           assert.equal(late?.completionDelivery?.state, "disposed");
         }),
+
+        Story.when(Thread.send(parent, "review the interrupted result")),
+        Story.turnStarts(parent, "review the interrupted result"),
+        Story.when(Thread.acknowledgeDelegated(parent, round1)),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.completionDelivery?.state, "disposed");
+          assert.equal(p.subagents[0]?.completionDelivery?.observedByRunId, p.runs[2]?.id);
+        }),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(parent, ["completed", "interrupted", "completed"]),
       );
     },
   );

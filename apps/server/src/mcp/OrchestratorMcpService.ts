@@ -147,6 +147,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
+import { INTERRUPTED_RESULT_RECEIVER_STATUSES } from "../orchestration-v2/delegatedResultReceipt.ts";
 import { withVisibleDel } from "../orchestration-v2/ContextHandoffDelivery.ts";
 import * as ContextHandoffService from "../orchestration-v2/ContextHandoffService.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -1054,6 +1055,8 @@ function pageIncludesTerminalTaskResult(input: {
     OrchestrationV2ThreadProjection,
     "thread" | "runs" | "messages" | "turnItems" | "providerTurns"
   >;
+  readonly itemStartsAt: (item: OrchestratorMcpThreadTimelineItem) => boolean;
+  readonly recordPartial: (item: OrchestratorMcpThreadTimelineItem) => void;
 }): boolean {
   const result = subagentResultForRun(input.target, input.run);
   if (result.messageId === null && result.turnItemId === null) return false;
@@ -1068,16 +1071,20 @@ function pageIncludesTerminalTaskResult(input: {
     );
   // The result ends with the stop reason, so the page shows it only when it has both.
   const notice = subagentStopNotice(input.target, input.run);
-  return (
-    onPage(
-      (item) =>
-        (result.turnItemId !== null && item.itemId === result.turnItemId) ||
+  const resultItem = input.items.find(
+    (item) =>
+      item.sourceThreadId === input.target.thread.id &&
+      ((result.turnItemId !== null && item.itemId === result.turnItemId) ||
         (result.messageId !== null &&
           item.type === "assistant_message" &&
-          item.messageId === result.messageId),
-    ) &&
-    (notice === undefined || onPage((item) => item.itemId === notice.id))
+          item.messageId === result.messageId)),
   );
+  if (resultItem?.text == null || !input.itemStartsAt(resultItem)) return false;
+  if (resultItem.textTruncated) {
+    input.recordPartial(resultItem);
+    return false;
+  }
+  return notice === undefined || onPage((item) => item.itemId === notice.id);
 }
 
 function latestTerminalResultRun(
@@ -2578,12 +2585,17 @@ const make = Effect.gen(function* () {
   });
 
   type TaskRead = "task_status" | "delegate_task" | "t3_thread_read";
+  const sentTaskResultOffsets = new Map<string, number>();
 
   const acknowledgeTask = Effect.fn("OrchestratorMcpService.acknowledgeTask")(function* (
     scope: McpThreadInvocationScope,
     taskId: NodeId,
     source: TaskRead,
+    defer = true,
+    onDropped?: Effect.Effect<void>,
   ) {
+    const afterResponseSent = scope.afterResponseSent;
+    if (defer && afterResponseSent === undefined) return;
     const parentProjection = yield* loadCallerRecords(scope.thread.threadId, ["runs"]);
     const observingRun = ThreadManagementService.latestActiveRun({
       runs: parentProjection.runs.filter(
@@ -2602,19 +2614,20 @@ const make = Effect.gen(function* () {
       taskId,
       observedByRunId: observingRun?.id ?? null,
     });
-    if (source === "task_status") {
+    if (defer && afterResponseSent !== undefined) {
       // Only the transport can tell us that the reply was written.
-      if (scope.afterResponseSent === undefined) return;
-      return yield* scope.afterResponseSent(
+      return yield* afterResponseSent(
         acknowledge.pipe(
           Effect.asVoid,
           Effect.catch((error) =>
-            Effect.logWarning("orchestrator-mcp.task-status.acknowledge-failed", {
+            Effect.logWarning("orchestrator-mcp.delegated-task.acknowledge-failed", {
+              source,
               taskId,
               reason: error._tag,
             }),
           ),
         ),
+        onDropped,
       );
     }
     yield* acknowledge.pipe(
@@ -2632,6 +2645,7 @@ const make = Effect.gen(function* () {
     taskId: NodeId,
     source?: TaskRead,
     waitTimedOut = false,
+    onDropped?: Effect.Effect<void>,
   ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
     yield* requireCapability(scope);
     const task = (yield* loadTasks(scope.thread.threadId, [taskId])).find(
@@ -2841,19 +2855,30 @@ const make = Effect.gen(function* () {
         : { ...result, next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT };
     if (
       source !== undefined &&
-      isTerminalTaskStatus(status) &&
-      task.completionDelivery?.state !== "acknowledged" &&
-      task.completionDelivery?.state !== "disposed"
+      scope.afterResponseSent !== undefined &&
+      isTerminalTaskStatus(status)
     ) {
-      yield* acknowledgeTask(scope, taskId, source);
+      const delivery = task.completionDelivery;
+      const closed = delivery?.state === "acknowledged" || delivery?.state === "disposed";
+      const receivedBy = delivery?.observedByRunId;
+      if (
+        !closed ||
+        (receivedBy != null &&
+          (yield* loadThreadRecords(scope.thread.threadId, ["runs"], {
+            runIds: [receivedBy],
+            runStatuses: INTERRUPTED_RESULT_RECEIVER_STATUSES,
+          })).runs.length > 0)
+      ) {
+        yield* acknowledgeTask(scope, taskId, source, true, onDropped);
+      }
     }
     if (resultRunIds.length > 0) observe?.("taskResultLookup", resultRecords.turnItems);
     return response;
   });
 
   /**
-   * Blocks for `mode=wait`. A wait that ends without a terminal result, including an
-   * interrupted tools/call, upgrades the wake so a later result still reaches the parent.
+   * Blocks for `mode=wait`. A wait that cannot send a terminal result upgrades the wake
+   * so the result can still reach the parent.
    */
   const awaitTask = Effect.fn("OrchestratorMcpService.awaitTask")(function* (
     scope: McpThreadInvocationScope,
@@ -2903,7 +2928,9 @@ const make = Effect.gen(function* () {
     // The finalizer runs uninterruptibly, and only the wait and the fallback read are
     // restored, so a cancel just before or after the wait still upgrades without the read
     // acknowledging a result the caller never receives.
-    const waited = yield* restore(waitForTask(scope, taskId, timeoutMs)).pipe(
+    const waited = yield* restore(
+      waitForTask(scope, taskId, timeoutMs, upgradeWake.pipe(Effect.asVoid)),
+    ).pipe(
       Effect.onExit((exit) =>
         Exit.isSuccess(exit) && delivered(exit.value) ? Effect.void : upgradeWake,
       ),
@@ -2941,7 +2968,7 @@ const make = Effect.gen(function* () {
       task.completionDelivery?.state !== "acknowledged" &&
       (task.completionDelivery?.state !== "disposed" || task.completionDelivery.sharedRemoteResult)
     ) {
-      yield* acknowledgeTask(scope, task.id, source);
+      yield* acknowledgeTask(scope, task.id, source, source === "task_status");
     }
     // A parent that reads the result here may never get the completion message that says this too.
     const next = terminal
@@ -2984,7 +3011,12 @@ const make = Effect.gen(function* () {
   });
 
   const waitForTask = Effect.fn("OrchestratorMcpService.waitForTask")(
-    function* (scope: McpThreadInvocationScope, taskId: NodeId, _timeoutMs: number) {
+    function* (
+      scope: McpThreadInvocationScope,
+      taskId: NodeId,
+      _timeoutMs: number,
+      onDropped: Effect.Effect<void>,
+    ) {
       const streamError = (error: unknown) =>
         failure(
           "orchestration_error",
@@ -2994,7 +3026,7 @@ const make = Effect.gen(function* () {
       const afterSequence = yield* threadManagement
         .getThreadEventSequence(scope.thread.threadId)
         .pipe(Effect.mapError(streamError));
-      const initial = yield* readTask(scope, taskId, "delegate_task");
+      const initial = yield* readTask(scope, taskId, "delegate_task", false, onDropped);
       if (endsTaskWait(initial)) {
         return Option.some(initial);
       }
@@ -3028,7 +3060,7 @@ const make = Effect.gen(function* () {
         { concurrency: "unbounded" },
       ).pipe(
         Stream.mapError(streamError),
-        Stream.mapEffect(() => readTask(scope, taskId, "delegate_task")),
+        Stream.mapEffect(() => readTask(scope, taskId, "delegate_task", false, onDropped)),
         Stream.filter(endsTaskWait),
         Stream.runHead,
       );
@@ -4080,8 +4112,18 @@ const make = Effect.gen(function* () {
               "Delegated task command did not produce a task projection.",
             );
           }
-          const taskId = taskEvent.event.payload.id;
-          const childThreadId = taskEvent.event.payload.childThreadId;
+          const task = taskEvent.event.payload;
+          if (
+            result.replayed &&
+            (task.prompt !== taskPrompt(input) || task.title !== (title ?? null))
+          ) {
+            return yield* failure(
+              "invalid_request",
+              `clientRequestId ${input.clientRequestId} was already used for a different task. Use a new clientRequestId.`,
+            );
+          }
+          const taskId = task.id;
+          const childThreadId = task.childThreadId;
           const childRunEvent = result.storedEvents.find(
             (stored) =>
               stored.event.type === "run.created" && stored.event.threadId === childThreadId,
@@ -4864,8 +4906,20 @@ const make = Effect.gen(function* () {
               .toSorted((left, right) => right.ordinal - left.ordinal)
               .slice(0, effectiveRunLimit)
               .map((run) => threadRun(target, run));
-      const pageFor = (read: OrchestratorMcpThreadReadResult) =>
-        threadReadPageFor(scope, input, read);
+      const interruptedResults =
+        firstPage && view === "activity" && scope.thread?.threadId === shell.id
+          ? (yield* loadThreadRecords(shell.id, ["subagents"], {
+              interruptedSubagentResultsLimit: MAX_LISTED_TASKS,
+            })).subagents
+          : [];
+      const resultsNote =
+        interruptedResults.length === 0
+          ? undefined
+          : `Results from interrupted turns are available with task_status: ${interruptedResults.map(({ id }) => id).join(", ")}.`;
+      const pageFor = (read: OrchestratorMcpThreadReadResult) => {
+        const note = [read.note, resultsNote].filter(Boolean).join("\n");
+        return threadReadPageFor(scope, input, note ? { ...read, note } : read);
+      };
       const { items, start } = timelineItemsWithinBudget(
         {
           thread,
@@ -4911,6 +4965,15 @@ const make = Effect.gen(function* () {
       // A read past the end of an item's text shows the agent nothing to acknowledge.
       const readPastEnd = (input.textOffset ?? 0) > 0 && items.every((item) => !item.text);
       if (parent !== undefined && scope.thread !== undefined && tasks.length > 0 && !readPastEnd) {
+        const offset = input.textOffset ?? 0;
+        const sentPrefixKey = (item: OrchestratorMcpThreadTimelineItem) =>
+          JSON.stringify([
+            scope.requestNamespace,
+            item.sourceThreadId,
+            item.itemId,
+            item.updatedAt,
+          ]);
+        const partial = new Map<string, number>();
         for (const task of tasks) {
           const transfer = taskResultTransfer(parent.thread.id, target, task);
           if (transfer === undefined) continue;
@@ -4932,12 +4995,32 @@ const make = Effect.gen(function* () {
               items,
               run,
               target: { ...target, ...resultRecords },
+              itemStartsAt: (item) =>
+                offset === 0 || (sentTaskResultOffsets.get(sentPrefixKey(item)) ?? 0) >= offset,
+              recordPartial: (item) => {
+                if (item.nextTextOffset != null)
+                  partial.set(sentPrefixKey(item), item.nextTextOffset);
+              },
             })
           ) {
             yield* readTask(scope as McpThreadInvocationScope, task.id, "t3_thread_read").pipe(
               Effect.mapError((error) => ToolFailures.atStage(error, "acknowledge")),
             );
           }
+        }
+        if (partial.size > 0 && scope.afterResponseSent !== undefined) {
+          yield* scope.afterResponseSent(
+            Effect.sync(() => {
+              for (const [key, next] of partial) {
+                sentTaskResultOffsets.set(key, Math.max(next, sentTaskResultOffsets.get(key) ?? 0));
+              }
+              while (sentTaskResultOffsets.size > 256) {
+                const oldest = sentTaskResultOffsets.keys().next();
+                if (oldest.done) break;
+                sentTaskResultOffsets.delete(oldest.value);
+              }
+            }),
+          );
         }
       }
       const earlierPosition =

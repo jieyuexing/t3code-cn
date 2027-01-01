@@ -3644,6 +3644,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       const retried = yield* service.delegateTask(scope, request);
       assert.equal(retried.taskId, first.taskId);
       assert.equal(retried.childThreadId, first.childThreadId);
+      const changed = yield* service
+        .delegateTask(scope, { ...request, task: "Apply the diff." })
+        .pipe(Effect.flip);
+      assert.equal(changed.code, "invalid_request");
       const fresh = yield* service
         .delegateTask(scope, { ...request, clientRequestId: "delegate-fresh" })
         .pipe(Effect.flip);

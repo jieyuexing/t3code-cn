@@ -149,6 +149,7 @@ import {
   type PullRequestWatchWake,
 } from "./pullRequestWatch.ts";
 import { outputRequestProblem, wasCutOwingOutput } from "./runOutput.ts";
+import { isInterruptedResultReceiver } from "./delegatedResultReceipt.ts";
 import {
   BACKGROUND_WORK_REFUSALS,
   SKILL_REQUIRES_NEW_TURN,
@@ -3014,7 +3015,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         driver: task.driver,
         providerInstanceId: task.providerInstanceId,
         occurredAt: now,
-        payload: { ...task, completionDelivery: { state, observedByRunId: null }, updatedAt: now },
+        payload: {
+          ...task,
+          completionDelivery: {
+            state,
+            observedByRunId:
+              state === "delivered" && task.childThreadId !== null
+                ? (message?.runId ?? null)
+                : null,
+          },
+          updatedAt: now,
+        },
       });
     }
     yield* emitEvent({
@@ -4976,13 +4987,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Delegated task ${command.taskId} is not an app-owned task of thread ${command.parentThreadId}.`,
       });
     }
-    // Resolving a shared answer ends this task's eligibility to take over a
-    // cancelled wake. Keep it disposed so it cannot become a second owner.
+    // An interrupted receipt can be reread without re-opening its wake. Keep newer
+    // observations when late responses from an earlier turn finish writing.
+    const previousDelivery = task.completionDelivery;
+    const previousObserver = previousDelivery?.observedByRunId;
+    const observingRunId =
+      command.type === "delegated_task.completion-delivery.acknowledge"
+        ? command.observedByRunId
+        : null;
+    const observationRuns =
+      task.childThreadId !== null &&
+      previousObserver != null &&
+      observingRunId !== null &&
+      previousObserver !== observingRunId &&
+      (previousDelivery?.state === "acknowledged" ||
+        previousDelivery?.state === "delivered" ||
+        previousDelivery?.state === "disposed")
+        ? (yield* projectionStore
+            .getThreadRecords(command.parentThreadId, ["runs"], {
+              runIds: [previousObserver, observingRunId],
+            })
+            .pipe(mapDispatchError(command))).runs
+        : [];
+    const previousRun = observationRuns.find((run) => run.id === previousObserver);
+    const observingRun = observationRuns.find((run) => run.id === observingRunId);
+    const receivedAgain =
+      previousRun !== undefined &&
+      isInterruptedResultReceiver(previousRun) &&
+      observingRun !== undefined &&
+      observingRun.ordinal > previousRun.ordinal;
+    // Resolving a shared answer ends this task's eligibility to take over a cancelled wake.
+    const keepDeliveryReceiver =
+      task.childThreadId !== null &&
+      previousDelivery?.state === "delivered" &&
+      previousObserver != null &&
+      !receivedAgain;
     const resolution =
-      command.type === "delegated_task.completion-delivery.acknowledge" &&
-      task.completionDelivery?.state !== "disposed"
-        ? { state: "acknowledged" as const, observedByRunId: command.observedByRunId }
-        : { state: "disposed" as const, observedByRunId: null };
+      command.type !== "delegated_task.completion-delivery.acknowledge" ||
+      previousDelivery?.state === "disposed"
+        ? { state: "disposed" as const, observedByRunId: receivedAgain ? observingRunId : null }
+        : {
+            state: "acknowledged" as const,
+            observedByRunId: keepDeliveryReceiver ? previousObserver : command.observedByRunId,
+          };
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
     const {
@@ -5040,6 +5087,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // no-op rather than "already acknowledged/disposed" or empty-events.
     if (
       task.completionDelivery?.state === resolution.state &&
+      !receivedAgain &&
       !task.completionDelivery.sharedRemoteResult
     ) {
       yield* emitEvent({
@@ -5073,6 +5121,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const cohort = parentRun?.delegatedCompletion;
     const delivery = cohort?.delivery;
     if (
+      receivedAgain ||
       parentRun === undefined ||
       cohort === undefined ||
       delivery === null ||
@@ -5359,6 +5408,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         delegatedCompletion: nextCohort,
       },
     });
+    const wakeRun =
+      input.cancelQueuedDelivery === false
+        ? undefined
+        : completionDeliveryRun(input.projection, cohort?.delivery);
     for (const task of tasks) {
       if (
         keptTaskIds.has(task.id) ||
@@ -5368,6 +5421,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         continue;
       }
+      const discardedResult =
+        task.childThreadId !== null &&
+        task.result !== null &&
+        (wakeTaskIds ?? cohort?.delivery?.taskIds)?.includes(task.id);
+      const receivingRunId = discardedResult
+        ? (wakeRun?.id ??
+          (input.command.type === "queued-run.cancel" || input.command.type === "run.interrupt"
+            ? input.command.runId
+            : null))
+        : null;
       yield* emitEvent({
         type: "subagent.updated",
         threadId: parentRun.threadId,
@@ -5380,20 +5443,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...task,
           completionDelivery: {
             state: "disposed",
-            observedByRunId: null,
+            observedByRunId: receivingRunId,
           },
           updatedAt: input.now,
         },
       });
     }
     if (keepOpen || input.cancelQueuedDelivery === false) return;
-    const deliveryRun = completionDeliveryRun(input.projection, cohort?.delivery);
-    if (deliveryRun?.status === "queued") {
+    if (wakeRun?.status === "queued") {
       yield* emitQueuedRunCancellation({
         command: input.command,
         events: input.events,
         projection: input.projection,
-        run: deliveryRun,
+        run: wakeRun,
         now: input.now,
       });
     }
@@ -20366,9 +20428,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         retryPlan !== undefined &&
         (retryPlan.retryTaskIds.has(task.id) || heldTaskIds?.has(task.id) === true);
       if (retryTask) reopenedForRetry = true;
+      const state = deliveryRun.status === "cancelled" || retryTask ? "pending" : "delivered";
       nextTaskStates.set(task.id, {
-        state: deliveryRun.status === "cancelled" || retryTask ? "pending" : "delivered",
-        observedByRunId: null,
+        state,
+        observedByRunId:
+          state === "delivered" && task.childThreadId !== null ? deliveryRun.id : null,
       });
     }
     // The timed retries come first: the refusal can clear, such as by a restored setting, while the
