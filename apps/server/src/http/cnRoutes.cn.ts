@@ -17,6 +17,7 @@ import { fileUploadRouteLayer } from "./fileUploadHttp.cn.ts";
 import { handoffNestedRepositoriesRouteLayer } from "./handoffNestedRepositoriesHttp.cn.ts";
 import { hostPowerRouteLayer } from "./hostPowerHttp.cn.ts";
 import { liveCameraRouteLayer } from "./liveCameraHttp.cn.ts";
+import { pluginsRouteLayer } from "./pluginsHttp.cn.ts";
 
 export const cnRouteLayer = Layer.mergeAll(
   fileUploadRouteLayer,
@@ -29,6 +30,7 @@ export const cnRouteLayer = Layer.mergeAll(
   cnSshRouteLayer,
   cnStatusRouteLayer,
   dockerStatusRouteLayer.pipe(Layer.provide(ProcessRunner.layer)),
+  pluginsRouteLayer,
   handoffNestedRepositoriesRouteLayer.pipe(Layer.provide(ProcessRunner.layer)),
   autoTagRulesRouteLayer,
   autoTagReactorLayer.pipe(Layer.provide(ProjectionStore.layer)),

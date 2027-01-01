@@ -263,7 +263,7 @@ const saveCnRailDocument = Effect.fn("CnRail.save")(function* (
 const refusal = (status: number, error: string) =>
   HttpServerResponse.jsonUnsafe({ error }, { status, headers: NO_STORE });
 
-const readJsonBody = Effect.fn("CnRailHttp.readBody")(function* (limit: number) {
+export const readJsonBody = Effect.fn("CnRailHttp.readBody")(function* (limit: number) {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const declared = request.headers["content-length"];
   if (declared !== undefined) {
