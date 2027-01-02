@@ -1709,5 +1709,50 @@
   "334c9af113ec2698": "Stops the entire workflow.",
   "d491f5b998b1b7b8": "Stops the selected provider agent.",
   "a79c49f77d02c97d": "Stops this child and its delegated work, and holds queued turns.",
-  "0e8ebe7f2c355583": "Interrupts the current work in this child."
+  "0e8ebe7f2c355583": "Interrupts the current work in this child.",
+  "c4486b358eb1bf17": "Mounted thread",
+  "0d29419348103ad2": ["Waiting for approval: ", ["title"]],
+  "31cb224205808bf0": ["Waiting for input: ", ["title"]],
+  "b214638e8352a8ed": ["Needs you: ", ["title"]],
+  "51636e097960d251": ["Plan ready: ", ["title"]],
+  "64e7d75d9764aa21": ["Waiting for approval: ", ["title"], " (+", ["count"], ")"],
+  "72a3ee8b1f3c447c": ["Waiting for input: ", ["title"], " (+", ["count"], ")"],
+  "ef30a1c1d544a58e": ["Needs you: ", ["title"], " (+", ["count"], ")"],
+  "b6d7cb06694443e2": ["Plan ready: ", ["title"], " (+", ["count"], ")"],
+  "499b5ca8a1a9cc13": ["Limit hit: ", ["title"]],
+  "ed67efb7cc0af069": ["Failed: ", ["title"]],
+  "ea47ebb3bb9d8496": ["Limit hit: ", ["title"], " (+", ["count"], ")"],
+  "b241126639542964": ["Failed: ", ["title"], " (+", ["count"], ")"],
+  "1c335c942c504420": ["Setting up: ", ["title"]],
+  "66bc7c18c857db1a": ["Queued: ", ["title"]],
+  "728874f90399ec19": ["Running: ", ["title"]],
+  "70aa483ba8c89d06": ["Setting up: ", ["title"], " (+", ["count"], ")"],
+  "ed534f14829e0c4a": ["Queued: ", ["title"], " (+", ["count"], ")"],
+  "ce797fd9702e52da": ["Running: ", ["title"], " (+", ["count"], ")"],
+  "08265bc6f34a7578": ["Waiting on background: ", ["title"]],
+  "410f99fd4b41f960": ["Waiting on background: ", ["title"], " (+", ["count"], ")"],
+  "3be0bf85862a2366": [
+    "Provider process is gone. ",
+    {
+      "t": "InlineButton",
+      "i": 1,
+      "c": "Open thread"
+    },
+    " to respond."
+  ],
+  "464796c28f2e69f7": [
+    "Approval needed from",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "7aa2f3d069cacc19": "Manual mounts stay under your control. Captain stop, remove, and delete actions do not affect them.",
+  "9d6027a525ce987e": "Stop the captain and its threads",
+  "b56d1e16b2cabf9c": "Managed by captain",
+  "b1d1c685c305a2a3": "Return the thread from its captain before creating a manual association.",
+  "bd3a33eabe9a11e2": "This thread is manually mounted under another thread. Remove that manual association before handing it over to a captain.",
+  "55b174e12eac2612": "This thread has manually mounted sessions under it. Remove those manual associations before handing it over to a captain.",
+  "9b5d821db47dc409": "Cannot hand a protected company thread over to a captain outside that scope."
 }

@@ -638,7 +638,6 @@ const SETTINGS_ROWS = [
     id: "fold-background-updates",
     title: msg("Fold background updates"),
     to: "/settings/labs",
-    hiddenOnly: true,
     searchTerms: [msg("beta collapse hide subagent review pull request watch status replies chat")],
   },
 
@@ -2088,11 +2087,12 @@ const SETTINGS_SUBSECTIONS = {
       "background-compaction-beta",
       "keep-running-in-tray",
       "delete-old-tool-calls",
+      "fold-background-updates",
     ],
   },
   "hidden-settings": {
     title: hiddenSettingsTitle,
-    rows: ["captains", "fold-background-updates"],
+    rows: ["captains"],
   },
   about: {
     title: msg("App"),

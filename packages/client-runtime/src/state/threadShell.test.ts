@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  MessageId,
   ProjectId,
   RunId,
   RuntimeRequestId,
@@ -27,9 +28,19 @@ import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { filterVisibleThreadListThreads } from "./threadList.ts";
 import { resolveThreadListRowStatus, resolveThreadListStatus } from "./threadStatus.ts";
-import { createCaptainRequestAtoms, pickCaptainRequest } from "./captain.ts";
+import { captainCounts, createCaptainRequestAtoms, pickCaptainRequest } from "./captain.ts";
+import { createDirectChildWorkAtom } from "./childThreads.cn.ts";
+import { scopedThreadKey } from "../environment/scoped.ts";
 import { threadKey } from "./entities.ts";
-import type { PendingThreadRequests } from "./threadRequests.ts";
+import {
+  createChildThreadPendingItemsAtom,
+  createMountedChildPendingItemsAtom,
+  createRequestThreadShellAtom,
+  mergeCaptainPendingEntries,
+  resolveCaptainOverlaySelection,
+  type PendingThreadRequests,
+} from "./threadRequests.ts";
+import { COMPANY_MARKER_TAG } from "@t3tools/contracts/threadTags";
 import {
   childThreadInputsTitle,
   createEnvironmentThreadShellAtoms,
@@ -107,6 +118,90 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
 }
 
 describe("v2 thread shell lists", () => {
+  it("uses live request boundaries and includes standalone plans and finished-run questions", () => {
+    const { registry, threads, snapshotAtom, hiddenThreadTagsAtom } = makeHarness();
+    const owner = v2ThreadShell;
+    const ownerRef = { environmentId, threadId: owner.id };
+    const child = {
+      ...v2ThreadShell,
+      id: ThreadId.make("worker"),
+      title: "Company worktree",
+      worktreePath: "/company/worktree",
+      lineage: {
+        rootThreadId: owner.id,
+        parentThreadId: owner.id,
+        relationshipToParent: "subagent",
+      },
+    } satisfies OrchestrationV2ThreadShell;
+    const requestId = RuntimeRequestId.make("worker-request");
+    const readDetails = vi.fn(() =>
+      Atom.make<PendingThreadRequests | null>({
+        approvals: [],
+        userInputs: [
+          {
+            requestId,
+            createdAt: DateTime.formatIso(v2Now),
+            responseCapability: "message",
+            responseMode: "message",
+            dismissible: true,
+            questions: [],
+          },
+        ],
+      }),
+    );
+    const items = createChildThreadPendingItemsAtom({
+      childPendingThreadsAtom: threads.childPendingThreadsAtom,
+      mountedChildPendingItemsAtom: createMountedChildPendingItemsAtom({
+        threadShellsAtom: threads.threadShellsAtom,
+        visibleThreadShellsAtom: threads.visibleThreadShellsAtom,
+      }),
+      visibleThreadShellsAtom: threads.visibleThreadShellsAtom,
+      pendingRequestsAtom: readDetails,
+    })(ownerRef);
+    const update = (patch: Partial<OrchestrationV2ThreadShell>) =>
+      registry.set(snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        threads: [owner, { ...child, ...patch }],
+      });
+    const stop = registry.mount(items);
+    try {
+      update({ hasActionableProposedPlan: true });
+      expect(registry.get(threads.childThreadInputsAtom(ownerRef))).toEqual([]);
+      expect(registry.get(items)).toMatchObject([{ kind: "plan", openOnly: true }]);
+      expect(readDetails).not.toHaveBeenCalled();
+
+      const request = {
+        id: requestId,
+        kind: "user_input",
+        blocking: false,
+        createdAt: v2Now,
+      } as const;
+      update({ status: "completed", pendingRuntimeRequest: request });
+      expect(registry.get(threads.childThreadInputsAtom(ownerRef))).toEqual([]);
+      expect(registry.get(items)).toMatchObject([{ kind: "question", openOnly: false }]);
+      const cached = registry.get(threads.childPendingThreadsAtom(ownerRef));
+      readDetails.mockClear();
+
+      update({ status: "completed", pendingRuntimeRequest: request, tags: [COMPANY_MARKER_TAG] });
+      expect(registry.get(threads.childPendingThreadsAtom(ownerRef))).toBe(cached);
+      expect(registry.get(items)).toMatchObject([
+        { kind: "question", openOnly: true, title: "", worktreePath: null },
+      ]);
+      expect(readDetails).not.toHaveBeenCalled();
+
+      registry.set(hiddenThreadTagsAtom(environmentId), ["ETECH"]);
+      expect(registry.get(items)).toEqual([]);
+      update({ pendingRuntimeRequest: { ...request, userOnly: true } });
+      expect(registry.get(items)).toMatchObject([{ kind: "action", openOnly: true }]);
+      update({ pendingRuntimeRequest: { ...request, userOnly: true }, archivedAt: v2Now });
+      expect(registry.get(items)).toEqual([]);
+      expect(readDetails).not.toHaveBeenCalled();
+    } finally {
+      stop();
+      registry.dispose();
+    }
+  });
+
   it("reads a machine's threads as ungrouped while its Thread groups setting is off", () => {
     const { registry, threads, snapshotAtom, threadGroupsEnabledAtom } = makeHarness([
       environmentId,
@@ -520,6 +615,136 @@ describe("v2 thread shell lists", () => {
     registry.dispose();
   });
 
+  it("waits for the parent before surfacing an open delegated question", () => {
+    vi.useFakeTimers({ now: DateTime.toEpochMillis(v2Now) });
+    const { registry, threads, snapshotAtom } = makeHarness();
+    const parent = { ...v2ThreadShell, status: "running", activityRunStatus: "running" } as const;
+    const ref = { environmentId, threadId: parent.id };
+    const child = {
+      ...v2ThreadShell,
+      id: ThreadId.make("finished-worker"),
+      status: "completed",
+      activityRunStatus: null,
+      lineage: {
+        rootThreadId: parent.id,
+        parentThreadId: parent.id,
+        relationshipToParent: "subagent",
+      },
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("open-question"),
+        kind: "user_input",
+        blocking: false,
+        createdAt: v2Now,
+      },
+    } as const;
+    const question = {
+      requestId: child.pendingRuntimeRequest.id,
+      createdAt: DateTime.formatIso(v2Now),
+      questions: [],
+      dismissible: true,
+      responseCapability: "message",
+    } as const;
+    const approval = {
+      requestId: RuntimeRequestId.make("still-needs-approval"),
+      requestKind: "command",
+      createdAt: DateTime.formatIso(v2Now),
+      responseCapability: "live",
+    } as const;
+    const details = Atom.make<PendingThreadRequests | null>({
+      approvals: [approval],
+      userInputs: [question],
+    });
+    const items = createChildThreadPendingItemsAtom({
+      childPendingThreadsAtom: threads.childPendingThreadsAtom,
+      mountedChildPendingItemsAtom: createMountedChildPendingItemsAtom({
+        threadShellsAtom: threads.threadShellsAtom,
+        visibleThreadShellsAtom: threads.visibleThreadShellsAtom,
+      }),
+      visibleThreadShellsAtom: threads.visibleThreadShellsAtom,
+      pendingRequestsAtom: () => details,
+    })(ref);
+    const update = (next: OrchestrationV2ThreadShell) =>
+      registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [parent, next] });
+    update(child);
+    const stop = registry.mount(items);
+    try {
+      expect(registry.get(items).map((item) => item.kind)).toEqual(["approval"]);
+      vi.advanceTimersByTime(29_999);
+      expect(registry.get(items).map((item) => item.kind)).toEqual(["approval"]);
+      vi.advanceTimersByTime(1);
+      expect(registry.get(items).map((item) => item.kind)).toEqual(["approval", "question"]);
+      update({
+        ...child,
+        pendingRuntimeRequest: {
+          ...child.pendingRuntimeRequest,
+          id: RuntimeRequestId.make("user-only"),
+          userOnly: true,
+          createdAt: DateTime.nowUnsafe(),
+        },
+      });
+      expect(registry.get(items)).toMatchObject([{ kind: "action", openOnly: true }]);
+    } finally {
+      stop();
+      registry.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("rechecks the pending question when its deadline passes before subscribing", () => {
+    const requestAt = DateTime.toEpochMillis(v2Now);
+    vi.useFakeTimers({ now: requestAt + 29_999 });
+    const { registry, threads, snapshotAtom } = makeHarness();
+    const owner = { ...v2ThreadShell, status: "running", activityRunStatus: "running" } as const;
+    const ref = { environmentId, threadId: owner.id };
+    const requestId = RuntimeRequestId.make("deadline-race");
+    const worker = {
+      ...v2ThreadShell,
+      id: ThreadId.make("deadline-worker"),
+      lineage: {
+        ...owner.lineage,
+        parentThreadId: owner.id,
+        relationshipToParent: "subagent",
+      },
+      pendingRuntimeRequest: {
+        id: requestId,
+        kind: "user_input",
+        blocking: false,
+        createdAt: v2Now,
+      },
+    } satisfies OrchestrationV2ThreadShell;
+    const pending = Atom.make<PendingThreadRequests | null>({
+      approvals: [],
+      userInputs: [
+        {
+          requestId,
+          createdAt: DateTime.formatIso(v2Now),
+          questions: [],
+          dismissible: true,
+          responseCapability: "message",
+        },
+      ],
+    });
+    const items = createChildThreadPendingItemsAtom({
+      childPendingThreadsAtom: threads.childPendingThreadsAtom,
+      mountedChildPendingItemsAtom: createMountedChildPendingItemsAtom({
+        threadShellsAtom: threads.threadShellsAtom,
+        visibleThreadShellsAtom: threads.visibleThreadShellsAtom,
+      }),
+      visibleThreadShellsAtom: threads.visibleThreadShellsAtom,
+      pendingRequestsAtom: () => {
+        vi.setSystemTime(requestAt + 30_000);
+        return pending;
+      },
+    })(ref);
+    try {
+      registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [owner, worker] });
+      expect(registry.get(items)).toMatchObject([{ kind: "question", openOnly: false }]);
+    } finally {
+      registry.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it("gives a captain the first go at a thread's question, then keeps it with the user", () => {
     vi.useFakeTimers({ now: DateTime.toEpochMillis(v2Now) });
     try {
@@ -643,6 +868,253 @@ describe("v2 thread shell lists", () => {
       dispose();
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("drops native Captain content and subscriptions when a remote worker gains protection", () => {
+    const { registry, threads, snapshotAtom, connectionPhaseAtom, hiddenThreadTagsAtom } =
+      makeHarness([environmentId, remoteEnvironmentId]);
+    const captain = { ...v2ThreadShell, captain: { promotedAt: DateTime.formatIso(v2Now) } };
+    const ref = { environmentId, threadId: captain.id };
+    const workerRef = { environmentId: remoteEnvironmentId, threadId: ThreadId.make("worker") };
+    const delegate = {
+      ...v2ThreadShell,
+      id: ThreadId.make("intermediate-delegate"),
+      lineage: { ...captain.lineage, parentThreadId: captain.id, relationshipToParent: "subagent" },
+    } satisfies OrchestrationV2ThreadShell;
+    const worker = {
+      ...v2ThreadShell,
+      id: workerRef.threadId,
+      title: "Private repo title",
+      worktreePath: "/private/repo",
+      lastError: "Private runtime output",
+      latestVisibleMessage: {
+        id: MessageId.make("private-message"),
+        role: "assistant",
+        text: "Private transcript content",
+        updatedAt: v2Now,
+      },
+      pendingBackgroundTasks: [
+        { taskId: "wait", kind: "command", needsUserAction: true, command: "Private command" },
+      ],
+      status: "waiting",
+      delegatedFrom: { ...ref, threadId: delegate.id, title: delegate.title },
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("same-pending-approval"),
+        kind: "command",
+        createdAt: v2Now,
+      },
+    } satisfies OrchestrationV2ThreadShell;
+    const setWorker = (next: OrchestrationV2ThreadShell) =>
+      registry.set(snapshotAtom(remoteEnvironmentId), { ...v2ShellSnapshot, threads: [next] });
+    const details = Atom.make<PendingThreadRequests | null>({
+      approvals: [
+        {
+          requestId: worker.pendingRuntimeRequest.id,
+          requestKind: "command",
+          detail: "Private approval body",
+          createdAt: DateTime.formatIso(v2Now),
+          responseCapability: "live",
+        },
+      ],
+      userInputs: [],
+    });
+    const readDetails = vi.fn(() => details);
+    const readStructure = vi.fn(() => Atom.make(null));
+    const atoms = createCaptainRequestAtoms({
+      captainThreadInputsAtom: threads.captainThreadInputsAtom,
+      threadShellAtom: createRequestThreadShellAtom(threads.threadShellAtom, connectionPhaseAtom),
+      pendingRequestsAtom: readDetails,
+      quietThreadAtom: readStructure,
+      assistantMessageTextAtom: () => Atom.make(null),
+    });
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [captain, delegate] });
+    setWorker(worker);
+    const requests = atoms.captainRequestsAtom(ref);
+    const sideWork = createDirectChildWorkAtom({
+      threadShellsAtom: threads.threadShellsAtom,
+      visibleThreadShellsAtom: threads.visibleThreadShellsAtom,
+      captainRequestThreadsAtom: atoms.captainRequestThreadsAtom,
+    })(ref, true);
+    const stop = registry.mount(requests);
+    try {
+      expect(registry.get(requests).some((request) => request.thread.id === worker.id)).toBe(true);
+      readDetails.mockClear();
+      readStructure.mockClear();
+
+      setWorker({ ...worker, tags: [COMPANY_MARKER_TAG] });
+      expect(registry.get(requests)).toEqual([]);
+      const summary = registry.get(atoms.captainRequestThreadsAtom(ref));
+      expect(captainCounts({ id: captain.id, hasPendingUserInput: false }, summary).needsYou).toBe(
+        1,
+      );
+      expect(summary).toMatchObject([{ id: worker.id, title: "", worktreePath: null }]);
+      expect(JSON.stringify(summary)).not.toMatch(/Private|\/private/);
+      expect(registry.get(sideWork)?.attention).toContainEqual(
+        expect.objectContaining({
+          key: scopedThreadKey(workerRef),
+          kind: "escalated",
+          reason: "approval",
+          title: "",
+        }),
+      );
+      expect(registry.get(atoms.readOnlyCaptainPendingItemsAtom(ref))).toMatchObject([
+        {
+          thread: workerRef,
+          title: "",
+          worktreePath: null,
+          kind: "approval",
+          openOnly: true,
+          restrictsContent: true,
+        },
+      ]);
+      expect(readDetails).not.toHaveBeenCalledWith(workerRef);
+      expect(readStructure).not.toHaveBeenCalledWith(workerRef);
+
+      setWorker(worker);
+      expect(registry.get(requests)).toHaveLength(1);
+      readDetails.mockClear();
+      registry.set(connectionPhaseAtom(remoteEnvironmentId), "offline");
+      expect(registry.get(requests)).toEqual([]);
+      expect(registry.get(atoms.captainRequestThreadsAtom(ref))).toMatchObject([
+        { id: worker.id, connectionPhase: "offline" },
+      ]);
+      expect(registry.get(atoms.readOnlyCaptainPendingItemsAtom(ref))).toMatchObject([
+        { thread: workerRef, kind: "approval", openOnly: true },
+      ]);
+      expect(readDetails).not.toHaveBeenCalledWith(workerRef);
+      registry.set(connectionPhaseAtom(remoteEnvironmentId), "connected");
+      expect(registry.get(requests)).toHaveLength(1);
+      setWorker({ ...worker, tags: [COMPANY_MARKER_TAG] });
+      registry.set(hiddenThreadTagsAtom(remoteEnvironmentId), ["ETECH"]);
+      expect(registry.get(atoms.readOnlyCaptainPendingItemsAtom(ref))).toEqual([]);
+    } finally {
+      stop();
+      registry.dispose();
+    }
+  });
+
+  it("keeps a folded Captain selection through a disconnect and detail reload until it settles", () => {
+    const { registry, threads, snapshotAtom, connectionPhaseAtom } = makeHarness();
+    const captain = { ...v2ThreadShell, captain: { promotedAt: DateTime.formatIso(v2Now) } };
+    const ref = { environmentId, threadId: captain.id };
+    const worker = {
+      ...v2ThreadShell,
+      id: ThreadId.make("two-approvals"),
+      status: "waiting",
+      lineage: { ...captain.lineage, parentThreadId: captain.id, relationshipToParent: "subagent" },
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("approval-a"),
+        kind: "command",
+        createdAt: v2Now,
+      },
+    } satisfies OrchestrationV2ThreadShell;
+    const first = {
+      requestId: worker.pendingRuntimeRequest.id,
+      requestKind: "command",
+      createdAt: DateTime.formatIso(v2Now),
+      responseCapability: "live",
+    } as const;
+    const second = { ...first, requestId: RuntimeRequestId.make("approval-b") };
+    const details = Atom.make<PendingThreadRequests | null>({
+      approvals: [first, second],
+      userInputs: [],
+    });
+    const own = Atom.make<PendingThreadRequests | null>(null);
+    const atoms = createCaptainRequestAtoms({
+      captainThreadInputsAtom: threads.captainThreadInputsAtom,
+      threadShellAtom: createRequestThreadShellAtom(threads.threadShellAtom, connectionPhaseAtom),
+      pendingRequestsAtom: ({ threadId }) => (threadId === worker.id ? details : own),
+      quietThreadAtom: () => Atom.make(null),
+      assistantMessageTextAtom: () => Atom.make(null),
+    });
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [captain, worker] });
+    const shown = atoms.shownCaptainRequestAtom(ref);
+    const stop = registry.mount(shown);
+    try {
+      const selections = registry.get(atoms.captainRequestsAtom(ref));
+      expect(selections).toHaveLength(2);
+      pickCaptainRequest(registry, ref, selections[1]!.key, true);
+      expect(registry.get(shown)).toMatchObject({
+        index: 1,
+        request: { key: selections[1]!.key },
+        folded: true,
+      });
+
+      registry.set(connectionPhaseAtom(environmentId), "offline");
+      const offline = registry.get(shown);
+      const readonly = registry.get(atoms.readOnlyCaptainPendingItemsAtom(ref));
+      expect(readonly).toMatchObject([{ kind: "approval", openOnly: true }]);
+      expect(offline).toMatchObject({ index: 1, request: undefined, folded: true });
+      expect(
+        resolveCaptainOverlaySelection(mergeCaptainPendingEntries([], readonly), offline, null),
+      ).toMatchObject({ entry: { entryKind: "open", item: { openOnly: true } }, folded: true });
+      pickCaptainRequest(registry, ref, offline.key!, false);
+      expect(registry.get(shown)).toMatchObject({ key: offline.key, folded: false });
+      pickCaptainRequest(registry, ref, offline.key!, true);
+      registry.set(details, null);
+      registry.set(connectionPhaseAtom(environmentId), "connected");
+      expect(registry.get(shown)).toMatchObject({ index: 1, request: undefined, folded: true });
+      expect(registry.get(atoms.readOnlyCaptainPendingItemsAtom(ref))).toMatchObject([
+        { kind: "approval", openOnly: true },
+      ]);
+
+      registry.set(details, { approvals: [first, second], userInputs: [] });
+      expect(registry.get(shown)).toMatchObject({
+        index: 1,
+        request: { key: selections[1]!.key },
+        folded: true,
+      });
+      registry.set(details, { approvals: [first], userInputs: [] });
+      expect(registry.get(shown)).toMatchObject({
+        index: 0,
+        request: { key: selections[0]!.key },
+        folded: false,
+      });
+
+      // 队长自己发出的非阻塞问题也要保留位置，断开期间不保留正文。
+      const question = {
+        requestId: RuntimeRequestId.make("captain-input"),
+        responseCapability: "message",
+        responseMode: "message",
+        createdAt: DateTime.formatIso(v2Now),
+        dismissible: true,
+        questions: [
+          {
+            id: "next",
+            header: "Next",
+            question: "How should we continue?",
+            required: true,
+            allowCustomAnswer: true,
+            multiSelect: false,
+            options: [],
+          },
+        ],
+      } as const;
+      registry.set(own, { approvals: [], userInputs: [question] });
+      const ownKey = registry.get(atoms.captainRequestsAtom(ref))[1]!.key;
+      pickCaptainRequest(registry, ref, ownKey, true);
+      expect(registry.get(shown)).toMatchObject({
+        key: ownKey,
+        folded: true,
+        request: { question },
+      });
+      registry.set(connectionPhaseAtom(environmentId), "offline");
+      expect(registry.get(shown)).toMatchObject({ key: ownKey, folded: true, request: undefined });
+      registry.set(own, null);
+      registry.set(connectionPhaseAtom(environmentId), "connected");
+      expect(registry.get(shown)).toMatchObject({ key: ownKey, folded: true, request: undefined });
+      registry.set(own, { approvals: [], userInputs: [question] });
+      expect(registry.get(shown)).toMatchObject({
+        key: ownKey,
+        folded: true,
+        request: { question },
+      });
+      registry.set(own, { approvals: [], userInputs: [] });
+      expect(registry.get(shown)).toMatchObject({ key: selections[0]!.key, folded: false });
+    } finally {
+      stop();
+      registry.dispose();
     }
   });
 

@@ -175,7 +175,7 @@ describe("searchSettings", () => {
       "days-before-auto-settle",
       "linked-environments",
       "agent-feedback",
-      "fold-background-updates",
+      "captains",
     ]);
     expect(available.map((item) => item.id).filter((id) => gatedIds.has(id))).toEqual([]);
   });
@@ -217,7 +217,7 @@ describe("searchSettings", () => {
     expect(blockedInAllScope).toEqual([]);
   });
 
-  it("follows settings that left Labs and lists its hidden one only while shown", () => {
+  it("follows moved settings and always lists background folding in Labs", () => {
     expect(movedSettingsPath("/settings/labs", "boring-sidebar")).toBe("/settings/general");
     expect(movedSettingsPath("/settings/labs", "worktree-fast-checkout")).toBe(
       "/settings/worktrees",
@@ -238,7 +238,7 @@ describe("searchSettings", () => {
           hiddenSettingsVisible,
         }),
       ).map((item) => item.id);
-    expect(found(false)).toEqual([]);
+    expect(found(false)).toEqual(["fold-background-updates"]);
     expect(found(true)).toEqual(["fold-background-updates"]);
   });
 

@@ -44,6 +44,7 @@ export function LabsSettingsPanel() {
         <BackgroundCompactionRow />
         {isElectron && !isMacPlatform(navigator.platform) ? <KeepRunningInTrayRow /> : null}
         <DeleteOldToolCallsRow />
+        <FoldBackgroundUpdatesRow />
       </SettingsSection>
       <HiddenSettingsSection />
     </SettingsPageContainer>
@@ -70,7 +71,6 @@ function HiddenSettingsSection() {
       }
     >
       <CaptainsRow />
-      <FoldBackgroundUpdatesRow />
     </SettingsSection>
   );
 }

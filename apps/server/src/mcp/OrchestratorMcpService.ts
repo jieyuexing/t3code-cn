@@ -213,10 +213,13 @@ import {
   withoutAgentModePicks,
 } from "./delegatedTaskModes.ts";
 import {
+  assertCaptainMountedAccess,
   assertSendableThread,
   DEFAULT_WAIT_TIMEOUT_MS,
   MAX_WAIT_TIMEOUT_MS,
   assertTargetWithinLimits,
+  isCaptainCaller,
+  isCaptainMountedTarget,
   isLiveCallerShell,
   launchCommandId,
   readableDelegatedTaskId,
@@ -2041,13 +2044,20 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.mapError((error) => ToolFailures.atStage(error, "caller")));
 
   // A dispatcher thread holds thousands of tasks, each with its full prompt; read only the ones named.
+  const loadTaskRecords = (threadId: ThreadId, taskIds: ReadonlyArray<NodeId>) =>
+    threadManagement
+      .getThreadRecords(threadId, ["subagents"], { subagentIds: taskIds })
+      .pipe(
+        Effect.mapError((error) =>
+          failure(
+            "orchestration_error",
+            `Unable to read thread ${threadId}: ${errorMessage(error)}`,
+          ),
+        ),
+      );
+
   const loadTasks = (threadId: ThreadId, taskIds: ReadonlyArray<NodeId>) =>
-    threadManagement.getThreadRecords(threadId, ["subagents"], { subagentIds: taskIds }).pipe(
-      Effect.map(({ subagents }) => subagents),
-      Effect.mapError((error) =>
-        failure("orchestration_error", `Unable to read thread ${threadId}: ${errorMessage(error)}`),
-      ),
-    );
+    loadTaskRecords(threadId, taskIds).pipe(Effect.map(({ subagents }) => subagents));
 
   const loadCaller = Effect.fn("OrchestratorMcpService.loadCaller")(function* <K extends "runs">(
     scope: McpInvocationScope,
@@ -2223,6 +2233,7 @@ const make = Effect.gen(function* () {
           : `Thread ${threadId} was not found.`,
       );
     }
+    yield* assertCaptainMountedAccess(scope, parent?.thread, shell, threadManagement);
     const input = { projectId: shell.projectId, threadId: shell.id };
     // Acknowledging a caller's child-task result matches it against every run and transfer.
     if (
@@ -2665,7 +2676,10 @@ const make = Effect.gen(function* () {
     onDropped?: Effect.Effect<void>,
   ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
     yield* requireCapability(scope);
-    const task = (yield* loadTasks(scope.thread.threadId, [taskId])).find(
+    const { thread: caller, subagents: ownTasks } = yield* loadTaskRecords(scope.thread.threadId, [
+      taskId,
+    ]);
+    const task = ownTasks.find(
       (candidate) =>
         candidate.id === taskId &&
         candidate.origin === "app_owned" &&
@@ -2676,6 +2690,14 @@ const make = Effect.gen(function* () {
     }
     if (task.childThreadId === null) {
       return yield* readRemoteTask(scope, task, waitTimedOut, source);
+    }
+    if (isCaptainCaller(scope, caller)) {
+      const child = yield* threadManagement
+        .getThreadShell(task.childThreadId)
+        .pipe(Effect.mapError(threadManagementFailure));
+      if (child !== null) {
+        yield* assertCaptainMountedAccess(scope, caller, child, threadManagement);
+      }
     }
     const records = yield* threadManagement
       .getThreadRecords(
@@ -3152,16 +3174,18 @@ const make = Effect.gen(function* () {
     };
   });
 
-  const scheduledTaskRunModes = Effect.fn("OrchestratorMcpService.scheduledTaskRunModes")(
+  const scheduledTaskBoundThread = Effect.fn("OrchestratorMcpService.scheduledTaskBoundThread")(
     function* (task: ScheduledTask) {
-      const modes = [{ runtimeMode: task.runtimeMode, interactionMode: task.interactionMode }];
-      if (task.threadId === null) return modes;
+      if (task.threadId === null) return null;
       const bound = yield* threadManagement
         .getThreadShell(task.threadId)
         .pipe(Effect.mapError(threadManagementFailure));
-      return bound === null || bound.deletedAt !== null ? modes : [...modes, bound];
+      return bound?.deletedAt === null ? bound : null;
     },
   );
+
+  const scheduledTaskRunModes = (task: ScheduledTask, bound: OrchestrationV2ThreadShell | null) =>
+    bound === null ? [task] : [task, bound];
 
   const withinLimits = (
     limits: {
@@ -3193,26 +3217,32 @@ const make = Effect.gen(function* () {
         caller.parent === undefined
           ? scope.client?.access !== "read-only"
           : Exit.isSuccess(yield* Effect.exit(assertLiveCaller(scope, caller.parent)));
-      const modes = yield* scheduledTaskRunModes(task).pipe(Effect.option);
+      const bound = yield* scheduledTaskBoundThread(task).pipe(Effect.option);
       return scheduledTaskSummary(
         task,
         live &&
-          Option.isSome(modes) &&
-          modes.value.every((mode) => withinLimits(caller.limits, mode)),
+          Option.isSome(bound) &&
+          scheduledTaskRunModes(task, bound.value).every((mode) =>
+            withinLimits(caller.limits, mode),
+          ),
       );
     },
   );
 
-  const requireScheduledTaskWithinLimits = Effect.fn(
-    "OrchestratorMcpService.requireScheduledTaskWithinLimits",
+  const requireScheduledTaskWriteAccess = Effect.fn(
+    "OrchestratorMcpService.requireScheduledTaskWriteAccess",
   )(function* (
     task: ScheduledTask,
+    scope: McpInvocationScope,
+    caller: Pick<OrchestrationV2ThreadShell, "id" | "captain"> | undefined,
     limits: {
       readonly runtimeMode: RuntimeMode;
       readonly interactionMode: ProviderInteractionMode;
     },
   ) {
-    for (const modes of yield* scheduledTaskRunModes(task)) {
+    const bound = yield* scheduledTaskBoundThread(task);
+    if (bound !== null) yield* assertCaptainMountedAccess(scope, caller, bound, threadManagement);
+    for (const modes of scheduledTaskRunModes(task, bound)) {
       yield* resolveRuntimeMode(limits.runtimeMode, modes.runtimeMode);
       yield* resolveInteractionMode(limits.interactionMode, modes.interactionMode);
     }
@@ -3225,6 +3255,8 @@ const make = Effect.gen(function* () {
    */
   const loadScheduledTask = Effect.fn("OrchestratorMcpService.loadScheduledTask")(function* (
     scheduledTaskId: ScheduledTask["id"],
+    scope: McpInvocationScope,
+    caller: Pick<OrchestrationV2ThreadShell, "id" | "captain"> | undefined,
     limits: {
       readonly runtimeMode: RuntimeMode;
       readonly interactionMode: ProviderInteractionMode;
@@ -3241,7 +3273,7 @@ const make = Effect.gen(function* () {
     if (task === undefined) {
       return yield* failure("task_not_found", `Scheduled task ${scheduledTaskId} was not found.`);
     }
-    yield* requireScheduledTaskWithinLimits(task, limits);
+    yield* requireScheduledTaskWriteAccess(task, scope, caller, limits);
     return task;
   });
 
@@ -3321,7 +3353,9 @@ const make = Effect.gen(function* () {
             ),
           );
         const replayed = tasks.find((candidate) => candidate.id === replayedId);
-        if (replayed !== undefined) yield* requireScheduledTaskWithinLimits(replayed, limits);
+        if (replayed !== undefined) {
+          yield* requireScheduledTaskWriteAccess(replayed, scope, parent?.thread, limits);
+        }
       }
       const { task } = yield* scheduledTasks
         .upsert(upsertInput)
@@ -3343,26 +3377,42 @@ const make = Effect.gen(function* () {
               failure("orchestration_error", `Could not list scheduled tasks: ${error.message}`),
             ),
           );
-        return {
-          tasks: tasks
-            .filter(
-              (task) =>
-                (projectId === undefined || task.projectId === projectId) &&
-                (input.scheduledTaskId === undefined || task.id === input.scheduledTaskId),
+        const matching = tasks.filter(
+          (task) =>
+            (projectId === undefined || task.projectId === projectId) &&
+            (input.scheduledTaskId === undefined || task.id === input.scheduledTaskId),
+        );
+        const caller = parent?.thread;
+        const visible = isCaptainCaller(scope, caller)
+          ? yield* Effect.filter(matching, (task) =>
+              Effect.gen(function* () {
+                const bound = yield* scheduledTaskBoundThread(task);
+                return (
+                  bound === null ||
+                  !(yield* isCaptainMountedTarget(scope, caller, bound, threadManagement))
+                );
+              }),
             )
-            .map((task) => {
-              const summary = scheduledTaskSummary(task, false);
-              if (input.scheduledTaskId !== undefined) return summary;
-              const { prompt: _prompt, ...row } = summary;
-              return row;
-            }),
+          : matching;
+        return {
+          tasks: visible.map((task) => {
+            const summary = scheduledTaskSummary(task, false);
+            if (input.scheduledTaskId !== undefined) return summary;
+            const { prompt: _prompt, ...row } = summary;
+            return row;
+          }),
         };
       },
     ),
     updateScheduledTask: Effect.fn("OrchestratorMcpService.updateScheduledTask")(
       function* (scope, input) {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
-        const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
+        const existing = yield* loadScheduledTask(
+          input.scheduledTaskId,
+          scope,
+          parent?.thread,
+          limits,
+        );
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
         if (
           input.bindToCurrentThread === true &&
@@ -3441,7 +3491,12 @@ const make = Effect.gen(function* () {
     deleteScheduledTask: Effect.fn("OrchestratorMcpService.deleteScheduledTask")(
       function* (scope, input) {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
-        const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
+        const existing = yield* loadScheduledTask(
+          input.scheduledTaskId,
+          scope,
+          parent?.thread,
+          limits,
+        );
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
         yield* scheduledTasks
           .delete({ id: existing.id })

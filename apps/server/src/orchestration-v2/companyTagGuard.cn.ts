@@ -38,12 +38,12 @@ export function applyThreadTagSet(
  */
 export const subagentAncestors =
   /* Runs inside the caller's span. */
-  Effect.fnUntraced(function* <E, R>(
+  Effect.fnUntraced(function* <T extends Pick<OrchestrationV2AppThread, "id" | "lineage">, E, R>(
     thread: Pick<OrchestrationV2AppThread, "id" | "lineage">,
-    findThread: (id: ThreadId) => Effect.Effect<OrchestrationV2AppThread | null, E, R>,
-    until?: (ancestor: OrchestrationV2AppThread) => boolean,
+    findThread: (id: ThreadId) => Effect.Effect<T | null, E, R>,
+    until?: (ancestor: T) => boolean,
   ) {
-    const ancestors: Array<OrchestrationV2AppThread> = [];
+    const ancestors: Array<T> = [];
     const seen = new Set([thread.id]);
     let { lineage } = thread;
     while (lineage.relationshipToParent === "subagent") {

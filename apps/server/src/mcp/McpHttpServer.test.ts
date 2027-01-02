@@ -2263,6 +2263,9 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         tool("delegate_task", "Delegates a task."),
         tool("preview_open", "Opens a browser preview."),
         tool("schedule_task", "Schedules a task."),
+        tool("t3_mounted_care", "Looks after mounted sessions."),
+        tool("t3_thread_update", "Updates a thread."),
+        tool("t3_thread_group", "Groups a thread."),
         oversizedTool,
         smallBudgetTool,
         disabledTool,
@@ -2311,6 +2314,9 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
               delegate_task: reads,
               preview_open: reads,
               schedule_task: reads,
+              t3_mounted_care: reads,
+              t3_thread_update: reads,
+              t3_thread_group: reads,
               oversized_budget_tool: reads,
               small_budget_tool: reads,
               disabled_secret: reads,
@@ -2414,15 +2420,23 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "preview_open",
         "schedule_task",
         "small_budget_tool",
+        "t3_mounted_care",
+        "t3_thread_group",
+        "t3_thread_update",
       ]);
       // A captain has its own short list whatever its client defers, and calls nothing else.
       const captain = yield* session(captainToken, "deferred-proxy");
-      expect(yield* captain.listed).toEqual(["delegate_task", "schedule_task"]);
+      expect(yield* captain.listed).toEqual(["delegate_task", "schedule_task", "t3_mounted_care"]);
       expect((yield* captain.call("schedule_task", {})).result?.structuredContent).toEqual({
+        ok: true,
+      });
+      expect((yield* captain.call("t3_mounted_care", {})).result?.structuredContent).toEqual({
         ok: true,
       });
       for (const [name, args] of [
         ["preview_open", {}],
+        ["t3_thread_update", {}],
+        ["t3_thread_group", {}],
         ["tool_call", { name: "preview_open", arguments: {} }],
       ] as const) {
         expect((yield* captain.call(name, args)).error?.message).toContain("delegate the work");
@@ -2547,6 +2561,9 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "preview_open",
         "schedule_task",
         "small_budget_tool",
+        "t3_mounted_care",
+        "t3_thread_group",
+        "t3_thread_update",
       ]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),

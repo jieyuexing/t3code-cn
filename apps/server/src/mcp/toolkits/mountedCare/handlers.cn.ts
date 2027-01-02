@@ -10,6 +10,7 @@ import type * as Tool from "effect/ai/Tool";
 
 import {
   actorFence,
+  CAPTAIN_MOUNTED_READ_ONLY,
   hiddenByMode,
   inverseOperation,
   listMounted,
@@ -127,7 +128,8 @@ const stateOperation = (thread: OrchestrationV2ThreadShell): MountedOperation =>
 
 /** 只读：不动自动附带的游标，读到一半失败也不会吞掉变化。 */
 const readProgress = Effect.fn("mcp.mountedCare.progress")(function* (input: Input) {
-  const { viewer, caller, since } = yield* callerContext();
+  const { viewer, caller, since, scope } = yield* callerContext();
+  const captain = scope.capabilities.has("captain") || caller.captain != null;
   const care = yield* MountedCare;
   const mounted = (yield* listMounted(viewer).pipe(Effect.mapError(unavailable))).filter(
     ({ thread }) => input.threadId === undefined || thread.id === input.threadId,
@@ -179,12 +181,16 @@ const readProgress = Effect.fn("mcp.mountedCare.progress")(function* (input: Inp
           settled: snapshot.settled,
           latestRound: run?.status ?? null,
           changes,
-          version: yield* care.issueVersion(caller.id, thread.id, sequence),
           ...(background === undefined ? {} : { background }),
-          blocked: {
-            ...(rename === null ? {} : { rename }),
-            ...(state === null ? {} : { [operation]: state }),
-          },
+          ...(captain
+            ? {}
+            : {
+                version: yield* care.issueVersion(caller.id, thread.id, sequence),
+                blocked: {
+                  ...(rename === null ? {} : { rename }),
+                  ...(state === null ? {} : { [operation]: state }),
+                },
+              }),
           ...(excerpt === "" ? {} : { untrustedExcerpt: excerpt }),
         };
       }),
@@ -322,7 +328,18 @@ const commandFor = (input: {
 const iso = (value: DateTime.Utc | null | undefined) =>
   value == null ? null : DateTime.formatIso(value);
 
+const refuseCaptainWrite = Effect.fn("mcp.mountedCare.refuseCaptainWrite")(function* () {
+  const { scope, caller } = yield* readCaller();
+  if (scope.capabilities.has("captain") || caller?.captain != null) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: CAPTAIN_MOUNTED_READ_ONLY,
+    });
+  }
+});
+
 const maintain = Effect.fn("mcp.mountedCare.maintain")(function* (input: Input) {
+  yield* refuseCaptainWrite();
   const threadId = yield* needed(input.threadId, "threadId");
   const operation = yield* needed(input.operation, "operation");
   const reason = yield* needed(input.reason, "reason");
@@ -415,6 +432,7 @@ const maintain = Effect.fn("mcp.mountedCare.maintain")(function* (input: Input) 
 });
 
 const undo = Effect.fn("mcp.mountedCare.undo")(function* (input: Input) {
+  yield* refuseCaptainWrite();
   const recordId = yield* needed(input.recordId, "recordId");
   const care = yield* MountedCare;
   const own = yield* callerContext();

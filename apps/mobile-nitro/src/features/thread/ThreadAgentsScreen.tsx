@@ -6,7 +6,11 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import { researchHiddenKeysAtom } from "../../state/researchVisibility.cn.ts";
-import { MountedChildren } from "../research/MountedChildren.cn.tsx";
+import {
+  MountedChildren,
+  useHasMountedChildren,
+  useMountedChildren,
+} from "../research/MountedChildren.cn.tsx";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import {
@@ -131,6 +135,7 @@ function useMountThreadFamily(threadRef: ScopedThreadRef | null, scope: "badge" 
 
 export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolean {
   useMountThreadFamily(threadRef, "badge");
+  const hasMountedChildren = useHasMountedChildren(threadRef);
   const excludedChildIds = useAtomValue(
     threadRef === null
       ? NO_EXCLUDED_CHILDREN
@@ -154,14 +159,21 @@ export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolea
   );
   return useMemo(() => {
     if (threadRef === null) return false;
-    if (hasRunningSubagent) return true;
+    if (hasRunningSubagent || hasMountedChildren) return true;
     return hasAnyThreadSubagents({
       currentThreadId: threadRef.threadId,
       projection: subagentsSource,
       shells: descendantShells,
       excludedChildIds,
     });
-  }, [descendantShells, excludedChildIds, hasRunningSubagent, subagentsSource, threadRef]);
+  }, [
+    descendantShells,
+    excludedChildIds,
+    hasMountedChildren,
+    hasRunningSubagent,
+    subagentsSource,
+    threadRef,
+  ]);
 }
 
 /**
@@ -625,27 +637,31 @@ function VisibleThreadAgentsScreen(props: { readonly inspector?: ThreadAgentsIns
     return map;
   }, [descendantShells, parentShell]);
 
-  const overview = useMemo(
-    () =>
-      deriveThreadSubagentsOverview({
-        currentThreadId: threadRef.threadId,
-        projection: subagentsSource,
-        shells: descendantShells,
-        excludedChildIds,
-        isThreadHidden: (id) => hidden.has(threadKey({ environmentId, threadId: id })),
-        isRemoteThreadHidden: (ref) => hidden.has(threadKey(ref)),
-        resolve: m,
-      }),
-    [
-      descendantShells,
-      environmentId,
+  const mountedChildren = useMountedChildren(threadRef);
+  const overview = useMemo(() => {
+    const mountedIds = new Set(mountedChildren.map((child) => child.id));
+    return deriveThreadSubagentsOverview({
+      currentThreadId: threadRef.threadId,
+      projection: subagentsSource,
+      shells: descendantShells,
       excludedChildIds,
-      hidden,
-      m,
-      subagentsSource,
-      threadRef.threadId,
-    ],
-  );
+      isThreadHidden: (id) =>
+        mountedIds.has(id) || hidden.has(threadKey({ environmentId, threadId: id })),
+      isRemoteThreadHidden: (ref) =>
+        (ref.environmentId === environmentId && mountedIds.has(ref.threadId)) ||
+        hidden.has(threadKey(ref)),
+      resolve: m,
+    });
+  }, [
+    descendantShells,
+    environmentId,
+    excludedChildIds,
+    hidden,
+    m,
+    mountedChildren,
+    subagentsSource,
+    threadRef.threadId,
+  ]);
   const deliveries = useThreadAgentDeliveries(threadRef, overview.rows);
   const requests = useAtomValue(
     isCaptain ? captainRequestsAtom(threadRef) : NO_CAPTAIN_REQUESTS_ATOM,
@@ -810,17 +826,26 @@ function VisibleThreadAgentsScreen(props: { readonly inspector?: ThreadAgentsIns
       <ScrollPage lazy paddingHorizontal={20} paddingTop={8} paddingBottom={24}>
         <MountedChildren
           key="mounted"
-          threadRef={threadRef}
+          mounts={mountedChildren}
           read={read}
+          note={
+            isCaptain
+              ? m(
+                  msg(
+                    "Manual mounts stay under your control. Captain stop, remove, and delete actions do not affect them.",
+                  ),
+                )
+              : null
+          }
           onOpen={(threadId, title) => open({ environmentId, threadId }, title)}
         />
         <View key="delegated" layout={{ gap: 4, paddingBottom: 8 }}>
           <Text fontSize={14} fontWeight="medium">
-            {copy.delegated}
+            {isCaptain ? m(msg("Managed by captain")) : copy.delegated}
           </Text>
-          {sections.length > 0 ? (
+          {sections.length > 0 || isCaptain ? (
             <Text fontSize={13} color={theme.muted} numberOfLines={0}>
-              {read === "failed"
+              {read === "failed" && sections.length > 0
                 ? `${copy.delegatedHelp}\n${copy.unavailable}`
                 : copy.delegatedHelp}
             </Text>

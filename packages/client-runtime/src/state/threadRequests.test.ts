@@ -11,7 +11,11 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import {
+  ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
+  type OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import { COMPANY_MARKER_TAG, researchTagFor } from "@t3tools/contracts/threadTags";
 import { describe, expect, it, vi } from "vite-plus/test";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -25,7 +29,14 @@ import {
 import { v2Now, v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import {
   createQuestionHistoryProjector,
-  createChildThreadApprovalsAtom,
+  createChildThreadPendingItemsAtom,
+  createMountedChildPendingItemsAtom,
+  deriveMountedPendingItems,
+  hasOwnBlockingPending,
+  mergeCaptainPendingEntries,
+  resolveCaptainOverlaySelection,
+  selectShownPendingItem,
+  type ChildPendingItem,
   type PendingThreadRequests,
   derivePendingThreadRequests,
   approvalTextParts,
@@ -43,6 +54,7 @@ import {
   type ThreadRequestsResolved,
   type ThreadPendingApproval,
 } from "./threadRequests.ts";
+import type { CaptainRequest } from "./captain.ts";
 
 const requestId = RuntimeRequestId.make("async-question");
 const nodeId = NodeId.make("async-question-node");
@@ -480,62 +492,6 @@ describe("question history through exact row replacements", () => {
   });
 });
 
-it("loads only child approvals and retains their destination across environments", () => {
-  const local = EnvironmentId.make("local");
-  const remote = EnvironmentId.make("remote");
-  const parent = { environmentId: local, threadId: ThreadId.make("parent") };
-  const childId = ThreadId.make("child");
-  const children = Atom.make(
-    [local, remote].map((environmentId) => ({
-      ...presentThreadShell(environmentId, v2ThreadShell),
-      id: childId,
-      title: environmentId,
-      hasPendingApprovals: true,
-    })),
-  );
-  const details = Atom.family((key: string) =>
-    Atom.make<PendingThreadRequests | null>({
-      approvals: [
-        {
-          requestId: RuntimeRequestId.make(key),
-          requestKind: "command",
-          createdAt: "2026-10-19T00:00:00Z",
-          responseCapability: "live",
-        },
-      ],
-      userInputs: [],
-    }),
-  );
-  const readDetails = vi.fn((ref: ScopedThreadRef) => details(threadKey(ref)));
-  const approvalsAtom = createChildThreadApprovalsAtom({
-    childThreadInputsAtom: () => children,
-    pendingRequestsAtom: readDetails,
-  });
-  const registry = AtomRegistry.make();
-  const unmount = registry.mount(approvalsAtom(parent));
-  const pending = registry.get(approvalsAtom(parent));
-  expect(pending.map((entry) => entry.thread)).toEqual(
-    [local, remote].map((environmentId) => ({ environmentId, threadId: childId })),
-  );
-  expect(pending.map((entry) => entry.title)).toEqual(["local", "remote"]);
-  registry.set(details(threadKey({ environmentId: remote, threadId: childId })), {
-    approvals: [],
-    userInputs: [],
-  });
-  expect(registry.get(approvalsAtom(parent))).toEqual([pending[0]]);
-  readDetails.mockClear();
-  registry.set(
-    children,
-    registry
-      .get(children)
-      .map((child) => ({ ...child, hasPendingApprovals: false, hasPendingUserInput: true })),
-  );
-  expect(registry.get(approvalsAtom(parent))).toEqual([]);
-  expect(readDetails).not.toHaveBeenCalled();
-  unmount();
-  registry.dispose();
-});
-
 it("names the characters of an approval that a screen would not draw", () => {
   const named = (text: string) =>
     approvalTextParts(text)
@@ -603,4 +559,569 @@ it("shows the beginning and the end of approval text that passes its limit", () 
     expect(hiddenLength > 0).toBe(text.length > limit.length);
     expect(`${read(parts)}|${read(tail)}`).not.toMatch(/\p{Cs}/u);
   }
+});
+
+describe("unified child and mounted pending items", () => {
+  const envA = EnvironmentId.make("env-a");
+  const envB = EnvironmentId.make("env-b");
+  const ownerId = ThreadId.make("owner");
+  const ownerRef = { environmentId: envA, threadId: ownerId };
+  const makeShell = (
+    environmentId: EnvironmentId,
+    id: ThreadId,
+    overrides: Partial<typeof v2ThreadShell> = {},
+  ) =>
+    presentThreadShell(environmentId, {
+      ...v2ThreadShell,
+      id,
+      title: `${environmentId}:${id}`,
+      lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
+      ...overrides,
+    });
+  const makeApproval = (id: string): ThreadPendingApproval => ({
+    requestId: RuntimeRequestId.make(id),
+    requestKind: "command",
+    detail: `secret-cmd-${id}`,
+    createdAt: "2026-10-19T00:00:00Z",
+    responseCapability: "live",
+  });
+  const makeQuestion = (id: string) => ({
+    requestId: RuntimeRequestId.make(id),
+    createdAt: "2026-10-19T00:00:00Z",
+    responseCapability: "live" as const,
+    dismissible: true,
+    questions: [
+      {
+        id: "q1",
+        header: "Choice",
+        question: `secret-question-${id}`,
+        required: true,
+        allowCustomAnswer: true,
+        multiSelect: false,
+        options: [{ label: "Yes", value: "yes", description: "Confirm" }],
+      },
+    ],
+  });
+
+  it("summarizes directly mounted children as open-only and ignores ordinary background waits", () => {
+    const owner = makeShell(envA, ownerId);
+    const mountTag = researchTagFor(ownerId);
+    const mountedApproval = makeShell(envA, ThreadId.make("m-approval"), {
+      tags: [mountTag],
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("req-m-1"),
+        kind: "command",
+        createdAt: v2Now,
+      },
+    });
+    const mountedPlan = makeShell(envA, ThreadId.make("m-plan"), {
+      tags: [mountTag],
+      hasActionableProposedPlan: true,
+    });
+    const mountedUserOnly = makeShell(envA, ThreadId.make("m-user-only"), {
+      tags: [mountTag],
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("req-m-secret"),
+        kind: "user_input",
+        createdAt: v2Now,
+        userOnly: true,
+      },
+    });
+    const mountedAction = makeShell(envA, ThreadId.make("m-action"), {
+      tags: [mountTag],
+      pendingBackgroundTasks: [
+        {
+          taskId: "bg-user",
+          kind: "background_task",
+          needsUserAction: true,
+        },
+      ],
+    });
+    const mountedBgWait = makeShell(envA, ThreadId.make("m-bg-wait"), {
+      tags: [mountTag],
+      blockedOnThreadWait: true,
+      pendingBackgroundTasks: [{ taskId: "bg-cmd", kind: "command" }],
+    });
+    const mountedBgErrWait = makeShell(envA, ThreadId.make("m-bg-err"), {
+      tags: [mountTag],
+      status: "waiting",
+      lastErrorCode: ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
+    });
+    const mountedAuthRefresh = makeShell(envA, ThreadId.make("m-auth"), {
+      tags: [mountTag],
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("req-auth"),
+        kind: "auth_refresh",
+        createdAt: v2Now,
+      },
+    });
+    const mountedHidden = makeShell(envA, ThreadId.make("m-hidden"), {
+      tags: [mountTag, COMPANY_MARKER_TAG],
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("req-hidden"),
+        kind: "command",
+        createdAt: v2Now,
+      },
+    });
+    const mountedCompanyVisible = makeShell(envA, ThreadId.make("m-company"), {
+      tags: [mountTag, COMPANY_MARKER_TAG],
+      hasActionableProposedPlan: true,
+    });
+    const crossEnvMount = makeShell(envB, ThreadId.make("m-cross"), {
+      tags: [mountTag],
+      hasActionableProposedPlan: true,
+    });
+    const all = [
+      owner,
+      mountedApproval,
+      mountedPlan,
+      mountedUserOnly,
+      mountedAction,
+      mountedBgWait,
+      mountedBgErrWait,
+      mountedAuthRefresh,
+      mountedHidden,
+      mountedCompanyVisible,
+      crossEnvMount,
+    ];
+    // Hidden child omitted from visible list; company-visible remains visible but restricted.
+    const visible = all.filter((thread) => thread.id !== mountedHidden.id);
+    const items = deriveMountedPendingItems({ ownerRef, threads: all, visibleThreads: visible });
+    expect(items.every((item) => item.source === "mounted" && item.openOnly)).toBe(true);
+    expect(items.map((item) => [item.thread.threadId, item.kind, item.restrictsContent])).toEqual([
+      [mountedApproval.id, "approval", false],
+      [mountedPlan.id, "plan", false],
+      [mountedUserOnly.id, "action", false],
+      [mountedAction.id, "action", false],
+      [mountedCompanyVisible.id, "plan", true],
+    ]);
+  });
+
+  it("summarizes a mounted thread's descendant wait and targets only the mount", () => {
+    const owner = makeShell(envA, ownerId);
+    const mount = makeShell(envA, ThreadId.make("mounted-parent"), {
+      tags: [researchTagFor(owner.id)],
+      hasActionableProposedPlan: true,
+    });
+    const sensitiveChild = makeShell(envA, ThreadId.make("private-descendant"), {
+      title: "Private request details",
+      lineage: {
+        rootThreadId: mount.id,
+        parentThreadId: mount.id,
+        relationshipToParent: "subagent",
+      },
+    });
+    for (const [rollup, kind] of [
+      ["approval", "approval"],
+      ["user_input", "question"],
+    ] as const) {
+      const threads = [owner, { ...mount, pendingSubagentRequest: rollup }, sensitiveChild];
+      const items = deriveMountedPendingItems({ ownerRef, threads, visibleThreads: threads });
+      expect(items).toMatchObject([
+        {
+          source: "mounted",
+          openOnly: true,
+          kind,
+          thread: { environmentId: envA, threadId: mount.id },
+          title: mount.title,
+        },
+        { kind: "plan", openOnly: true, thread: { environmentId: envA, threadId: mount.id } },
+      ]);
+      expect(JSON.stringify(items)).not.toContain(sensitiveChild.title);
+      expect(JSON.stringify(items)).not.toContain(sensitiveChild.id);
+    }
+  });
+
+  it("combines delegated and mounted items, deduplicates, guards company leaks and unloaded state", () => {
+    const owner = makeShell(envA, ownerId);
+    const mountTag = researchTagFor(ownerId);
+    const sharedId = ThreadId.make("shared-child");
+    const delegatedLocal = makeShell(envA, sharedId, {
+      tags: [mountTag],
+      delegatedFrom: { ...ownerRef, title: "Owner" },
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("req-shared"),
+        kind: "command",
+        createdAt: v2Now,
+      },
+    });
+    const delegatedRemoteSameId = makeShell(envB, sharedId, {
+      delegatedFrom: { ...ownerRef, title: "Owner" },
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("req-remote"),
+        kind: "user_input",
+        createdAt: v2Now,
+      },
+    });
+    const delegatedRestricted = makeShell(envA, ThreadId.make("d-company"), {
+      tags: [COMPANY_MARKER_TAG],
+      lineage: { rootThreadId: ownerId, parentThreadId: ownerId, relationshipToParent: "subagent" },
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("req-secret-company"),
+        kind: "command",
+        createdAt: v2Now,
+      },
+    });
+    const delegatedUnloaded = makeShell(envA, ThreadId.make("d-loading"), {
+      lineage: { rootThreadId: ownerId, parentThreadId: ownerId, relationshipToParent: "subagent" },
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("req-loading"),
+        kind: "command",
+        createdAt: v2Now,
+      },
+    });
+    const mountedOnly = makeShell(envA, ThreadId.make("m-only"), {
+      tags: [mountTag],
+      hasActionableProposedPlan: true,
+    });
+    const hiddenDelegated = makeShell(envA, ThreadId.make("d-hidden"), {
+      lineage: { rootThreadId: ownerId, parentThreadId: ownerId, relationshipToParent: "subagent" },
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("req-hidden"),
+        kind: "command",
+        createdAt: v2Now,
+      },
+    });
+
+    const allThreads = [
+      owner,
+      delegatedLocal,
+      delegatedRemoteSameId,
+      delegatedRestricted,
+      delegatedUnloaded,
+      mountedOnly,
+      hiddenDelegated,
+    ];
+    const visibleThreadsAtom = Atom.make(
+      allThreads.filter((thread) => thread.id !== hiddenDelegated.id),
+    );
+    const allThreadsAtom = Atom.make(allThreads);
+    const childInputsAtom = Atom.make([
+      delegatedLocal,
+      delegatedRemoteSameId,
+      delegatedRestricted,
+      delegatedUnloaded,
+      hiddenDelegated,
+    ]);
+    const detailMap = Atom.family((key: string) => {
+      if (key === threadKey({ environmentId: envA, threadId: sharedId })) {
+        return Atom.make<PendingThreadRequests | null>({
+          approvals: [makeApproval("req-shared")],
+          userInputs: [],
+        });
+      }
+      if (key === threadKey({ environmentId: envB, threadId: sharedId })) {
+        return Atom.make<PendingThreadRequests | null>({
+          approvals: [],
+          userInputs: [makeQuestion("req-remote")],
+        });
+      }
+      return Atom.make<PendingThreadRequests | null>(null);
+    });
+    const readDetails = vi.fn((ref: ScopedThreadRef): Atom.Atom<PendingThreadRequests | null> =>
+      detailMap(threadKey(ref)),
+    );
+    const itemsAtom = createChildThreadPendingItemsAtom({
+      childPendingThreadsAtom: () => childInputsAtom,
+      mountedChildPendingItemsAtom: createMountedChildPendingItemsAtom({
+        threadShellsAtom: allThreadsAtom,
+        visibleThreadShellsAtom: visibleThreadsAtom,
+      }),
+      visibleThreadShellsAtom: visibleThreadsAtom,
+      pendingRequestsAtom: readDetails,
+    });
+
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(itemsAtom(ownerRef));
+    const items = registry.get(itemsAtom(ownerRef));
+    expect(
+      items.map((item) => [
+        item.thread.environmentId,
+        item.thread.threadId,
+        item.source,
+        item.kind,
+        item.openOnly,
+        item.openOnly && item.restrictsContent,
+      ]),
+    ).toEqual([
+      [envA, sharedId, "delegated", "approval", false, false],
+      [envB, sharedId, "delegated", "question", false, false],
+      [envA, delegatedRestricted.id, "delegated", "approval", true, true],
+      [envA, delegatedUnloaded.id, "delegated", "approval", true, false],
+      [envA, mountedOnly.id, "mounted", "plan", true, false],
+    ]);
+    // Never read details for mounted-only, hidden, or company-restricted children.
+    const queriedKeys = readDetails.mock.calls.map(([ref]) => threadKey(ref));
+    expect(queriedKeys).not.toContain(threadKey({ environmentId: envA, threadId: mountedOnly.id }));
+    expect(queriedKeys).not.toContain(
+      threadKey({ environmentId: envA, threadId: hiddenDelegated.id }),
+    );
+    expect(queriedKeys).not.toContain(
+      threadKey({ environmentId: envA, threadId: delegatedRestricted.id }),
+    );
+
+    // Owner hidden -> everything disappears.
+    registry.set(
+      visibleThreadsAtom,
+      registry.get(visibleThreadsAtom).filter((thread) => thread.id !== ownerId),
+    );
+    expect(registry.get(itemsAtom(ownerRef))).toEqual([]);
+    unmount();
+    registry.dispose();
+  });
+
+  it("drops hidden, archived and detached mounts despite an unchanged navigation list", () => {
+    const owner = makeShell(envA, ownerId);
+    const mounted = makeShell(envA, ThreadId.make("m-1"), {
+      tags: [researchTagFor(ownerId)],
+      hasActionableProposedPlan: true,
+    });
+    const allAtom = Atom.make([owner, mounted]);
+    const visibleAtom = Atom.make([owner, mounted]);
+    const mountedAtom = createMountedChildPendingItemsAtom({
+      threadShellsAtom: allAtom,
+      visibleThreadShellsAtom: visibleAtom,
+      listedThreadShellsAtom: Atom.make([owner, mounted]),
+    })(ownerRef);
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(mountedAtom);
+    try {
+      expect(registry.get(mountedAtom)).toMatchObject([{ openOnly: true, kind: "plan" }]);
+      registry.set(visibleAtom, [owner]);
+      expect(registry.get(mountedAtom)).toEqual([]);
+
+      registry.set(visibleAtom, [owner, mounted]);
+      const archived = makeShell(envA, mounted.id, {
+        tags: [researchTagFor(ownerId)],
+        hasActionableProposedPlan: true,
+        archivedAt: v2Now,
+      });
+      registry.set(visibleAtom, [owner, archived]);
+      expect(registry.get(mountedAtom)).toEqual([]);
+      registry.set(visibleAtom, [owner, mounted]);
+      expect(registry.get(mountedAtom)).toHaveLength(1);
+
+      const detached = makeShell(envA, mounted.id, { hasActionableProposedPlan: true });
+      registry.set(allAtom, [owner, detached]);
+      registry.set(visibleAtom, [owner, detached]);
+      expect(registry.get(mountedAtom)).toEqual([]);
+    } finally {
+      unmount();
+      registry.dispose();
+    }
+  });
+
+  it("merges native captain requests with mounted items without duplicating or altering captain", () => {
+    const worker = makeShell(envA, ThreadId.make("worker"), {
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("req-w"),
+        kind: "command",
+        createdAt: v2Now,
+      },
+    });
+    const mountedOnly = makeShell(envA, ThreadId.make("m-only"), {
+      tags: [researchTagFor(ownerId)],
+      hasActionableProposedPlan: true,
+    });
+    const captainRequests: CaptainRequest[] = [
+      {
+        kind: "approval",
+        key: `${threadKey({ environmentId: envA, threadId: worker.id })}:req-w`,
+        thread: worker,
+        approval: makeApproval("req-w"),
+      },
+    ];
+    const mountedDup = deriveMountedPendingItems({
+      ownerRef,
+      threads: [
+        makeShell(envA, ownerId),
+        makeShell(envA, worker.id, {
+          tags: [researchTagFor(ownerId)],
+          pendingRuntimeRequest: worker.source.pendingRuntimeRequest,
+        }),
+        mountedOnly,
+      ],
+      visibleThreads: [
+        makeShell(envA, ownerId),
+        makeShell(envA, worker.id, {
+          tags: [researchTagFor(ownerId)],
+          pendingRuntimeRequest: worker.source.pendingRuntimeRequest,
+        }),
+        mountedOnly,
+      ],
+    });
+    const plan = mountedDup.find((item) => item.kind === "plan")!;
+    const protectedDelegation = {
+      ...plan,
+      source: "delegated",
+      restrictsContent: true,
+      title: "",
+    } as const;
+    const merged = mergeCaptainPendingEntries(captainRequests, [
+      protectedDelegation,
+      ...mountedDup,
+    ]);
+    expect(merged.map((entry) => [entry.entryKind, entry.key])).toEqual([
+      ["captain", captainRequests[0]!.key],
+      ["open", `${threadKey({ environmentId: envA, threadId: mountedOnly.id })}:plan`],
+    ]);
+
+    expect(merged[1]).toMatchObject({ entryKind: "open", item: protectedDelegation });
+
+    const pickedMounted = resolveCaptainOverlaySelection(
+      merged,
+      { request: captainRequests[0], folded: false },
+      {
+        key: merged[1]!.key,
+        folded: true,
+        baseCaptainKey: captainRequests[0]!.key,
+        baseCaptainFolded: false,
+      },
+    );
+    expect(pickedMounted).toEqual({ index: 1, entry: merged[1], folded: true });
+
+    // External captain pick overrides local mounted selection immediately.
+    const externalPick = resolveCaptainOverlaySelection(
+      merged,
+      { request: captainRequests[0], folded: true },
+      {
+        key: merged[1]!.key,
+        folded: false,
+        baseCaptainKey: captainRequests[0]!.key,
+        baseCaptainFolded: false,
+      },
+    );
+    expect(externalPick).toEqual({ index: 0, entry: merged[0], folded: true });
+  });
+
+  it("uses fresh visible shell when cached child lags on company tag or userOnly", () => {
+    const owner = makeShell(envA, ownerId);
+    const childId = ThreadId.make("stale-child");
+    const staleChild = makeShell(envA, childId, {
+      title: "Sensitive client repo",
+      worktreePath: "/secret/client/repo",
+      lineage: { rootThreadId: ownerId, parentThreadId: ownerId, relationshipToParent: "subagent" },
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("req-same"),
+        kind: "command",
+        createdAt: v2Now,
+      },
+    });
+    const staleCachedAtom = Atom.make([staleChild]);
+    const allAtom = Atom.make([owner, staleChild]);
+    const visibleAtom = Atom.make([owner, staleChild]);
+    const detailAtom = Atom.make<PendingThreadRequests | null>({
+      approvals: [makeApproval("req-same")],
+      userInputs: [],
+    });
+    const readDetails = vi.fn((): Atom.Atom<PendingThreadRequests | null> => detailAtom);
+    const itemsAtom = createChildThreadPendingItemsAtom({
+      childPendingThreadsAtom: () => staleCachedAtom,
+      mountedChildPendingItemsAtom: createMountedChildPendingItemsAtom({
+        threadShellsAtom: allAtom,
+        visibleThreadShellsAtom: visibleAtom,
+      }),
+      visibleThreadShellsAtom: visibleAtom,
+      pendingRequestsAtom: readDetails,
+    });
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(itemsAtom(ownerRef));
+    expect(registry.get(itemsAtom(ownerRef))[0]?.openOnly).toBe(false);
+    readDetails.mockClear();
+
+    // Same request id in stale cache, but fresh visible shell now carries company tag.
+    const freshCompanyChild = makeShell(envA, childId, {
+      title: "Sensitive client repo",
+      worktreePath: "/secret/client/repo",
+      tags: [COMPANY_MARKER_TAG],
+      lineage: { rootThreadId: ownerId, parentThreadId: ownerId, relationshipToParent: "subagent" },
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("req-same"),
+        kind: "command",
+        createdAt: v2Now,
+      },
+    });
+    registry.set(allAtom, [owner, freshCompanyChild]);
+    registry.set(visibleAtom, [owner, freshCompanyChild]);
+    const restrictedItems = registry.get(itemsAtom(ownerRef));
+    expect(restrictedItems).toHaveLength(1);
+    expect(restrictedItems[0]).toMatchObject({
+      openOnly: true,
+      restrictsContent: true,
+      title: "",
+      worktreePath: null,
+    });
+    expect(readDetails).not.toHaveBeenCalled();
+
+    // Same request id in stale cache, but fresh visible shell now marks userOnly.
+    const freshUserOnlyChild = makeShell(envA, childId, {
+      title: "Link prompt",
+      lineage: { rootThreadId: ownerId, parentThreadId: ownerId, relationshipToParent: "subagent" },
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("req-same"),
+        kind: "user_input",
+        createdAt: v2Now,
+        userOnly: true,
+      },
+    });
+    registry.set(allAtom, [owner, freshUserOnlyChild]);
+    registry.set(visibleAtom, [owner, freshUserOnlyChild]);
+    const userOnlyItems = registry.get(itemsAtom(ownerRef));
+    expect(userOnlyItems[0]).toMatchObject({
+      openOnly: true,
+      kind: "action",
+      restrictsContent: false,
+    });
+    expect(readDetails).not.toHaveBeenCalled();
+    unmount();
+    registry.dispose();
+  });
+
+  it("clamps selection and prioritizes owner blocking pending requests", () => {
+    const owner = makeShell(envA, ownerId);
+    const items: ChildPendingItem[] = [
+      {
+        key: "a",
+        source: "mounted",
+        kind: "plan",
+        openOnly: true,
+        thread: { environmentId: envA, threadId: ThreadId.make("a") },
+        title: "A",
+        worktreePath: null,
+        restrictsContent: false,
+      },
+      {
+        key: "b",
+        source: "mounted",
+        kind: "action",
+        openOnly: true,
+        thread: { environmentId: envA, threadId: ThreadId.make("b") },
+        title: "B",
+        worktreePath: null,
+        restrictsContent: false,
+      },
+    ];
+    expect(selectShownPendingItem(items, { key: "b", folded: true }, false)).toEqual({
+      index: 1,
+      item: items[1],
+      folded: true,
+    });
+    expect(selectShownPendingItem([items[0]!], { key: "b", folded: true }, false)).toEqual({
+      index: 0,
+      item: items[0],
+      folded: false,
+    });
+    expect(
+      hasOwnBlockingPending(
+        { approvals: [], userInputs: [{ ...makeQuestion("m"), responseMode: "message" }] },
+        owner,
+      ),
+    ).toBe(false);
+    expect(hasOwnBlockingPending({ approvals: [makeApproval("own")], userInputs: [] }, owner)).toBe(
+      true,
+    );
+    expect(
+      hasOwnBlockingPending(null, { hasPendingApprovals: false, hasPendingUserInput: true }),
+    ).toBe(true);
+  });
 });

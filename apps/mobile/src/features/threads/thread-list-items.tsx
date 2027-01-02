@@ -177,13 +177,16 @@ import {
   captainMenuState,
   captainMoveMenu,
   captainOfMenu,
-  captainRowLine,
   captainRowStatus,
   captainsFor,
   captainWork,
   type CaptainWorker,
   withCaptainRequests,
 } from "@t3tools/client-runtime/state/captain";
+import {
+  createDirectChildWorkAtom,
+  threadRowProgressLine,
+} from "@t3tools/client-runtime/state/child-threads-cn";
 import { moveThreadToCaptain, setThreadCaptain } from "./threadCaptainActions";
 import {
   canSettleSnoozedThread,
@@ -318,8 +321,12 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListStatus, StatusLabel>> = {
 };
 // Android's Tabler glyphs fill 20 of their 24 units (the filled alarm only 18); SF Symbols and
 // Nitro's Pierre icons fill the whole box, so Android draws a size up to match them.
-const NO_REQUEST_THREADS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
+const NO_REQUEST_THREADS: readonly EnvironmentThreadShell[] = [];
 const NO_CAPTAIN_WORKERS_ATOM = Atom.make<ReadonlyArray<CaptainWorker>>([]);
+const directChildWorkAtom = createDirectChildWorkAtom({
+  ...environmentThreadShells,
+  captainRequestThreadsAtom,
+});
 const STATUS_ICON_SIZE = Platform.OS === "android" ? (13 * 24) / 20 : 13;
 const WOKE_ICON_SIZE = Platform.OS === "android" ? (13 * 24) / 18 : 13;
 /** A row whose environment is checking in, so its content can be out of date. */
@@ -1806,26 +1813,23 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       ? { ...rowAppearance.swipeContainerStyle, marginVertical: 0 }
       : rowAppearance.swipeContainerStyle;
 
-  const captainNeeds = useAtomValue(
-    thread.captain && !props.preview
-      ? captainRequestThreadsAtom({ environmentId: thread.environmentId, threadId: thread.id })
-      : NO_REQUEST_THREADS_ATOM,
+  const threadRef = { environmentId: thread.environmentId, threadId: thread.id };
+  const directChildWork = useAtomValue(
+    directChildWorkAtom(props.preview ? null : threadRef, Boolean(thread.captain)),
   );
+  const captainNeeds = directChildWork?.captainNeeds ?? NO_REQUEST_THREADS;
   const statusThread = withCaptainRequests(thread, captainNeeds);
   const rawStatus = resolveThreadListStatus(statusThread);
   const ownStatus = resolveThreadListRowStatus(statusThread);
   const captainWorkers = useAtomValue(
     thread.captain && !props.preview
-      ? environmentThreadShells.captainWorkersAtom({
-          environmentId: thread.environmentId,
-          threadId: thread.id,
-        })
+      ? environmentThreadShells.captainWorkersAtom(threadRef)
       : NO_CAPTAIN_WORKERS_ATOM,
   );
   const { status, workingSince } = thread.captain
     ? captainRowStatus(ownStatus, thread, captainWork(captainWorkers, captainNeeds))
     : { status: ownStatus, workingSince: null };
-  const captainLine = captainRowLine(thread, captainNeeds, m);
+  const captainLine = threadRowProgressLine(thread, directChildWork, m);
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && props.wokeAt !== null;
   const liveSyncing = useAtomValue(staleThreadRowEnvironmentIdsAtom, (ids) =>

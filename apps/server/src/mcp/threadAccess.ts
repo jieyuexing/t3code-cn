@@ -31,6 +31,8 @@ import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
 
 import type { OrchestratorV2Error } from "../orchestration-v2/Orchestrator.ts";
+import { subagentAncestors } from "../orchestration-v2/companyTagGuard.cn.ts";
+import { CAPTAIN_MOUNTED_READ_ONLY, isMountedUnder } from "../orchestration-v2/mountedCare.cn.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
@@ -374,6 +376,43 @@ const resolveThreadId = (context: Caller, threadId: ThreadId | undefined) =>
       ? Effect.succeed(context.caller.id)
       : Effect.fail(targetRequired(context.scope, "threadId"));
 
+type MountedCaller = Pick<OrchestrationV2ThreadShell, "id" | "captain">;
+
+export const isCaptainCaller = (
+  scope: McpInvocationContext.McpInvocationScope,
+  caller: MountedCaller | undefined,
+) => caller !== undefined && (scope.capabilities.has("captain") || caller.captain != null);
+
+export const isCaptainMountedTarget = Effect.fn("mcp.isCaptainMountedTarget")(function* (
+  scope: McpInvocationContext.McpInvocationScope,
+  caller: MountedCaller | undefined,
+  target: OrchestrationV2ThreadShell,
+  threads: Pick<ThreadManagement.ThreadManagementService["Service"], "getThreadShell">,
+) {
+  if (caller === undefined || !isCaptainCaller(scope, caller) || caller.id === target.id) {
+    return false;
+  }
+  if (isMountedUnder(caller, target)) return true;
+  if (target.lineage.relationshipToParent !== "subagent") return false;
+  const ancestors = yield* subagentAncestors(
+    target,
+    threads.getThreadShell,
+    (ancestor) => ancestor.id === caller.id,
+  ).pipe(Effect.mapError(unavailable));
+  return ancestors.some((ancestor) => isMountedUnder(caller, ancestor));
+});
+
+export const assertCaptainMountedAccess = Effect.fn("mcp.assertCaptainMountedAccess")(function* (
+  ...args: Parameters<typeof isCaptainMountedTarget>
+) {
+  if (yield* isCaptainMountedTarget(...args)) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: `${CAPTAIN_MOUNTED_READ_ONLY} Use t3_mounted_care to follow their progress.`,
+    });
+  }
+});
+
 export const readThread = Effect.fn("mcp.readThread")(function* <
   K extends ProjectionRecordField = never,
 >(threadId?: ThreadId, fields: ReadonlyArray<K> = [], filter?: ProjectionRecordFilter) {
@@ -388,6 +427,7 @@ export const readThread = Effect.fn("mcp.readThread")(function* <
       "The thread was not found.",
     );
   }
+  yield* assertCaptainMountedAccess(context.scope, context.caller, shell, context.threads);
   const projection = yield* context.threads
     .getProjectThreadRecords({ projectId: shell.projectId, threadId: targetId }, fields, {
       turnItemTypes: ["user_input_request"],

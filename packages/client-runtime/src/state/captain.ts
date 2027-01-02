@@ -16,22 +16,28 @@ import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg, part, plural, type M } from "gt-i18n";
 
-import { deadlineStore } from "../clock.ts";
+import { COMPANY_MARKER_TAG } from "@t3tools/contracts/threadTags";
 import type { LinkRequestItem } from "../linkRequest.ts";
 import type { SecretRequestItem } from "../secretRequest.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import {
   type EnvironmentThreadShell,
   type EnvironmentThreadStructure,
+  presentThreadShell,
   resolveThreadWorkingStartedAt,
 } from "./models.ts";
-import type {
-  PendingThreadRequests,
-  ThreadPendingApproval,
-  ThreadPendingUserInput,
+import {
+  childRequestReadOnly,
+  readOnlyDelegatedPendingItems,
+  readUntilPendingDeadline,
+  type OpenChildPendingItem,
+  type PendingThreadRequests,
+  type ThreadPendingApproval,
+  type ThreadPendingUserInput,
 } from "./threadRequests.ts";
 import { resolveSubagentMetadata } from "./subagentDisplay.ts";
-import { isAnsweringChildQuestion } from "./threadShell.ts";
+import { childQuestionAnswerDeadline } from "./childThreads.cn.ts";
+import { leaksCompanyData } from "./researchThreads.cn.ts";
 import type { ThreadListStatus } from "./threadStatus.ts";
 import type { ThreadSubagentOverviewRow } from "./threadSubagents.ts";
 
@@ -272,9 +278,6 @@ export function captainStatusText(status: CaptainStatus, resolve: M): string {
   return status.label ?? resolve(msg("Writing a reply"));
 }
 
-/** How long a captain may take to settle its thread's question before the user is asked. */
-const CAPTAIN_ANSWER_MS = 30_000;
-
 type RequestOf<Kind extends string, Detail> = {
   readonly kind: Kind;
   readonly key: string;
@@ -308,6 +311,56 @@ const isSameThread = (left: EnvironmentThreadShell, right: EnvironmentThreadShel
 const sameItems = <T>(left: ReadonlyArray<T>, right: ReadonlyArray<T>) =>
   left.length === right.length && left.every((item, index) => item === right[index]);
 
+const protectedSummaries = new WeakMap<EnvironmentThreadShell, EnvironmentThreadShell>();
+
+function protectedRequestSummary(thread: EnvironmentThreadShell): EnvironmentThreadShell {
+  const cached = protectedSummaries.get(thread);
+  if (cached !== undefined) return cached;
+  const { source } = thread;
+  const summary = presentThreadShell(thread.environmentId, {
+    id: thread.id,
+    projectId: thread.projectId,
+    title: "",
+    providerInstanceId: source.providerInstanceId,
+    modelSelection: { instanceId: source.modelSelection.instanceId, model: "" },
+    runtimeMode: source.runtimeMode,
+    interactionMode: source.interactionMode,
+    branch: null,
+    worktreePath: null,
+    activeProviderThreadId: null,
+    lineage: source.lineage,
+    forkedFrom: null,
+    ...(source.delegatedFrom && { delegatedFrom: { ...source.delegatedFrom, title: "" } }),
+    createdBy: source.createdBy,
+    creationSource: source.creationSource,
+    latestRunId: null,
+    activeRunId: null,
+    activityRunStatus: source.activityRunStatus ?? null,
+    status: source.status,
+    pendingRuntimeRequest: source.pendingRuntimeRequest,
+    latestVisibleMessage: null,
+    latestUserMessageAt: null,
+    hasActionableProposedPlan: false,
+    pendingBackgroundTasks:
+      source.pendingBackgroundTasks?.flatMap((task) =>
+        task.needsUserAction
+          ? [{ taskId: task.taskId, kind: task.kind, needsUserAction: true }]
+          : [],
+      ) ?? [],
+    itemCount: 0,
+    visibleItemCount: 0,
+    createdAt: source.createdAt,
+    updatedAt: source.updatedAt,
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    deletedAt: null,
+    tags: [COMPANY_MARKER_TAG],
+  });
+  protectedSummaries.set(thread, summary);
+  return summary;
+}
+
 /**
  * What a captain's threads need from the user, for its chat, its list and its sidebar card alike.
  * The captain gets the first go at a thread's question. A thread that reached the user stays with
@@ -328,67 +381,91 @@ export function createCaptainRequestAtoms(input: {
   const threadsFamily = Atom.family((key: string) => {
     let previous: ReadonlyArray<EnvironmentThreadShell> = [];
     return Atom.make((get) => {
-      let nextChangeMs = Number.POSITIVE_INFINITY;
-      const asking = get(input.captainThreadInputsAtom(parseThreadKey(key))).filter((child) => {
-        const { environmentId, delegatedFrom } = child;
-        const request = child.source.pendingRuntimeRequest;
-        if (request === null || request.kind !== "user_input" || request.userOnly === true) {
-          return true;
-        }
-        // Its summary names one request. A newer one must not hide what the user already sees.
-        if (previous.some((old) => isSameThread(old, child))) return true;
-        const threadId = child.lineage.parentThreadId;
-        const parentRef = delegatedFrom ?? (threadId === null ? null : { environmentId, threadId });
-        const parent = parentRef === null ? null : get(input.threadShellAtom(parentRef));
-        const askAtMs = DateTime.toEpochMillis(request.createdAt) + CAPTAIN_ANSWER_MS;
-        if (
-          // oxlint-disable-next-line effecttsgo/global-date -- atom read functions are synchronous
-          askAtMs > Date.now() &&
-          parent !== null &&
-          isAnsweringChildQuestion(parent.source, request.createdAt)
-        ) {
-          nextChangeMs = Math.min(nextChangeMs, askAtMs);
-          return false;
-        }
-        return true;
+      const candidates = get(input.captainThreadInputsAtom(parseThreadKey(key)));
+      const asking = readUntilPendingDeadline(get, (now) => {
+        let nextDeadline = Number.POSITIVE_INFINITY;
+        const value = candidates.flatMap((candidate) => {
+          const child = get(
+            input.threadShellAtom({
+              environmentId: candidate.environmentId,
+              threadId: candidate.id,
+            }),
+          );
+          if (child === null || child.archivedAt !== null || child.deletedAt !== null) return [];
+          const { environmentId, delegatedFrom } = child;
+          const request = child.source.pendingRuntimeRequest;
+          if (request?.kind !== "user_input" || request.userOnly === true) return [child];
+          // Its summary names one request. A newer one must not hide what the user already sees.
+          if (previous.some((old) => isSameThread(old, child))) return [child];
+          const threadId = child.lineage.parentThreadId;
+          const parentRef =
+            delegatedFrom ?? (threadId === null ? null : { environmentId, threadId });
+          const parent = parentRef === null ? null : get(input.threadShellAtom(parentRef));
+          const deadline =
+            parent === null ? null : childQuestionAnswerDeadline(parent.source, request);
+          if (deadline === null || deadline <= now) return [child];
+          nextDeadline = Math.min(nextDeadline, deadline);
+          return [];
+        });
+        return { value, deadline: nextDeadline };
       });
       // One that joins goes last, so the card the user looks at stays in front.
       const known = previous.flatMap(
         (old) => asking.find((thread) => isSameThread(thread, old)) ?? [],
       );
       const next = [...known, ...asking.filter((thread) => !known.includes(thread))];
-      if (Number.isFinite(nextChangeMs)) {
-        get.addFinalizer(deadlineStore(nextChangeMs).subscribe(() => get.refreshSelf()));
-      }
       if (sameItems(previous, next)) return previous;
       previous = next;
       return next;
     }).pipe(Atom.withLabel(`captain-request-threads:${key}`));
   });
 
-  const requestsFamily = Atom.family((key: string) => {
+  const summaryThreadsFamily = Atom.family((key: string) =>
+    Atom.make((get) => {
+      const owner = get(input.threadShellAtom(parseThreadKey(key)));
+      return owner === null
+        ? []
+        : get(threadsFamily(key)).map((child) =>
+            leaksCompanyData(child, owner) ? protectedRequestSummary(child) : child,
+          );
+    }).pipe(
+      Atom.withEquality(sameItems<EnvironmentThreadShell>),
+      Atom.withLabel(`captain-request-thread-summaries:${key}`),
+    ),
+  );
+  const requestEntriesFamily = Atom.family((key: string) => {
     let previous: ReadonlyArray<CaptainRequest> = [];
     return Atom.make((get) => {
       const captainRef = parseThreadKey(key);
       const captain = get(input.threadShellAtom(captainRef));
-      const captainRequests = get(input.pendingRequestsAtom(captainRef));
-      const own =
-        captain === null
-          ? []
-          : captainRequests === null
-            ? previous.filter((request) => isCaptainsOwn(request, captainRef))
-            : captainRequests.userInputs.filter(isOwnQuestion).map((question) => ({
-                kind: "question" as const,
-                key: `${key}:${question.requestId}`,
-                thread: captain,
-                question,
-              }));
-      // Only threads that ask for something need a detail subscription.
+      if (captain === null) {
+        previous = [];
+        return { requests: previous, summaries: [], ownUnavailable: false };
+      }
+      const captainCanRespond = !childRequestReadOnly(captain, captain);
+      const captainRequests = captainCanRespond ? get(input.pendingRequestsAtom(captainRef)) : null;
+      const own = !captainCanRespond
+        ? []
+        : captainRequests === null
+          ? previous.filter((request) => isCaptainsOwn(request, captainRef))
+          : captainRequests.userInputs.filter(isOwnQuestion).map((question) => ({
+              kind: "question" as const,
+              key: `${key}:${question.requestId}`,
+              thread: captain,
+              question,
+            }));
+      const summaries: OpenChildPendingItem<"delegated">[] = [];
+      // Publish editable requests and their read-only fallbacks together.
       const asked = get(threadsFamily(key)).flatMap((thread): ReadonlyArray<CaptainRequest> => {
+        const readOnly = childRequestReadOnly(thread, captain);
         const ref = { environmentId: thread.environmentId, threadId: thread.id };
         const of = (id: string) => ({ key: `${threadKey(ref)}:${id}`, thread });
-        const pending = get(input.pendingRequestsAtom(ref));
-        const structure = get(input.quietThreadAtom(ref))?.projection;
+        const pending = readOnly ? null : get(input.pendingRequestsAtom(ref));
+        if (pending === null) summaries.push(...readOnlyDelegatedPendingItems(thread, captain));
+        if (readOnly) return [];
+
+        const userOnly = thread.source.pendingRuntimeRequest?.userOnly === true;
+        const structure = userOnly ? get(input.quietThreadAtom(ref))?.projection : undefined;
         const requests: ReadonlyArray<CaptainRequest> = [
           ...(pending?.approvals ?? []).map((approval) => ({
             kind: "approval" as const,
@@ -400,7 +477,7 @@ export function createCaptainRequestAtoms(input: {
             ...of(question.requestId),
             question,
           })),
-          ...(thread.source.pendingRuntimeRequest?.userOnly !== true
+          ...(!userOnly
             ? []
             : (structure?.turnItems ?? []).flatMap((item): ReadonlyArray<CaptainRequest> =>
                 item.status !== "waiting"
@@ -413,14 +490,25 @@ export function createCaptainRequestAtoms(input: {
               )),
         ];
         // A detail that reloads must not take the card away.
-        if (pending === null) return previous.filter((request) => request.thread.id === thread.id);
+        if (pending === null && requests.length === 0) {
+          return previous.filter(
+            (request) =>
+              isSameThread(request.thread, thread) &&
+              (request.thread.source.pendingRuntimeRequest?.userOnly === true) === userOnly,
+          );
+        }
         const wait = thread.source.pendingBackgroundTasks?.find((task) => task.needsUserAction);
         if (requests.length > 0 || wait === undefined) return requests;
         // The agent's last words say what it waits for; its shell leaves them out.
-        const said = structure?.turnItems.findLast((item) => item.type === "assistant_message");
+        const projection = structure ?? get(input.quietThreadAtom(ref))?.projection;
+        const said = projection?.turnItems.findLast((item) => item.type === "assistant_message");
         const text = said === undefined ? null : get(input.assistantMessageTextAtom(ref, said.id));
         return [
-          { kind: "action", ...of("action"), text: text?.trim() || (wait.description ?? null) },
+          {
+            kind: "action",
+            ...of("action"),
+            text: text?.trim() || (wait.description ?? null),
+          },
         ];
       });
       // A request keeps its place, so one that loads or arrives later cannot replace the card
@@ -432,44 +520,93 @@ export function createCaptainRequestAtoms(input: {
         return request === undefined ? [] : [sameRequest(old, request) ? old : request];
       });
       reused.push(...byKey.values());
-      if (sameItems(previous, reused)) return previous;
-      previous = reused;
-      return reused;
-    }).pipe(Atom.withLabel(`captain-requests:${key}`));
+      if (!sameItems(previous, reused)) previous = reused;
+      return { requests: previous, summaries, ownUnavailable: captainRequests === null };
+    }).pipe(Atom.withLabel(`captain-request-entries:${key}`));
   });
+  const requestsFamily = Atom.family((key: string) =>
+    requestEntriesFamily(key).pipe(
+      Atom.map(({ requests }) => requests),
+      Atom.withLabel(`captain-requests:${key}`),
+    ),
+  );
+  const readOnlyFamily = Atom.family((key: string) =>
+    requestEntriesFamily(key).pipe(
+      Atom.map(({ summaries }) => summaries),
+      Atom.withLabel(`captain-read-only-requests:${key}`),
+    ),
+  );
 
   const shownFamily = Atom.family((key: string) => {
     let applied: PickedCaptainRequest | undefined;
-    let shown: ShownCaptainRequest = { index: 0, request: undefined, folded: false };
-    return Atom.make((get) => {
-      const requests = get(requestsFamily(key));
+    let selection: Omit<ShownCaptainRequest, "request"> = {
+      index: 0,
+      key: undefined,
+      threadKey: undefined,
+      folded: false,
+    };
+    return Atom.make((get): ShownCaptainRequest => {
+      const { requests, summaries, ownUnavailable } = get(requestEntriesFamily(key));
       const picked = get(pickedCaptainRequestsAtom)[key];
-      let requestKey = shown.request?.key;
-      let { folded } = shown;
       if (picked !== undefined && picked !== applied) {
-        const target = requests.find(
+        const index = requests.findIndex(
           (request) => request.key === picked.key || requestThreadKey(request) === picked.key,
         );
-        // A pick holds for one request. It waits only while its thread's detail loads.
-        const loads = get(threadsFamily(key)).some(
-          ({ environmentId, id }) => threadKey({ environmentId, threadId: id }) === picked.key,
-        );
-        if (target !== undefined || !loads) applied = picked;
-        if (target !== undefined) {
-          requestKey = target.key;
-          folded = picked.folded;
+        const request = requests[index];
+        if (request !== undefined) {
+          selection = {
+            index,
+            key: request.key,
+            threadKey: requestThreadKey(request),
+            folded: picked.folded,
+          };
+          applied = picked;
+        } else {
+          const summary = summaries.find(
+            (item) =>
+              item.key === picked.key ||
+              threadKey(item.thread) === picked.key ||
+              (picked.key === selection.key && threadKey(item.thread) === selection.threadKey),
+          );
+          if (summary !== undefined) {
+            selection = {
+              index: selection.index,
+              key: picked.key === selection.key ? selection.key : summary.key,
+              threadKey: threadKey(summary.thread),
+              folded: picked.folded,
+            };
+            applied = picked;
+          } else if (
+            !get(threadsFamily(key)).some(
+              ({ environmentId, id }) => threadKey({ environmentId, threadId: id }) === picked.key,
+            )
+          ) {
+            applied = picked;
+          }
         }
       }
-      let index = requests.findIndex((request) => request.key === requestKey);
-      if (index === -1) {
-        index = Math.max(0, Math.min(shown.index, requests.length - 1));
-        folded = false;
+
+      const selected = requests.findIndex((request) => request.key === selection.key);
+      if (selected !== -1) {
+        selection = { ...selection, index: selected };
+        return { ...selection, request: requests[selected] };
       }
+      if (
+        (selection.threadKey === key && ownUnavailable) ||
+        summaries.some((item) => threadKey(item.thread) === selection.threadKey)
+      ) {
+        return { ...selection, request: undefined };
+      }
+
+      const index = Math.max(0, Math.min(selection.index, requests.length - 1));
       const request = requests[index];
-      if (shown.index !== index || shown.request !== request || shown.folded !== folded) {
-        shown = { index, request, folded };
-      }
-      return shown;
+      selection = {
+        index,
+        key: request?.key,
+        threadKey: request === undefined ? undefined : requestThreadKey(request),
+        folded: false,
+      };
+      return { ...selection, request };
     }).pipe(Atom.withLabel(`captain-shown-request:${key}`));
   });
 
@@ -477,7 +614,8 @@ export function createCaptainRequestAtoms(input: {
     /** The request the card shows. It stays until it is settled or the user picks another. */
     shownCaptainRequestAtom: (ref: ScopedThreadRef) => shownFamily(threadKey(ref)),
     /** The threads that need the user now. Reads only their summaries. */
-    captainRequestThreadsAtom: (ref: ScopedThreadRef) => threadsFamily(threadKey(ref)),
+    captainRequestThreadsAtom: (ref: ScopedThreadRef) => summaryThreadsFamily(threadKey(ref)),
+    readOnlyCaptainPendingItemsAtom: (ref: ScopedThreadRef) => readOnlyFamily(threadKey(ref)),
     /** Everything those threads ask, in full. */
     captainRequestsAtom: (ref: ScopedThreadRef) => requestsFamily(threadKey(ref)),
   };
@@ -491,6 +629,8 @@ interface PickedCaptainRequest {
 interface ShownCaptainRequest {
   readonly index: number;
   readonly request: CaptainRequest | undefined;
+  readonly key: string | undefined;
+  readonly threadKey: string | undefined;
   readonly folded: boolean;
 }
 
@@ -734,20 +874,6 @@ export function captainRowStatus(
   const starts = [own ? resolveThreadWorkingStartedAt(captain) : requested, work.since];
   const [workingSince = null] = starts.filter((start) => start !== null).sort();
   return { status: own ? status : "working", workingSince };
-}
-
-/** The line under a captain's title on a phone: its own words, else what its threads are doing. */
-export function captainRowLine(
-  captain: Parameters<typeof captainCounts>[0] & Pick<EnvironmentThreadShell, "captain">,
-  needsYou: ReadonlyArray<EnvironmentThreadShell>,
-  resolve: M,
-): { readonly text: string; readonly working: number } | null {
-  if (!captain.captain) return null;
-  const counts = captainCounts(captain, needsYou);
-  const { status } = captain.captain;
-  if (status !== undefined) return { text: status, working: counts.working };
-  const text = captainCountsText(counts, resolve);
-  return text === null ? null : { text, working: 0 };
 }
 
 export const CAPTAIN_THREAD_GROUPS = [

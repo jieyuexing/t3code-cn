@@ -13,7 +13,11 @@ import type {
   ProviderApprovalDecision,
   ProviderRequestKind,
 } from "@t3tools/contracts/providerPolicy";
+import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Atom from "effect/reactivity/Atom";
+import { deadlineStore } from "../clock.ts";
+import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
+import { childQuestionAnswerDeadline, visibleMountedChildren } from "./childThreads.cn.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import {
   getProjectionArrayReplacementIndex,
@@ -21,6 +25,7 @@ import {
 } from "./orchestrationV2Projection.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import type { PendingUserInputDraftAnswer } from "./pendingUserInput.ts";
+import { leaksCompanyData } from "./researchThreads.cn.ts";
 import * as DateTime from "effect/DateTime";
 import type { AtomCommandResult } from "./runtime.ts";
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
@@ -684,47 +689,534 @@ export function createQuestionHistoryProjector<
   };
 }
 
-export interface ChildThreadApproval {
+export type ChildPendingSource = "delegated" | "mounted";
+export type ChildPendingKind = "approval" | "question" | "plan" | "action";
+
+interface ChildPendingSummary {
+  readonly key: string;
+  readonly kind: ChildPendingKind;
   readonly thread: ScopedThreadRef;
   readonly title: string;
-  readonly approval: ThreadPendingApproval;
 }
 
-export function createChildThreadApprovalsAtom(input: {
-  readonly childThreadInputsAtom: (
-    ref: ScopedThreadRef,
-  ) => Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>;
-  readonly pendingRequestsAtom: (ref: ScopedThreadRef) => Atom.Atom<PendingThreadRequests | null>;
-}) {
-  const family = Atom.family((key: string) => {
-    let previous: ReadonlyArray<ChildThreadApproval> = [];
-    return Atom.make((get) => {
-      const next = get(input.childThreadInputsAtom(parseThreadKey(key))).flatMap((child) => {
-        if (!child.hasPendingApprovals) return [];
-        const thread = { environmentId: child.environmentId, threadId: child.id };
-        // Only children asking for approval need a detail subscription.
-        return (get(input.pendingRequestsAtom(thread))?.approvals ?? []).map((approval) => ({
-          thread,
-          title: child.title,
-          approval,
-        }));
-      });
-      if (
-        next.length === previous.length &&
-        next.every((entry, index) => {
-          const old = previous[index]!;
-          return (
-            old.approval === entry.approval &&
-            old.title === entry.title &&
-            threadKey(old.thread) === threadKey(entry.thread)
-          );
-        })
-      )
-        return previous;
-      previous = next;
-      return next;
-    });
+export type OpenChildPendingItem<Source extends ChildPendingSource = ChildPendingSource> =
+  ChildPendingSummary & {
+    readonly source: Source;
+    readonly openOnly: true;
+    readonly restrictsContent: boolean;
+    readonly worktreePath: null;
+  };
+
+type InlineChildPendingItem = ChildPendingSummary & {
+  readonly source: "delegated";
+  readonly openOnly: false;
+  readonly worktreePath: string | null;
+};
+
+export type MountedChildPendingItem = OpenChildPendingItem<"mounted">;
+
+export type ChildPendingItem =
+  | (InlineChildPendingItem & {
+      readonly kind: "approval";
+      readonly approval: ThreadPendingApproval;
+    })
+  | (InlineChildPendingItem & {
+      readonly kind: "question";
+      readonly question: ThreadPendingUserInput;
+      readonly modelSelection: ModelSelection;
+    })
+  | OpenChildPendingItem<"delegated">
+  | MountedChildPendingItem;
+
+const refOf = (thread: EnvironmentThreadShell): ScopedThreadRef => ({
+  environmentId: thread.environmentId,
+  threadId: thread.id,
+});
+
+const isLiveVisibleThread = (thread: EnvironmentThreadShell) =>
+  thread.archivedAt === null && thread.deletedAt === null;
+
+function shellRequestKind(thread: EnvironmentThreadShell): ChildPendingKind | null {
+  const pending = thread.source.pendingRuntimeRequest;
+  if (pending === null || pending.kind === "auth_refresh") return null;
+  if (pending.userOnly === true) return "action";
+  if (pending.kind === "dynamic_tool_call") return null;
+  return pending.kind === "user_input" ? "question" : "approval";
+}
+
+type RequestConnectionPhaseAtom = (
+  environmentId: EnvironmentId,
+) => Atom.Atom<EnvironmentConnectionPhase | undefined>;
+
+export function createRequestThreadShellAtom(
+  threadShellAtom: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThreadShell | null>,
+  connectionPhaseAtom: RequestConnectionPhaseAtom,
+) {
+  const family = Atom.family((key: string) =>
+    Atom.make((get) => {
+      const ref = parseThreadKey(key);
+      const shell = get(threadShellAtom(ref));
+      if (shell === null) return null;
+      const connectionPhase = get(connectionPhaseAtom(ref.environmentId));
+      return connectionPhase === shell.connectionPhase ? shell : { ...shell, connectionPhase };
+    }),
+  );
+  return (ref: ScopedThreadRef) => family(threadKey(ref));
+}
+
+export function childRequestReadOnly(
+  child: EnvironmentThreadShell,
+  owner: EnvironmentThreadShell,
+  connectionPhase = child.connectionPhase,
+): boolean {
+  return (
+    leaksCompanyData(child, owner) ||
+    (connectionPhase !== undefined && connectionPhase !== "connected")
+  );
+}
+
+export function readOnlyDelegatedPendingItems(
+  child: EnvironmentThreadShell,
+  owner: EnvironmentThreadShell,
+): ReadonlyArray<OpenChildPendingItem<"delegated">> {
+  return openChildPendingItems(child, "delegated", leaksCompanyData(child, owner));
+}
+
+function openChildPendingItems<Source extends ChildPendingSource>(
+  child: EnvironmentThreadShell,
+  source: Source,
+  restrictsContent: boolean,
+  kind = shellRequestKind(child),
+): OpenChildPendingItem<Source>[] {
+  const thread = refOf(child);
+  const item = (kind: ChildPendingKind, slot: string): OpenChildPendingItem<Source> => ({
+    key: `${threadKey(thread)}:${slot}`,
+    kind,
+    source,
+    openOnly: true,
+    thread,
+    title: restrictsContent ? "" : child.title,
+    restrictsContent,
+    worktreePath: null,
   });
-  const empty = Atom.make<ReadonlyArray<ChildThreadApproval>>([]);
+  const items: OpenChildPendingItem<Source>[] = [];
+  if (kind !== null) {
+    items.push(item(kind, child.source.pendingRuntimeRequest?.id ?? kind));
+  } else if (backgroundWorkNeedsUserAction(child.pendingBackgroundTasks)) {
+    items.push(item("action", "action"));
+  } else if (source === "mounted" && child.pendingSubagentRequest != null) {
+    items.push(
+      item(child.pendingSubagentRequest === "approval" ? "approval" : "question", "descendant"),
+    );
+  }
+  if (child.hasActionableProposedPlan) items.push(item("plan", "plan"));
+  return items;
+}
+
+function sameChildPendingItem(left: ChildPendingItem, right: ChildPendingItem): boolean {
+  if (left.kind !== right.kind || left.source !== right.source || left.title !== right.title) {
+    return false;
+  }
+  if (left.openOnly || right.openOnly) {
+    return left.openOnly && right.openOnly && left.restrictsContent === right.restrictsContent;
+  }
+  if (left.worktreePath !== right.worktreePath) return false;
+  if (left.kind === "approval" && right.kind === "approval") {
+    return left.approval === right.approval;
+  }
+  return (
+    left.kind === "question" &&
+    right.kind === "question" &&
+    left.question === right.question &&
+    left.modelSelection === right.modelSelection
+  );
+}
+
+function stabilizeChildPendingItems<T extends ChildPendingItem>(
+  previous: ReadonlyArray<T>,
+  next: ReadonlyArray<T>,
+): ReadonlyArray<T> {
+  const byKey = new Map(next.map((item) => [item.key, item] as const));
+  const reused = previous.flatMap((old) => {
+    const candidate = byKey.get(old.key);
+    byKey.delete(old.key);
+    return candidate === undefined ? [] : [sameChildPendingItem(old, candidate) ? old : candidate];
+  });
+  reused.push(...byKey.values());
+  return reused.length === previous.length &&
+    reused.every((item, index) => item === previous[index])
+    ? previous
+    : reused;
+}
+
+export function deriveMountedPendingItems(input: {
+  readonly ownerRef: ScopedThreadRef;
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly visibleThreads: ReadonlyArray<EnvironmentThreadShell>;
+}): ReadonlyArray<MountedChildPendingItem> {
+  const ownerKey = threadKey(input.ownerRef);
+  const owner = input.visibleThreads.find((thread) => threadKey(refOf(thread)) === ownerKey);
+  if (owner === undefined || !isLiveVisibleThread(owner)) return [];
+  return visibleMountedChildren(input.ownerRef, input.threads, input.visibleThreads).flatMap(
+    (child) =>
+      isLiveVisibleThread(child)
+        ? openChildPendingItems(child, "mounted", leaksCompanyData(child, owner))
+        : [],
+  );
+}
+
+type ThreadShellListAtom = Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>;
+type MountedChildPendingItemsAtom = (
+  ref: ScopedThreadRef,
+) => Atom.Atom<ReadonlyArray<MountedChildPendingItem>>;
+
+interface VisiblePendingShells {
+  readonly visibleThreadShellsAtom: ThreadShellListAtom;
+  readonly hiddenThreadKeysAtom?: Atom.Atom<ReadonlySet<string>>;
+}
+
+function visiblePendingShells({
+  visibleThreadShellsAtom,
+  hiddenThreadKeysAtom,
+}: VisiblePendingShells) {
+  return Atom.make((get) => {
+    const visible = get(visibleThreadShellsAtom);
+    const hidden = hiddenThreadKeysAtom && get(hiddenThreadKeysAtom);
+    return hidden?.size
+      ? visible.filter((thread) => !hidden.has(threadKey(refOf(thread))))
+      : visible;
+  });
+}
+
+export function createMountedChildPendingItemsAtom(
+  input: VisiblePendingShells & {
+    readonly threadShellsAtom: ThreadShellListAtom;
+    readonly listedThreadShellsAtom?: ThreadShellListAtom;
+  },
+): MountedChildPendingItemsAtom {
+  const visibleShells = visiblePendingShells(input);
+  const family = Atom.family((key: string) => {
+    let previous: ReadonlyArray<MountedChildPendingItem> = [];
+    return Atom.make((get) => {
+      const visible = get(visibleShells);
+      const listed = input.listedThreadShellsAtom && get(input.listedThreadShellsAtom);
+      const listedKeys = listed && new Set(listed.map((thread) => threadKey(refOf(thread))));
+      const next = deriveMountedPendingItems({
+        ownerRef: parseThreadKey(key),
+        threads: get(input.threadShellsAtom),
+        visibleThreads: listedKeys
+          ? visible.filter((thread) => listedKeys.has(threadKey(refOf(thread))))
+          : visible,
+      });
+      previous = stabilizeChildPendingItems(previous, next);
+      return previous;
+    }).pipe(Atom.withLabel(`mounted-child-pending-items:${key}`));
+  });
+  return (ref) => family(threadKey(ref));
+}
+
+function uncoveredSummaries(
+  native: ReadonlyArray<{
+    readonly key: string;
+    readonly kind: ChildPendingKind;
+    readonly thread: ScopedThreadRef;
+  }>,
+  summaries: ReadonlyArray<OpenChildPendingItem>,
+) {
+  const keys = new Set(native.map(({ key }) => key));
+  const coveredKinds = new Set(native.map(({ thread, kind }) => `${threadKey(thread)}:${kind}`));
+  return summaries.filter(({ key, thread, kind }) => {
+    const slot = `${threadKey(thread)}:${kind}`;
+    if (keys.has(key) || coveredKinds.has(slot)) return false;
+    keys.add(key);
+    coveredKinds.add(slot);
+    return true;
+  });
+}
+
+function delegatedPendingItems(
+  child: EnvironmentThreadShell,
+  owner: EnvironmentThreadShell,
+  readPending: () => PendingThreadRequests | null,
+  canShowQuestion: (requestId: RuntimeRequestId, askedAt: DateTime.Utc) => boolean,
+  connectionPhase: EnvironmentConnectionPhase | undefined,
+): ReadonlyArray<ChildPendingItem> {
+  const kind = shellRequestKind(child);
+  const request = child.source.pendingRuntimeRequest;
+  const summaryKind =
+    kind === "question" && request !== null && !canShowQuestion(request.id, request.createdAt)
+      ? null
+      : kind;
+  if (childRequestReadOnly(child, owner, connectionPhase) || kind === "action" || kind === null) {
+    return openChildPendingItems(child, "delegated", leaksCompanyData(child, owner), summaryKind);
+  }
+  const pending = readPending();
+  if (pending === null) return openChildPendingItems(child, "delegated", false, summaryKind);
+
+  const thread = refOf(child);
+  const childKey = threadKey(thread);
+  const inline = {
+    source: "delegated",
+    openOnly: false,
+    thread,
+    title: child.title,
+    worktreePath: child.worktreePath,
+  } as const;
+  const requests: ChildPendingItem[] = [
+    ...pending.approvals.map((approval) => ({
+      ...inline,
+      kind: "approval" as const,
+      key: `${childKey}:${approval.requestId}`,
+      approval,
+    })),
+    ...pending.userInputs
+      .filter((question) =>
+        canShowQuestion(question.requestId, DateTime.makeUnsafe(question.createdAt)),
+      )
+      .map((question) => ({
+        ...inline,
+        kind: "question" as const,
+        key: `${childKey}:${question.requestId}`,
+        modelSelection: child.modelSelection,
+        question,
+      })),
+  ];
+  const other = openChildPendingItems(child, "delegated", false, null);
+  return [...requests, ...other.filter((item) => item.kind === "plan" || requests.length === 0)];
+}
+
+export function readUntilPendingDeadline<T>(
+  get: Atom.AtomContext,
+  read: (now: number) => { readonly value: T; readonly deadline: number },
+): T {
+  // oxlint-disable-next-line effecttsgo/global-date -- atom read functions are synchronous
+  let now = Date.now();
+  for (;;) {
+    const { value, deadline } = read(now);
+    if (!Number.isFinite(deadline)) return value;
+    const clock = deadlineStore(deadline);
+    const stop = clock.subscribe(() => get.refreshSelf());
+    if (!clock.getSnapshot()) {
+      get.addFinalizer(stop);
+      return value;
+    }
+    stop();
+    now = deadline;
+  }
+}
+
+export function createChildThreadPendingItemsAtom(
+  input: VisiblePendingShells & {
+    readonly childPendingThreadsAtom: (ref: ScopedThreadRef) => ThreadShellListAtom;
+    readonly connectionPhaseAtom?: RequestConnectionPhaseAtom;
+    readonly mountedChildPendingItemsAtom: MountedChildPendingItemsAtom;
+    readonly pendingRequestsAtom: (ref: ScopedThreadRef) => Atom.Atom<PendingThreadRequests | null>;
+  },
+) {
+  const visibleShells = visiblePendingShells(input);
+  const family = Atom.family((key: string) => {
+    let previous: ReadonlyArray<ChildPendingItem> = [];
+    return Atom.make((get) => {
+      const ownerRef = parseThreadKey(key);
+      const candidates = get(input.childPendingThreadsAtom(ownerRef));
+      const delegated = readUntilPendingDeadline(get, (now) => {
+        const items: ChildPendingItem[] = [];
+        let deadline = Number.POSITIVE_INFINITY;
+        if (candidates.length === 0) return { value: items, deadline };
+        const shownQuestions = new Set(
+          previous.filter(({ kind }) => kind === "question").map(({ key }) => key),
+        );
+        const visibleByKey = new Map(
+          get(visibleShells).map((thread) => [threadKey(refOf(thread)), thread]),
+        );
+        const owner = visibleByKey.get(key);
+        if (owner !== undefined && isLiveVisibleThread(owner)) {
+          for (const candidate of candidates) {
+            // 候选选择器只追踪请求是否存在，权限和展示字段从当前可见摘要读取。
+            const ref = refOf(candidate);
+            const child = visibleByKey.get(threadKey(ref));
+            if (child === undefined || !isLiveVisibleThread(child)) continue;
+            const parentId = child.lineage.parentThreadId;
+            const parentRef =
+              child.delegatedFrom ??
+              (parentId === null
+                ? ownerRef
+                : { environmentId: child.environmentId, threadId: parentId });
+            const parent = visibleByKey.get(threadKey(parentRef));
+            items.push(
+              ...delegatedPendingItems(
+                child,
+                owner,
+                () => get(input.pendingRequestsAtom(ref)),
+                (requestId, createdAt) => {
+                  if (
+                    parent === undefined ||
+                    child.lineage.sideChat === true ||
+                    shownQuestions.has(`${threadKey(ref)}:${requestId}`)
+                  )
+                    return true;
+                  const answerBy = childQuestionAnswerDeadline(parent.source, {
+                    kind: "user_input",
+                    id: requestId,
+                    createdAt,
+                  });
+                  if (answerBy === null || answerBy <= now) return true;
+                  deadline = Math.min(deadline, answerBy);
+                  return false;
+                },
+                input.connectionPhaseAtom && get(input.connectionPhaseAtom(child.environmentId)),
+              ),
+            );
+          }
+        }
+        return { value: items, deadline };
+      });
+      const mounted = get(input.mountedChildPendingItemsAtom(ownerRef));
+      previous = stabilizeChildPendingItems(previous, [
+        ...delegated,
+        ...uncoveredSummaries(delegated, mounted),
+      ]);
+      return previous;
+    }).pipe(Atom.withLabel(`child-thread-pending-items:${key}`));
+  });
+  const empty = Atom.make<ReadonlyArray<ChildPendingItem>>([]);
   return (ref: ScopedThreadRef | null) => (ref === null ? empty : family(threadKey(ref)));
+}
+
+export interface PickedPendingItem {
+  readonly key: string;
+  readonly folded: boolean;
+}
+
+export function selectShownPendingItem(
+  items: ReadonlyArray<ChildPendingItem>,
+  picked: PickedPendingItem | undefined,
+  defaultFolded: boolean,
+) {
+  if (picked !== undefined) {
+    const index = items.findIndex((item) => item.key === picked.key);
+    if (index !== -1) return { index, item: items[index], folded: picked.folded };
+  }
+  return { index: 0, item: items[0], folded: defaultFolded };
+}
+
+export function childPendingTitle(item: ChildPendingItem, resolve: M): string {
+  return item.openOnly && item.restrictsContent
+    ? resolve(msg("Company data protection is on"))
+    : item.title;
+}
+
+export interface CaptainOverlayRequestLike {
+  readonly key: string;
+  readonly kind: "approval" | "question" | "secret" | "link" | "action";
+  readonly thread: { readonly environmentId: EnvironmentId; readonly id: ThreadId };
+}
+
+export type CaptainRequestEntry<Request extends CaptainOverlayRequestLike> =
+  | { readonly entryKind: "captain"; readonly key: string; readonly request: Request }
+  | { readonly entryKind: "open"; readonly key: string; readonly item: OpenChildPendingItem };
+
+export function mergeCaptainPendingEntries<Request extends CaptainOverlayRequestLike>(
+  captainRequests: ReadonlyArray<Request>,
+  openItems: ReadonlyArray<OpenChildPendingItem>,
+): ReadonlyArray<CaptainRequestEntry<Request>> {
+  const covered = captainRequests.map((request) => ({
+    key: request.key,
+    kind: request.kind === "secret" || request.kind === "link" ? ("action" as const) : request.kind,
+    thread: { environmentId: request.thread.environmentId, threadId: request.thread.id },
+  }));
+  return [
+    ...captainRequests.map((request) => ({
+      entryKind: "captain" as const,
+      key: request.key,
+      request,
+    })),
+    ...uncoveredSummaries(covered, openItems).map((item) => ({
+      entryKind: "open" as const,
+      key: item.key,
+      item,
+    })),
+  ];
+}
+
+export interface CaptainMountedSelection {
+  readonly key: string;
+  readonly folded: boolean;
+  readonly baseCaptainKey: string | undefined;
+  readonly baseCaptainFolded: boolean;
+}
+
+export function resolveCaptainOverlaySelection<Request extends CaptainOverlayRequestLike>(
+  entries: ReadonlyArray<CaptainRequestEntry<Request>>,
+  captainShown: {
+    readonly request: Request | undefined;
+    readonly key?: string | undefined;
+    readonly threadKey?: string | undefined;
+    readonly folded: boolean;
+  },
+  mountedSelection: CaptainMountedSelection | null,
+): {
+  readonly index: number;
+  readonly entry: CaptainRequestEntry<Request> | undefined;
+  readonly folded: boolean;
+} {
+  if (entries.length === 0) {
+    return { index: 0, entry: undefined, folded: false };
+  }
+  const captainKey = captainShown.key ?? captainShown.request?.key;
+  const honorMounted =
+    mountedSelection !== null &&
+    captainKey === mountedSelection.baseCaptainKey &&
+    captainShown.folded === mountedSelection.baseCaptainFolded;
+  if (honorMounted) {
+    const index = entries.findIndex((entry) => entry.key === mountedSelection.key);
+    if (index !== -1) {
+      return { index, entry: entries[index], folded: mountedSelection.folded };
+    }
+  }
+  const index = entries.findIndex((entry) => entry.key === captainKey);
+  if (index !== -1) return { index, entry: entries[index], folded: captainShown.folded };
+  if (captainShown.threadKey !== undefined) {
+    const fallback = entries.findIndex(
+      (entry) =>
+        entry.entryKind === "open" &&
+        entry.item.source === "delegated" &&
+        threadKey(entry.item.thread) === captainShown.threadKey,
+    );
+    if (fallback !== -1)
+      return { index: fallback, entry: entries[fallback], folded: captainShown.folded };
+  }
+  return { index: 0, entry: entries[0], folded: false };
+}
+
+export function hasOwnBlockingPending(
+  pending: PendingThreadRequests | null,
+  ownerShell: Pick<EnvironmentThreadShell, "hasPendingApprovals" | "hasPendingUserInput"> | null,
+): boolean {
+  if (pending !== null) {
+    if (pending.approvals.length > 0) return true;
+    return pending.userInputs.some((question) => question.responseMode !== "message");
+  }
+  return ownerShell !== null && (ownerShell.hasPendingApprovals || ownerShell.hasPendingUserInput);
+}
+
+export function childPendingSourceLabel(source: ChildPendingSource, resolve: M): string {
+  return source === "mounted"
+    ? resolve(msg("Directly attached"))
+    : resolve(msg("Delegated agents"));
+}
+
+export function childPendingKindLabel(kind: ChildPendingKind, resolve: M): string {
+  switch (kind) {
+    case "approval":
+      return resolve(msg("Waiting for approval"));
+    case "question":
+      return resolve(msg("Waiting for your input"));
+    case "plan":
+      return resolve(msg("Plan ready for review"));
+    case "action":
+      return resolve(
+        msg("It waits for something you do outside T3 Code. Open the thread for details."),
+      );
+  }
 }

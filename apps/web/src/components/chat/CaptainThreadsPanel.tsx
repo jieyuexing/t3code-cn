@@ -14,6 +14,7 @@ import {
   type CaptainThreadGroup,
   type CaptainThreadModel,
 } from "@t3tools/client-runtime/state/captain";
+import { childThreadCopy } from "@t3tools/client-runtime/state/child-threads-cn";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import { promptTitle } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
@@ -44,6 +45,8 @@ import {
 import { useState, type ComponentType, type ReactNode } from "react";
 
 import { useCaptainActivityStore } from "~/captainActivityStore";
+import { CompanyShieldMark } from "~/cn/companyShield/CompanyShield.cn";
+import { MountedChildren, useMountedChildren } from "~/cn/researchThreads/MountedChildren.cn";
 import { useMoveToCaptain } from "~/hooks/useMoveToCaptain";
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
@@ -271,12 +274,17 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
   const requestThreads = useAtomValue(captainRequestThreadsAtom(threadRef));
   const requestByThread = captainRequestsByThread(requests);
 
+  // 当前挂载已经确认归属，家族读取未完成时也不应恢复旧委派。
+  const mountedIds = new Set(useMountedChildren(threadRef).map((child) => child.id));
   const { rows } = deriveThreadSubagentsOverview({
     currentThreadId: threadId,
     projection,
     shells,
     reopenedRemoteTaskIds: reopenedRemoteTasks,
-    isThreadHidden: (id) => hiddenKeys.has(scopedThreadKey(scopeThreadRef(environmentId, id))),
+    isThreadHidden: (id) =>
+      mountedIds.has(id) || hiddenKeys.has(scopedThreadKey(scopeThreadRef(environmentId, id))),
+    isRemoteThreadHidden: (ref) =>
+      ref.environmentId === environmentId && mountedIds.has(ref.threadId),
     excludedChildIds: useAtomValue(environmentThreadShells.excludedSubagentIdsAtom(threadRef)),
     resolve: m,
   });
@@ -325,6 +333,13 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
       navigate: (ref) =>
         void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) }),
     });
+  const openInMain = (childThreadId: ThreadId) => {
+    if (childThreadId === threadId) return;
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(scopeThreadRef(environmentId, childThreadId)),
+    });
+  };
 
   /** Undefined for a row the captain cannot give back, such as a thread one of its threads runs. */
   const removal = ({ childShell }: ThreadSubagentOverviewRow) =>
@@ -337,20 +352,36 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
     focusCaptainRequest(view.document);
   };
 
+  const stopLabel = gt`Stop the captain and its threads`;
   return (
-    <div data-testid="captain-threads" className="pb-1.5">
-      <div className="flex min-h-10 items-center gap-0.5 ps-4.5 pe-2 pt-1.5">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <h3 className="shrink-0 text-sm font-semibold text-foreground tabular-nums">
-            {gt`${plural(
-              { count: rows.length },
-              {
-                one: part`${{ count: rows.length }} thread`,
-                other: part`${{ count: rows.length }} threads`,
-              },
-            )}`}
+    <div
+      data-testid="captain-threads"
+      className="bg-(--dropdown-glass-surface,var(--popover)) pb-1.5"
+    >
+      <MountedChildren
+        threadRef={threadRef}
+        read={familyRead}
+        onOpen={openInMain}
+        note={gt`Manual mounts stay under your control. Captain stop, remove, and delete actions do not affect them.`}
+        className="mb-0 px-4.5 pt-3 pb-2.5"
+      />
+      <div className="flex min-h-10 items-start gap-0.5 ps-4.5 pe-2 pt-2.5">
+        <div className="min-w-0 flex-1">
+          <h3 className="wrap-break-word text-sm font-semibold text-foreground">
+            {gt`Managed by captain`}
           </h3>
-          {sharedModel === null ? null : <ModelName model={sharedModel} />}
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-muted-foreground tabular-nums">
+            <span>
+              {gt`${plural(
+                { count: rows.length },
+                {
+                  one: part`${{ count: rows.length }} thread`,
+                  other: part`${{ count: rows.length }} threads`,
+                },
+              )}`}
+            </span>
+            {sharedModel === null ? null : <ModelName model={sharedModel} />}
+          </div>
         </div>
         {rows.length >= SEARCH_FROM ? (
           <SharedTooltipTrigger
@@ -388,17 +419,20 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
               <Button
                 variant="ghost-muted"
                 size="icon-xs"
-                aria-label={gt`Stop all threads`}
+                aria-label={stopLabel}
                 disabled={stopping}
                 onClick={() => void stopAll()}
               >
                 {stopping ? <Spinner size="xs" /> : <SquareIcon className="fill-current" />}
               </Button>
             }
-            label={gt`Stop the captain and all its threads`}
+            label={stopLabel}
           />
         ) : null}
       </div>
+      <p className="px-4.5 pt-1 pb-1.5 text-xs text-muted-foreground">
+        {childThreadCopy(m).delegatedHelp}
+      </p>
       {query === null ? null : (
         <div className="px-3 pb-2">
           <Input
@@ -502,14 +536,17 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
                       >
                         <Icon aria-hidden className={cn("size-4 shrink-0", className)} />
                         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                          <span
-                            dir={textDirection(title)}
-                            className={cn(
-                              "truncate",
-                              isOver ? "text-muted-foreground" : "font-medium text-foreground/90",
-                            )}
-                          >
-                            {title}
+                          <span className="flex min-w-0 items-center gap-1">
+                            <span
+                              dir={textDirection(title)}
+                              className={cn(
+                                "truncate",
+                                isOver ? "text-muted-foreground" : "font-medium text-foreground/90",
+                              )}
+                            >
+                              {title}
+                            </span>
+                            <CompanyShieldMark tags={row.childShell?.tags} />
                           </span>
                           {model === null && state === null && link === null ? null : (
                             <span

@@ -359,7 +359,7 @@ import {
   type MountedCareCommand,
   type MountedFields,
 } from "./mountedCare.cn.ts";
-import { addsResearchTag, canMountResearch } from "./researchMount.cn.ts";
+import { addsResearchTag, manualMountConflict, researchMountRefusal } from "./researchMount.cn.ts";
 import {
   canBeCaptain,
   captainRoleNotice,
@@ -5757,17 +5757,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     childId: ThreadId,
     tag: string,
   ) {
-    const allowed = yield* canMountResearch(childId, tag).pipe(
+    const refusal = yield* researchMountRefusal(childId, tag).pipe(
       Effect.provideService(MountedCare, mountedCareStore),
       Effect.provideService(ProjectionStoreV2, projectionStore),
       mapDispatchError(command),
     );
-    if (!allowed) {
+    if (refusal !== null) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
-        cause:
-          "Manual associations have one level. Review the existing links before changing this association.",
+        cause: refusal,
       });
     }
   });
@@ -14252,6 +14251,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (thread.handoff != null) {
         return yield* refuse("This thread is moving, or has moved, to another machine.");
       }
+      if (!carriesCompanyData(captain.tags ?? [])) {
+        const family = [
+          thread,
+          ...(yield* Effect.forEach(nestedIds, (id) =>
+            projectionStore.getThread(id).pipe(mapDispatchError(command)),
+          )),
+        ];
+        if (family.some((member) => carriesCompanyData(member.tags ?? []))) {
+          return yield* refuse(
+            "Cannot hand a protected company thread over to a captain outside that scope.",
+          );
+        }
+      }
+      const mountConflict = yield* manualMountConflict(thread).pipe(
+        Effect.provideService(MountedCare, mountedCareStore),
+        Effect.provideService(ProjectionStoreV2, projectionStore),
+        mapDispatchError(command),
+      );
+      if (mountConflict !== null) return yield* refuse(mountConflict);
       const child: OrchestrationV2AppThread = {
         ...thread,
         lineage: {
@@ -23560,9 +23578,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : dispatch;
       });
       // Threads move one at a time, and not while a captain or its threads are being deleted.
-      const result = yield* threadDispatch.withDeletionLock(
-        messageIntake.withLock(threadId, assign),
-      );
+      const locked = threadDispatch.withDeletionLock(messageIntake.withLock(threadId, assign));
+      // 接管和新增挂载共用外层锁，避免两边都先通过检查。
+      const result = yield* captainThreadId !== null ? groupNesting.withPermit(locked) : locked;
       // Its run can have ended while it moved, too early to report to the captain.
       if (captainThreadId !== null) yield* updateDelegatedParentTask(threadId);
       return result;

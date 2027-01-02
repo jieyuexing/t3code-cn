@@ -2675,6 +2675,7 @@ export const layer: Layer.Layer<
       let childRole =
         run.ordinal <= CHILD_ROLE_RUN_LIMIT &&
         carriesMountedUpdates &&
+        projection.thread.captain == null &&
         providerMessage.createdBy === "user"
           ? childRoleContext(projection.thread)
           : "";

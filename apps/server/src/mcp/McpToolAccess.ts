@@ -36,6 +36,7 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import {
   assertBroadestAccess,
+  assertCaptainMountedAccess,
   assertFullAccess,
   assertLiveCaller,
   assertTargetWithinLimits,
@@ -272,6 +273,7 @@ export const writesThreads = <P, A, E, R>(
           if (target !== null && target.deletedAt === null) {
             yield* assertTargetWithinLimits(caller.limits, target, caller.scope.client);
             yield* assertSameLink(caller, target);
+            yield* assertCaptainMountedAccess(caller.scope, caller.caller, target, caller.threads);
           }
         }
         // Modes can rise after this check; the orchestrator rechecks under lock and records refusal before handlers wrap errors.

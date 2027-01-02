@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   childThreadCopy,
   mountedChildActivity,
-  visibleMountedChildren,
+  createVisibleMountedChildrenAtom,
 } from "@t3tools/client-runtime/state/child-threads-cn";
 import type { ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -12,22 +12,36 @@ import { ArrowUpRightIcon } from "lucide-react";
 
 import { CompanyShieldMark } from "~/cn/companyShield/CompanyShield.cn";
 import { InlineButton } from "~/components/ui/button";
+import { cn } from "~/lib/utils";
 import { environmentThreadShells } from "~/state/threads";
+
+const mountedChildrenAtom = createVisibleMountedChildrenAtom(
+  environmentThreadShells.threadShellsAtom,
+  environmentThreadShells.visibleThreadShellsAtom,
+);
+
+export function useMountedChildren(ref: ScopedThreadRef) {
+  return useAtomValue(mountedChildrenAtom(ref));
+}
 
 export function MountedChildren(props: {
   readonly threadRef: ScopedThreadRef;
   readonly read: ThreadFamilyRead;
   readonly onOpen: (threadId: ThreadId) => void;
+  readonly note?: string | null;
+  readonly className?: string;
 }) {
   const resolve = useMessages();
   const copy = childThreadCopy(resolve);
-  const threads = useAtomValue(environmentThreadShells.threadShellsAtom);
   const visible = useAtomValue(environmentThreadShells.visibleThreadShellsAtom);
-  const children = visibleMountedChildren(props.threadRef, threads, visible);
+  const children = useMountedChildren(props.threadRef);
   return (
-    <section className="mb-2 border-b border-border/60 px-2 pb-2 text-xs">
+    <section
+      data-testid="mounted-children"
+      className={cn("mb-2 border-b border-border/60 px-2 pb-2 text-xs", props.className)}
+    >
       <h3 className="font-medium">{copy.mounted}</h3>
-      <p className="mb-1 text-muted-foreground">{copy.mountedHelp}</p>
+      <p className="mb-1 text-muted-foreground">{props.note ?? copy.mountedHelp}</p>
       {children.length === 0 ? (
         <p className="text-muted-foreground">
           {props.read === "pending"

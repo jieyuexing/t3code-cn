@@ -3238,6 +3238,23 @@ it.each([false, true])(
     for (const hidden of ["ack-a", "watch", ...(isWorking ? [] : ["watch-update"])]) {
       expect(folded).not.toContain(hidden);
     }
+
+    // Without background notifications, folding background updates changes nothing.
+    const plain = (foldBackgroundUpdates: boolean) =>
+      deriveMessagesTimelineRows({
+        foldBackgroundUpdates,
+        timelineEntries: [work("plain-tool", "plain", 1), answer("plain-answer", "plain", 2)],
+        latestRun: {
+          runId: RunId.make("plain"),
+          status: "completed",
+          startedAt: time(1),
+          completedAt: time(2),
+        },
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      }).map((row) => row.id);
+    expect(plain(true)).toEqual(plain(false));
   },
 );
 

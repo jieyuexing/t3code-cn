@@ -3983,3 +3983,92 @@ it("fills a secret request field that holds only whitespace from a composer past
   expect(filled).toBe(true);
   expect(input.value).toBe("sk-test-dummy-value");
 });
+
+describe("default background update folding", () => {
+  const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+  const reply = (id: string, run: string, second: number, text: string): Entry =>
+    message(
+      text,
+      {
+        role: "assistant",
+        runId: RunId.make(run),
+        createdAt: at(second),
+        updatedAt: at(second),
+      },
+      id,
+    );
+  const wake = (id: string, run: string, second: number, taskId: string): Entry =>
+    work(id, {
+      runId: RunId.make(run),
+      createdAt: at(second),
+      label: id,
+      tone: "info",
+      itemType: "notification",
+      projectedItem: v2Item("notification", {
+        id,
+        runId: run,
+        source: { kind: "delegated_task", taskIds: [NodeId.make(taskId)] },
+        outcome: "completed",
+        summary: id,
+      }),
+    });
+  const delegatedEntries = (): Entry[] => [
+    message("Run two tasks", { runId: RunId.make("initial"), createdAt: at(0) }, "prompt"),
+    work("launch-cmd", {
+      runId: RunId.make("initial"),
+      createdAt: at(1),
+      label: "Ran launch command",
+      tone: "info",
+      itemType: "command_execution",
+      toolLifecycleStatus: "completed",
+    }),
+    ...["child-a", "child-b"].map((subagentId) => ({
+      id: subagentId,
+      kind: "event" as const,
+      createdAt: at(2),
+      projectedItem: v2Item("subagent", {
+        id: subagentId,
+        runId: "initial",
+        subagentId,
+        origin: "app_owned",
+        status: "completed",
+        title: subagentId,
+      }),
+    })),
+    reply("launched", "initial", 3, "Dispatched both tasks."),
+    wake("wake-a", "wake-a", 10, "child-a"),
+    reply("ack-a", "wake-a", 11, "Task A finished; waiting on B."),
+    wake("wake-b", "wake-b", 20, "child-b"),
+    reply("summary", "wake-b", 21, "Both tasks finished; summary ready."),
+  ];
+  const latestRun = {
+    runId: RunId.make("wake-b"),
+    status: "completed" as const,
+    startedAt: at(20),
+    completedAt: at(21),
+  };
+
+  it("retains the initial reply, folds superseded delegated updates by default, and expands on click", async () => {
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    onTestFinished(() => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS));
+
+    await using screen = await renderTimeline(delegatedEntries(), { latestRun, isWorking: false });
+    expect(DEFAULT_CLIENT_SETTINGS.foldBackgroundUpdates).toBe(true);
+    expect(screen.text()).toContain("Dispatched both tasks.");
+    expect(screen.text()).toContain("Both tasks finished; summary ready.");
+    expect(screen.text()).not.toContain("Task A finished; waiting on B.");
+
+    await click(screen.button(/^Worked for /));
+    expect(screen.text()).toContain("Task A finished; waiting on B.");
+  });
+
+  it("uses upstream wake retention when foldBackgroundUpdates is explicitly turned off", async () => {
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, foldBackgroundUpdates: false });
+    onTestFinished(() => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS));
+
+    await using screen = await renderTimeline(delegatedEntries(), { latestRun, isWorking: false });
+    expect(screen.text()).toContain("Both tasks finished; summary ready.");
+    expect(screen.text()).not.toContain("Dispatched both tasks.");
+    expect(screen.text()).not.toContain("Task A finished; waiting on B.");
+  });
+});

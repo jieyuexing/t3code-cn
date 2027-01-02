@@ -1389,7 +1389,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             <CaptainRequests threadRef={threadRef} onOpenThread={openThread} />
           ) : null
         ) : (
-          <ChildThreadApprovals threadRef={threadRef} />
+          <ChildThreadApprovals threadRef={threadRef} onOpenThread={openThread} />
         )}
         {guestShare !== null ? (
           <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
@@ -1565,7 +1565,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             }}
           >
             <ThreadHandoffCard thread={shell} />
-            <ChildThreadApprovals threadRef={threadRef} />
+            <ChildThreadApprovals threadRef={threadRef} onOpenThread={openThread} />
             <ProviderSubagentBar
               provider={providerSubagentProvider}
               modelLabel={

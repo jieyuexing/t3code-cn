@@ -132,13 +132,17 @@ import {
   captainMenuState,
   captainMoveMenu,
   captainOfMenu,
-  captainRowLine,
   captainRowStatus,
   captainsFor,
   captainWork,
   type CaptainWorker,
   withCaptainRequests,
 } from "@t3tools/client-runtime/state/captain";
+import {
+  createDirectChildWorkAtom,
+  type DirectChildWorkSummary,
+  threadRowProgressLine,
+} from "@t3tools/client-runtime/state/child-threads-cn";
 import { moveThreadToCaptain, setThreadCaptain } from "../thread/threadCaptainActions.ts";
 import { threadPrBadge } from "./threadPrBadge.ts";
 import { rememberActiveThreadSearch } from "./threadSearchHistory.ts";
@@ -641,9 +645,12 @@ function preloadRowIcons(theme: Theme, tone: ThreadRowTone) {
 }
 
 const NO_THREADS: ReadonlyArray<EnvironmentThreadShell> = [];
-const NO_REQUEST_THREADS_ATOM = Atom.make(NO_THREADS);
 const NO_CAPTAIN_WORKERS: ReadonlyArray<CaptainWorker> = [];
 const NO_CAPTAIN_WORKERS_ATOM = Atom.make(NO_CAPTAIN_WORKERS);
+const directChildWorkAtom = createDirectChildWorkAtom({
+  ...environmentThreadShells,
+  captainRequestThreadsAtom,
+});
 
 type StatusThread = Parameters<typeof resolveThreadListRowStatus>[0] &
   Pick<
@@ -659,10 +666,11 @@ function threadCardStatus(
     selected,
     syncing = false,
     multiSelected,
-    captainNeeds = NO_THREADS,
+    directChildWork,
     captainWorkers = NO_CAPTAIN_WORKERS,
   }: CardContext,
 ) {
+  const captainNeeds = directChildWork?.captainNeeds ?? NO_THREADS;
   const ownStatus = resolveThreadListRowStatus(withCaptainRequests(thread, captainNeeds));
   const { status, workingSince } = thread.captain
     ? captainRowStatus(ownStatus, thread, captainWork(captainWorkers, captainNeeds))
@@ -827,10 +835,10 @@ type CardContext = Pick<
   | "syncing"
 > & {
   readonly multiSelected?: boolean;
-  /** The threads a captain runs that need the user. */
-  readonly captainNeeds?: ReadonlyArray<EnvironmentThreadShell>;
   /** The threads a captain has at work. */
   readonly captainWorkers?: ReadonlyArray<CaptainWorker>;
+  /** Direct mounted and delegated visible child progress summary. */
+  readonly directChildWork?: DirectChildWorkSummary | null;
 };
 
 type ThreadPrBadge = NonNullable<ReturnType<typeof threadPrBadge>>;
@@ -893,7 +901,7 @@ function renderCaptainLine(
   tone: ThreadRowTone,
   m: MessageResolver,
 ) {
-  const line = captainRowLine(thread, context.captainNeeds ?? NO_THREADS, m);
+  const line = threadRowProgressLine(thread, context.directChildWork ?? null, m);
   if (line === null) return null;
   return (
     <View layout={layout}>
@@ -1477,22 +1485,18 @@ function ThreadListRowView(props: ThreadRowData) {
   const splitRole = useSplitRole();
   const { item } = props;
   const { thread, variant } = item.item;
-  const captainNeeds = useAtomValue(
-    thread.captain
-      ? captainRequestThreadsAtom({ environmentId: thread.environmentId, threadId: thread.id })
-      : NO_REQUEST_THREADS_ATOM,
-  );
+  const threadRef = { environmentId: thread.environmentId, threadId: thread.id };
+  const directChildWork = useAtomValue(directChildWorkAtom(threadRef, Boolean(thread.captain)));
   const captainWorkers = useAtomValue(
     thread.captain
-      ? environmentThreadShells.captainWorkersAtom({
-          environmentId: thread.environmentId,
-          threadId: thread.id,
-        })
+      ? environmentThreadShells.captainWorkersAtom(threadRef)
       : NO_CAPTAIN_WORKERS_ATOM,
   );
   const context = thread.captain
-    ? { ...props.context, captainNeeds, captainWorkers }
-    : props.context;
+    ? { ...props.context, captainWorkers, directChildWork }
+    : directChildWork !== null
+      ? { ...props.context, directChildWork }
+      : props.context;
   const snoozedRow = item.item.snoozed;
   const project = context.project;
   const canOperate = context.canOperate;

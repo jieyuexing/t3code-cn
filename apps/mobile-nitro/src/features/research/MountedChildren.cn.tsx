@@ -2,8 +2,9 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   childThreadCopy,
   mountedChildActivity,
-  visibleMountedChildren,
+  createVisibleMountedChildrenAtom,
 } from "@t3tools/client-runtime/state/child-threads-cn";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -17,25 +18,40 @@ import { TreeCard, TreeRow } from "../../ui/TreeRow.tsx";
 import { CompanyProtectionBadge, companyProtectionNote } from "../thread/CompanyProtection.cn.tsx";
 import { withoutResearchHidden } from "@t3tools/client-runtime/mobile-research/threads";
 
+const mountedChildrenAtom = createVisibleMountedChildrenAtom(
+  environmentThreadShells.threadShellsAtom,
+  researchListedAtom,
+);
+const hasMounts = (mounts: readonly EnvironmentThreadShell[]) => mounts.length > 0;
+
+export function useHasMountedChildren(ref: ScopedThreadRef | null): boolean {
+  return useAtomValue(mountedChildrenAtom(ref), hasMounts);
+}
+
+export function useMountedChildren(ref: ScopedThreadRef) {
+  return useAtomValue(mountedChildrenAtom(ref));
+}
+
 export function MountedChildren(props: {
-  readonly threadRef: ScopedThreadRef;
+  readonly mounts: readonly EnvironmentThreadShell[];
   readonly read: ThreadFamilyRead;
   readonly onOpen: (threadId: ThreadId, title: string) => void;
+  readonly note?: string | null;
 }) {
   const theme = useTheme();
   const resolve = useMessages();
   const copy = childThreadCopy(resolve);
+  const { mounts } = props;
   const threads = useAtomValue(environmentThreadShells.threadShellsAtom);
-  const listed = useAtomValue(researchListedAtom);
   const hidden = useAtomValue(researchHiddenKeysAtom);
-  const children = visibleMountedChildren(props.threadRef, threads, listed);
   const visible = withoutResearchHidden(threads, hidden);
+  const footer = props.note ?? copy.mountedHelp;
   return (
     <View layout={{ gap: 4, paddingBottom: 16 }}>
       <Text fontSize={14} fontWeight="medium">
         {copy.mounted}
       </Text>
-      {children.length === 0 ? (
+      {mounts.length === 0 ? (
         <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
           {props.read === "pending"
             ? copy.loading
@@ -45,7 +61,7 @@ export function MountedChildren(props: {
         </Text>
       ) : (
         <TreeCard>
-          {children.map((child) => {
+          {mounts.map((child) => {
             const activity = mountedChildActivity(child, visible, resolve);
             const protection = companyProtectionNote(child, resolve);
             return (
@@ -73,7 +89,7 @@ export function MountedChildren(props: {
         </TreeCard>
       )}
       <Text fontSize={13} color={theme.muted} numberOfLines={0}>
-        {copy.mountedHelp}
+        {footer}
       </Text>
     </View>
   );

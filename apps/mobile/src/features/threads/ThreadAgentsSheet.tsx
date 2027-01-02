@@ -6,7 +6,11 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
-import { MountedChildren } from "../research/MountedChildren.cn";
+import {
+  MountedChildren,
+  useHasMountedChildren,
+  useMountedChildren,
+} from "../research/MountedChildren.cn";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { LegendList } from "@legendapp/list/react-native";
@@ -281,6 +285,7 @@ function useMountThreadFamily(target: AgentsTarget | null, scope: "badge" | "she
 
 export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
   useMountThreadFamily(target, "badge");
+  const hasMountedChildren = useHasMountedChildren(target);
   const excludedChildIds = useAtomValue(
     target === null
       ? NO_EXCLUDED_CHILDREN
@@ -303,7 +308,7 @@ export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
     (shell) => (shell?.runningSubagentCount ?? 0) > 0,
   );
   if (target === null) return false;
-  if (hasRunningSubagent) return true;
+  if (hasRunningSubagent || hasMountedChildren) return true;
   return hasAnyThreadSubagents({
     currentThreadId: target.threadId,
     projection: subagentsSource,
@@ -388,14 +393,19 @@ function VisibleThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     captain ? captainRequestThreadsAtom(target) : NO_REQUEST_THREADS_ATOM,
   );
   const requestByThread = captainRequestsByThread(requests);
+  const mountedChildren = useMountedChildren(target);
+  const mountedIds = new Set(mountedChildren.map((child) => child.id));
   const overview = deriveThreadSubagentsOverview({
     currentThreadId: target.threadId,
     projection: subagentsSource,
     shells: descendantShells,
     excludedChildIds,
     isThreadHidden: (threadId) =>
+      mountedIds.has(threadId) ||
       hidden.has(threadKey({ environmentId: target.environmentId, threadId })),
-    isRemoteThreadHidden: (ref) => hidden.has(threadKey(ref)),
+    isRemoteThreadHidden: (ref) =>
+      (ref.environmentId === target.environmentId && mountedIds.has(ref.threadId)) ||
+      hidden.has(threadKey(ref)),
     resolve: messages,
   });
   const reachSubagents = [
@@ -514,7 +524,6 @@ function VisibleThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     captain ? orderCaptainRows(overview.rows, requestThreads, target.environmentId) : overview.rows,
     false,
   );
-
   const content = (
     <LegendList
       renderScrollComponent={NativeScrollView}
@@ -523,17 +532,24 @@ function VisibleThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       ListHeaderComponent={
         <>
           <MountedChildren
-            threadRef={target}
+            mounts={mountedChildren}
             read={read}
+            note={
+              captain
+                ? gt`Manual mounts stay under your control. Captain stop, remove, and delete actions do not affect them.`
+                : null
+            }
             onOpen={(threadId) =>
               openChildThread({ environmentId: target.environmentId, threadId })
             }
           />
-          <Text className="px-2 text-sm font-t3-medium">{copy.delegated}</Text>
-          {listItems.length > 0 ? (
+          <Text className="px-2 text-sm font-t3-medium">
+            {captain ? gt`Managed by captain` : copy.delegated}
+          </Text>
+          {listItems.length > 0 || captain !== null ? (
             <Text className="mb-2 px-2 text-sm text-foreground-muted">
               {copy.delegatedHelp}
-              {read === "failed" ? `\n${copy.unavailable}` : null}
+              {read === "failed" && listItems.length > 0 ? `\n${copy.unavailable}` : null}
             </Text>
           ) : null}
           <ThreadAgentDeliveries

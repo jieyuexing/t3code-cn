@@ -95,7 +95,7 @@ export function SettingsLabsRouteScreen() {
             <SettingsSwitchRow
               icon="text.bubble"
               label={gt`Fold background updates`}
-              value={preferences.value.foldBackgroundUpdates === true}
+              value={preferences.value.foldBackgroundUpdates !== false}
               onValueChange={(value) => void savePreferences({ foldBackgroundUpdates: value })}
             />
           </SettingsSection>

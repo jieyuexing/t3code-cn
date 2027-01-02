@@ -110,14 +110,16 @@ import {
   threadEnvironment,
 } from "../../state/threads";
 import {
-  captainCounts,
   captainCountsText,
-  captainRowLine,
   captainRowStatus,
   captainWork,
   type CaptainWorker,
   withCaptainRequests,
 } from "@t3tools/client-runtime/state/captain";
+import {
+  createDirectChildWorkAtom,
+  threadRowProgressLine,
+} from "@t3tools/client-runtime/state/child-threads-cn";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as Atom from "effect/reactivity/Atom";
 import {
@@ -372,6 +374,7 @@ function SidebarThreadTooltip({
   branchMismatch,
   terminalStatus,
   terminalProcessCount,
+  progressText,
 }: {
   thread: SidebarThreadSummary;
   project: ProjectFaviconProject | null;
@@ -390,6 +393,7 @@ function SidebarThreadTooltip({
   } | null;
   terminalStatus: TerminalStatusIndicator | null;
   terminalProcessCount: number;
+  progressText: string | null;
 }) {
   const driverKind = providerEntry?.driverKind ?? null;
   const worktreePath = thread.worktreePath?.trim();
@@ -417,9 +421,9 @@ function SidebarThreadTooltip({
         }
       >
         <CompanyShieldNote tags={thread.source.tags} />
-        {thread.captain?.status ? (
-          <div className="text-foreground/75" dir={textDirection(thread.captain.status)}>
-            {thread.captain.status}
+        {progressText ? (
+          <div className="text-foreground/75" dir={textDirection(progressText)}>
+            {progressText}
           </div>
         ) : null}
         {projectDisplayName ? (
@@ -1126,8 +1130,12 @@ function withoutStraySpacers(tokens: ReadonlyArray<SidebarRowToken>) {
   );
 }
 
-const NO_REQUEST_THREADS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
+const NO_REQUEST_THREADS: readonly EnvironmentThreadShell[] = [];
 const NO_CAPTAIN_WORKERS_ATOM = Atom.make<ReadonlyArray<CaptainWorker>>([]);
+const directChildWorkAtom = createDirectChildWorkAtom({
+  ...environmentThreadShells,
+  captainRequestThreadsAtom,
+});
 const NO_INTENT_PREFETCH = {
   onPointerEnter: undefined,
   onPointerLeave: undefined,
@@ -1259,9 +1267,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ? resolveThreadCurrentPullRequestLink(thread.pullRequests)
     : null;
 
-  const captainNeeds = useAtomValue(
-    isCaptain ? captainRequestThreadsAtom(threadRef) : NO_REQUEST_THREADS_ATOM,
+  const directChildWork = useAtomValue(
+    directChildWorkAtom(props.preview ? null : threadRef, isCaptain),
   );
+  const captainNeeds = directChildWork?.captainNeeds ?? NO_REQUEST_THREADS;
   const resolvedStatus = resolveSidebarThreadStatus(
     withCaptainRequests(thread, captainNeeds),
     lastVisitedAt,
@@ -1270,7 +1279,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   );
   const { isUnread, isWoke } = resolvedStatus;
   const captainWorkers = useAtomValue(
-    isCaptain ? environmentThreadShells.captainWorkersAtom(threadRef) : NO_CAPTAIN_WORKERS_ATOM,
+    isCaptain && !props.preview
+      ? environmentThreadShells.captainWorkersAtom(threadRef)
+      : NO_CAPTAIN_WORKERS_ATOM,
   );
   const work = captainWork(captainWorkers, captainNeeds);
   const { status, workingSince } = isCaptain
@@ -1285,15 +1296,30 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           woke: false,
           unread: false,
         });
+  const progressLine = threadRowProgressLine(thread, directChildWork, messages);
   // One-line rows have no room for it; their hover card has the status.
   const captainLine =
-    isCaptainCard || (isCaptain && (variant === "folder-multiline" || variant === "outline"))
-      ? captainRowLine(thread, captainNeeds, messages)
+    isCaptainCard || variant === "card" || variant === "folder-multiline" || variant === "outline"
+      ? progressLine
       : null;
-  const captainThreads = isCaptain ? captainCounts(thread, captainNeeds) : null;
-  const captainCountsLabel = captainThreads ? captainCountsText(captainThreads, messages) : null;
-  // The line under the title counts them in words while the captain has said nothing.
-  const captainBadgeCount = (captainLine ?? captainThreads)?.working ?? 0;
+  const captainWorkingCount = progressLine?.nativeStatus
+    ? progressLine.working
+    : captainLine !== null
+      ? 0
+      : (directChildWork?.workingCount ?? 0);
+  const captainCountsLabel = !isCaptain
+    ? null
+    : progressLine?.nativeStatus
+      ? captainCountsText(
+          {
+            asks: thread.hasPendingUserInput,
+            needsYou: captainNeeds.length,
+            working: progressLine.working,
+          },
+          messages,
+        )
+      : (progressLine?.text ?? null);
+  const captainBadgeCount = captainWorkingCount;
   const shouldRecede =
     !(isCaptain && variant !== "slim") &&
     shouldRecedeThreadListRow({
@@ -1346,6 +1372,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       branchMismatch={branchMismatch}
       terminalStatus={terminalStatus}
       terminalProcessCount={terminalProcessCount}
+      progressText={progressLine?.text ?? null}
     />
   );
 
@@ -1570,7 +1597,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
     statusLabel:
-      [pendingSync ? gt`Pending` : topStatus?.label, captainLine?.text]
+      [pendingSync ? gt`Pending` : topStatus?.label, progressLine?.text]
         .filter(Boolean)
         .join(", ") || null,
     projectDisplayName: props.projectDisplayName,
@@ -2985,6 +3012,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             branchMismatch={branchMismatch}
             terminalStatus={terminalStatus}
             terminalProcessCount={runningTerminalIds.length}
+            progressText={thread.captain?.status?.trim() || null}
           />
         }
         render={

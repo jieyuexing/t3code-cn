@@ -1117,6 +1117,14 @@ export function createEnvironmentThreadShellAtoms(input: {
     });
   };
   const childThreadInputsAtomFamily = makeAskingThreadsFamily("child-thread-inputs", asksParent);
+  const childPendingThreadsAtomFamily = makeAskingThreadsFamily(
+    "child-pending-threads",
+    (thread) =>
+      thread.archivedAt === null &&
+      thread.deletedAt === null &&
+      !isProviderNativeSubagentThread(thread) &&
+      (asksParent(thread) || hasOpenQuestion(thread) || thread.hasActionableProposedPlan),
+  );
   // A captain's user sees no child thread, so a question that outlived its run counts as well.
   const captainThreadInputsAtomFamily = makeAskingThreadsFamily(
     "captain-thread-inputs",
@@ -1414,6 +1422,21 @@ export function createEnvironmentThreadShellAtoms(input: {
     sameQuietThreadShell,
   ).pipe(Atom.withLabel("environment-quiet-thread-shell-list"));
 
+  const visibleCaptainThreadInputsAtomFamily = Atom.family((key: string) =>
+    Atom.make((get) => {
+      const candidates = get(captainThreadInputsAtomFamily(key));
+      if (candidates.length === 0) return candidates;
+      const hidden = get(hiddenThreadKeysAtom);
+      const moved = get(movedCopyKeysAtom);
+      if (hidden.has(key) || moved.has(key)) return EMPTY_THREAD_SHELLS;
+      return hidden.size === 0 && moved.size === 0
+        ? candidates
+        : candidates.filter(
+            (thread) => !hidden.has(shellKey(thread)) && !moved.has(shellKey(thread)),
+          );
+    }).pipe(Atom.withEquality(arrayElementsEqual<EnvironmentThreadShell>)),
+  );
+
   let previousDelegatedUnderParent: ReadonlySet<string> = new Set();
   const delegatedUnderParentAtom = Atom.make((get) => {
     const environmentIds = new Set(enabledEnvironmentIds(get(input.catalogValueAtom)));
@@ -1628,9 +1651,11 @@ export function createEnvironmentThreadShellAtoms(input: {
     quietThreadShellAtom: (ref: ScopedThreadRef) => quietThreadShellAtomFamily(threadKey(ref)),
     threadWorkspaceAtom: (ref: ScopedThreadRef) => threadWorkspaceAtomFamily(threadKey(ref)),
     childThreadInputsAtom: (ref: ScopedThreadRef) => childThreadInputsAtomFamily(threadKey(ref)),
+    childPendingThreadsAtom: (ref: ScopedThreadRef) =>
+      childPendingThreadsAtomFamily(threadKey(ref)),
     /** The threads a captain runs that ask for something, also when their own run is over. */
     captainThreadInputsAtom: (ref: ScopedThreadRef) =>
-      captainThreadInputsAtomFamily(threadKey(ref)),
+      visibleCaptainThreadInputsAtomFamily(threadKey(ref)),
     captainWorkersAtom: (ref: ScopedThreadRef) => captainWorkersAtomFamily(threadKey(ref)),
     descendantSubagentsAtom: (ref: ScopedThreadRef) =>
       descendantSubagentsAtomFamily(threadKey(ref)),

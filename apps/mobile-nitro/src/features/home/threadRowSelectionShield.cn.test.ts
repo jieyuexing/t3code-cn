@@ -7,7 +7,8 @@ import {
   MOBILE_DEFAULT_STORED_LAYOUT,
   resolveSidebarRowLayout,
 } from "@t3tools/client-runtime/thread-row-layout";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ThreadTag } from "@t3tools/contracts/threadTags";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { createElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -49,9 +50,24 @@ vi.mock("nitro-ui-core", () => ({ Platform: { OS: "ios" } }));
 vi.mock("nitro-ui-navigation", () => ({
   useNavigation: () => ({ push: spies.push }),
 }));
+const shellState = await vi.hoisted(async () => {
+  const [Atom, AtomRegistry] = await Promise.all([
+    import("effect/reactivity/Atom"),
+    import("effect/reactivity/AtomRegistry"),
+  ]);
+  const shells = Atom.make<readonly EnvironmentThreadShell[]>([]);
+  return { Atom, shells, registry: AtomRegistry.make(), noRequests: Atom.make([]) };
+});
+
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: (_atom: unknown, select?: (value: unknown) => unknown) =>
-    select ? select(new Map()) : new Map(),
+  useAtomValue: (atom: unknown, select?: (value: unknown) => unknown) => {
+    const value = shellState.Atom.isAtom(atom)
+      ? shellState.registry.get(atom)
+      : select
+        ? new Map()
+        : new Map();
+    return select ? select(value) : value;
+  },
 }));
 vi.mock("../../ui/theme.ts", () => {
   const theme = new Proxy({}, { get: () => "#000000" });
@@ -92,7 +108,11 @@ vi.mock("../../state/threadList.ts", () => ({
   useNowAfter: () => 0,
 }));
 vi.mock("../../state/threads.ts", () => ({
-  environmentThreadShells: {},
+  environmentThreadShells: {
+    threadShellsAtom: shellState.shells,
+    visibleThreadShellsAtom: shellState.shells,
+  },
+  captainRequestThreadsAtom: () => shellState.noRequests,
   warmThread: () => () => {},
 }));
 vi.mock("../../state/environments.ts", () => ({ environmentPresentations: {} }));
@@ -165,7 +185,10 @@ function movedIconLayout(to: "afterTitle" | "otherLine") {
     : { ...ROW_LAYOUT, top: top!, middle: middle!, bottom: [...bottom!, icon] };
 }
 
-function row(input: RowInput) {
+function row(
+  input: RowInput,
+  children: (main: EnvironmentThreadShell) => EnvironmentThreadShell[] = () => [],
+) {
   const base = sample!.thread;
   const title = input.title ?? TITLE;
   const thread = {
@@ -173,6 +196,7 @@ function row(input: RowInput) {
     title,
     source: { ...base.source, tags: input.tags },
   } as unknown as EnvironmentThreadShell;
+  shellState.registry.set(shellState.shells, [thread, ...children(thread)]);
   const root = render(
     createElement(ThreadListRow, {
       item: {
@@ -279,6 +303,7 @@ const PR = {
 };
 
 beforeEach(() => {
+  shellState.registry.set(shellState.shells, []);
   vi.clearAllMocks();
   spies.pressure = null;
   spies.pr = null;
@@ -410,4 +435,20 @@ describe("多选中的普通行", () => {
       for (const os of PLATFORMS) expect(tapped(node, os)).toEqual(TOGGLE_ONLY);
     }
   });
+});
+
+it("renders protected delegated progress with a generic title", () => {
+  const view = row({ selectionMode: false }, (main) => [
+    {
+      ...main,
+      id: ThreadId.make("delegated-approval"),
+      title: "Private payroll migration",
+      delegatedFrom: { environmentId: main.environmentId, threadId: main.id, title: main.title },
+      hasPendingApprovals: true,
+      source: { ...main.source, tags: [ThreadTag.make("cn:company")] },
+    },
+  ]);
+  const labels = view.all().map(textOf);
+  expect(labels).toContain("Waiting for approval: Subagent");
+  expect(labels.some((label) => label.includes("Private payroll"))).toBe(false);
 });

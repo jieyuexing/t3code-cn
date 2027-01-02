@@ -2,7 +2,9 @@
 // fork: 列表行的公司资料保护盾牌。渲染真实的 ThreadListRow，只替换原生模块。
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { previewThreads } from "@t3tools/client-runtime/thread-row-preview-threads";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ThreadTag } from "@t3tools/contracts/threadTags";
+import { researchTagFor } from "@t3tools/client-runtime/state/research-threads";
 import {
   MOBILE_DEFAULT_STORED_LAYOUT,
   resolveSidebarRowLayout,
@@ -57,9 +59,24 @@ vi.mock("@react-navigation/native", () => ({
   StackActions: { push: vi.fn() },
   useNavigation: () => ({ dispatch: vi.fn() }),
 }));
+const shellState = await vi.hoisted(async () => {
+  const [Atom, AtomRegistry] = await Promise.all([
+    import("effect/reactivity/Atom"),
+    import("effect/reactivity/AtomRegistry"),
+  ]);
+  const shells = Atom.make<readonly EnvironmentThreadShell[]>([]);
+  return { Atom, shells, registry: AtomRegistry.make(), noRequests: Atom.make([]) };
+});
+
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: (_atom: unknown, select?: (value: ReadonlyMap<string, unknown>) => unknown) =>
-    select ? select(new Map()) : [],
+  useAtomValue: (atom: unknown, select?: (value: unknown) => unknown) => {
+    const value = shellState.Atom.isAtom(atom)
+      ? shellState.registry.get(atom)
+      : select
+        ? new Map()
+        : [];
+    return select ? select(value) : value;
+  },
 }));
 vi.mock("../../components/ui/RowPressable", () => ({ RowPressable: DomPressable }));
 vi.mock("../../components/ui/AppText", () => ({
@@ -121,7 +138,12 @@ vi.mock("./threadCaptainActions", () => ({
 }));
 vi.mock("../../state/thread-order", () => ({ threadArrangementOpenAtom: {} }));
 vi.mock("../../state/threads", () => ({
-  environmentThreadShells: { listedCaptainsAtom: {} },
+  environmentThreadShells: {
+    threadShellsAtom: shellState.shells,
+    visibleThreadShellsAtom: shellState.shells,
+    listedCaptainsAtom: {},
+  },
+  captainRequestThreadsAtom: () => shellState.noRequests,
   staleThreadRowEnvironmentIdsAtom: {},
   threadEnvironment: { pendingSyncAtom: () => ({}), visit: {}, markUnread: {} },
 }));
@@ -271,6 +293,7 @@ function renderRow(input: {
 }
 
 beforeEach(() => {
+  shellState.registry.set(shellState.shells, []);
   spies.alert.mockClear();
   spies.menuIds = [];
 });
@@ -332,4 +355,26 @@ it("offers no tag entry in the long-press menu", () => {
   using _view = renderRow({ thread: threadWith(["ETECH"]), canOperate: true });
   expect(spies.menuIds).toContain("rename");
   expect(spies.menuIds.filter((id) => id.includes("tag"))).toEqual([]);
+});
+
+it("keeps a protected mounted title out of visible progress and the row accessibility label", () => {
+  const main = threadWith([]);
+  const title = "Private payroll migration";
+  const child: EnvironmentThreadShell = {
+    ...main,
+    id: ThreadId.make("mounted-approval"),
+    title,
+    hasPendingApprovals: true,
+    source: {
+      ...main.source,
+      tags: [ThreadTag.make("cn:company"), ThreadTag.make(researchTagFor(main.id))],
+    },
+  };
+  shellState.registry.set(shellState.shells, [main, child]);
+  using view = renderRow({ thread: main });
+  const progress = "Waiting for approval: Mounted thread";
+  expect(view.container.textContent).toContain(progress);
+  expect(view.container.textContent).not.toContain("Private payroll");
+  expect(view.row().getAttribute("aria-label")).toContain(progress);
+  expect(view.row().getAttribute("aria-label")).not.toContain("Private payroll");
 });
